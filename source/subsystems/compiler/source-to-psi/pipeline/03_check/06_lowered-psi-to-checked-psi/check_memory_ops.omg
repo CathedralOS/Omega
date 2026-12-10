@@ -3275,6 +3275,7 @@ public machine update_byte_inputs(
 }
 
 public machine check_math_app_inst(
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     ins: |fir|::Inst,
     idx: u64,
@@ -3293,7 +3294,7 @@ public machine check_math_app_inst(
         dst == 0 || dst >= |fir|::MAX_VALS || did == 0 || did >= |arena|::MAX_DECLS || argc > 8 || !args_range_ok ->
             |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
         !args_known(ir, cs, first_arg, argc, 0) -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-        true -> finish_ma(ir, dst, did, first_arg, argc, cs)
+        true -> finish_ma(prog, ir, idx, dst, did, first_arg, argc, cs)
     }
     machine args_known(
         ir: @|fir|::FlatIR,
@@ -3318,7 +3319,9 @@ public machine check_math_app_inst(
         }
     }
     machine finish_ma(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
+        idx: u64,
         dst: u64,
         did: u64,
         first_arg: u64,
@@ -3330,12 +3333,80 @@ public machine check_math_app_inst(
     {
         cs.val_erased[dst] = 1;
         cs.any_erased = 1;
-        let proved: bool = cs.blk_dead != 0 || |cown|::math_app_is_active(ir, cs, did, first_arg, argc);
+        let issued: bool = argc == 1 && first_arg < |fir|::MAX_CALL_ARGS && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DOMAIN
+            && stripped_issuance(prog, ir, cs, did, ir.call_args[first_arg], idx);
+        let proved: bool = cs.blk_dead != 0 || issued || |cown|::math_app_is_active(ir, cs, did, first_arg, argc);
         let lo: u64 = match proved {
             true -> 1,
             _ -> 0
         };
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: lo }, |cint|::SmInt { neg: 0, mag: 1 }, cs)
+    }
+
+    // Removing a qualifier from an owned value preserves its exact issuance evidence.
+    // Only a checked strip of this SSA value can provide that evidence.
+    machine stripped_issuance(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        did: u64,
+        value: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let di: u64 = |fir|::defining_inst(ir, value, before);
+        transition di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_STRIP_DOMAIN {
+            true -> strip_source(prog, ir, cs, did, ir.insts[di], di),
+            _ -> false
+        }
+    }
+
+    machine strip_source(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        did: u64,
+        strip: |fir|::Inst,
+        di: u64
+    ) -> bool
+        terminates?
+    {
+        let src: u64 = strip.arg0;
+        transition src > 0 && src < |fir|::MAX_VALS && cs.val_known[src] == 1 {
+            true -> {
+                let ty: u16 = ir.vals[src].type_id;
+                let base: u16 = |fir|::strip_domains(prog, ty);
+                transition {
+                    |fir|::is_borrow_type(base) || base == |fir|::TY_SLICE -> false,
+                    has_issued_domain(prog, did, |fir|::type_domain_mask(prog, ty) & strip.imm, |arena|::DOM_FIRST_USER_BIT as u64) -> true,
+                    _ -> stripped_issuance(prog, ir, cs, did, src, di)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine has_issued_domain(
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        removed: u64,
+        bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition bit <= prog.domain_count && bit < 64 {
+            true -> {
+                let domain: |ptab|::DomainEntry = prog.domains[bit];
+                let hit: bool = (removed & |arena|::bit_u64(bit as u8)) != 0 && domain.decl_id == did && domain.pred_len == 0 && domain.cleanup_decl == 0
+                    && domain.is_alias == 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY;
+                transition hit {
+                    true -> true,
+                    _ -> has_issued_domain(prog, did, removed, bit + 1)
+                }
+            },
+            _ -> false
+        }
     }
 }
 
