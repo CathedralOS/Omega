@@ -70,30 +70,39 @@ pub fn format_paths(paths: &[PathBuf], check: bool) -> Result<FormatReport, Stri
 }
 
 pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).map_err(|error| {
-        let start = error.valid_up_to();
-        let end = error
+    let source_bytes =
+        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let source_text = std::str::from_utf8(&source_bytes).map_err(|error| {
+        let invalid_start_offset = error.valid_up_to();
+        let invalid_end_offset = error
             .error_len()
-            .map_or(bytes.len(), |length| start + length);
-        format_diagnostic(Some(path), &bytes, start, end, "invalid UTF-8")
+            .map_or(source_bytes.len(), |invalid_byte_count| {
+                invalid_start_offset + invalid_byte_count
+            });
+        format_diagnostic(
+            Some(path),
+            &source_bytes,
+            invalid_start_offset,
+            invalid_end_offset,
+            "invalid UTF-8",
+        )
     })?;
 
-    let parsed = source_syntax::parse_text(text).map_err(|error| {
+    let parsed = source_syntax::parse_text(source_text).map_err(|error| {
         let (message, span) = match error {
             SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
                 (message, span)
             }
         };
-        format_diagnostic(Some(path), &bytes, span.start, span.end, &message)
+        format_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
     })?;
 
-    let model = stream::TokenModel::from_stream(text, &parsed.tokens);
+    let model = stream::TokenModel::from_stream(source_text, &parsed.tokens);
     let formatted = printer::print(&model, &FormatRules::default());
-    if formatted == text {
+    if formatted == source_text {
         return Ok(FormatOutcome::Unchanged);
     }
-    verify::verify_preserved(text, &parsed.tokens, &formatted)
+    verify::verify_preserved(source_text, &parsed.tokens, &formatted)
         .map_err(|error| format!("{}: {error}", path.display()))?;
 
     if !check {
@@ -147,23 +156,28 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
 fn format_diagnostic(
     path: Option<&Path>,
     bytes: &[u8],
-    start: usize,
-    end: usize,
+    start_byte_offset: usize,
+    end_byte_offset: usize,
     message: &str,
 ) -> String {
-    let prefix = &bytes[..start.min(bytes.len())];
-    let line = 1 + prefix.iter().filter(|&&byte| byte == b'\n').count();
-    let column = 1 + prefix
+    let bytes_before_error = &bytes[..start_byte_offset.min(bytes.len())];
+    let line_number = 1 + bytes_before_error
+        .iter()
+        .filter(|&&byte| byte == b'\n')
+        .count();
+    let byte_column = 1 + bytes_before_error
         .rsplit(|&byte| byte == b'\n')
         .next()
         .unwrap_or_default()
         .len();
     match path {
         Some(path) => format!(
-            "{}:{line}:{column}: {message} (bytes {start}..{end})",
+            "{}:{line_number}:{byte_column}: {message} (bytes {start_byte_offset}..{end_byte_offset})",
             path.display()
         ),
-        None => format!("{line}:{column}: {message} (bytes {start}..{end})"),
+        None => format!(
+            "{line_number}:{byte_column}: {message} (bytes {start_byte_offset}..{end_byte_offset})"
+        ),
     }
 }
 
