@@ -1,5 +1,4 @@
 use super::super::early_clobber_uses;
-use std::collections::BTreeSet;
 
 use selected_instructions::VirtualRegisterId;
 
@@ -65,7 +64,7 @@ pub(super) fn derive(
             range,
             legal,
             &fixed.intervals[start..fixed_offset],
-            tied.contains(&range.virtual_register),
+            tied.binary_search(&range.virtual_register).is_ok(),
             work,
         )?);
     }
@@ -78,10 +77,16 @@ pub(super) fn derive(
     })
 }
 
-fn tied_registers(ranges: &FunctionLiveRanges) -> BTreeSet<VirtualRegisterId> {
-    ranges
-        .tied_pairs
-        .iter()
-        .flat_map(|row| [row.use_virtual_register, row.def_virtual_register])
-        .collect()
+fn tied_registers(ranges: &FunctionLiveRanges) -> Vec<VirtualRegisterId> {
+    if ranges.tied_pairs.is_empty() {
+        return Vec::new();
+    }
+    let mut regs = Vec::with_capacity(ranges.tied_pairs.len() * 2);
+    for row in &ranges.tied_pairs {
+        regs.push(row.use_virtual_register);
+        regs.push(row.def_virtual_register);
+    }
+    regs.sort_unstable();
+    regs.dedup();
+    regs
 }

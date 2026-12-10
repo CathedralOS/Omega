@@ -27,4 +27,3 @@
 2 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/x86_branch_relaxation.rs
 6 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/geometry.rs
 2 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/validation.rs
-1 source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/compute/function.rs

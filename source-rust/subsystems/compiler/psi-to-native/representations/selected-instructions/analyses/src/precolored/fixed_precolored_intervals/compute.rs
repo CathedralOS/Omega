@@ -42,8 +42,9 @@ fn roots(
     ranges: &ValidatedLiveRanges,
     legality: &ValidatedAllocationLegality,
 ) -> Result<(), FixedPrecoloredIntervalError> {
-    if legality.plan().selected != ranges.plan().selected
-        || ranges.plan().functions.len() != legality.plan().functions.len()
+    if ranges.plan().functions.len() != legality.plan().functions.len()
+        || (!std::sync::Arc::ptr_eq(&legality.plan().selected, &ranges.plan().selected)
+            && legality.plan().selected != ranges.plan().selected)
     {
         return Err(FixedPrecoloredIntervalError::RootMismatch);
     }
@@ -120,7 +121,9 @@ fn derive_function(
             work.commits(1)?;
         }
     }
-    intervals.sort_by_key(interval_key);
+    if intervals.len() > 1 {
+        intervals.sort_by_key(interval_key);
+    }
     Ok(FunctionFixedPrecoloredIntervals {
         machine: ranges.machine,
         intervals,
@@ -174,20 +177,27 @@ fn resolve_point(
         register: range.virtual_register.0,
         point: 0,
     })?;
-    let blocks = range
-        .fragments
-        .iter()
-        .filter(|row| row.start <= point && point < row.end)
-        .map(|row| row.block)
-        .collect::<Vec<_>>();
-    if blocks.len() != 1 {
+    let mut found = None;
+    for row in &range.fragments {
+        if row.start <= point && point < row.end {
+            if found.is_some() {
+                return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {
+                    function,
+                    register: range.virtual_register.0,
+                    point: point.0,
+                });
+            }
+            found = Some(row.block);
+        }
+    }
+    let Some(block) = found else {
         return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {
             function,
             register: range.virtual_register.0,
             point: point.0,
         });
-    }
-    Ok((blocks[0], point))
+    };
+    Ok((block, point))
 }
 
 fn require_view(
@@ -198,19 +208,27 @@ fn require_view(
     view: register_model::RegisterViewId,
     legality: &register_homes::VirtualRegisterAllocationLegality,
 ) -> Result<(), FixedPrecoloredIntervalError> {
-    let rows = legality
-        .spans
-        .iter()
-        .filter(|row| row.block == block && row.start <= point && point < row.end)
-        .collect::<Vec<_>>();
-    if rows.len() != 1 {
+    let mut found = None;
+    for row in &legality.spans {
+        if row.block == block && row.start <= point && point < row.end {
+            if found.is_some() {
+                return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {
+                    function,
+                    register,
+                    point: point.0,
+                });
+            }
+            found = Some(row);
+        }
+    }
+    let Some(row) = found else {
         return Err(FixedPrecoloredIntervalError::ConstraintPointMissing {
             function,
             register,
             point: point.0,
         });
-    }
-    if rows[0].candidates.as_ref() != [view] {
+    };
+    if row.candidates.as_ref() != [view] {
         return Err(FixedPrecoloredIntervalError::ConstraintViewMismatch {
             function,
             register,

@@ -77,7 +77,9 @@ pub(super) fn build(
             work.iterations(1)?;
             let left = &domains[left_index];
             let right = &domains[right_index];
-            if !live_overlap(left, right) || !registers_interfere(left, right, &ranges.interference)
+            if left.virtual_register == right.virtual_register
+                || !live_overlap(left, right)
+                || !registers_interfere(left, right, &ranges.interference)
             {
                 continue;
             }
@@ -132,6 +134,7 @@ fn registers_interfere(left: &Domain, right: &Domain, interference: &VirtualInte
         .is_ok()
 }
 
+#[inline]
 fn checked_view<'a>(
     function: usize,
     domain: &Domain,
@@ -140,9 +143,8 @@ fn checked_view<'a>(
 ) -> Result<&'a RegisterView, FixedPrecoloredSegmentHomeError> {
     physical
         .model()
-        .views
-        .iter()
-        .find(|view| view.id == candidate && view.class == domain.class)
+        .view(candidate)
+        .filter(|view| view.class == domain.class)
         .ok_or(FixedPrecoloredSegmentHomeError::UnknownOrIncompatibleView {
             function,
             register: domain.virtual_register.0,

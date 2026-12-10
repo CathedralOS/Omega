@@ -1,0 +1,8 @@
+use precolored_test.omg as pt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_analyses_precolored" };
+    _ = builder.tests.group::<|pt|::PrecoloredTests::run, |pt|::with_precolored_bufs>();
+}

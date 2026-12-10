@@ -1,0 +1,494 @@
+// Fixed and precolored half-open point-interval analysis.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/precolored/fixed_precolored_intervals/` 1:1.
+
+public const SITE_ENTRY: u8 = 0u8;
+public const SITE_OPERAND: u8 = 1u8;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const INTERVAL_OK: u8 = 0u8;
+public const INTERVAL_ERR_CONSTRAINT_POINT_MISSING: u8 = 1u8;
+public const INTERVAL_ERR_CONSTRAINT_VIEW_MISMATCH: u8 = 2u8;
+public const INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER: u8 = 3u8;
+public const INTERVAL_ERR_INTERVAL_OVERFLOW: u8 = 4u8;
+public const INTERVAL_ERR_CAPACITY: u8 = 5u8;
+
+public data FixedConstraintRow [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    site_tag: u8;
+    position: u32;
+    point: u32;
+    instruction: u32;
+    operand: u16;
+    access: u8;
+    view: u16;
+}
+
+public data LiveFragmentRow [copy] {
+    virtual_register: u32;
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data LegalitySpanRow [copy] {
+    virtual_register: u32;
+    block: u32;
+    start: u32;
+    end: u32;
+    cands_start: u64;
+    cands_len: u64;
+}
+
+public data EarlyClobberRow [copy] {
+    instruction: u32;
+    def_operand: u16;
+    def_virtual_register: u32;
+}
+
+public data FixedPrecoloredInterval [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    site_tag: u8;
+    position: u32;
+    instruction: u32;
+    operand: u16;
+    access: u8;
+    block: u32;
+    start: u32;
+    end: u32;
+    view: u16;
+}
+
+public data ResolvedPoint [copy] {
+    status: u8;
+    block: u32;
+    point: u32;
+}
+
+public data DeriveIntervalsResult [copy] {
+    status: u8;
+    count: u64;
+    error_register: u32;
+    error_point: u32;
+    error_view: u16;
+}
+
+machine has_early_clobber_loop(
+    early: @[EarlyClobberRow],
+    len: u64,
+    idx: u64,
+    instruction: u32,
+    operand: u16,
+    vreg: u32
+) -> bool
+    terminates?
+{
+    transition (idx >= len || idx >= early.length) {
+        true -> false,
+        false -> {
+            let row: EarlyClobberRow = early[idx];
+            transition (row.instruction == instruction && row.def_operand == operand && row.def_virtual_register == vreg) {
+                true -> true,
+                false -> has_early_clobber_loop(early, len, idx + 1u64, instruction, operand, vreg)
+            }
+        }
+    }
+}
+
+public machine reject_early_clobber_fixed(
+    c: FixedConstraintRow,
+    early: @[EarlyClobberRow],
+    early_len: u64
+) -> bool
+    terminates?
+{
+    transition (c.site_tag == SITE_OPERAND && c.access == ACCESS_DEF) {
+        true -> has_early_clobber_loop(early, early_len, 0u64, c.instruction, c.operand, c.virtual_register),
+        false -> false
+    }
+}
+
+machine first_fragment_start_for_vreg(
+    frags: @[LiveFragmentRow],
+    len: u64,
+    idx: u64,
+    vreg: u32
+) -> ResolvedPoint
+    terminates?
+{
+    transition (idx >= len || idx >= frags.length) {
+        true -> ResolvedPoint {
+                status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                block: 0u32,
+                point: 0u32
+            },
+        false -> {
+            let f: LiveFragmentRow = frags[idx];
+            transition (f.virtual_register == vreg) {
+                true -> ResolvedPoint { status: INTERVAL_OK, block: f.block, point: f.start },
+                false -> first_fragment_start_for_vreg(frags, len, idx + 1u64, vreg)
+            }
+        }
+    }
+}
+
+machine find_unique_fragment_block(
+    frags: @[LiveFragmentRow],
+    len: u64,
+    idx: u64,
+    vreg: u32,
+    point: u32,
+    found_count: u64,
+    found_block: u32
+) -> ResolvedPoint
+    terminates?
+{
+    transition (idx >= len || idx >= frags.length) {
+        true -> {
+            transition (found_count == 1u64) {
+                true -> ResolvedPoint { status: INTERVAL_OK, block: found_block, point: point },
+                false -> ResolvedPoint {
+                        status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                        block: 0u32,
+                        point: point
+                    }
+            }
+        },
+        false -> {
+            let f: LiveFragmentRow = frags[idx];
+            transition (f.virtual_register == vreg && f.start <= point && point < f.end) {
+                true -> {
+                    transition (found_count >= 1u64) {
+                        true -> ResolvedPoint {
+                                status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                                block: 0u32,
+                                point: point
+                            },
+                        false -> find_unique_fragment_block(frags, len, idx + 1u64, vreg, point, 1u64, f.block)
+                    }
+                },
+                false -> find_unique_fragment_block(frags, len, idx + 1u64, vreg, point, found_count, found_block)
+            }
+        }
+    }
+}
+
+public machine resolve_point(
+    c: FixedConstraintRow,
+    frags: @[LiveFragmentRow],
+    frag_len: u64
+) -> ResolvedPoint
+    terminates?
+{
+    transition (c.site_tag == SITE_ENTRY) {
+        true -> {
+            let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, c.virtual_register);
+            transition (first.status != INTERVAL_OK) {
+                true -> first,
+                false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, first.point, 0u64, 0u32)
+            }
+        },
+        false -> find_unique_fragment_block(frags, frag_len, 0u64, c.virtual_register, c.point, 0u64, 0u32)
+    }
+}
+
+machine require_view_loop(
+    spans: @[LegalitySpanRow],
+    span_len: u64,
+    cand_pool: @[u16],
+    idx: u64,
+    vreg: u32,
+    block: u32,
+    point: u32,
+    view: u16,
+    found_count: u64,
+    found_idx: u64
+) -> u8
+    terminates?
+{
+    transition (idx >= span_len || idx >= spans.length) {
+        true -> {
+            transition (found_count != 1u64 || found_idx >= spans.length) {
+                true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                false -> {
+                    let s: LegalitySpanRow = spans[found_idx];
+                    transition (s.cands_len == 1u64 && s.cands_start < cand_pool.length && cand_pool[s.cands_start] == view) {
+                        true -> INTERVAL_OK,
+                        false -> INTERVAL_ERR_CONSTRAINT_VIEW_MISMATCH
+                    }
+                }
+            }
+        },
+        false -> {
+            let s: LegalitySpanRow = spans[idx];
+            transition (s.virtual_register == vreg && s.block == block && s.start <= point && point < s.end) {
+                true -> {
+                    transition (found_count >= 1u64) {
+                        true -> INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
+                        false -> require_view_loop(spans, span_len, cand_pool, idx + 1u64, vreg, block, point, view, 1u64, idx)
+                    }
+                },
+                false -> require_view_loop(spans, span_len, cand_pool, idx + 1u64, vreg, block, point, view, found_count, found_idx)
+            }
+        }
+    }
+}
+
+public machine require_view(
+    spans: @[LegalitySpanRow],
+    span_len: u64,
+    cand_pool: @[u16],
+    vreg: u32,
+    block: u32,
+    point: u32,
+    view: u16
+) -> u8
+    terminates?
+{
+    require_view_loop(spans, span_len, cand_pool, 0u64, vreg, block, point, view, 0u64, 0u64)
+}
+
+machine interval_less(
+    a: FixedPrecoloredInterval,
+    b: FixedPrecoloredInterval
+) -> bool {
+    transition (a.virtual_register != b.virtual_register) {
+        true -> {
+            a.virtual_register < b.virtual_register
+        },
+        false -> {
+            transition (a.site_tag != b.site_tag) {
+                true -> {
+                    a.site_tag < b.site_tag
+                },
+                false -> {
+                    transition (a.site_tag == SITE_ENTRY) {
+                        true -> false,
+                        false -> {
+                            transition (a.start != b.start) {
+                                true -> {
+                                    a.start < b.start
+                                },
+                                false -> {
+                                    transition (a.instruction != b.instruction) {
+                                        true -> {
+                                            a.instruction < b.instruction
+                                        },
+                                        false -> {
+                                            transition (a.operand != b.operand) {
+                                                true -> {
+                                                    a.operand < b.operand
+                                                },
+                                                false -> {
+                                                    a.access < b.access
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_interval_step(
+    rows: @mutable [FixedPrecoloredInterval],
+    pos: u64
+)
+    requires pos < rows.length
+    terminates?
+{
+    transition (pos == 0u64) {
+        true -> {
+        },
+        false -> {
+            let prev: FixedPrecoloredInterval = rows[pos - 1u64];
+            let cur: FixedPrecoloredInterval = rows[pos];
+            transition (interval_less(cur, prev)) {
+                true -> {
+                    rows[pos - 1u64] = cur;
+                    rows[pos] = prev;
+                    insert_interval_step(rows, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_intervals_loop(
+    rows: @mutable [FixedPrecoloredInterval],
+    len: u64,
+    idx: u64
+)
+    requires len <= rows.length && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            insert_interval_step(rows, idx);
+            sort_intervals_loop(rows, len, idx + 1u64)
+        }
+    }
+}
+
+machine derive_intervals_loop(
+    constraints: @[FixedConstraintRow],
+    c_len: u64,
+    idx: u64,
+    frags: @[LiveFragmentRow],
+    frag_len: u64,
+    spans: @[LegalitySpanRow],
+    span_len: u64,
+    cand_pool: @[u16],
+    early: @[EarlyClobberRow],
+    early_len: u64,
+    out: @mutable [FixedPrecoloredInterval],
+    out_len: u64
+) -> DeriveIntervalsResult
+    terminates?
+{
+    transition (idx >= c_len || idx >= constraints.length) {
+        true -> {
+            transition (out_len > 1u64 && out_len <= out.length) {
+                true -> {
+                    sort_intervals_loop(out, out_len, 1u64);
+                    DeriveIntervalsResult {
+                        status: INTERVAL_OK,
+                        count: out_len,
+                        error_register: 0u32,
+                        error_point: 0u32,
+                        error_view: 0u16
+                    }
+                },
+                false -> DeriveIntervalsResult {
+                        status: INTERVAL_OK,
+                        count: out_len,
+                        error_register: 0u32,
+                        error_point: 0u32,
+                        error_view: 0u16
+                    }
+            }
+        },
+        false -> {
+            let c: FixedConstraintRow = constraints[idx];
+            transition (reject_early_clobber_fixed(c, early, early_len)) {
+                true ->
+                    DeriveIntervalsResult {
+                        status: INTERVAL_ERR_UNSUPPORTED_EARLY_CLOBBER,
+                        count: out_len,
+                        error_register: c.virtual_register,
+                        error_point: c.point,
+                        error_view: c.view
+                    },
+                false -> {
+                    let pt: ResolvedPoint = resolve_point(c, frags, frag_len);
+                    transition (pt.status != INTERVAL_OK) {
+                        true ->
+                            DeriveIntervalsResult {
+                                status: pt.status,
+                                count: out_len,
+                                error_register: c.virtual_register,
+                                error_point: pt.point,
+                                error_view: c.view
+                            },
+                        false -> {
+                            let v_status: u8 = require_view(spans, span_len, cand_pool, c.virtual_register, pt.block, pt.point, c.view);
+                            transition (v_status != INTERVAL_OK) {
+                                true ->
+                                    DeriveIntervalsResult {
+                                        status: v_status,
+                                        count: out_len,
+                                        error_register: c.virtual_register,
+                                        error_point: pt.point,
+                                        error_view: c.view
+                                    },
+                                false -> {
+                                    transition (pt.point == 4294967295u32) {
+                                        true ->
+                                            DeriveIntervalsResult {
+                                                status: INTERVAL_ERR_INTERVAL_OVERFLOW,
+                                                count: out_len,
+                                                error_register: c.virtual_register,
+                                                error_point: pt.point,
+                                                error_view: c.view
+                                            },
+                                        false -> {
+                                            transition (out_len >= out.length) {
+                                                true ->
+                                                    DeriveIntervalsResult {
+                                                        status: INTERVAL_ERR_CAPACITY,
+                                                        count: out_len,
+                                                        error_register: c.virtual_register,
+                                                        error_point: pt.point,
+                                                        error_view: c.view
+                                                    },
+                                                false -> {
+                                                    out[out_len] = FixedPrecoloredInterval {
+                                                        virtual_register: c.virtual_register,
+                                                        class_id: c.class_id,
+                                                        site_tag: c.site_tag,
+                                                        position: c.position,
+                                                        instruction: c.instruction,
+                                                        operand: c.operand,
+                                                        access: c.access,
+                                                        block: pt.block,
+                                                        start: pt.point,
+                                                        end: pt.point + 1u32,
+                                                        view: c.view
+                                                    };
+                                                    derive_intervals_loop(
+                                                        constraints,
+                                                        c_len,
+                                                        idx + 1u64,
+                                                        frags,
+                                                        frag_len,
+                                                        spans,
+                                                        span_len,
+                                                        cand_pool,
+                                                        early,
+                                                        early_len,
+                                                        out,
+                                                        out_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine derive_fixed_precolored_intervals(
+    constraints: @[FixedConstraintRow],
+    c_len: u64,
+    frags: @[LiveFragmentRow],
+    frag_len: u64,
+    spans: @[LegalitySpanRow],
+    span_len: u64,
+    cand_pool: @[u16],
+    early: @[EarlyClobberRow],
+    early_len: u64,
+    out: @mutable [FixedPrecoloredInterval]
+) -> DeriveIntervalsResult
+    terminates?
+{
+    derive_intervals_loop(constraints, c_len, 0u64, frags, frag_len, spans, span_len, cand_pool, early, early_len, out, 0u64)
+}

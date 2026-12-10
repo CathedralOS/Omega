@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use register_model::RegisterViewId;
 
@@ -43,7 +43,7 @@ pub(super) fn register(
     let cuts = CutIndex::new(fixed, &legality.entry_transitions);
     let mut next_segment_id = 0u32;
     let mut fragments = Vec::with_capacity(inputs.len());
-    let mut closing_by_block = BTreeMap::<_, BTreeSet<RegisterViewId>>::new();
+    let mut closing_by_block = BTreeMap::<_, Vec<RegisterViewId>>::new();
     for input in &inputs {
         let first_domain = point_domain(function, register, input.spans.first())?;
         let (initial, opening) = match input.incoming {
@@ -56,9 +56,10 @@ pub(super) fn register(
                     .get(&connector.source)
                     .expect("tree topology admitted the connector source fragment");
                 let compatible = parent
-                    .intersection(&first_domain)
+                    .iter()
                     .copied()
-                    .collect::<BTreeSet<_>>();
+                    .filter(|candidate| first_domain.binary_search(candidate).is_ok())
+                    .collect::<Vec<_>>();
                 if compatible.is_empty() {
                     let first = input.spans.first().expect("point domain established");
                     let (site, destination_view) = cuts.boundary(function, register, first)?;
@@ -107,7 +108,7 @@ fn fragment(
     register: u32,
     source: &LiveRangeFragment,
     spans: &[VirtualLegalitySpan],
-    mut shared: BTreeSet<RegisterViewId>,
+    mut shared: Vec<RegisterViewId>,
     mut opening: FixedPrecoloredSourceSegmentOpening,
     cuts: &CutIndex<'_>,
     next_segment_id: &mut u32,
@@ -115,7 +116,7 @@ fn fragment(
 ) -> Result<
     (
         FixedPrecoloredSourceFragmentRequirements,
-        BTreeSet<RegisterViewId>,
+        Vec<RegisterViewId>,
     ),
     FixedPrecoloredSplitRequirementError,
 > {
@@ -133,12 +134,15 @@ fn fragment(
         if point.start == source.start {
             continue;
         }
-        let prior = shared.clone();
-        shared.retain(|candidate| point.candidates.binary_search(candidate).is_ok());
-        if !shared.is_empty() {
+        if shared
+            .iter()
+            .any(|candidate| point.candidates.binary_search(candidate).is_ok())
+        {
+            shared.retain(|candidate| point.candidates.binary_search(candidate).is_ok());
             continue;
         }
         let (site, destination_view) = cuts.boundary(function, register, point)?;
+        let prior = std::mem::replace(&mut shared, point.candidates.to_vec());
         push_segment(
             function,
             register,
@@ -157,7 +161,6 @@ fn fragment(
             site,
             destination_view,
         };
-        shared = point.candidates.iter().copied().collect();
     }
     push_segment(
         function,
@@ -185,11 +188,16 @@ fn point_domain(
     function: usize,
     register: u32,
     point: Option<&VirtualLegalitySpan>,
-) -> Result<BTreeSet<RegisterViewId>, FixedPrecoloredSplitRequirementError> {
+) -> Result<Vec<RegisterViewId>, FixedPrecoloredSplitRequirementError> {
     let point = point.ok_or(
         FixedPrecoloredSplitRequirementError::MissingSourceFragment { function, register },
     )?;
-    Ok(point.candidates.iter().copied().collect())
+    let mut views = point.candidates.to_vec();
+    if views.windows(2).any(|pair| pair[0] >= pair[1]) {
+        views.sort_unstable();
+        views.dedup();
+    }
+    Ok(views)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +208,7 @@ fn push_segment(
     next_segment_id: &mut u32,
     start: LiveRangePoint,
     end: LiveRangePoint,
-    candidates: BTreeSet<RegisterViewId>,
+    candidates: Vec<RegisterViewId>,
     opening: FixedPrecoloredSourceSegmentOpening,
     work: &mut Work,
 ) -> Result<(), FixedPrecoloredSplitRequirementError> {
@@ -221,7 +229,7 @@ fn push_segment(
         id: FixedPrecoloredSourceSegmentId(id),
         start,
         end,
-        candidates: candidates.into_iter().collect(),
+        candidates,
         opening,
     });
     work.commits(1)?;

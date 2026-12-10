@@ -18,7 +18,9 @@ fn incoming_cut_requires_one_matching_source_view() {
         });
     let cuts = CutIndex::new(&[], &transitions);
     let check = |views: &[u16]| {
-        let sources = views.iter().copied().map(RegisterViewId).collect();
+        let mut sources: Vec<RegisterViewId> = views.iter().copied().map(RegisterViewId).collect();
+        sources.sort_unstable();
+        sources.dedup();
         cuts.require_transition(0, 1, &sources, site, destination)
     };
     assert!(check(&[1, 4]).is_ok());
