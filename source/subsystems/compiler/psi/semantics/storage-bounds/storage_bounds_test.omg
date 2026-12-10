@@ -1,0 +1,123 @@
+use storage_bounds.omg as sb;
+
+public trait PsiStorageBoundsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_aligned_claim_bound_and_committed_check()
+    satisfies PsiStorageBoundsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|sb|::aligned_claim_bound(8u64, 0u64).status == |sb|::BOUND_ERR_INVALID_ALIGNMENT);
+    require_true(|sb|::aligned_claim_bound(8u64, 3u64).status == |sb|::BOUND_ERR_INVALID_ALIGNMENT);
+    require_true(|sb|::aligned_claim_bound(8u64, 6u64).status == |sb|::BOUND_ERR_INVALID_ALIGNMENT);
+
+    let r0: |sb|::BoundResult = |sb|::aligned_claim_bound(0u64, 8u64);
+    require_true(r0.status == |sb|::BOUND_OK && r0.value == 0u64);
+
+    let r1: |sb|::BoundResult = |sb|::aligned_claim_bound(1u64, 8u64);
+    require_true(r1.status == |sb|::BOUND_OK && r1.value == 8u64);
+
+    let r2: |sb|::BoundResult = |sb|::aligned_claim_bound(16u64, 8u64);
+    require_true(r2.status == |sb|::BOUND_OK && r2.value == 16u64);
+
+    let r_max: |sb|::BoundResult = |sb|::aligned_claim_bound(|sb|::U64_MAX, 1u64);
+    require_true(r_max.status == |sb|::BOUND_OK && r_max.value == |sb|::U64_MAX);
+    require_true(|sb|::aligned_claim_bound(|sb|::U64_MAX, 2u64).status == |sb|::BOUND_ERR_ALIGNED_OVERFLOW);
+
+    require_true(|sb|::validate_committed_within_bound(64u64, 0u64) == |sb|::BOUND_OK);
+    require_true(|sb|::validate_committed_within_bound(64u64, 64u64) == |sb|::BOUND_OK);
+    require_true(|sb|::validate_committed_within_bound(64u64, 65u64) == |sb|::BOUND_ERR_COMMITTED_EXCEEDS_BOUND);
+}
+
+public machine test_branch_covering_and_composition()
+    satisfies PsiStorageBoundsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool layout: [1, 0, 2]
+    // trunk = [] (0..0)
+    // left = [1] (0..1)
+    // left_nested = [1, 0] (0..2)
+    // right = [2] (2..3)
+    let pool: [u32; 3] = [1u32, 0u32, 2u32];
+    let trunk: |sb|::ActivationClaimBranchSpan = |sb|::branch_trunk();
+    let left: |sb|::ActivationClaimBranchSpan = |sb|::ActivationClaimBranchSpan { start: 0u64, len: 1u64 };
+    let left_nested: |sb|::ActivationClaimBranchSpan = |sb|::ActivationClaimBranchSpan { start: 0u64, len: 2u64 };
+    let right: |sb|::ActivationClaimBranchSpan = |sb|::ActivationClaimBranchSpan { start: 2u64, len: 1u64 };
+
+    require_true(|sb|::branch_covers(@pool[..], trunk, left));
+    require_true(|sb|::branch_covers(@pool[..], left, left_nested));
+    require_true(!|sb|::branch_covers(@pool[..], left_nested, left));
+    require_true(|sb|::branch_mutually_exclusive(@pool[..], left, right));
+    require_true(!|sb|::branch_mutually_exclusive(@pool[..], trunk, right));
+
+    let rows: [|sb|::ClaimBoundRow; 5] = [
+        |sb|::ClaimBoundRow { has_bound: true, bound: 5u64, alignment: 8u64, branch: trunk },
+        |sb|::ClaimBoundRow { has_bound: true, bound: 10u64, alignment: 8u64, branch: left },
+        |sb|::ClaimBoundRow { has_bound: true, bound: 12u64, alignment: 8u64, branch: left },
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: 1u64,
+            alignment: 4u64,
+            branch: left_nested
+        },
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: 30u64,
+            alignment: 16u64,
+            branch: right
+        }
+    ];
+    mutable scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let res: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @rows[..], @mutable scratch[..]);
+    // Trunk = 8; Left = 8 + 16 + 16 + 4 = 44; Right = 8 + 32 = 40 -> worst = 44.
+    require_true(res.status == |sb|::BOUND_OK && res.value == 44u64);
+
+    // Unbounded claim fails closed.
+    let unbounded: [|sb|::ClaimBoundRow; 1] = [|sb|::ClaimBoundRow { has_bound: false, bound: 0u64, alignment: 8u64, branch: trunk }];
+    let ures: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @unbounded[..], @mutable scratch[..]);
+    require_true(ures.status == |sb|::BOUND_ERR_UNBOUNDED_CLAIM);
+
+    // Composition overflow fails closed even when another sibling is small.
+    let overflow_rows: [|sb|::ClaimBoundRow; 3] = [
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: |sb|::U64_MAX,
+            alignment: 1u64,
+            branch: left
+        },
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: 1u64,
+            alignment: 1u64,
+            branch: left_nested
+        },
+        |sb|::ClaimBoundRow {
+            has_bound: true,
+            bound: 10u64,
+            alignment: 1u64,
+            branch: right
+        }
+    ];
+    let ores: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @overflow_rows[..], @mutable scratch[..]);
+    require_true(ores.status == |sb|::BOUND_ERR_COMPOSITION_OVERFLOW);
+}

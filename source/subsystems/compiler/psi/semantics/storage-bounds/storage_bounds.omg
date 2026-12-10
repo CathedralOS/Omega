@@ -1,0 +1,239 @@
+// Static composition laws for activation storage bounds.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/storage-bounds/src/lib.rs` 1:1
+// using a flat branch-path pool and zero heap allocation.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const BOUND_OK: u8 = 0u8;
+public const BOUND_ERR_INVALID_ALIGNMENT: u8 = 1u8;
+public const BOUND_ERR_ALIGNED_OVERFLOW: u8 = 2u8;
+public const BOUND_ERR_UNBOUNDED_CLAIM: u8 = 3u8;
+public const BOUND_ERR_COMPOSITION_OVERFLOW: u8 = 4u8;
+public const BOUND_ERR_COMMITTED_EXCEEDS_BOUND: u8 = 5u8;
+public const BOUND_ERR_INVALID_BRANCH_SPAN: u8 = 6u8;
+public const BOUND_ERR_SCRATCH_TOO_SMALL: u8 = 7u8;
+
+public data ActivationClaimBranchSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ClaimBoundRow [copy] {
+    has_bound: bool;
+    bound: u64;
+    alignment: u64;
+    branch: ActivationClaimBranchSpan;
+}
+
+public data BoundResult [copy] {
+    status: u8;
+    value: u64;
+}
+
+public machine branch_trunk(
+) -> ActivationClaimBranchSpan {
+    ActivationClaimBranchSpan { start: 0u64, len: 0u64 }
+}
+
+public machine branch_span_valid(
+    pool_len: u64,
+    span: ActivationClaimBranchSpan
+) -> bool {
+    span.start <= pool_len && span.len <= pool_len - span.start
+}
+
+// Returns true when `a` is a prefix of `b` inside `pool`.
+public machine branch_covers(
+    pool: @[u32],
+    a: ActivationClaimBranchSpan,
+    b: ActivationClaimBranchSpan
+) -> bool
+    terminates?
+{
+    let a_st: u64 = a.start;
+    let a_ln: u64 = a.len;
+    let b_st: u64 = b.start;
+    let b_ln: u64 = b.len;
+    match a_st <= pool.length && a_ln <= pool.length - a_st && b_st <= pool.length && b_ln <= pool.length - b_st {
+        true -> {
+            let a_end: u64 = a_st + a_ln;
+            let b_end: u64 = b_st + b_ln;
+            prefix_eq(@pool[a_st..a_end], @pool[b_st..b_end])
+        },
+        _ -> false
+    }
+
+    machine prefix_eq(
+        xs: @[u32],
+        ys: @[u32]
+    ) -> bool
+        terminates?
+    {
+        match xs.length > ys.length {
+            true -> false,
+            _ -> eq_loop(xs, ys, 0u64)
+        }
+
+        machine eq_loop(
+            xs: @[u32],
+            ys: @[u32],
+            i: u64
+        ) -> bool
+            requires xs.length <= ys.length && i <= xs.length
+            terminates?
+        {
+            transition i < xs.length {
+                true ->
+                    match xs[i] == ys[i] {
+                        true -> eq_loop(xs, ys, i + 1u64),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+    }
+}
+
+public machine branch_mutually_exclusive(
+    pool: @[u32],
+    a: ActivationClaimBranchSpan,
+    b: ActivationClaimBranchSpan
+) -> bool
+    terminates?
+{
+    !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
+}
+
+public machine aligned_claim_bound(
+    value: u64,
+    alignment: u64
+) -> BoundResult {
+    match alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+        true -> BoundResult { status: BOUND_ERR_INVALID_ALIGNMENT, value: 0u64 },
+        _ -> {
+            let mask: u64 = alignment - 1u64;
+            match value > U64_MAX - mask {
+                true -> BoundResult { status: BOUND_ERR_ALIGNED_OVERFLOW, value: 0u64 },
+                _ -> BoundResult { status: BOUND_OK, value: (value + mask) & (U64_MAX ^ mask) }
+            }
+        }
+    }
+}
+
+public machine validate_committed_within_bound(
+    bound: u64,
+    committed: u64
+) -> u8 {
+    match committed > bound {
+        true -> BOUND_ERR_COMMITTED_EXCEEDS_BOUND,
+        _ -> BOUND_OK
+    }
+}
+
+public machine compose_claim_bounds(
+    pool: @[u32],
+    rows: @[ClaimBoundRow],
+    aligned_scratch: @mutable [u64]
+) -> BoundResult
+    terminates?
+{
+    match aligned_scratch.length < rows.length {
+        true -> BoundResult { status: BOUND_ERR_SCRATCH_TOO_SMALL, value: 0u64 },
+        _ -> {
+            let prep: u8 = prepare_aligned(pool, rows, aligned_scratch, 0u64);
+            match prep != BOUND_OK {
+                true -> BoundResult { status: prep, value: 0u64 },
+                _ -> outer_loop(pool, rows, aligned_scratch, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine prepare_aligned(
+        pool: @[u32],
+        rows: @[ClaimBoundRow],
+        aligned: @mutable [u64],
+        i: u64
+    ) -> u8
+        requires aligned.length >= rows.length && i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let row: ClaimBoundRow = rows[i];
+                match !row.has_bound {
+                    true -> BOUND_ERR_UNBOUNDED_CLAIM,
+                    _ ->
+                        match !branch_span_valid(pool.length, row.branch) {
+                            true -> BOUND_ERR_INVALID_BRANCH_SPAN,
+                            _ -> {
+                                let al: BoundResult = aligned_claim_bound(row.bound, row.alignment);
+                                match al.status != BOUND_OK {
+                                    true -> al.status,
+                                    _ -> {
+                                        aligned[i] = al.value;
+                                        prepare_aligned(pool, rows, aligned, i + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> BOUND_OK
+        }
+    }
+
+    machine inner_sum(
+        pool: @[u32],
+        rows: @[ClaimBoundRow],
+        aligned: @[u64],
+        target: ActivationClaimBranchSpan,
+        j: u64,
+        acc: u64
+    ) -> BoundResult
+        requires aligned.length >= rows.length && j <= rows.length
+        terminates?
+    {
+        transition j < rows.length {
+            true ->
+                match branch_covers(pool, rows[j].branch, target) {
+                    true -> {
+                        let contrib: u64 = aligned[j];
+                        match contrib > U64_MAX - acc {
+                            true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
+                            _ -> inner_sum(pool, rows, aligned, target, j + 1u64, acc + contrib)
+                        }
+                    },
+                    _ -> inner_sum(pool, rows, aligned, target, j + 1u64, acc)
+                },
+            _ -> BoundResult { status: BOUND_OK, value: acc }
+        }
+    }
+
+    machine outer_loop(
+        pool: @[u32],
+        rows: @[ClaimBoundRow],
+        aligned: @[u64],
+        i: u64,
+        worst: u64
+    ) -> BoundResult
+        requires aligned.length >= rows.length && i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let sum_res: BoundResult = inner_sum(pool, rows, aligned, rows[i].branch, 0u64, 0u64);
+                match sum_res.status != BOUND_OK {
+                    true -> sum_res,
+                    _ -> {
+                        let next_worst: u64 = match sum_res.value > worst {
+                            true -> sum_res.value,
+                            _ -> worst
+                        };
+                        outer_loop(pool, rows, aligned, i + 1u64, next_worst)
+                    }
+                }
+            },
+            _ -> BoundResult { status: BOUND_OK, value: worst }
+        }
+    }
+}
