@@ -1,0 +1,224 @@
+// Tests for `native_binding_admission`: BLAKE3 v1 bindings digest,
+// boundary uniqueness, contract admission flags, result erasure, and
+// function-pointer field resolution.
+
+use bindings.omg as bd;
+use function_field.omg as ff;
+
+public trait NativeBindingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine d32(
+    b0: u8
+) -> [u8; 32]
+    terminates?
+{
+    [
+        b0,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine digests_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    terminates?
+{
+    scan(a, b, 0)
+
+    machine scan(
+        x: @[u8; 32],
+        y: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates?
+    {
+        transition i < 32 {
+            true ->
+                match x[i] == y[i] {
+                    true -> scan(x, y, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_bindings_digest_and_admission()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rows: [|bd|::RetainedBindingDigestRow; 1] = [|bd|::RetainedBindingDigestRow { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8) }];
+    let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
+    let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
+    let h1: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_a[..]);
+    let h1_again: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_a[..]);
+    let h2: [u8; 32] = |bd|::identity_digest(@rows[..], @sup_b[..]);
+    require_true(digests_eq(@h1, @h1_again));
+    require_true(!digests_eq(@h1, @h2));
+
+    let uniq_ids: [u64; 3] = [5, 1, 9];
+    let dup_ids: [u64; 3] = [5, 1, 5];
+    require_true(|bd|::check_unique_boundaries(@uniq_ids[..]));
+    require_true(!|bd|::check_unique_boundaries(@dup_ids[..]));
+
+    let good: |bd|::BindingContractCheck = |bd|::BindingContractCheck {
+        target_matches: true,
+        schema_commitment_nonzero: true,
+        schema_commitment_matches: true,
+        is_specialized: false,
+        has_capture: false,
+        template_matches_entry: true,
+        method_arg_count: 0,
+        completion_matches: true,
+        boundary_unconditional_termination: true,
+        method_terminates_guarantee: true,
+        method_termination_premises_empty: true,
+        may_suspend_matches: true,
+        may_block_matches: true,
+        method_param_count: 2,
+        declared_param_count: 2,
+        method_has_result: true,
+        result_is_unit: false,
+        method_result_type_valid: true,
+        signature_nonzero: true,
+        signature_matches: true
+    };
+    require_true(|bd|::validate_binding_contract(good) == |bd|::ADMIT_OK);
+
+    let bad_spec: |bd|::BindingContractCheck = |bd|::BindingContractCheck {
+        target_matches: true,
+        schema_commitment_nonzero: true,
+        schema_commitment_matches: true,
+        is_specialized: false,
+        has_capture: false,
+        template_matches_entry: true,
+        method_arg_count: 1,
+        completion_matches: true,
+        boundary_unconditional_termination: true,
+        method_terminates_guarantee: true,
+        method_termination_premises_empty: true,
+        may_suspend_matches: true,
+        may_block_matches: true,
+        method_param_count: 2,
+        declared_param_count: 2,
+        method_has_result: true,
+        result_is_unit: false,
+        method_result_type_valid: true,
+        signature_nonzero: true,
+        signature_matches: true
+    };
+    require_true(|bd|::validate_binding_contract(bad_spec) == |bd|::ADMIT_SPECIALIZATION_INVALID);
+
+    // Structural result erasure
+    require_true(|bd|::validate_erased_structural_result(true, false));
+    require_true(|bd|::validate_erased_structural_result(false, true));
+    require_true(!|bd|::validate_erased_structural_result(false, false));
+}
+
+public machine test_function_field_resolution()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let fields: [|ff|::FunctionFieldCandidate; 3] = [
+        |ff|::FunctionFieldCandidate {
+            member_hash: 100,
+            is_address: true,
+            is_erased: false,
+            is_repeated: false,
+            readable: true,
+            byte_offset: 16,
+            byte_length: 8
+        },
+        |ff|::FunctionFieldCandidate {
+            member_hash: 200,
+            is_address: true,
+            is_erased: false,
+            is_repeated: false,
+            readable: false,
+            byte_offset: 24,
+            byte_length: 8
+        },
+        |ff|::FunctionFieldCandidate {
+            member_hash: 300,
+            is_address: true,
+            is_erased: true,
+            is_repeated: false,
+            readable: true,
+            byte_offset: 32,
+            byte_length: 8
+        }
+    ];
+    let ok_r: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 100, 8, true, @fields[..]);
+    require_true(ok_r.status == |ff|::FF_OK && ok_r.byte_offset == 16u32);
+
+    let unread: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 200, 8, true, @fields[..]);
+    require_true(unread.status == |ff|::FF_NOT_READABLE);
+
+    let ok_plain: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 200, 8, false, @fields[..]);
+    require_true(ok_plain.status == |ff|::FF_OK && ok_plain.byte_offset == 24u32);
+
+    let erased: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 300, 8, false, @fields[..]);
+    require_true(erased.status == |ff|::FF_NOT_LIVE_ADDRESS);
+
+    let bad_ptr: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(true, 100, 4, true, @fields[..]);
+    require_true(bad_ptr.status == |ff|::FF_POINTER_WIDTH_MISMATCH);
+
+    let bad_owner: |ff|::FunctionFieldResult = |ff|::resolve_function_field_candidate(false, 100, 8, true, @fields[..]);
+    require_true(bad_owner.status == |ff|::FF_OWNER_MISMATCH);
+}

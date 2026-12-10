@@ -58,7 +58,9 @@ pub struct RetainedNativeBindings {
 
 impl RetainedNativeBindings {
     pub fn with_entry_table_suppliers(mut self, mut suppliers: Vec<EntryTableSupplier>) -> Self {
-        suppliers.sort_unstable();
+        if !suppliers.is_sorted() {
+            suppliers.sort_unstable();
+        }
         suppliers.dedup();
         self.entry_table_suppliers = suppliers;
         self
@@ -103,20 +105,27 @@ impl RetainedNativeBindings {
     }
 
     pub fn retain(inputs: &[NativeBindingInput<'_>]) -> Result<Self, String> {
+        if inputs.is_empty() {
+            return Ok(Self::default());
+        }
+        if inputs.len() > 1 {
+            let mut boundaries = inputs
+                .iter()
+                .map(|input| input.boundary)
+                .collect::<Vec<_>>();
+            if !boundaries.is_sorted() {
+                boundaries.sort_unstable();
+            }
+            if boundaries.windows(2).any(|rows| rows[0] == rows[1]) {
+                return Err("native Build bindings repeat one exact boundary".into());
+            }
+        }
         let mut identities = TerminalIdentityTableBuilder::default();
-        let mut schemas = std::collections::BTreeMap::<
+        let mut schemas = std::collections::HashMap::<
             build_providers::plans::ServiceSchemaDigest,
             Arc<ServiceSchema>,
-        >::new();
+        >::with_capacity(inputs.len());
         let mut rows = Vec::with_capacity(inputs.len());
-        let mut boundaries = inputs
-            .iter()
-            .map(|input| input.boundary)
-            .collect::<Vec<_>>();
-        boundaries.sort_unstable();
-        if boundaries.windows(2).any(|rows| rows[0] == rows[1]) {
-            return Err("native Build bindings repeat one exact boundary".into());
-        }
         for input in inputs {
             validate_receipt(input.binding, input.identities)?;
             let schema = Arc::clone(
@@ -339,9 +348,13 @@ impl<'input> CheckedNativeBinding<'input> {
                 callable
             }
         };
-        let mut methods = row.schema.declaration.methods.iter().filter(|method| {
-            row.schema.identity_text(method.requirement_identity) == schema_callable
-        });
+        let target_id = row.schema.declaration.identities.id_at(schema_callable);
+        let mut methods = row
+            .schema
+            .declaration
+            .methods
+            .iter()
+            .filter(|method| target_id == Some(method.requirement_identity));
         let method = methods
             .next()
             .filter(|_| methods.next().is_none())
@@ -861,7 +874,8 @@ fn validate_owned_aggregate(
             id,
         ))
     };
-    let mut recipes = crate::layout::TerminalBoundaryRecipes::new(module, profile.target_name(), &extents);
+    let mut recipes =
+        crate::layout::TerminalBoundaryRecipes::new(module, profile.target_name(), &extents);
     let recipe = recipes.value(kind)?;
     let mut expected =
         crate::layout::BoundaryValueLayout::new(crate::layout::LayoutTarget::for_profile(profile)?);
