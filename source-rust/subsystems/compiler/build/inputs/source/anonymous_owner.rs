@@ -105,6 +105,7 @@ impl AnonymousSourceCapture {
     pub fn check_only_stage(
         &self,
         mut stage: source_compiler::BuildStageSource,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<source_compiler::BuildStageSource, String> {
         let owner = self.provisional_check_owner()?;
         let mut files = (*stage.parsed.files).clone();
@@ -121,8 +122,10 @@ impl AnonymousSourceCapture {
         for binding in &mut imports {
             binding.remap_sources(remap);
         }
-        stage.parsed = source_compiler::ParsedStageSources::parse(files, roots, imports)
-            .map_err(|errors| diagnostics::join_messages(&errors))?;
+        stage.parsed = source_compiler::ParsedStageSources::parse_in_compilation(
+            files, roots, imports, catalogue,
+        )
+        .map_err(|errors| diagnostics::join_messages(&errors))?;
         stage.build_sources = stage.build_sources.into_iter().map(remap).collect();
         stage.entry = source_text::SourceSpan::new(remap(stage.entry.source_id), stage.entry.span);
         for pending in &mut stage.pending_imports {

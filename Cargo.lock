@@ -2606,6 +2606,7 @@ dependencies = [
  "tokens",
  "typed-trees",
  "typed-trees-to-prepared-typed-trees",
+ "wire",
  "worker-budget",
 ]
 

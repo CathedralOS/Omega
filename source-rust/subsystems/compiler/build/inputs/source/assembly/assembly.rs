@@ -101,12 +101,13 @@ impl AssembledSyntax {
     /// already supplies the root's owner.
     pub fn check_only_build_stage_source(
         &self,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Option<source_compiler::BuildStageSource>, Vec<Diagnostic>> {
         let Some(owner) = &self.anonymous_owner else {
             return Ok(None);
         };
         owner
-            .check_only_stage(self.build_stage_source()?)
+            .check_only_stage(self.build_stage_source()?, catalogue)
             .map(Some)
             .map_err(|reason| {
                 vec![
@@ -419,7 +420,7 @@ impl ImmutableSourceParseCheckpoint {
                 .collect::<HashSet<_>>()
         });
         if seed_product_subject {
-            for path in source_storage.product_subject_sources()? {
+            for path in source_storage.product_subject_sources(catalogue)? {
                 imports.seed(path, source_provenance::DependencyScope::Product);
             }
             load_phase!(PackageImportPhase::FrozenView)?;

@@ -273,8 +273,8 @@ impl PlannedProduct {
         &self.preparation
     }
 
-    /// Release retained per-file syntax caches and Build-stage frontend snapshots
-    /// on this Product and its dependency suppliers once Product checking starts.
+    /// Release Build-stage frontend snapshots on this Product and its
+    /// dependency suppliers once Product checking starts.
     pub fn release_frontend_caches(&self) {
         self.preparation.release_retained_frontends();
         for supplier in self.suppliers.values() {
@@ -512,7 +512,11 @@ fn check_only_subject(
     providers: &source_compiler::InterpretedProviderSelections,
     timings: &mut CompileTimings,
 ) -> Result<Option<TypedBuildInterval>, CompileFailure> {
-    let Some(stage) = assembled.check_only_build_stage_source()? else {
+    let stage = {
+        let mut catalogue = preparation.catalogue()?;
+        assembled.check_only_build_stage_source(&mut catalogue)?
+    };
+    let Some(stage) = stage else {
         return Ok(None);
     };
     let check_owner = assembled

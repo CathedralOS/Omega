@@ -1468,12 +1468,9 @@ pub struct SourcePreparation {
 }
 
 impl SourcePreparation {
-    /// Release retained per-file syntax parses and Build-stage frontend snapshots
-    /// once Product resolution no longer needs them.
+    /// Drop Build-stage typing snapshots while keeping reusable parses for
+    /// packages and targets that the invocation still has to prepare.
     pub fn release_retained_frontends(&self) {
-        if let Ok(mut catalogue) = self.catalogue.lock() {
-            catalogue.clear_parsed();
-        }
         self.frontends.clear();
     }
 
