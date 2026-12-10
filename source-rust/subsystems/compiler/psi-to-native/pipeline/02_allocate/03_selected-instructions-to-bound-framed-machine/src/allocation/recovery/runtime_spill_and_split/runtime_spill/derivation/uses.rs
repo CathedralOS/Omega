@@ -342,7 +342,7 @@ pub(super) fn collect_victim_uses<'source>(
         definition_kind,
         Some(SelectedInstructionKind::FrameAddress { .. })
     );
-    let establishing: BTreeSet<(OperationId, PlaceId)> = if frame_address {
+    let mut establishing: Vec<(OperationId, PlaceId)> = if frame_address {
         definition
             .into_iter()
             .flat_map(|definition| {
@@ -358,10 +358,12 @@ pub(super) fn collect_victim_uses<'source>(
             })
             .collect()
     } else {
-        BTreeSet::new()
+        Vec::new()
     };
-    let established_stores: BTreeSet<SelectedInstructionId> = if establishing.is_empty() {
-        BTreeSet::new()
+    establishing.sort_unstable();
+    establishing.dedup();
+    let mut established_stores: Vec<SelectedInstructionId> = if establishing.is_empty() {
+        Vec::new()
     } else {
         function
             .memory_accesses
@@ -370,11 +372,20 @@ pub(super) fn collect_victim_uses<'source>(
                 (
                     SelectedMemoryAccessOrigin::Operation(operation),
                     SelectedMemoryAccessRole::WritePlace,
-                ) if establishing.contains(&(operation, access.place)) => Some(access.instruction),
+                ) if establishing
+                    .binary_search(&(operation, access.place))
+                    .is_ok() =>
+                {
+                    Some(access.instruction)
+                }
                 _ => None,
             })
             .collect()
     };
+    if !established_stores.is_sorted() {
+        established_stores.sort_unstable();
+    }
+    established_stores.dedup();
     let mut retained_uses = BTreeSet::new();
     for (current_block_index, block) in function.blocks.iter().enumerate() {
         if !function
@@ -627,7 +638,7 @@ pub(super) fn collect_victim_uses<'source>(
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
-                                if established_stores.contains(&instruction.id) {
+                                if established_stores.binary_search(&instruction.id).is_ok() {
                                     if operand.operand != 0
                                         || !matches!(
                                             instruction.kind,
@@ -697,7 +708,7 @@ pub(super) fn collect_victim_uses<'source>(
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
-                                if established_stores.contains(&instruction.id)
+                                if established_stores.binary_search(&instruction.id).is_ok()
                                     || instruction
                                         .operands
                                         .iter()
