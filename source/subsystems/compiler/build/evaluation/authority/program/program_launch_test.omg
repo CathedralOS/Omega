@@ -1,6 +1,7 @@
 use {wire}/codec_bytes.omg as cb;
 use ipc_codec.omg as ipc;
 use image_and_path_guards.omg as img;
+use host_binding_and_case_index.omg as hbc;
 
 public trait ProgramLaunchTests {
     machine run()
@@ -193,4 +194,69 @@ public machine test_elf_pe_image_and_safe_relative_path_guards()
     require_true(|img|::windows_cpu_limit_seconds(0u64) == 6u64);
     require_true(|img|::windows_cpu_limit_seconds(10u64) == 15u64);
     require_true(|img|::windows_cpu_limit_seconds(999u64) == 305u64);
+}
+
+public machine test_case_stem_and_host_binding_indexes()
+    satisfies ProgramLaunchTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "zeta"(0..4) + "alpha"(4..9) + "mid"(9..12) + "alpha"(12..17) + "a\tb"(17..20)
+    let pool: [u8; 20] = "zetaalphamidalphaa\tb";
+    mutable seen: [|hbc|::CaseNameSpan; 4] = [
+        |hbc|::CaseNameSpan { start: 0u64, len: 0u64 },
+        |hbc|::CaseNameSpan { start: 0u64, len: 0u64 },
+        |hbc|::CaseNameSpan { start: 0u64, len: 0u64 },
+        |hbc|::CaseNameSpan { start: 0u64, len: 0u64 }
+    ];
+
+    // Empty and control-char stems rejected.
+    let r_empty: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 0u64, |hbc|::CaseNameSpan { start: 0u64, len: 0u64 });
+    require_true(r_empty.status == |hbc|::CASE_ERR_EMPTY && r_empty.new_len == 0u64);
+    let r_tab: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 0u64, |hbc|::CaseNameSpan { start: 17u64, len: 3u64 });
+    require_true(r_tab.status == |hbc|::CASE_ERR_CONTROL_CHAR && r_tab.new_len == 0u64);
+
+    // Out-of-order inserts maintain sorted order: "zeta", "alpha", "mid" -> ["alpha", "mid", "zeta"].
+    let r1: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 0u64, |hbc|::CaseNameSpan { start: 0u64, len: 4u64 });
+    require_true(r1.status == |hbc|::CASE_OK && r1.new_len == 1u64);
+    let r2: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 1u64, |hbc|::CaseNameSpan { start: 4u64, len: 5u64 });
+    require_true(r2.status == |hbc|::CASE_OK && r2.new_len == 2u64);
+    let r3: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 2u64, |hbc|::CaseNameSpan { start: 9u64, len: 3u64 });
+    require_true(r3.status == |hbc|::CASE_OK && r3.new_len == 3u64);
+    require_true(seen[0u64].start == 4u64 && seen[1u64].start == 9u64 && seen[2u64].start == 0u64);
+
+    // Duplicate stem at different pool offset rejected.
+    let r_dup: |hbc|::RegisterCaseResult = |hbc|::register_case_name(@pool[..], @mutable seen[..], 3u64, |hbc|::CaseNameSpan { start: 12u64, len: 5u64 });
+    require_true(r_dup.status == |hbc|::CASE_ERR_DUPLICATE && r_dup.new_len == 3u64);
+
+    // Host-binding boundary index: sorted inserts, idempotent same-kind, conflict on differing kind.
+    mutable bindings: [|hbc|::HostBindingEntry; 4] = [
+        |hbc|::HostBindingEntry { boundary: 0u32, kind: 0u8 },
+        |hbc|::HostBindingEntry { boundary: 0u32, kind: 0u8 },
+        |hbc|::HostBindingEntry { boundary: 0u32, kind: 0u8 },
+        |hbc|::HostBindingEntry { boundary: 0u32, kind: 0u8 }
+    ];
+    let b1: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 0u64, 30u32, |hbc|::BINDING_REQUEST);
+    require_true(b1.status == |hbc|::HOST_BINDING_OK && b1.new_len == 1u64);
+    let b2: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 1u64, 10u32, |hbc|::BINDING_FILESYSTEM);
+    require_true(b2.status == |hbc|::HOST_BINDING_OK && b2.new_len == 2u64);
+    let b3: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 2u64, 20u32, |hbc|::BINDING_BINDING);
+    require_true(b3.status == |hbc|::HOST_BINDING_OK && b3.new_len == 3u64);
+    require_true(bindings[0u64].boundary == 10u32 && bindings[1u64].boundary == 20u32 && bindings[2u64].boundary == 30u32);
+
+    // Same boundary with same kind is idempotent.
+    let b_same: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 3u64, 20u32, |hbc|::BINDING_BINDING);
+    require_true(b_same.status == |hbc|::HOST_BINDING_OK && b_same.new_len == 3u64);
+
+    // Same boundary with different kind is rejected as conflicting.
+    let b_conflict: |hbc|::RecordBindingResult = |hbc|::record_host_binding(@mutable bindings[..], 3u64, 20u32, |hbc|::BINDING_REQUEST);
+    require_true(b_conflict.status == |hbc|::HOST_BINDING_CONFLICT && b_conflict.new_len == 3u64);
+
+    // Binary search lookup returns exact kind or not found.
+    let l1: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 10u32);
+    let l2: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 30u32);
+    let l3: |hbc|::LookupBindingResult = |hbc|::lookup_host_binding(@bindings[..], 3u64, 25u32);
+    require_true(l1.found && l1.kind == |hbc|::BINDING_FILESYSTEM);
+    require_true(l2.found && l2.kind == |hbc|::BINDING_REQUEST);
+    require_true(!l3.found);
 }
