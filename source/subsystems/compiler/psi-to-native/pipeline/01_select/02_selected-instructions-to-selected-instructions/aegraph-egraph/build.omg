@@ -1,0 +1,8 @@
+use aegraph_egraph_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_aegraph_egraph" };
+    _ = builder.tests.group::<|test|::AegraphEgraphTests::run, |test|::with_bufs>();
+}
