@@ -164,7 +164,7 @@ machine OmegaScalarCompiler::unsigned_place_read(@mutable self, expression: i32)
 
 // Prove an order between two checked unsigned scalar places (such as two fields
 // of a borrowed record) from a pure guard or from place identity when non-strict.
-machine OmegaScalarCompiler::checked_place_order(@mutable self, left: i32, right: i32,
+machine OmegaScalarCompiler::checked_place_order(@mutable self, state: i32, before: i32, left: i32, right: i32,
     guard: i32, truth: i32, strict: i32) -> i32 {
     let a: i32 = self.unsigned_place_read(left);
     let b: i32 = self.unsigned_place_read(right);
@@ -181,11 +181,12 @@ machine OmegaScalarCompiler::checked_place_order(@mutable self, left: i32, right
         }
     }
     machine guarded(a: i32, b: i32) {
-        return (guard >= 0) &&
-            (self.guard_implies(OmegaGuardGoal::PlaceOrder(
-                self.place_roots[a], self.place_offsets[a], self.place_fields[a],
-                self.place_roots[b], self.place_offsets[b], self.place_fields[b],
-                strict), guard, truth) == 1);
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+            self.place_roots[a], self.place_offsets[a], self.place_fields[a],
+            self.place_roots[b], self.place_offsets[b], self.place_fields[b],
+            strict);
+        return ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1);
     }
 }
 

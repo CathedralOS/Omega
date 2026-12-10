@@ -5421,6 +5421,227 @@ machine main() -> u8 {
     )
 
 
+def cast_sub_indexed_u32_and_recursive_fwd_helper_cases():
+    pos_src = rb"""
+const MAX_SLOTS: u64 = 16u64;
+
+data Arena {
+    occ: [bool; 16];
+    gens: [u32; 16];
+    arr: [u32; 4];
+    c: u64;
+}
+
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine touch(v: u64) -> u64 { v }
+
+// 1. Cast-subtraction ceiling in a statement match (`((ai - 1u32) as u64) < MAX_SLOTS`)
+//    + 2. Guarded indexed u32 increment (`gens[idx] < u32::MAX -> gens[idx] + 1u32`).
+machine alloc_and_bump(a: @mutable Arena, ai: u32) -> u32 {
+    match ai >= 1u32 && ((ai - 1u32) as u64) < MAX_SLOTS {
+        true -> {
+            let idx: u64 = (ai - 1u32) as u64;
+            a.occ[idx] = true;
+            let next_g: u32 = match a.gens[idx] < 4294967295u32 {
+                true -> a.gens[idx] + 1u32,
+                _ -> 1u32
+            };
+            a.gens[idx] = next_g;
+            next_g
+        },
+        _ -> 0u32
+    }
+}
+
+// 3. Field-to-field PlaceOrder in a statement match surviving an impure short-circuit LHS.
+machine span_len_ge4(span: Span) -> u64 {
+    match span.start <= span.end {
+        true -> {
+            let x: u64 = match touch(0u64) == 0u64 && span.end - span.start >= 4u64 {
+                true -> span.end - span.start,
+                _ -> 0u64
+            };
+            x
+        },
+        _ -> 0u64
+    }
+}
+
+// 4. Forward-declared recursive transition-block sibling helper writing a disjoint array field.
+machine fill_and_read(a: @mutable Arena) -> u64
+    requires a.c <= 16u64
+    terminates?
+{
+    fill(a, 0u64);
+    a.c + (a.arr[2] as u64)
+
+    machine fill(a: @mutable Arena, i: u64)
+        requires i <= 3u64
+        terminates?
+    {
+        transition i < 3u64 {
+            true -> {
+                a.arr[i] = 10u32;
+                fill(a, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable a: Arena;
+    a.gens[2] = 20u32;
+    a.c = 5u64;
+    let g: u32 = alloc_and_bump(@mutable a, 3u32);
+    let d: u64 = span_len_ge4(Span { start: 10u64, end: 16u64 });
+    let r: u64 = match a.c <= 16u64 {
+        true -> fill_and_read(@mutable a),
+        _ -> 0u64
+    };
+    // g = 21, d = 6, r = 5 + 10 = 15 => 21 + 6 + 15 = 42
+    match g == 21u32 && d == 6u64 && r == 15u64 && a.occ[2] {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_cast_sub_inclusive = rb"""
+const MAX_SLOTS: u64 = 16u64;
+data Arena { occ: [bool; 16]; }
+machine bad(a: @mutable Arena, ai: u32) -> u64 {
+    match ai >= 1u32 && ((ai - 1u32) as u64) <= MAX_SLOTS {
+        true -> {
+            let idx: u64 = (ai - 1u32) as u64;
+            a.occ[idx] = true;
+            idx
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u64 = bad(@mutable a, 17u32); 0 }
+"""
+
+    neg_cast_sub_mut_clobbered = rb"""
+const MAX_SLOTS: u64 = 16u64;
+data Arena { occ: [bool; 16]; }
+machine bad(a: @mutable Arena, start: u32) -> u64 {
+    mutable ai: u32 = start;
+    match ai >= 1u32 && ((ai - 1u32) as u64) < MAX_SLOTS {
+        true -> {
+            ai = 100u32;
+            let idx: u64 = (ai - 1u32) as u64;
+            a.occ[idx] = true;
+            idx
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u64 = bad(@mutable a, 1u32); 0 }
+"""
+
+    neg_cast_sub_narrowing = rb"""
+data Arena { occ: [bool; 16]; }
+machine bad(a: @mutable Arena, x: u32) -> u64 {
+    match (x as u8) < 16u8 {
+        true -> {
+            let idx: u64 = x as u64;
+            a.occ[idx] = true;
+            idx
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u64 = bad(@mutable a, 256u32); 0 }
+"""
+
+    neg_indexed_u32_inclusive = rb"""
+data Arena { gens: [u32; 16]; }
+machine bad(a: @mutable Arena, idx: u64) -> u32 requires idx < 16u64 {
+    match a.gens[idx] <= 4294967295u32 {
+        true -> a.gens[idx] + 1u32,
+        _ -> 1u32
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u32 = bad(@mutable a, 0u64); 0 }
+"""
+
+    neg_indexed_u32_diff_index = rb"""
+data Arena { gens: [u32; 16]; }
+machine bad(a: @mutable Arena, idx: u64, other: u64) -> u32 requires idx < 16u64 && other < 16u64 {
+    match a.gens[idx] < 4294967295u32 {
+        true -> a.gens[other] + 1u32,
+        _ -> 1u32
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u32 = bad(@mutable a, 0u64, 1u64); 0 }
+"""
+
+    neg_stmt_match_field_order_mut = rb"""
+data Span { start: u64; end: u64; }
+machine clobber(s: @mutable Span) -> u64 { s.start = 100u64; s.end = 1u64; 0u64 }
+machine bad(span: @mutable Span) -> u64 {
+    match span.start <= span.end {
+        true -> {
+            let _: u64 = clobber(span);
+            span.end - span.start
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable s: Span; let _: u64 = bad(@mutable s); 0 }
+"""
+
+    neg_fwd_rec_clobber_same = rb"""
+data Arena { arr: [u32; 4]; c: u64; }
+machine bad(a: @mutable Arena) -> u64 requires a.c <= 16u64 terminates? {
+    fill(a, 0u64);
+    a.c + 1u64
+    machine fill(a: @mutable Arena, i: u64) requires i <= 3u64 terminates? {
+        transition i < 3u64 {
+            true -> {
+                a.arr[i] = 1u32;
+                a.c = 18446744073709551615u64;
+                fill(a, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+machine main() -> u8 terminates? { mutable a: Arena; let _: u64 = match a.c <= 16u64 { true -> bad(@mutable a), _ -> 0u64 }; 0 }
+"""
+
+    return (
+        [
+            ("cast-sub-indexed-u32-and-recursive-fwd-helper",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("cast-sub-guard-inclusive-refused",
+             encode([("app", 0)], [], [(0, neg_cast_sub_inclusive)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cast-sub-guard-mutable-var-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_cast_sub_mut_clobbered)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cast-sub-guard-narrowing-cast-refused",
+             encode([("app", 0)], [], [(0, neg_cast_sub_narrowing)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("indexed-u32-below-max-inclusive-refused",
+             encode([("app", 0)], [], [(0, neg_indexed_u32_inclusive)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("indexed-u32-below-max-different-index-refused",
+             encode([("app", 0)], [], [(0, neg_indexed_u32_diff_index)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("stmt-match-field-order-mutable-record-refused",
+             encode([("app", 0)], [], [(0, neg_stmt_match_field_order_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("forward-recursive-helper-clobbers-same-field-refused",
+             encode([("app", 0)], [], [(0, neg_fwd_rec_clobber_same)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -5562,4 +5783,7 @@ if __name__ == "__main__":
     u32_pos, u32_neg = u32_field_order_soundness_and_forward_helper_cases()
     programs.extend(u32_pos)
     refusals.extend(u32_neg)
+    cs_u32_pos, cs_u32_neg = cast_sub_indexed_u32_and_recursive_fwd_helper_cases()
+    programs.extend(cs_u32_pos)
+    refusals.extend(cs_u32_neg)
     run_cases(__doc__, programs, refusals)

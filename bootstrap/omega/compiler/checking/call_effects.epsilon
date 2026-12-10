@@ -478,7 +478,7 @@ machine OmegaScalarCompiler::pre_summarize_machine_writes(@mutable self, source:
         }
     }
     machine self_call_expr(state: i32, end_state: i32, cursor: i32, limit: i32, call: OmegaCallExpressionSyntax) {
-        transition (call.has_receiver == 0) && (call.name_member_count == 0) && (call.machine_argument_count == 0) &&
+        transition (call.has_receiver == 0) && (call.name_member_count == 1) && (call.machine_argument_count == 0) &&
             (call.argument_count == self.state_parameter_count(state)) &&
             (self.resolve_state(source, state, call.target.start, call.target.end) == state) &&
             (self.pre_self_args(source, state, call.first_argument, call.argument_count) == 1) {

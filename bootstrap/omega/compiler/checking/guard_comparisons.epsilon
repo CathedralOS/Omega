@@ -241,9 +241,11 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
             return self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict, scope, scope_truth, depth, use_active, stable_only)
         OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
-            return (self.same_index_read(expression, subject) == 1) && (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
+            return ((self.same_index_read(expression, subject) == 1) || (self.same_unsigned_value(expression, subject) == 1)) &&
+                (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::IndexedFloor{expression, minimum} ->
-            return (self.same_index_read(expression, other) == 1) && (self.literal_above_floor(subject, minimum, strict) == 1)
+            return ((self.same_index_read(expression, other) == 1) || (self.same_unsigned_value(expression, other) == 1)) &&
+                (self.literal_above_floor(subject, minimum, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             return (self.guard_place(subject, root, offset) == 1) &&
                 ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
@@ -738,7 +740,7 @@ machine OmegaScalarCompiler::entry_place_floor(
 machine OmegaScalarCompiler::guard_u64_below_max(
     @mutable self, state: i32, before: i32, expression: i32, amount: i32, subject: i32, other: i32, strict: i32
 ) -> i32 {
-    transition (amount == 1) && (self.same_scalar_place(expression, subject) == 1) {
+    transition (amount == 1) && ((self.same_scalar_place(expression, subject) == 1) || (self.same_index_read(expression, subject) == 1)) {
         true -> upper()
         _ -> entry_order()
     }
@@ -909,9 +911,15 @@ machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: 
 // Checked fixed-array reads can recur at distinct source positions on a pure
 // edge. Retain both the backing field and the selected element's identity.
 machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, other: i32) -> i32 {
-    transition self.value_kinds[other] {
-        OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::IndexedRead -> check_other()
         _ -> return 0
+    }
+    machine check_other() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
+            _ -> return 0
+        }
     }
     machine plans(a: OmegaIndexPlan, b: OmegaIndexPlan) {
         transition (a.schema == 1) && (b.schema == 1) && (a.owner_state == b.owner_state) &&
