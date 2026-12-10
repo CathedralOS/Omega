@@ -152,10 +152,7 @@ fn minimal_x86_64_elf_without_initialized_data_omits_page_padding_and_uses_4k_al
             );
         }
         assert!(output.final_data_bytes.is_empty());
-        assert_eq!(
-            output.final_data_bytes.as_ptr(),
-            bytes[bytes.len()..].as_ptr()
-        );
+        assert_eq!(output.final_text_bytes.as_ptr(), bytes[0x1000..].as_ptr());
 
         let text_vaddr_end = field(text_header + 16) + field(text_header + 32);
         let data_offset = field(data_header + 8);

@@ -1,0 +1,941 @@
+// ELF64 dynamic symbol/hash/version/dynamic table builders and encoders,
+// plus dynamic layout PT_LOAD W^X/congruence, AArch64 ADRP page-delta envelope,
+// and sorted fragment disjointness validation.
+// Mirrors `image-elf/src/{dynamic_tables.rs,dynamic_layout.rs,dynamic_executable.rs}`.
+
+use {wire}/codec_bytes.omg as cb;
+use static_executable.omg as se;
+
+public const STB_GLOBAL: u8 = 1u8;
+public const STT_FUNC: u8 = 2u8;
+public const SHN_UNDEF: u16 = 0u16;
+public const VER_NEED_CURRENT: u16 = 1u16;
+public const FIRST_REQUIRED_VERSION: u16 = 2u16;
+public const VERSION_INDEX_MASK: u16 = 32767u16;
+
+public const GNU_HASH_BUCKET_COUNT: u32 = 1u32;
+public const GNU_HASH_SYMBOL_OFFSET: u32 = 1u32;
+public const GNU_HASH_BLOOM_COUNT: u32 = 1u32;
+public const GNU_HASH_BLOOM_SHIFT: u32 = 5u32;
+public const GNU_HASH_WORD_BITS: u32 = 64u32;
+
+public const ELF64_VERSION_NEED_SIZE: u64 = 16u64;
+public const ELF64_VERSION_AUXILIARY_SIZE: u64 = 16u64;
+public const DF_BIND_NOW: u64 = 8u64;
+
+public const DT_NULL: u64 = 0u64;
+public const DT_NEEDED: u64 = 1u64;
+public const DT_PLTRELSZ: u64 = 2u64;
+public const DT_PLTGOT: u64 = 3u64;
+public const DT_HASH: u64 = 4u64;
+public const DT_STRTAB: u64 = 5u64;
+public const DT_SYMTAB: u64 = 6u64;
+public const DT_RELA: u64 = 7u64;
+public const DT_RELASZ: u64 = 8u64;
+public const DT_RELAENT: u64 = 9u64;
+public const DT_STRSZ: u64 = 10u64;
+public const DT_SYMENT: u64 = 11u64;
+public const DT_PLTREL: u64 = 20u64;
+public const DT_JMPREL: u64 = 23u64;
+public const DT_FLAGS: u64 = 30u64;
+public const DT_GNU_HASH: u64 = 1879047925u64; // 0x6fff_fef5
+public const DT_VERSYM: u64 = 1879048176u64; // 0x6fff_fff0
+public const DT_VERNEED: u64 = 1879048190u64; // 0x6fff_fffe
+public const DT_VERNEEDNUM: u64 = 1879048191u64; // 0x6fff_ffff
+
+public const MAX_HASH_SYMBOLS: u64 = 32u64;
+public const MAX_HASH_CHAINS: u64 = 33u64;
+public const MAX_FRAGMENTS: u64 = 32u64;
+
+public const LAYOUT_OK: u8 = 0u8;
+public const LAYOUT_ERR_CONGRUENCE: u8 = 1u8;
+public const LAYOUT_ERR_WX_POLICY: u8 = 2u8;
+public const LAYOUT_ERR_FILE_GT_MEM: u8 = 3u8;
+public const LAYOUT_ERR_FILE_OVERLAP: u8 = 4u8;
+public const LAYOUT_ERR_MEM_OVERLAP: u8 = 5u8;
+
+public data ElfDynamicSymbol [copy] {
+    name: u32;
+    info: u8;
+    other: u8;
+    section_index: u16;
+    value: u64;
+    size: u64;
+}
+
+public data NameSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ElfSysvHash {
+    bucket_count: u32;
+    chain_count: u32;
+    buckets: [u32; 32];
+    chains: [u32; 33];
+}
+
+public data ElfGnuHash {
+    bucket_count: u32;
+    symbol_offset: u32;
+    bloom_count: u32;
+    bloom_shift: u32;
+    bloom0: u64;
+    bucket0: u32;
+    chain_count: u64;
+    chains: [u32; 32];
+}
+
+public data ElfVersionNeedAuxiliary [copy] {
+    hash: u32;
+    flags: u16;
+    other: u16;
+    name: u32;
+    next_offset: u32;
+}
+
+public data ElfVersionNeed [copy] {
+    version: u16;
+    count: u16;
+    file: u32;
+    auxiliary_offset: u32;
+    next_offset: u32;
+    aux_start: u64;
+}
+
+public data DynamicTableAddresses [copy] {
+    got_plt: u64;
+    sysv_hash: u64;
+    gnu_hash: u64;
+    dynstr: u64;
+    dynsym: u64;
+    rela_plt: u64;
+    rela_dyn: u64;
+    versym: u64;
+    verneed: u64;
+}
+
+public data PlannedProgramHeader [copy] {
+    segment_type: u32;
+    flags: u32;
+    file_offset: u64;
+    virtual_address: u64;
+    physical_address: u64;
+    file_size: u64;
+    memory_size: u64;
+    alignment: u64;
+}
+
+public data FileFragment [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine elf_hash(
+    bytes: @[u8]
+) -> u32 {
+    step(bytes, 0u64, 0u32)
+
+    machine step(
+        bytes: @[u8],
+        i: u64,
+        hash: u32
+    ) -> u32
+        requires i <= bytes.length
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            true -> {
+                let shifted: u64 = (((hash as u64) << 4u64) + (bytes[i] as u64)) & 4294967295u64;
+                let h1: u32 = shifted as u32;
+                let high: u32 = h1 & 4026531840u32;
+                let h2: u32 = match high != 0u32 {
+                    true -> h1 ^ (high >> 24u32),
+                    _ -> h1
+                };
+                let h3: u32 = h2 & (high ^ 4294967295u32);
+                step(bytes, i + 1u64, h3)
+            },
+            _ -> hash
+        }
+    }
+}
+
+public machine gnu_hash(
+    bytes: @[u8]
+) -> u32 {
+    step(bytes, 0u64, 5381u32)
+
+    machine step(
+        bytes: @[u8],
+        i: u64,
+        hash: u32
+    ) -> u32
+        requires i <= bytes.length
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            true -> {
+                let next: u64 = (((hash as u64) * 33u64) + (bytes[i] as u64)) & 4294967295u64;
+                step(bytes, i + 1u64, next as u32)
+            },
+            _ -> hash
+        }
+    }
+}
+
+public machine build_sysv_hash(
+    out: @mutable ElfSysvHash,
+    pool: @[u8],
+    names: @[NameSpan]
+) -> bool {
+    match names.length > MAX_HASH_SYMBOLS {
+        true -> false,
+        _ -> {
+            let bcount: u64 = match names.length == 0u64 {
+                true -> 1u64,
+                _ -> names.length
+            };
+            let ccount: u64 = names.length + 1u64;
+            out.bucket_count = bcount as u32;
+            out.chain_count = ccount as u32;
+            zero_buckets(out, 0u64, bcount);
+            zero_chains(out, 0u64, ccount);
+            insert_all(out, pool, names, 0u64, bcount)
+        }
+    }
+
+    machine zero_buckets(
+        out: @mutable ElfSysvHash,
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_HASH_SYMBOLS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                out.buckets[i] = 0u32;
+                zero_buckets(out, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine zero_chains(
+        out: @mutable ElfSysvHash,
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_HASH_CHAINS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                out.chains[i] = 0u32;
+                zero_chains(out, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine append_chain(
+        out: @mutable ElfSysvHash,
+        chain_idx: u64,
+        sym_idx: u32,
+        rem: u64
+    ) -> bool
+        requires chain_idx < MAX_HASH_CHAINS
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let next: u32 = out.chains[chain_idx];
+                match next == 0u32 {
+                    true -> {
+                        out.chains[chain_idx] = sym_idx;
+                        true
+                    },
+                    _ ->
+                        match (next as u64) < MAX_HASH_CHAINS {
+                            true -> append_chain(out, next as u64, sym_idx, rem - 1u64),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine insert_all(
+        out: @mutable ElfSysvHash,
+        pool: @[u8],
+        names: @[NameSpan],
+        i: u64,
+        bcount: u64
+    ) -> bool
+        requires names.length <= MAX_HASH_SYMBOLS && bcount >= 1u64 && bcount <= MAX_HASH_SYMBOLS && i <= names.length
+        terminates by names.length - i
+    {
+        transition i < names.length {
+            true -> {
+                let sp: NameSpan = names[i];
+                match sp.start > pool.length || sp.len > pool.length - sp.start {
+                    true -> false,
+                    _ -> {
+                        let end: u64 = sp.start + sp.len;
+                        let h: u32 = elf_hash(@pool[sp.start..end]);
+                        let bucket_idx: u64 = (h as u64) % bcount;
+                        let sym_idx: u32 = (i + 1u64) as u32;
+                        let head: u32 = out.buckets[bucket_idx];
+                        let ok: bool = match head == 0u32 {
+                            true -> {
+                                out.buckets[bucket_idx] = sym_idx;
+                                true
+                            },
+                            _ ->
+                                match (head as u64) < MAX_HASH_CHAINS {
+                                    true -> append_chain(out, head as u64, sym_idx, MAX_HASH_CHAINS),
+                                    _ -> false
+                                }
+                        };
+                        match ok {
+                            true -> insert_all(out, pool, names, i + 1u64, bcount),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine build_gnu_hash(
+    out: @mutable ElfGnuHash,
+    pool: @[u8],
+    names: @[NameSpan]
+) -> bool {
+    match names.length > MAX_HASH_SYMBOLS {
+        true -> false,
+        _ -> {
+            out.bucket_count = GNU_HASH_BUCKET_COUNT;
+            out.symbol_offset = GNU_HASH_SYMBOL_OFFSET;
+            out.bloom_count = GNU_HASH_BLOOM_COUNT;
+            out.bloom_shift = GNU_HASH_BLOOM_SHIFT;
+            out.bloom0 = 0u64;
+            out.bucket0 = match names.length == 0u64 {
+                true -> 0u32,
+                _ -> GNU_HASH_SYMBOL_OFFSET
+            };
+            out.chain_count = names.length;
+            let ok: bool = fill(out, pool, names, 0u64);
+            match ok && names.length > 0u64 {
+                true -> {
+                    let last: u64 = names.length - 1u64;
+                    out.chains[last] = out.chains[last] | 1u32;
+                    true
+                },
+                _ -> ok
+            }
+        }
+    }
+
+    machine fill(
+        out: @mutable ElfGnuHash,
+        pool: @[u8],
+        names: @[NameSpan],
+        i: u64
+    ) -> bool
+        requires names.length <= MAX_HASH_SYMBOLS && i <= names.length
+        terminates by names.length - i
+    {
+        transition i < names.length {
+            true -> {
+                let sp: NameSpan = names[i];
+                match sp.start > pool.length || sp.len > pool.length - sp.start {
+                    true -> false,
+                    _ -> {
+                        let end: u64 = sp.start + sp.len;
+                        let h: u32 = gnu_hash(@pool[sp.start..end]);
+                        let bit1: u64 = (h % GNU_HASH_WORD_BITS) as u64;
+                        let bit2: u64 = ((h >> GNU_HASH_BLOOM_SHIFT) % GNU_HASH_WORD_BITS) as u64;
+                        out.bloom0 = out.bloom0 | (1u64 << bit1) | (1u64 << bit2);
+                        out.chains[i] = h & 4294967294u32;
+                        fill(out, pool, names, i + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine encode_dynsym(
+    out: @mutable [u8],
+    pos: u64,
+    syms: @[ElfDynamicSymbol]
+) -> |cb|::WriteResult
+    terminates?
+{
+    walk(out, pos, syms, 0u64)
+
+    machine walk(
+        out: @mutable [u8],
+        pos: u64,
+        syms: @[ElfDynamicSymbol],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= syms.length
+        terminates?
+    {
+        transition i < syms.length {
+            true -> {
+                let s: ElfDynamicSymbol = syms[i];
+                let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, s.name);
+                let r1: |cb|::WriteResult = |cb|::write_byte(out, r0.next_pos, s.info);
+                let r2: |cb|::WriteResult = |cb|::write_byte(out, r1.next_pos, s.other);
+                let r3: |cb|::WriteResult = |cb|::write_u16(out, r2.next_pos, s.section_index);
+                let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, s.value);
+                let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, s.size);
+                match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
+                    true -> walk(out, r5.next_pos, syms, i + 1u64),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine encode_sysv_hash(
+    out: @mutable [u8],
+    pos: u64,
+    hash: @ElfSysvHash
+) -> |cb|::WriteResult
+    terminates?
+{
+    let bc: u64 = hash.bucket_count as u64;
+    let cc: u64 = hash.chain_count as u64;
+    match bc > MAX_HASH_SYMBOLS || cc > MAX_HASH_CHAINS {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.bucket_count);
+            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, hash.chain_count);
+            match !(r0.ok && r1.ok) {
+                true -> |cb|::WriteResult { ok: false, next_pos: pos },
+                _ -> {
+                    let r2: |cb|::WriteResult = write_buckets(out, r1.next_pos, hash, 0u64, bc);
+                    match !r2.ok {
+                        true -> r2,
+                        _ -> write_chains(out, r2.next_pos, hash, 0u64, cc)
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_buckets(
+        out: @mutable [u8],
+        pos: u64,
+        hash: @ElfSysvHash,
+        i: u64,
+        n: u64
+    ) -> |cb|::WriteResult
+        requires n <= MAX_HASH_SYMBOLS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.buckets[i]);
+                match r.ok {
+                    true -> write_buckets(out, r.next_pos, hash, i + 1u64, n),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+
+    machine write_chains(
+        out: @mutable [u8],
+        pos: u64,
+        hash: @ElfSysvHash,
+        i: u64,
+        n: u64
+    ) -> |cb|::WriteResult
+        requires n <= MAX_HASH_CHAINS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[i]);
+                match r.ok {
+                    true -> write_chains(out, r.next_pos, hash, i + 1u64, n),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine encode_gnu_hash(
+    out: @mutable [u8],
+    pos: u64,
+    hash: @ElfGnuHash
+) -> |cb|::WriteResult
+    terminates?
+{
+    match hash.chain_count > MAX_HASH_SYMBOLS {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.bucket_count);
+            let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, hash.symbol_offset);
+            let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, hash.bloom_count);
+            let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, hash.bloom_shift);
+            let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, hash.bloom0);
+            let r5: |cb|::WriteResult = |cb|::write_u32(out, r4.next_pos, hash.bucket0);
+            match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
+                true -> write_chains(out, r5.next_pos, hash, 0u64, hash.chain_count),
+                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+            }
+        }
+    }
+
+    machine write_chains(
+        out: @mutable [u8],
+        pos: u64,
+        hash: @ElfGnuHash,
+        i: u64,
+        n: u64
+    ) -> |cb|::WriteResult
+        requires n <= MAX_HASH_SYMBOLS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[i]);
+                match r.ok {
+                    true -> write_chains(out, r.next_pos, hash, i + 1u64, n),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine encode_versym(
+    out: @mutable [u8],
+    pos: u64,
+    versions: @[u16]
+) -> |cb|::WriteResult
+    terminates?
+{
+    walk(out, pos, versions, 0u64)
+
+    machine walk(
+        out: @mutable [u8],
+        pos: u64,
+        versions: @[u16],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= versions.length
+        terminates?
+    {
+        transition i < versions.length {
+            true -> {
+                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, versions[i]);
+                match r.ok {
+                    true -> walk(out, r.next_pos, versions, i + 1u64),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine encode_verneed(
+    out: @mutable [u8],
+    pos: u64,
+    needs: @[ElfVersionNeed],
+    auxiliaries: @[ElfVersionNeedAuxiliary]
+) -> |cb|::WriteResult
+    terminates?
+{
+    walk_needs(out, pos, needs, auxiliaries, 0u64)
+
+    machine walk_aux(
+        out: @mutable [u8],
+        pos: u64,
+        auxiliaries: @[ElfVersionNeedAuxiliary],
+        i: u64,
+        rem: u64
+    ) -> |cb|::WriteResult
+        terminates?
+    {
+        transition rem > 0u64 {
+            true ->
+                match i < auxiliaries.length {
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    _ -> {
+                        let a: ElfVersionNeedAuxiliary = auxiliaries[i];
+                        let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, a.hash);
+                        let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, a.flags);
+                        let r2: |cb|::WriteResult = |cb|::write_u16(out, r1.next_pos, a.other);
+                        let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, a.name);
+                        let r4: |cb|::WriteResult = |cb|::write_u32(out, r3.next_pos, a.next_offset);
+                        match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok {
+                            true -> walk_aux(out, r4.next_pos, auxiliaries, i + 1u64, rem - 1u64),
+                            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                        }
+                    }
+                },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+
+    machine walk_needs(
+        out: @mutable [u8],
+        pos: u64,
+        needs: @[ElfVersionNeed],
+        auxiliaries: @[ElfVersionNeedAuxiliary],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= needs.length
+        terminates?
+    {
+        transition i < needs.length {
+            true -> {
+                let n: ElfVersionNeed = needs[i];
+                let start: u64 = n.aux_start;
+                let aux_count: u64 = n.count as u64;
+                match start <= auxiliaries.length {
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                    _ ->
+                        match aux_count <= auxiliaries.length - start {
+                            false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                            _ -> {
+                                let r0: |cb|::WriteResult = |cb|::write_u16(out, pos, n.version);
+                                let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, n.count);
+                                let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, n.file);
+                                let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, n.auxiliary_offset);
+                                let r4: |cb|::WriteResult = |cb|::write_u32(out, r3.next_pos, n.next_offset);
+                                match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok {
+                                    true -> {
+                                        let ra: |cb|::WriteResult = walk_aux(out, r4.next_pos, auxiliaries, start, aux_count);
+                                        match ra.ok {
+                                            true -> walk_needs(out, ra.next_pos, needs, auxiliaries, i + 1u64),
+                                            _ -> ra
+                                        }
+                                    },
+                                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine dynamic_table_byte_size(
+    needed_count: u64,
+    has_verneed: bool
+) -> |cb|::OptU64 {
+    let fixed_rows: u64 = match has_verneed {
+        true -> 18u64,
+        _ -> 15u64
+    };
+    match needed_count > 1000000u64 {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        _ -> |cb|::OptU64 {
+                some: true,
+                value: (needed_count + fixed_rows) * |se|::ELF64_DYNAMIC_ROW_SIZE
+            }
+    }
+}
+
+machine push_dyn_row(
+    out: @mutable [u8],
+    pos: u64,
+    tag: u64,
+    val: u64
+) -> |cb|::WriteResult
+    terminates?
+{
+    let r0: |cb|::WriteResult = |cb|::write_u64(out, pos, tag);
+    let r1: |cb|::WriteResult = |cb|::write_u64(out, r0.next_pos, val);
+    |cb|::WriteResult { ok: r0.ok && r1.ok, next_pos: r1.next_pos }
+}
+
+public machine encode_dynamic_table(
+    out: @mutable [u8],
+    pos: u64,
+    needed: @[u32],
+    dynstr_len: u64,
+    rela_plt_size: u64,
+    rela_dyn_size: u64,
+    verneed_count: u64,
+    addrs: @DynamicTableAddresses
+) -> |cb|::WriteResult
+    terminates?
+{
+    let r_need: |cb|::WriteResult = write_needed(out, pos, needed, 0u64);
+    match !r_need.ok {
+        true -> r_need,
+        _ -> {
+            let r0: |cb|::WriteResult = push_dyn_row(out, r_need.next_pos, DT_PLTRELSZ, rela_plt_size);
+            let r1: |cb|::WriteResult = push_dyn_row(out, r0.next_pos, DT_PLTGOT, addrs.got_plt);
+            let r2: |cb|::WriteResult = push_dyn_row(out, r1.next_pos, DT_HASH, addrs.sysv_hash);
+            let r3: |cb|::WriteResult = push_dyn_row(out, r2.next_pos, DT_GNU_HASH, addrs.gnu_hash);
+            let r4: |cb|::WriteResult = push_dyn_row(out, r3.next_pos, DT_STRTAB, addrs.dynstr);
+            let r5: |cb|::WriteResult = push_dyn_row(out, r4.next_pos, DT_SYMTAB, addrs.dynsym);
+            let r6: |cb|::WriteResult = push_dyn_row(out, r5.next_pos, DT_STRSZ, dynstr_len);
+            let r7: |cb|::WriteResult = push_dyn_row(out, r6.next_pos, DT_SYMENT, |se|::ELF64_SYMBOL_SIZE);
+            let r8: |cb|::WriteResult = push_dyn_row(out, r7.next_pos, DT_PLTREL, DT_RELA);
+            let r9: |cb|::WriteResult = push_dyn_row(out, r8.next_pos, DT_JMPREL, addrs.rela_plt);
+            let r10: |cb|::WriteResult = push_dyn_row(out, r9.next_pos, DT_RELA, addrs.rela_dyn);
+            let r11: |cb|::WriteResult = push_dyn_row(out, r10.next_pos, DT_RELASZ, rela_dyn_size);
+            let r12: |cb|::WriteResult = push_dyn_row(out, r11.next_pos, DT_RELAENT, |se|::ELF64_RELA_SIZE);
+            let r_ver: |cb|::WriteResult = match verneed_count > 0u64 {
+                true -> {
+                    let v0: |cb|::WriteResult = push_dyn_row(out, r12.next_pos, DT_VERSYM, addrs.versym);
+                    let v1: |cb|::WriteResult = push_dyn_row(out, v0.next_pos, DT_VERNEED, addrs.verneed);
+                    let v2: |cb|::WriteResult = push_dyn_row(out, v1.next_pos, DT_VERNEEDNUM, verneed_count);
+                    |cb|::WriteResult { ok: v0.ok && v1.ok && v2.ok, next_pos: v2.next_pos }
+                },
+                _ -> |cb|::WriteResult { ok: true, next_pos: r12.next_pos }
+            };
+            let r13: |cb|::WriteResult = push_dyn_row(out, r_ver.next_pos, DT_FLAGS, DF_BIND_NOW);
+            let r14: |cb|::WriteResult = push_dyn_row(out, r13.next_pos, DT_NULL, 0u64);
+            |cb|::WriteResult {
+                ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok && r10.ok && r11.ok && r12.ok && r_ver.ok
+                    && r13.ok && r14.ok,
+                next_pos: r14.next_pos
+            }
+        }
+    }
+
+    machine write_needed(
+        out: @mutable [u8],
+        pos: u64,
+        needed: @[u32],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= needed.length
+        terminates?
+    {
+        transition i < needed.length {
+            true -> {
+                let r: |cb|::WriteResult = push_dyn_row(out, pos, DT_NEEDED, needed[i] as u64);
+                match r.ok {
+                    true -> write_needed(out, r.next_pos, needed, i + 1u64),
+                    _ -> r
+                }
+            },
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+    }
+}
+
+public machine aarch64_page_delta_covers_extent(
+    source: u64,
+    target_start: u64,
+    target_size: u64
+) -> bool {
+    match target_size == 0u64 {
+        true -> false,
+        _ -> {
+            let span: u64 = target_size - 1u64;
+            match target_start > 18446744073709551615u64 - span {
+                true -> false,
+                _ -> {
+                    let target_last: u64 = target_start + span;
+                    let src_page: u64 = source / |se|::AARCH64_RELOCATION_PAGE_SIZE;
+                    let start_page: u64 = target_start / |se|::AARCH64_RELOCATION_PAGE_SIZE;
+                    let last_page: u64 = target_last / |se|::AARCH64_RELOCATION_PAGE_SIZE;
+                    page_delta_ok(src_page, start_page) && page_delta_ok(src_page, last_page)
+                }
+            }
+        }
+    }
+
+    machine page_delta_ok(
+        src_page: u64,
+        dst_page: u64
+    ) -> bool {
+        match dst_page >= src_page {
+            true -> dst_page - src_page <= 1048575u64,
+            _ -> src_page - dst_page <= 1048576u64
+        }
+    }
+}
+
+public machine validate_pt_load_headers(
+    headers: @[PlannedProgramHeader],
+    page_size: u64
+) -> u8
+    terminates?
+{
+    match page_size == 0u64 || !|se|::is_power_of_two_u64(page_size) {
+        true -> LAYOUT_ERR_CONGRUENCE,
+        _ -> check_each(headers, page_size, 0u64)
+    }
+
+    machine check_each(
+        headers: @[PlannedProgramHeader],
+        page_size: u64,
+        i: u64
+    ) -> u8
+        requires page_size > 0u64 && i <= headers.length
+        terminates by headers.length - i
+    {
+        transition i < headers.length {
+            true -> {
+                let h: PlannedProgramHeader = headers[i];
+                match h.alignment != page_size || (h.file_offset % page_size) != (h.virtual_address % page_size) {
+                    true -> LAYOUT_ERR_CONGRUENCE,
+                    _ ->
+                        match (h.flags & |se|::PF_R) == 0u32 || (h.flags & (|se|::PF_W | |se|::PF_X)) == (|se|::PF_W | |se|::PF_X) {
+                            true -> LAYOUT_ERR_WX_POLICY,
+                            _ ->
+                                match h.file_size > h.memory_size {
+                                    true -> LAYOUT_ERR_FILE_GT_MEM,
+                                    _ -> check_each(headers, page_size, i + 1u64)
+                                }
+                        }
+                }
+            },
+            _ -> check_pairs(headers, 0u64)
+        }
+    }
+
+    machine check_pairs(
+        headers: @[PlannedProgramHeader],
+        i: u64
+    ) -> u8
+        requires i <= headers.length
+        terminates by headers.length - i
+    {
+        transition headers.length > 1u64 && i < headers.length - 1u64 {
+            true -> {
+                let a: PlannedProgramHeader = headers[i];
+                let b: PlannedProgramHeader = headers[i + 1u64];
+                match a.file_size > 18446744073709551615u64 - a.file_offset || a.file_offset + a.file_size > b.file_offset {
+                    true -> LAYOUT_ERR_FILE_OVERLAP,
+                    _ ->
+                        match a.memory_size > 18446744073709551615u64 - a.virtual_address || a.virtual_address + a.memory_size > b.virtual_address {
+                            true -> LAYOUT_ERR_MEM_OVERLAP,
+                            _ -> check_pairs(headers, i + 1u64)
+                        }
+                }
+            },
+            _ -> LAYOUT_OK
+        }
+    }
+}
+
+public machine require_disjoint_fragments(
+    frags: @[FileFragment]
+) -> bool
+    terminates?
+{
+    match frags.length > MAX_FRAGMENTS {
+        true -> false,
+        _ -> {
+            mutable sorted: [FileFragment; 32];
+            let ok_ins: bool = insert_all(@mutable sorted, frags, 0u64);
+            match !ok_ins {
+                true -> false,
+                _ -> check_adjacent(@sorted, 0u64, frags.length)
+            }
+        }
+    }
+
+    machine find_slot(
+        sorted: @[FileFragment; 32],
+        i: u64,
+        n: u64,
+        start: u64
+    ) -> u64
+        requires n <= MAX_FRAGMENTS && i <= n
+        ensures result <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match sorted[i].start > start {
+                    true -> i,
+                    _ -> find_slot(sorted, i + 1u64, n, start)
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        sorted: @mutable [FileFragment; 32],
+        slot: u64,
+        pos: u64
+    )
+        requires slot <= pos && pos < MAX_FRAGMENTS
+        terminates by pos - slot
+    {
+        transition pos > slot {
+            true -> {
+                sorted[pos] = sorted[pos - 1u64];
+                shift_right(sorted, slot, pos - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_all(
+        sorted: @mutable [FileFragment; 32],
+        frags: @[FileFragment],
+        i: u64
+    ) -> bool
+        requires frags.length <= MAX_FRAGMENTS && i <= frags.length
+        terminates by frags.length - i
+    {
+        transition i < frags.length {
+            true -> {
+                let f: FileFragment = frags[i];
+                match f.start > f.end {
+                    true -> false,
+                    _ -> {
+                        let slot: u64 = find_slot(sorted, 0u64, i, f.start);
+                        shift_right(sorted, slot, i);
+                        sorted[slot] = f;
+                        insert_all(sorted, frags, i + 1u64)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_adjacent(
+        sorted: @[FileFragment; 32],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= MAX_FRAGMENTS && i <= n
+        terminates by n - i
+    {
+        transition i + 1u64 < n {
+            true ->
+                match sorted[i].end <= sorted[i + 1u64].start {
+                    true -> check_adjacent(sorted, i + 1u64, n),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

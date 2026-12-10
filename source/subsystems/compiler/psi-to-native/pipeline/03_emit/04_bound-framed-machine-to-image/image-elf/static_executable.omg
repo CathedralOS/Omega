@@ -1,0 +1,467 @@
+// ELF64 constants, static ET_EXEC section planning, ELF64/program headers, and
+// static executable emission. Mirrors `image-elf/src/{lib.rs,static_executable/}`.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use {native_image}/region_extent.omg as re;
+
+public const ELF_HEADER_SIZE: u64 = 64u64;
+public const PROGRAM_HEADER_SIZE: u64 = 56u64;
+public const STATIC_PROGRAM_HEADER_COUNT: u64 = 2u64;
+public const DYNAMIC_PROGRAM_HEADER_COUNT: u64 = 5u64;
+public const IMAGE_BASE: u64 = 4194304u64; // 0x400000
+public const TEXT_OFFSET_ALIGNMENT: u64 = 4096u64; // 0x1000
+public const AARCH64_RELOCATION_PAGE_SIZE: u64 = 4096u64;
+
+public const ET_EXEC: u16 = 2u16;
+public const ET_DYN: u16 = 3u16;
+public const EM_X86_64: u16 = 62u16;
+public const EM_AARCH64: u16 = 183u16;
+public const EV_CURRENT: u32 = 1u32;
+
+public const PT_LOAD: u32 = 1u32;
+public const PT_DYNAMIC: u32 = 2u32;
+public const PT_INTERP: u32 = 3u32;
+
+public const PF_X: u32 = 1u32;
+public const PF_W: u32 = 2u32;
+public const PF_R: u32 = 4u32;
+
+public const SHF_WRITE: u64 = 1u64;
+public const SHF_ALLOC: u64 = 2u64;
+public const SHF_EXECINSTR: u64 = 4u64;
+public const SHF_INFO_LINK: u64 = 64u64;
+public const SHF_AARCH64_PURECODE: u64 = 536870912u64; // 0x2000_0000
+
+public const ELF_SECTION_COUNT: u64 = 14u64;
+public const ELF64_SECTION_HEADER_SIZE: u64 = 64u64;
+public const ELF64_DYNAMIC_ROW_SIZE: u64 = 16u64;
+public const ELF64_RELA_SIZE: u64 = 24u64;
+public const ELF64_SYMBOL_SIZE: u64 = 24u64;
+public const ELF64_GOT_WORD_SIZE: u64 = 8u64;
+public const GOT_PLT_HEADER_WORDS: u64 = 3u64;
+
+public const ELF_OK: u8 = 0u8;
+public const ELF_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const ELF_ERR_OVERFLOW: u8 = 2u8;
+public const ELF_ERR_BUFFER_TOO_SMALL: u8 = 3u8;
+public const ELF_ERR_INVALID_ALIGNMENT: u8 = 4u8;
+public const ELF_ERR_INVALID_ENTRY: u8 = 5u8;
+
+public data ElfSections [copy] {
+    ok: bool;
+    text_offset: u64;
+    data_offset: u64;
+    text_address: u64;
+    data_address: u64;
+    bss_address: u64;
+    data_memory_size: u64;
+    page_size: u64;
+    total_file_size: u64;
+}
+
+public data StaticEmitResult [copy] {
+    status: u8;
+    total_bytes: u64;
+    entry_address: u64;
+    sections: ElfSections;
+}
+
+public machine elf_page_size(
+    arch: u8
+) -> u64 {
+    match arch == |tp|::ARCH_X86_64 {
+        true -> 4096u64,
+        _ -> 65536u64
+    }
+}
+
+public machine elf_machine_for_arch(
+    arch: u8
+) -> u16 {
+    match arch == |tp|::ARCH_X86_64 {
+        true -> EM_X86_64,
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> EM_AARCH64,
+                _ -> 0u16
+            }
+    }
+}
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    match value == 0u64 {
+        true -> false,
+        _ -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+public machine checked_align_u64(
+    value: u64,
+    alignment: u64
+) -> |cb|::OptU64 {
+    match alignment <= 1u64 {
+        true -> |cb|::OptU64 { some: true, value: value },
+        _ ->
+            match !is_power_of_two_u64(alignment) {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                _ -> {
+                    let mask: u64 = alignment - 1u64;
+                    match value <= 18446744073709551615u64 - mask {
+                        true -> |cb|::OptU64 {
+                                some: true,
+                                value: (value + mask) & (mask ^ 18446744073709551615u64)
+                            },
+                        _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+public machine plan_elf_sections(
+    arch: u8,
+    text_len: u64,
+    data_len: u64,
+    bss_size: u64,
+    bss_alignment: u64
+) -> ElfSections {
+    let empty: ElfSections = ElfSections {
+        ok: false,
+        text_offset: 0u64,
+        data_offset: 0u64,
+        text_address: 0u64,
+        data_address: 0u64,
+        bss_address: 0u64,
+        data_memory_size: 0u64,
+        page_size: 0u64,
+        total_file_size: 0u64
+    };
+    let page_size: u64 = elf_page_size(arch);
+    let header_end: u64 = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * STATIC_PROGRAM_HEADER_COUNT;
+    let text_offset: u64 = |re|::align_to_u64(header_end, TEXT_OFFSET_ALIGNMENT);
+    match text_len > 18446744073709551615u64 - text_offset {
+        true -> empty,
+        _ -> {
+            let text_end: u64 = text_offset + text_len;
+            match text_end > 18446744073709551615u64 - IMAGE_BASE {
+                true -> empty,
+                _ -> {
+                    let text_address: u64 = IMAGE_BASE + text_offset;
+                    plan_data_and_bss(empty, page_size, text_offset, text_end, text_address, data_len, bss_size, bss_alignment)
+                }
+            }
+        }
+    }
+
+    machine plan_data_and_bss(
+        empty: ElfSections,
+        page_size: u64,
+        text_offset: u64,
+        text_end: u64,
+        text_address: u64,
+        data_len: u64,
+        bss_size: u64,
+        bss_alignment: u64
+    ) -> ElfSections
+        requires text_end <= 18446744073709551615u64 - IMAGE_BASE
+    {
+        match data_len == 0u64 {
+            true -> {
+                let da_opt: |cb|::OptU64 = checked_align_u64(IMAGE_BASE + text_end, page_size);
+                match !da_opt.some {
+                    true -> empty,
+                    _ -> finish_bss(empty, page_size, text_offset, 0u64, text_address, da_opt.value, 0u64, text_end, bss_size, bss_alignment)
+                }
+            },
+            _ -> {
+                let do_opt: |cb|::OptU64 = checked_align_u64(text_end, page_size);
+                match !do_opt.some {
+                    true -> empty,
+                    _ -> {
+                        let data_offset: u64 = do_opt.value;
+                        match data_offset > 18446744073709551615u64 - IMAGE_BASE || data_len > 18446744073709551615u64 - data_offset {
+                            true -> empty,
+                            _ ->
+                                finish_bss(
+                                    empty,
+                                    page_size,
+                                    text_offset,
+                                    data_offset,
+                                    text_address,
+                                    IMAGE_BASE + data_offset,
+                                    data_len,
+                                    data_offset + data_len,
+                                    bss_size,
+                                    bss_alignment
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_bss(
+        empty: ElfSections,
+        page_size: u64,
+        text_offset: u64,
+        data_offset: u64,
+        text_address: u64,
+        data_address: u64,
+        data_len: u64,
+        total_file_size: u64,
+        bss_size: u64,
+        bss_alignment: u64
+    ) -> ElfSections {
+        match data_len > 18446744073709551615u64 - data_address {
+            true -> empty,
+            _ -> {
+                let bss_opt: |cb|::OptU64 = checked_align_u64(data_address + data_len, bss_alignment);
+                match !bss_opt.some || bss_opt.value < data_address {
+                    true -> empty,
+                    _ -> {
+                        let data_to_bss: u64 = bss_opt.value - data_address;
+                        match bss_size > 18446744073709551615u64 - data_to_bss {
+                            true -> empty,
+                            _ ->
+                                ElfSections {
+                                    ok: true,
+                                    text_offset: text_offset,
+                                    data_offset: data_offset,
+                                    text_address: text_address,
+                                    data_address: data_address,
+                                    bss_address: bss_opt.value,
+                                    data_memory_size: data_to_bss + bss_size,
+                                    page_size: page_size,
+                                    total_file_size: total_file_size
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_elf_header(
+    out: @mutable [u8],
+    pos: u64,
+    elf_type: u16,
+    machine_id: u16,
+    entry_address: u64,
+    phoff: u64,
+    shoff: u64,
+    phnum: u16,
+    shentsize: u16,
+    shnum: u16,
+    shstrndx: u16
+) -> |cb|::WriteResult
+    terminates?
+{
+    let ident: [u8; 16] = [
+        127u8,
+        69u8,
+        76u8,
+        70u8,
+        2u8,
+        1u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let r0: |cb|::WriteResult = |cb|::write_bytes(out, pos, @ident[..]);
+    match !r0.ok {
+        true -> r0,
+        _ -> {
+            let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, elf_type);
+            let r2: |cb|::WriteResult = |cb|::write_u16(out, r1.next_pos, machine_id);
+            let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, EV_CURRENT);
+            let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, entry_address);
+            let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, phoff);
+            let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, shoff);
+            let r7: |cb|::WriteResult = |cb|::write_u32(out, r6.next_pos, 0u32);
+            let r8: |cb|::WriteResult = |cb|::write_u16(out, r7.next_pos, ELF_HEADER_SIZE as u16);
+            let r9: |cb|::WriteResult = |cb|::write_u16(out, r8.next_pos, PROGRAM_HEADER_SIZE as u16);
+            let r10: |cb|::WriteResult = |cb|::write_u16(out, r9.next_pos, phnum);
+            let r11: |cb|::WriteResult = |cb|::write_u16(out, r10.next_pos, shentsize);
+            let r12: |cb|::WriteResult = |cb|::write_u16(out, r11.next_pos, shnum);
+            let r13: |cb|::WriteResult = |cb|::write_u16(out, r12.next_pos, shstrndx);
+            |cb|::WriteResult {
+                ok: r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok && r10.ok && r11.ok && r12.ok && r13.ok,
+                next_pos: r13.next_pos
+            }
+        }
+    }
+}
+
+public machine write_program_header(
+    out: @mutable [u8],
+    pos: u64,
+    segment_type: u32,
+    flags: u32,
+    offset: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    file_size: u64,
+    memory_size: u64,
+    alignment: u64
+) -> |cb|::WriteResult
+    terminates?
+{
+    let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, segment_type);
+    let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, flags);
+    let r2: |cb|::WriteResult = |cb|::write_u64(out, r1.next_pos, offset);
+    let r3: |cb|::WriteResult = |cb|::write_u64(out, r2.next_pos, virtual_address);
+    let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, physical_address);
+    let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, file_size);
+    let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, memory_size);
+    let r7: |cb|::WriteResult = |cb|::write_u64(out, r6.next_pos, alignment);
+    |cb|::WriteResult {
+        ok: r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok,
+        next_pos: r7.next_pos
+    }
+}
+
+machine zero_range(
+    out: @mutable [u8],
+    start: u64,
+    end: u64
+)
+    requires start <= end && end <= out.length
+    terminates by end - start
+{
+    transition start < end {
+        true -> {
+            out[start] = 0u8;
+            zero_range(out, start + 1u64, end)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine emit_static_elf_executable(
+    out: @mutable [u8],
+    arch: u8,
+    text: @[u8],
+    data: @[u8],
+    entry_offset: u64,
+    bss_size: u64,
+    bss_alignment: u64
+) -> StaticEmitResult
+    terminates?
+{
+    let machine_id: u16 = elf_machine_for_arch(arch);
+    let sections: ElfSections = plan_elf_sections(arch, text.length, data.length, bss_size, bss_alignment);
+    match machine_id == 0u16 {
+        true -> StaticEmitResult {
+                status: ELF_ERR_UNSUPPORTED_TARGET,
+                total_bytes: 0u64,
+                entry_address: 0u64,
+                sections: sections
+            },
+        _ ->
+            match !sections.ok {
+                true -> StaticEmitResult {
+                        status: ELF_ERR_OVERFLOW,
+                        total_bytes: 0u64,
+                        entry_address: 0u64,
+                        sections: sections
+                    },
+                _ ->
+                    match entry_offset >= text.length || entry_offset > 18446744073709551615u64 - sections.text_address {
+                        true -> StaticEmitResult {
+                                status: ELF_ERR_INVALID_ENTRY,
+                                total_bytes: 0u64,
+                                entry_address: 0u64,
+                                sections: sections
+                            },
+                        _ ->
+                            match sections.total_file_size > out.length || sections.text_offset > sections.total_file_size {
+                                true -> StaticEmitResult {
+                                        status: ELF_ERR_BUFFER_TOO_SMALL,
+                                        total_bytes: 0u64,
+                                        entry_address: 0u64,
+                                        sections: sections
+                                    },
+                                _ -> {
+                                    let entry_address: u64 = sections.text_address + entry_offset;
+                                    zero_range(out, 0u64, sections.total_file_size);
+                                    let h0: |cb|::WriteResult = write_elf_header(
+                                        out,
+                                        0u64,
+                                        ET_EXEC,
+                                        machine_id,
+                                        entry_address,
+                                        ELF_HEADER_SIZE,
+                                        0u64,
+                                        STATIC_PROGRAM_HEADER_COUNT as u16,
+                                        0u16,
+                                        0u16,
+                                        0u16
+                                    );
+                                    let text_seg_size: u64 = match text.length <= 18446744073709551615u64 - sections.text_offset {
+                                        true -> sections.text_offset + text.length,
+                                        _ -> 0u64
+                                    };
+                                    let h1: |cb|::WriteResult = write_program_header(
+                                        out,
+                                        h0.next_pos,
+                                        PT_LOAD,
+                                        PF_R | PF_X,
+                                        0u64,
+                                        IMAGE_BASE,
+                                        IMAGE_BASE,
+                                        text_seg_size,
+                                        text_seg_size,
+                                        sections.page_size
+                                    );
+                                    let h2: |cb|::WriteResult = write_program_header(
+                                        out,
+                                        h1.next_pos,
+                                        PT_LOAD,
+                                        PF_R | PF_W,
+                                        sections.data_offset,
+                                        sections.data_address,
+                                        sections.data_address,
+                                        data.length,
+                                        sections.data_memory_size,
+                                        sections.page_size
+                                    );
+                                    let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
+                                    let wd: |cb|::WriteResult = match
+                                    data.length > 0u64 {
+                                        true -> |cb|::write_bytes(out, sections.data_offset, data), _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                    }
+                                    ;
+                                    match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
+                                        true ->
+                                            StaticEmitResult {
+                                                status: ELF_OK,
+                                                total_bytes: sections.total_file_size,
+                                                entry_address: entry_address,
+                                                sections: sections
+                                            },
+                                        _ -> StaticEmitResult {
+                                                status: ELF_ERR_BUFFER_TOO_SMALL,
+                                                total_bytes: 0u64,
+                                                entry_address: 0u64,
+                                                sections: sections
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

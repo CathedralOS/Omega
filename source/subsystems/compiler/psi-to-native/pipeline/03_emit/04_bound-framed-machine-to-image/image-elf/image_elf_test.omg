@@ -1,0 +1,305 @@
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use static_executable.omg as se;
+use dynamic_tables.omg as dt;
+
+public data ElfTestBufs {
+    file_buf: [u8; 8256];
+    table_buf: [u8; 512];
+    sysv: |dt|::ElfSysvHash;
+    gnu: |dt|::ElfGnuHash;
+}
+
+public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap terminates?;
+
+public machine with_elf_bufs<const Test: ElfTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ElfTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait ElfImageTests {
+    machine run(
+        bufs: @mutable ElfTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_static_elf_sections_and_emission(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    // x86-64 static layout without initialized data terminates at text_end.
+    let s_nodata: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
+    require_ok(s_nodata.ok);
+    require_ok(s_nodata.page_size == 4096u64);
+    require_ok(s_nodata.text_offset == 4096u64);
+    require_ok(s_nodata.data_offset == 0u64);
+    require_ok(s_nodata.text_address == 4198400u64);
+    require_ok(s_nodata.data_address == 4202496u64);
+    require_ok(s_nodata.data_memory_size == 64u64);
+    require_ok(s_nodata.total_file_size == 4128u64);
+
+    // AArch64 uses 64 KiB PT_LOAD page size so data segment aligns to 0x1_0000.
+    let s_arm: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_AARCH64, 16u64, 8u64, 16u64, 8u64);
+    require_ok(s_arm.ok);
+    require_ok(s_arm.page_size == 65536u64);
+    require_ok(s_arm.text_offset == 4096u64);
+    require_ok(s_arm.data_offset == 65536u64);
+    require_ok(s_arm.data_address == 4259840u64);
+    require_ok(s_arm.data_offset % 65536u64 == s_arm.data_address % 65536u64);
+
+    // Emit complete x86-64 static ET_EXEC image with 4-byte text and 8-byte data (total 8200 bytes).
+    let text: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
+    let data: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let too_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[0u64..8192u64],
+        |tp|::ARCH_X86_64,
+        @text[..],
+        @data [..],
+        0u64,
+        16u64,
+        8u64
+    );
+    require_ok(too_small.status == |se|::ELF_ERR_BUFFER_TOO_SMALL);
+    let emitted: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @text[..],
+        @data [..],
+        0u64,
+        16u64,
+        8u64
+    );
+    require_ok(emitted.status == |se|::ELF_OK);
+    require_ok(emitted.total_bytes == 8200u64);
+    require_ok(bufs.file_buf[8192u64] == 1u8 && bufs.file_buf[8199u64] == 8u8);
+    // Also verify data-free executable terminates at text_end (4100 bytes).
+    let emitted_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @text[..],
+        @data [0u64..0u64],
+        0u64,
+        32u64,
+        8u64
+    );
+    require_ok(emitted_small.status == |se|::ELF_OK);
+    require_ok(emitted_small.total_bytes == 4100u64);
+    require_ok(emitted_small.entry_address == 4198400u64);
+    // Check ELF magic, class64, little-endian, ET_EXEC, EM_X86_64, and entry address.
+    require_ok(bufs.file_buf[0u64] == 127u8 && bufs.file_buf[1u64] == 69u8 && bufs.file_buf[2u64] == 76u8 && bufs.file_buf[3u64] == 70u8);
+    require_ok(bufs.file_buf[4u64] == 2u8 && bufs.file_buf[5u64] == 1u8);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[16u64], bufs.file_buf[17u64]) == |se|::ET_EXEC);
+    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[18u64], bufs.file_buf[19u64]) == |se|::EM_X86_64);
+    require_ok(|cb|::u64_from_le_bytes(
+        bufs.file_buf[24u64],
+        bufs.file_buf[25u64],
+        bufs.file_buf[26u64],
+        bufs.file_buf[27u64],
+        bufs.file_buf[28u64],
+        bufs.file_buf[29u64],
+        bufs.file_buf[30u64],
+        bufs.file_buf[31u64]
+    ) == 4198400u64);
+    // Check emitted .text payload at offset 4096.
+    require_ok(bufs.file_buf[4096u64] == 144u8 && bufs.file_buf[4099u64] == 195u8);
+    // Check unsupported target refusal.
+    let bad_arch: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_WASM32,
+        @text[..],
+        @data [0u64..0u64],
+        0u64,
+        0u64,
+        1u64
+    );
+    require_ok(bad_arch.status == |se|::ELF_ERR_UNSUPPORTED_TARGET);
+}
+
+public machine test_dynamic_hashes_and_table_encoding(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_s: [u8; 0] = [];
+    require_ok(|dt|::elf_hash(@empty_s[..]) == 0u32);
+    require_ok(|dt|::gnu_hash(@empty_s[..]) == 5381u32);
+
+    // Known test vectors: elf_hash("printf") = 0x077905a6, gnu_hash("printf") = 0x156b2bb8.
+    let s_printf: [u8; 6] = "printf";
+    require_ok(|dt|::elf_hash(@s_printf[..]) == 125371814u32);
+    require_ok(|dt|::gnu_hash(@s_printf[..]) == 359345080u32);
+
+    let pool: [u8; 11] = "printfwrite";
+    let spans: [|dt|::NameSpan; 2] = [
+        |dt|::NameSpan { start: 0u64, len: 6u64 },
+        |dt|::NameSpan { start: 6u64, len: 5u64 }
+    ];
+    require_ok(|dt|::build_sysv_hash(@mutable bufs.sysv, @pool[..], @spans[..]));
+    require_ok(bufs.sysv.bucket_count == 2u32 && bufs.sysv.chain_count == 3u32);
+    let r_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash(@mutable bufs.table_buf[..], 0u64, @bufs.sysv);
+    require_ok(r_sysv.ok && r_sysv.next_pos == 28u64);
+
+    require_ok(|dt|::build_gnu_hash(@mutable bufs.gnu, @pool[..], @spans[..]));
+    require_ok(bufs.gnu.bucket_count == 1u32 && bufs.gnu.symbol_offset == 1u32 && bufs.gnu.bucket0 == 1u32);
+    require_ok(bufs.gnu.bloom0 != 0u64);
+    // First chain entry has stop bit 0 cleared; last entry has stop bit 0 set.
+    require_ok((bufs.gnu.chains[0u64] & 1u32) == 0u32);
+    require_ok((bufs.gnu.chains[1u64] & 1u32) == 1u32);
+    let r_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash(@mutable bufs.table_buf[..], 0u64, @bufs.gnu);
+    require_ok(r_gnu.ok && r_gnu.next_pos == 36u64);
+
+    // Dynamic symbol + versym + verneed encoding sizes.
+    let syms: [|dt|::ElfDynamicSymbol; 2] = [
+        |dt|::ElfDynamicSymbol {
+            name: 0u32,
+            info: 0u8,
+            other: 0u8,
+            section_index: 0u16,
+            value: 0u64,
+            size: 0u64
+        },
+        |dt|::ElfDynamicSymbol {
+            name: 1u32,
+            info: 18u8,
+            other: 0u8,
+            section_index: 0u16,
+            value: 0u64,
+            size: 0u64
+        }
+    ];
+    let r_sym: |cb|::WriteResult = |dt|::encode_dynsym(@mutable bufs.table_buf[..], 0u64, @syms[..]);
+    require_ok(r_sym.ok && r_sym.next_pos == 48u64);
+
+    let vers: [u16; 2] = [0u16, 2u16];
+    let r_vs: |cb|::WriteResult = |dt|::encode_versym(@mutable bufs.table_buf[..], 0u64, @vers[..]);
+    require_ok(r_vs.ok && r_vs.next_pos == 4u64);
+
+    let auxs: [|dt|::ElfVersionNeedAuxiliary; 1] = [|dt|::ElfVersionNeedAuxiliary { hash: 12345u32, flags: 0u16, other: 2u16, name: 8u32, next_offset: 0u32 }];
+    let needs: [|dt|::ElfVersionNeed; 1] = [|dt|::ElfVersionNeed { version: 1u16, count: 1u16, file: 1u32, auxiliary_offset: 16u32, next_offset: 0u32, aux_start: 0u64 }];
+    let r_vn: |cb|::WriteResult = |dt|::encode_verneed(@mutable bufs.table_buf[..], 0u64, @needs[..], @auxs[..]);
+    require_ok(r_vn.ok && r_vn.next_pos == 32u64);
+
+    // Dynamic table encoding: 1 DT_NEEDED + 18 rows (with verneed) = 19 * 16 = 304 bytes.
+    let needed: [u32; 1] = [1u32];
+    let sz: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
+    require_ok(sz.some && sz.value == 304u64);
+    let addrs: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+        got_plt: 4206592u64,
+        sysv_hash: 4194816u64,
+        gnu_hash: 4194912u64,
+        dynstr: 4194624u64,
+        dynsym: 4194720u64,
+        rela_plt: 4195008u64,
+        rela_dyn: 4195072u64,
+        versym: 4194880u64,
+        verneed: 4194896u64
+    };
+    let r_dyn: |cb|::WriteResult = |dt|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 32u64, 24u64, 0u64, 1u64, @addrs);
+    require_ok(r_dyn.ok && r_dyn.next_pos == 304u64);
+    // Final row is DT_NULL (0, 0).
+    let last_tag: u64 = |cb|::u64_from_le_bytes(
+        bufs.table_buf[288u64],
+        bufs.table_buf[289u64],
+        bufs.table_buf[290u64],
+        bufs.table_buf[291u64],
+        bufs.table_buf[292u64],
+        bufs.table_buf[293u64],
+        bufs.table_buf[294u64],
+        bufs.table_buf[295u64]
+    );
+    require_ok(last_tag == |dt|::DT_NULL);
+}
+
+public machine test_dynamic_layout_envelopes_and_fragments(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u8 = bufs.table_buf[0u64];
+    // AArch64 ADRP exact 4 KiB page boundaries: [-2^20, +2^20 - 1] pages.
+    let src: u64 = 10737418240u64; // 0x2_8000_0000
+    require_ok(|dt|::aarch64_page_delta_covers_extent(src, src + 4294963200u64, 4096u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src + 4294967296u64, 4u64));
+    require_ok(|dt|::aarch64_page_delta_covers_extent(src, src - 4294967296u64, 4096u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src - 4294971392u64, 4u64));
+    require_ok(!|dt|::aarch64_page_delta_covers_extent(src, src, 0u64));
+
+    // Valid R, RX, RW PT_LOAD triple.
+    let good_phdrs: [|dt|::PlannedProgramHeader; 3] = [
+        |dt|::PlannedProgramHeader {
+            segment_type: |se|::PT_LOAD,
+            flags: |se|::PF_R,
+            file_offset: 0u64,
+            virtual_address: 4194304u64,
+            physical_address: 4194304u64,
+            file_size: 1024u64,
+            memory_size: 1024u64,
+            alignment: 4096u64
+        },
+        |dt|::PlannedProgramHeader {
+            segment_type: |se|::PT_LOAD,
+            flags: |se|::PF_R | |se|::PF_X,
+            file_offset: 4096u64,
+            virtual_address: 4198400u64,
+            physical_address: 4198400u64,
+            file_size: 512u64,
+            memory_size: 512u64,
+            alignment: 4096u64
+        },
+        |dt|::PlannedProgramHeader {
+            segment_type: |se|::PT_LOAD,
+            flags: |se|::PF_R | |se|::PF_W,
+            file_offset: 8192u64,
+            virtual_address: 4202496u64,
+            physical_address: 4202496u64,
+            file_size: 256u64,
+            memory_size: 512u64,
+            alignment: 4096u64
+        }
+    ];
+    require_ok(|dt|::validate_pt_load_headers(@good_phdrs[..], 4096u64) == |dt|::LAYOUT_OK);
+
+    // W+X violation is rejected.
+    let bad_wx: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R | |se|::PF_W | |se|::PF_X, file_offset: 4096u64, virtual_address: 4198400u64, physical_address: 4198400u64, file_size: 64u64, memory_size: 64u64, alignment: 4096u64 }];
+    require_ok(|dt|::validate_pt_load_headers(@bad_wx[..], 4096u64) == |dt|::LAYOUT_ERR_WX_POLICY);
+
+    // Fragment disjointness check: accepts unsorted disjoint spans, rejects overlapping spans.
+    let ok_frags: [|dt|::FileFragment; 3] = [
+        |dt|::FileFragment { start: 4096u64, end: 4200u64 },
+        |dt|::FileFragment { start: 0u64, end: 344u64 },
+        |dt|::FileFragment { start: 344u64, end: 512u64 }
+    ];
+    require_ok(|dt|::require_disjoint_fragments(@ok_frags[..]));
+
+    let bad_frags: [|dt|::FileFragment; 2] = [
+        |dt|::FileFragment { start: 100u64, end: 200u64 },
+        |dt|::FileFragment { start: 199u64, end: 250u64 }
+    ];
+    require_ok(!|dt|::require_disjoint_fragments(@bad_frags[..]));
+}

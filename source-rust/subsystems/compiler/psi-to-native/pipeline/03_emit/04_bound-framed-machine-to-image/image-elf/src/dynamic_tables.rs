@@ -173,14 +173,16 @@ fn derive_import_contents(
     let strings = canonical_strings(ordered);
     let (dynstr, string_offsets) = build_dynstr(&strings)?;
     let version_pairs = canonical_version_pairs(ordered);
-    let version_indexes = assign_version_indexes(&version_pairs)?;
+    validate_version_index_domain(version_pairs.len())?;
 
-    let mut dynsym = vec![ElfDynamicSymbol::default()];
-    let mut versym = vec![0];
+    let mut dynsym = Vec::with_capacity(ordered.len() + 1);
+    dynsym.push(ElfDynamicSymbol::default());
+    let mut versym = Vec::with_capacity(ordered.len() + 1);
+    versym.push(0);
     let mut bindings = Vec::with_capacity(ordered.len());
     for import in ordered {
         let dynamic_symbol_index = checked_u32(dynsym.len(), "dynamic symbol index")?;
-        let version_index = version_index(&version_indexes, import.object, import.version)?;
+        let version_index = version_index(&version_pairs, import.object, import.version)?;
         dynsym.push(ElfDynamicSymbol {
             name: string_offset(&string_offsets, import.symbol)?,
             info: (STB_GLOBAL << 4) | STT_FUNC,
@@ -208,7 +210,7 @@ fn derive_import_contents(
         .iter()
         .map(|object| string_offset(&string_offsets, object))
         .collect::<Result<Vec<_>, _>>()?;
-    let verneed = build_version_needs(&objects, &version_pairs, &version_indexes, &string_offsets)?;
+    let verneed = build_version_needs(&version_pairs, &string_offsets)?;
 
     Ok(ElfDynamicSectionContents {
         interpreter,
@@ -481,54 +483,58 @@ fn ordered_import_requests(imports: &[ElfImportRequest]) -> Vec<OrderedImport<'_
     ordered
 }
 
-fn canonical_strings(ordered: &[OrderedImport<'_>]) -> Vec<Vec<u8>> {
-    let mut strings = ordered
-        .iter()
-        .flat_map(|import| [import.object, import.symbol, import.version])
-        .filter(|string| !string.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect::<Vec<_>>();
-    strings.sort();
+fn canonical_strings<'a>(ordered: &[OrderedImport<'a>]) -> Vec<&'a [u8]> {
+    let mut strings = Vec::with_capacity(ordered.len().saturating_mul(3));
+    for import in ordered {
+        for field in [import.object, import.symbol, import.version] {
+            if !field.is_empty() {
+                strings.push(field);
+            }
+        }
+    }
+    strings.sort_unstable();
     strings.dedup();
     strings
 }
 
-fn canonical_objects(ordered: &[OrderedImport<'_>]) -> Vec<Vec<u8>> {
+fn canonical_objects<'a>(ordered: &[OrderedImport<'a>]) -> Vec<&'a [u8]> {
     let mut objects = ordered
         .iter()
-        .map(|import| import.object.to_vec())
+        .map(|import| import.object)
         .collect::<Vec<_>>();
-    objects.sort();
+    objects.sort_unstable();
     objects.dedup();
     objects
 }
 
-fn canonical_version_pairs(ordered: &[OrderedImport<'_>]) -> Vec<(Vec<u8>, Vec<u8>)> {
+fn canonical_version_pairs<'a>(ordered: &[OrderedImport<'a>]) -> Vec<(&'a [u8], &'a [u8])> {
     let mut pairs = ordered
         .iter()
         .filter(|import| !import.version.is_empty())
-        .map(|import| (import.object.to_vec(), import.version.to_vec()))
+        .map(|import| (import.object, import.version))
         .collect::<Vec<_>>();
-    pairs.sort();
+    pairs.sort_unstable();
     pairs.dedup();
     pairs
 }
 
-fn build_dynstr(strings: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<(Vec<u8>, u32)>), Diagnostic> {
-    let mut dynstr = vec![0];
+fn build_dynstr<'a>(strings: &[&'a [u8]]) -> Result<(Vec<u8>, Vec<(&'a [u8], u32)>), Diagnostic> {
+    let total_bytes = 1usize + strings.iter().map(|string| string.len() + 1).sum::<usize>();
+    let mut dynstr = Vec::with_capacity(total_bytes);
+    dynstr.push(0);
     let mut offsets = Vec::with_capacity(strings.len());
-    for string in strings {
+    for &string in strings {
         let offset = checked_u32(dynstr.len(), "dynamic string offset")?;
-        offsets.push((string.clone(), offset));
-        dynstr.extend(string);
+        offsets.push((string, offset));
+        dynstr.extend_from_slice(string);
         dynstr.push(0);
     }
     Ok((dynstr, offsets))
 }
 
-fn string_offset(offsets: &[(Vec<u8>, u32)], string: &[u8]) -> Result<u32, Diagnostic> {
+fn string_offset(offsets: &[(&[u8], u32)], string: &[u8]) -> Result<u32, Diagnostic> {
     offsets
-        .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(string))
+        .binary_search_by(|(candidate, _)| candidate.cmp(&string))
         .map(|index| offsets[index].1)
         .map_err(|_| {
             Diagnostic::error("ELF dynamic string is absent from the canonical table")
@@ -536,41 +542,34 @@ fn string_offset(offsets: &[(Vec<u8>, u32)], string: &[u8]) -> Result<u32, Diagn
         })
 }
 
-fn assign_version_indexes(
-    pairs: &[(Vec<u8>, Vec<u8>)],
-) -> Result<Vec<((Vec<u8>, Vec<u8>), u16)>, Diagnostic> {
-    pairs
-        .iter()
-        .enumerate()
-        .map(|(index, pair)| {
-            let index = u16::try_from(index)
-                .ok()
-                .and_then(|index| index.checked_add(FIRST_REQUIRED_VERSION))
-                .filter(|index| *index <= VERSION_INDEX_MASK)
-                .ok_or_else(|| {
-                    Diagnostic::error(
-                        "ELF required-version count exceeds the unhidden version-index domain",
-                    )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
-                })?;
-            Ok((pair.clone(), index))
+fn validate_version_index_domain(pair_count: usize) -> Result<(), Diagnostic> {
+    let Some(last) = pair_count.checked_sub(1) else {
+        return Ok(());
+    };
+    u16::try_from(last)
+        .ok()
+        .and_then(|index| index.checked_add(FIRST_REQUIRED_VERSION))
+        .filter(|index| *index <= VERSION_INDEX_MASK)
+        .map(|_| ())
+        .ok_or_else(|| {
+            Diagnostic::error(
+                "ELF required-version count exceeds the unhidden version-index domain",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })
-        .collect()
 }
 
 fn version_index(
-    indexes: &[((Vec<u8>, Vec<u8>), u16)],
+    pairs: &[(&[u8], &[u8])],
     object: &[u8],
     version: &[u8],
 ) -> Result<u16, Diagnostic> {
     if version.is_empty() {
         return Ok(1);
     }
-    indexes
-        .binary_search_by(|((candidate_object, candidate_version), _)| {
-            (candidate_object.as_slice(), candidate_version.as_slice()).cmp(&(object, version))
-        })
-        .map(|index| indexes[index].1)
+    pairs
+        .binary_search(&(object, version))
+        .map(|index| FIRST_REQUIRED_VERSION + index as u16)
         .map_err(|_| {
             Diagnostic::error("ELF import lacks a canonical required-version index")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
@@ -633,34 +632,30 @@ fn build_gnu_hash(symbol_names: &[&[u8]]) -> Result<ElfGnuHash, Diagnostic> {
 }
 
 fn build_version_needs(
-    objects: &[Vec<u8>],
-    pairs: &[(Vec<u8>, Vec<u8>)],
-    indexes: &[((Vec<u8>, Vec<u8>), u16)],
-    strings: &[(Vec<u8>, u32)],
+    pairs: &[(&[u8], &[u8])],
+    strings: &[(&[u8], u32)],
 ) -> Result<Vec<ElfVersionNeed>, Diagnostic> {
-    let mut needs = Vec::with_capacity(objects.len());
-    let objects = objects
-        .iter()
-        .filter(|object| pairs.iter().any(|(candidate, _)| candidate == *object))
-        .collect::<Vec<_>>();
-    for (object_index, object) in objects.iter().copied().enumerate() {
-        let versions = pairs
-            .iter()
-            .filter(|(candidate, _)| candidate == object)
-            .map(|(_, version)| version)
-            .collect::<Vec<_>>();
-        let count = u16::try_from(versions.len()).map_err(|_| {
+    let mut needs = Vec::new();
+    let mut start = 0usize;
+    while start < pairs.len() {
+        let object = pairs[start].0;
+        let mut end = start + 1;
+        while end < pairs.len() && pairs[end].0 == object {
+            end += 1;
+        }
+        let group = &pairs[start..end];
+        let count = u16::try_from(group.len()).map_err(|_| {
             Diagnostic::error("ELF object version requirement count exceeds Elf64_Half")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
-        let mut auxiliaries = Vec::with_capacity(versions.len());
-        for (version_index_in_object, version) in versions.iter().enumerate() {
+        let mut auxiliaries = Vec::with_capacity(group.len());
+        for (offset_in_group, &(_, version)) in group.iter().enumerate() {
             auxiliaries.push(ElfVersionNeedAuxiliary {
                 hash: elf_hash(version),
                 flags: 0,
-                other: version_index(indexes, object, version)?,
+                other: FIRST_REQUIRED_VERSION + (start + offset_in_group) as u16,
                 name: string_offset(strings, version)?,
-                next_offset: if version_index_in_object + 1 == versions.len() {
+                next_offset: if offset_in_group + 1 == group.len() {
                     0
                 } else {
                     16
@@ -681,13 +676,14 @@ fn build_version_needs(
             count,
             file: string_offset(strings, object)?,
             auxiliary_offset: 16,
-            next_offset: if object_index + 1 == objects.len() {
+            next_offset: if end == pairs.len() {
                 0
             } else {
                 checked_u32(group_size, "ELF next version-need offset")?
             },
             auxiliaries,
         });
+        start = end;
     }
     Ok(needs)
 }

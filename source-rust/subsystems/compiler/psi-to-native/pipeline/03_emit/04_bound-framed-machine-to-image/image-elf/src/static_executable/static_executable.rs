@@ -80,42 +80,34 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
     } else {
         text.end..text.end
     };
-    let mut header = Vec::with_capacity(sections.text_offset);
+    let final_len = if has_data { data.end } else { text.end };
+    let mut bytes = Vec::with_capacity(final_len);
     write_elf_header(
-        &mut header,
+        &mut bytes,
         machine,
         entry_address,
         sections.text_offset,
         sections.data_offset,
     );
     write_text_program_header(
-        &mut header,
+        &mut bytes,
         sections.text_offset,
         text.len(),
         sections.page_size,
     );
     write_data_program_header(
-        &mut header,
+        &mut bytes,
         sections.data_offset,
         sections.data_address,
         data.len(),
         sections.data_memory_size,
         sections.page_size,
     );
-    header.resize(sections.text_offset, 0);
-
-    // Reuse the relocated code allocation for the file. The header and code
-    // share the first load segment; initialized data follows after page
-    // padding when present, otherwise the file ends at `text.end`.
-    let mut bytes = image.memory.text;
+    bytes.resize(sections.text_offset, 0);
+    bytes.extend_from_slice(&image.memory.text);
     if has_data {
-        bytes.reserve_exact(data.end - bytes.len());
-        bytes.splice(..0, header);
         bytes.resize(data.start, 0);
         bytes.extend_from_slice(&image.memory.data);
-    } else {
-        bytes.reserve_exact(sections.text_offset);
-        bytes.splice(..0, header);
     }
     let bytes = image::ImageBytes::from(bytes);
     let text_bytes = text.len();
