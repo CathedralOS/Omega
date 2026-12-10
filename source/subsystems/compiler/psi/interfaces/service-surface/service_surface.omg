@@ -1,0 +1,391 @@
+// Service surface membership projections, canonical segment ordering, and validation rules.
+// Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs` 1:1.
+// ServiceMembershipProjection canonical wire tags (Field=1 < Case=2 < FixedIndex=3).
+public const SERVICE_SEG_FIELD: u8 = 1u8;
+public const SERVICE_SEG_CASE: u8 = 2u8;
+public const SERVICE_SEG_FIXED_INDEX: u8 = 3u8;
+
+// ServiceMembershipSubject kinds (Input=0 < NormalResult=1 < NormalInput=2).
+public const SUBJ_INPUT: u8 = 0u8;
+public const SUBJ_NORMAL_RESULT: u8 = 1u8;
+public const SUBJ_NORMAL_INPUT: u8 = 2u8;
+
+// ServiceProgressEstablishmentRouteKind.
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 0u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 1u8;
+
+// ServiceEntryAuthorityFlow.
+public const AUTH_FLOW_ACCEPTS: u8 = 0u8;
+
+// Three-way ordering result.
+public const ORD_LESS: i8 = -1i8;
+public const ORD_EQUAL: i8 = 0i8;
+public const ORD_GREATER: i8 = 1i8;
+
+// Validation outcomes for `ServiceDomainMembership::validate_entries`.
+public const VALIDATE_OK: u8 = 0u8;
+public const VALIDATE_ERR_SUBJECT: u8 = 1u8;
+public const VALIDATE_ERR_IDENTITY_OR_ORDER: u8 = 2u8;
+
+public data ServiceMembershipSubject [copy] {
+    kind: u8;
+    index: u32;
+}
+
+public data ServiceMembershipSegment [copy] {
+    kind: u8;
+    name_start: u64;
+    name_len: u64;
+    fixed_index: u64;
+}
+
+public data ServiceDomainMembershipView [copy] {
+    subject: ServiceMembershipSubject;
+    seg_start: u64;
+    seg_len: u64;
+    domain_start: u64;
+    domain_len: u64;
+}
+
+public data OwnerNameSplit [copy] {
+    ok: bool;
+    owner_end: u64;
+    name_start: u64;
+}
+
+public machine membership_subject_has_subject(
+    subject: ServiceMembershipSubject,
+    parameters: u64,
+    has_result: bool
+) -> bool {
+    match subject.kind {
+        0u8 -> (subject.index as u64) < parameters,
+        1u8 -> has_result,
+        2u8 -> (subject.index as u64) < parameters,
+        _ -> false
+    }
+}
+
+public machine cmp_bytes(
+    pool: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> i8
+    requires a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start
+    terminates?
+{
+    scan(pool, a_start, b_start, a_len, b_len, 0u64)
+
+    machine scan(
+        pool: @[u8],
+        a_start: u64,
+        b_start: u64,
+        a_len: u64,
+        b_len: u64,
+        i: u64
+    ) -> i8
+        requires a_start <= pool.length
+            && a_len <= pool.length - a_start
+            && b_start <= pool.length
+            && b_len <= pool.length - b_start
+            && i <= a_len
+            && i <= b_len
+        terminates?
+    {
+        transition i < a_len && i < b_len {
+            true -> {
+                let ca: u8 = pool[a_start + i];
+                let cb: u8 = pool[b_start + i];
+                match ca < cb {
+                    true -> ORD_LESS,
+                    _ ->
+                        match ca > cb {
+                            true -> ORD_GREATER,
+                            _ -> scan(pool, a_start, b_start, a_len, b_len, i + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match a_len < b_len {
+                    true -> ORD_LESS,
+                    _ ->
+                        match a_len > b_len {
+                            true -> ORD_GREATER,
+                            _ -> ORD_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+public machine cmp_subject(
+    a: ServiceMembershipSubject,
+    b: ServiceMembershipSubject
+) -> i8 {
+    match a.kind < b.kind {
+        true -> ORD_LESS,
+        _ ->
+            match a.kind > b.kind {
+                true -> ORD_GREATER,
+                _ ->
+                    match a.kind == SUBJ_NORMAL_RESULT {
+                        true -> ORD_EQUAL,
+                        _ ->
+                            match a.index < b.index {
+                                true -> ORD_LESS,
+                                _ ->
+                                    match a.index > b.index {
+                                        true -> ORD_GREATER,
+                                        _ -> ORD_EQUAL
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Service wire order: Field (1) < Case (2) < FixedIndex (3).
+public machine cmp_segment(
+    a: ServiceMembershipSegment,
+    b: ServiceMembershipSegment,
+    names: @[u8]
+) -> i8
+    terminates?
+{
+    match a.kind < b.kind {
+        true -> ORD_LESS,
+        _ ->
+            match a.kind > b.kind {
+                true -> ORD_GREATER,
+                _ ->
+                    match a.kind == SERVICE_SEG_FIXED_INDEX {
+                        true ->
+                            match a.fixed_index < b.fixed_index {
+                                true -> ORD_LESS,
+                                _ ->
+                                    match a.fixed_index > b.fixed_index {
+                                        true -> ORD_GREATER,
+                                        _ -> ORD_EQUAL
+                                    }
+                            },
+                        _ ->
+                            match a.name_start <= names.length && a.name_len <= names.length - a.name_start && b.name_start <= names.length && b.name_len <= names.length - b.name_start {
+                                true -> cmp_bytes(names, a.name_start, a.name_len, b.name_start, b.name_len),
+                                _ -> ORD_EQUAL
+                            }
+                    }
+            }
+    }
+}
+
+public machine cmp_membership(
+    a: ServiceDomainMembershipView,
+    b: ServiceDomainMembershipView,
+    segs: @[ServiceMembershipSegment],
+    names: @[u8]
+) -> i8
+    terminates?
+{
+    let sc: i8 = cmp_subject(a.subject, b.subject);
+    match sc != ORD_EQUAL {
+        true -> sc,
+        _ -> cmp_paths(a, b, segs, names)
+    }
+
+    machine cmp_paths(
+        a: ServiceDomainMembershipView,
+        b: ServiceDomainMembershipView,
+        segs: @[ServiceMembershipSegment],
+        names: @[u8]
+    ) -> i8
+        terminates?
+    {
+        match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+            false -> ORD_EQUAL,
+            true -> loop_segs(a, b, segs, names, 0u64)
+        }
+    }
+
+    machine loop_segs(
+        a: ServiceDomainMembershipView,
+        b: ServiceDomainMembershipView,
+        segs: @[ServiceMembershipSegment],
+        names: @[u8],
+        i: u64
+    ) -> i8
+        requires a.seg_start <= segs.length
+            && a.seg_len <= segs.length - a.seg_start
+            && b.seg_start <= segs.length
+            && b.seg_len <= segs.length - b.seg_start
+            && i <= a.seg_len
+            && i <= b.seg_len
+        terminates?
+    {
+        transition i < a.seg_len && i < b.seg_len {
+            true -> {
+                let c: i8 = cmp_segment(segs[a.seg_start + i], segs[b.seg_start + i], names);
+                match c != ORD_EQUAL {
+                    true -> c,
+                    _ -> loop_segs(a, b, segs, names, i + 1u64)
+                }
+            },
+            _ ->
+                match a.seg_len < b.seg_len {
+                    true -> ORD_LESS,
+                    _ ->
+                        match a.seg_len > b.seg_len {
+                            true -> ORD_GREATER,
+                            _ -> cmp_domains(a, b, names)
+                        }
+                }
+        }
+    }
+
+    machine cmp_domains(
+        a: ServiceDomainMembershipView,
+        b: ServiceDomainMembershipView,
+        names: @[u8]
+    ) -> i8
+        terminates?
+    {
+        match a.domain_start <= names.length && a.domain_len <= names.length - a.domain_start && b.domain_start <= names.length && b.domain_len <= names.length - b.domain_start {
+            true -> cmp_bytes(names, a.domain_start, a.domain_len, b.domain_start, b.domain_len),
+            _ -> ORD_EQUAL
+        }
+    }
+}
+
+public machine membership_has_exact_identity(
+    entry: ServiceDomainMembershipView,
+    segs: @[ServiceMembershipSegment],
+    names: @[u8]
+) -> bool
+    terminates?
+{
+    match entry.domain_len > 0u64 && entry.domain_start <= names.length && entry.domain_len <= names.length - entry.domain_start && entry.seg_start <= segs.length
+            && entry.seg_len <= segs.length - entry.seg_start {
+        false -> false,
+        true -> check_segs(segs, names, entry.seg_start, entry.seg_len, 0u64)
+    }
+
+    machine check_segs(
+        segs: @[ServiceMembershipSegment],
+        names: @[u8],
+        start: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires start <= segs.length && len <= segs.length - start && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let s: ServiceMembershipSegment = segs[start + i];
+                let ok: bool = match s.kind == SERVICE_SEG_FIXED_INDEX {
+                    true -> true,
+                    _ ->
+                        (s.kind == SERVICE_SEG_FIELD || s.kind == SERVICE_SEG_CASE) && s.name_len > 0u64 && s.name_start <= names.length && s.name_len <= names.length - s.name_start
+                };
+                match ok {
+                    true -> check_segs(segs, names, start, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Single-pass validation preserving exact error precedence:
+// returns `VALIDATE_ERR_SUBJECT` if any entry has an out-of-range subject, else `VALIDATE_ERR_IDENTITY_OR_ORDER`
+// if any entry lacks an exact identity or entries are not strictly ordered, else `VALIDATE_OK`.
+public machine validate_domain_membership_entries(
+    entries: @[ServiceDomainMembershipView],
+    segs: @[ServiceMembershipSegment],
+    names: @[u8],
+    parameter_count: u64,
+    has_result: bool
+) -> u8
+    terminates?
+{
+    scan(entries, segs, names, parameter_count, has_result, 0u64, false)
+
+    machine scan(
+        entries: @[ServiceDomainMembershipView],
+        segs: @[ServiceMembershipSegment],
+        names: @[u8],
+        parameter_count: u64,
+        has_result: bool,
+        i: u64,
+        saw_id_or_order_err: bool
+    ) -> u8
+        requires i <= entries.length
+        terminates?
+    {
+        transition i < entries.length {
+            true -> check_one(entries, segs, names, parameter_count, has_result, i, saw_id_or_order_err),
+            _ ->
+                match saw_id_or_order_err {
+                    true -> VALIDATE_ERR_IDENTITY_OR_ORDER,
+                    _ -> VALIDATE_OK
+                }
+        }
+    }
+
+    machine check_one(
+        entries: @[ServiceDomainMembershipView],
+        segs: @[ServiceMembershipSegment],
+        names: @[u8],
+        parameter_count: u64,
+        has_result: bool,
+        i: u64,
+        saw_id_or_order_err: bool
+    ) -> u8
+        requires i < entries.length
+        terminates?
+    {
+        let cur: ServiceDomainMembershipView = entries[i];
+        match membership_subject_has_subject(cur.subject, parameter_count, has_result) {
+            false -> VALIDATE_ERR_SUBJECT,
+            true -> {
+                let id_bad: bool = !saw_id_or_order_err && !membership_has_exact_identity(cur, segs, names);
+                let ord_bad: bool = match !saw_id_or_order_err && !id_bad && i > 0u64 {
+                    true -> cmp_membership(entries[i - 1u64], cur, segs, names) != ORD_LESS,
+                    _ -> false
+                };
+                scan(entries, segs, names, parameter_count, has_result, i + 1u64, saw_id_or_order_err || id_bad || ord_bad)
+            }
+        }
+    }
+}
+
+// Splits `nominated` at the last `"::"` (`rsplit_once("::")`), returning `(owner_end, name_start)`.
+public machine split_nominated_entry_requirement(
+    nominated: @[u8]
+) -> OwnerNameSplit
+    terminates?
+{
+    match nominated.length < 2u64 {
+        true -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 },
+        _ -> scan_back(nominated, nominated.length - 1u64)
+    }
+
+    machine scan_back(
+        s: @[u8],
+        idx: u64
+    ) -> OwnerNameSplit
+        requires idx < s.length
+        terminates?
+    {
+        transition idx > 0u64 {
+            true ->
+                match s[idx] == 58u8 && s[idx - 1u64] == 58u8 {
+                    true -> OwnerNameSplit { ok: true, owner_end: idx - 1u64, name_start: idx + 1u64 },
+                    _ -> scan_back(s, idx - 1u64)
+                },
+            _ -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 }
+        }
+    }
+}

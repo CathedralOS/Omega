@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use service_surface_test.omg as sstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_service_surface" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = builder.tests.group::<|sstest|::ServiceSurfaceTests::run, |sstest|::with_service_surface_bufs>();
+}

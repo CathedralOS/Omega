@@ -1,0 +1,219 @@
+// Unit tests for `source/subsystems/compiler/psi/interfaces/service-surface/`.
+
+use {wire}/digest_encoder.omg as dde;
+use identities.omg as id;
+use service_surface.omg as ss;
+use commitment.omg as cmt;
+
+public data ServiceSurfaceTestBufs {
+    table: |id|::ProviderIdentityTable;
+    dde: |dde|::DomainDigestEncoder;
+}
+
+public trait ServiceSurfaceTests {
+    machine run(
+        bufs: @mutable ServiceSurfaceTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ServiceSurfaceTestFn = machine(bufs: @mutable ServiceSurfaceTestBufs) crashes? Trap terminates?;
+
+public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ServiceSurfaceTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine digest_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool
+    terminates?
+{
+    loop_eq(a, b, 0u64)
+
+    machine loop_eq(
+        a: [u8; 32],
+        b: [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_provider_identity_table(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+    terminates?
+{
+    |id|::provider_table_init(@mutable bufs.table);
+    let s1: [u8; 8] = "Fs::Read";
+    let s2: [u8; 9] = "Fs::Write";
+    let id1: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @s1[..]);
+    let id2: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @s2[..]);
+    let id1_dup: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @s1[..]);
+    require_true(|id|::provider_id_is_valid(id1) && id1.raw == 1u32);
+    require_true(|id|::provider_id_is_valid(id2) && id2.raw == 2u32);
+    require_true(id1_dup.raw == id1.raw);
+    require_true(|id|::provider_table_find(@bufs.table, @s2[..]).raw == 2u32);
+    let sp2: |id|::ProviderIdentitySpan = |id|::provider_table_span(@bufs.table, id2);
+    require_true(sp2.start == 8u64 && sp2.len == 9u64);
+    let sp0: |id|::ProviderIdentitySpan = |id|::provider_table_span(@bufs.table, |id|::provider_id_invalid());
+    require_true(sp0.len == 0u64);
+}
+
+public machine test_service_wire_order_and_membership_validation(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Wire order: Field("z") < Case("a") < FixedIndex(2) < FixedIndex(10).
+    let names: [u8; 7] = "zarootz";
+    let segs: [|ss|::ServiceMembershipSegment; 4] = [
+        |ss|::ServiceMembershipSegment {
+            kind: |ss|::SERVICE_SEG_FIELD,
+            name_start: 0u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        },
+        |ss|::ServiceMembershipSegment {
+            kind: |ss|::SERVICE_SEG_CASE,
+            name_start: 1u64,
+            name_len: 1u64,
+            fixed_index: 0u64
+        },
+        |ss|::ServiceMembershipSegment {
+            kind: |ss|::SERVICE_SEG_FIXED_INDEX,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 2u64
+        },
+        |ss|::ServiceMembershipSegment {
+            kind: |ss|::SERVICE_SEG_FIXED_INDEX,
+            name_start: 0u64,
+            name_len: 0u64,
+            fixed_index: 10u64
+        }
+    ];
+    let res_subj: |ss|::ServiceMembershipSubject = |ss|::ServiceMembershipSubject { kind: |ss|::SUBJ_NORMAL_RESULT, index: 0u32 };
+    let ordered: [|ss|::ServiceDomainMembershipView; 5] = [
+        |ss|::ServiceDomainMembershipView {
+            subject: res_subj,
+            seg_start: 0u64,
+            seg_len: 0u64,
+            domain_start: 2u64,
+            domain_len: 4u64
+        },
+        |ss|::ServiceDomainMembershipView {
+            subject: res_subj,
+            seg_start: 0u64,
+            seg_len: 1u64,
+            domain_start: 1u64,
+            domain_len: 1u64
+        },
+        |ss|::ServiceDomainMembershipView {
+            subject: res_subj,
+            seg_start: 1u64,
+            seg_len: 1u64,
+            domain_start: 1u64,
+            domain_len: 1u64
+        },
+        |ss|::ServiceDomainMembershipView {
+            subject: res_subj,
+            seg_start: 2u64,
+            seg_len: 1u64,
+            domain_start: 1u64,
+            domain_len: 1u64
+        },
+        |ss|::ServiceDomainMembershipView {
+            subject: res_subj,
+            seg_start: 3u64,
+            seg_len: 1u64,
+            domain_start: 1u64,
+            domain_len: 1u64
+        }
+    ];
+    require_true(|ss|::validate_domain_membership_entries(@ordered[..], @segs[..], @names[..], 1u64, true) == |ss|::VALIDATE_OK);
+    // Rejects when has_result == false.
+    require_true(|ss|::validate_domain_membership_entries(@ordered[..], @segs[..], @names[..], 1u64, false) == |ss|::VALIDATE_ERR_SUBJECT);
+
+    // Rejects reversed order.
+    let reversed: [|ss|::ServiceDomainMembershipView; 2] = [ordered[2u64], ordered[1u64]];
+    require_true(|ss|::validate_domain_membership_entries(@reversed[..], @segs[..], @names[..], 1u64, true) == |ss|::VALIDATE_ERR_IDENTITY_OR_ORDER);
+
+    // `rsplit_once("::")` for nominated entry requirements.
+    let nom: [u8; 16] = "Pkg::Entry::main";
+    let spl: |ss|::OwnerNameSplit = |ss|::split_nominated_entry_requirement(@nom[..]);
+    require_true(spl.ok && spl.owner_end == 10u64 && spl.name_start == 12u64);
+    let no_sep: [u8; 4] = "main";
+    require_true(!|ss|::split_nominated_entry_requirement(@no_sep[..]).ok);
+
+    // Silence unused bufs.
+    |id|::provider_table_init(@mutable bufs.table);
+}
+
+public machine test_declared_type_signature_framing(
+    bufs: @mutable ServiceSurfaceTestBufs
+)
+    satisfies ServiceSurfaceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parameter framing separates ("a","bc") from ("ab","c") and ("a","b") from ("b","a").
+    let pool: [u8; 3] = "abc";
+    let res_d: [u8; 1] = "d";
+    let p_a_bc: [|cmt|::TextSpan; 2] = [
+        |cmt|::TextSpan { start: 0u64, len: 1u64 },
+        |cmt|::TextSpan { start: 1u64, len: 2u64 }
+    ];
+    let p_ab_c: [|cmt|::TextSpan; 2] = [
+        |cmt|::TextSpan { start: 0u64, len: 2u64 },
+        |cmt|::TextSpan { start: 2u64, len: 1u64 }
+    ];
+    let p_empty: [|cmt|::TextSpan; 1] = [|cmt|::TextSpan { start: 0u64, len: 0u64 }];
+    let empty_res: [u8; 0] = [];
+
+    let d1: |cmt|::DeclaredTypeSignatureResult = |cmt|::declared_type_signature(@mutable bufs.dde, @p_a_bc[..], @pool[..], @res_d[..]);
+    let d2: |cmt|::DeclaredTypeSignatureResult = |cmt|::declared_type_signature(@mutable bufs.dde, @p_ab_c[..], @pool[..], @res_d[..]);
+    require_true(d1.ok && d2.ok && !digest_eq(d1.digest, d2.digest));
+
+    // Rejects empty parameter or empty result.
+    require_true(!|cmt|::declared_type_signature(@mutable bufs.dde, @p_empty[..], @pool[..], @res_d[..]).ok);
+    require_true(!|cmt|::declared_type_signature(@mutable bufs.dde, @p_a_bc[..], @pool[..], @empty_res[..]).ok);
+}

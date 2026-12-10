@@ -77,24 +77,36 @@ impl ServiceSurface {
                 }
             }
         }
-        let mut methods = self.methods.iter().collect::<Vec<_>>();
-        methods.sort_by(|left, right| {
-            left.name.cmp(&right.name).then_with(|| {
-                self.identity_text(left.requirement_identity)
-                    .cmp(self.identity_text(right.requirement_identity))
-            })
-        });
-        encoder.len(methods.len());
-        for method in &methods {
-            encoder.service_method(method, &self.identities);
-            method_suffix(method, encoder.output);
-        }
-        // The trailer pairs each declaration's canonical type signature
-        // with the same sorted method roster as the preceding contract.
-        for method in methods {
-            encoder
-                .output
-                .service_contract_bytes(&method.declared_type_signature);
+        encoder.len(self.methods.len());
+        if self.methods.len() <= 1 {
+            for method in &self.methods {
+                encoder.service_method(method, &self.identities);
+                method_suffix(method, encoder.output);
+            }
+            for method in &self.methods {
+                encoder
+                    .output
+                    .service_contract_bytes(&method.declared_type_signature);
+            }
+        } else {
+            let mut methods = self.methods.iter().collect::<Vec<_>>();
+            methods.sort_by(|left, right| {
+                left.name.cmp(&right.name).then_with(|| {
+                    self.identity_text(left.requirement_identity)
+                        .cmp(self.identity_text(right.requirement_identity))
+                })
+            });
+            for method in &methods {
+                encoder.service_method(method, &self.identities);
+                method_suffix(method, encoder.output);
+            }
+            // The trailer pairs each declaration's canonical type signature
+            // with the same sorted method roster as the preceding contract.
+            for method in methods {
+                encoder
+                    .output
+                    .service_contract_bytes(&method.declared_type_signature);
+            }
         }
     }
 }
@@ -162,27 +174,26 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
             self.string(identities.text(*identity));
         }
 
-        let mut entry_claims = method.entry_claims.iter().collect::<Vec<_>>();
-        entry_claims.sort_by_cached_key(|claim| {
-            (
-                claim.parameter_index,
-                identities.text(claim.carrier_identity).to_owned(),
-                claim.domain.clone(),
-            )
-        });
-        self.len(entry_claims.len());
-        for claim in entry_claims {
-            self.len(claim.parameter_index);
-            self.string(identities.text(claim.carrier_identity));
-            self.string(&claim.domain);
-            self.byte(match claim.predicate_presence {
-                language_core::DomainPredicatePresence::Absent => 0,
-                language_core::DomainPredicatePresence::Present => 1,
+        self.len(method.entry_claims.len());
+        if method.entry_claims.len() <= 1 {
+            for claim in &method.entry_claims {
+                self.entry_claim(claim, identities);
+            }
+        } else {
+            let mut entry_claims = method.entry_claims.iter().collect::<Vec<_>>();
+            entry_claims.sort_by(|left, right| {
+                left.parameter_index
+                    .cmp(&right.parameter_index)
+                    .then_with(|| {
+                        identities
+                            .text(left.carrier_identity)
+                            .cmp(identities.text(right.carrier_identity))
+                    })
+                    .then_with(|| left.domain.cmp(&right.domain))
             });
-            self.carry_policy(claim.effective_carry);
-            self.byte(match claim.authority_flow {
-                ServiceEntryAuthorityFlow::Accepts => 0,
-            });
+            for claim in entry_claims {
+                self.entry_claim(claim, identities);
+            }
         }
 
         self.byte(match method.completion {
@@ -198,12 +209,19 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
             self.byte(1);
             self.string(identities.text(method.result_type_identity));
         }
-        let mut result_claims = method.result_claims.iter().collect::<Vec<_>>();
-        result_claims.sort_by(|left, right| left.domain.cmp(&right.domain));
-        self.len(result_claims.len());
-        for claim in result_claims {
-            self.string(&claim.domain);
-            self.carry_policy(claim.effective_carry);
+        self.len(method.result_claims.len());
+        if method.result_claims.len() <= 1 {
+            for claim in &method.result_claims {
+                self.string(&claim.domain);
+                self.carry_policy(claim.effective_carry);
+            }
+        } else {
+            let mut result_claims = method.result_claims.iter().collect::<Vec<_>>();
+            result_claims.sort_by(|left, right| left.domain.cmp(&right.domain));
+            for claim in result_claims {
+                self.string(&claim.domain);
+                self.carry_policy(claim.effective_carry);
+            }
         }
         self.len(method.domain_memberships.len());
         for membership in &method.domain_memberships {
@@ -276,23 +294,58 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
             .service_contract_bytes(&method.admitted_same_stack_bytes.to_le_bytes());
         self.bool(method.terminates_guarantee);
 
-        let mut premises = method.termination_premises.iter().collect::<Vec<_>>();
-        premises.sort_by(|left, right| {
-            left.profile
-                .cmp(&right.profile)
-                .then_with(|| left.subject.cmp(&right.subject))
-                .then_with(|| left.subject_projections.cmp(&right.subject_projections))
-        });
-        self.len(premises.len());
-        for premise in premises {
-            self.string(&premise.profile);
-            match premise.subject {
-                ServiceProgressSubject::Parameter(index) => {
-                    self.byte(1);
-                    self.len(index);
-                }
+        self.len(method.termination_premises.len());
+        if method.termination_premises.len() <= 1 {
+            for premise in &method.termination_premises {
+                self.termination_premise(premise, identities);
             }
-            self.strings(&premise.subject_projections);
+        } else {
+            let mut premises = method.termination_premises.iter().collect::<Vec<_>>();
+            premises.sort_by(|left, right| {
+                left.profile
+                    .cmp(&right.profile)
+                    .then_with(|| left.subject.cmp(&right.subject))
+                    .then_with(|| left.subject_projections.cmp(&right.subject_projections))
+            });
+            for premise in premises {
+                self.termination_premise(premise, identities);
+            }
+        }
+    }
+
+    fn entry_claim(&mut self, claim: &ServiceEntryClaim, identities: &ProviderIdentityTable) {
+        self.len(claim.parameter_index);
+        self.string(identities.text(claim.carrier_identity));
+        self.string(&claim.domain);
+        self.byte(match claim.predicate_presence {
+            language_core::DomainPredicatePresence::Absent => 0,
+            language_core::DomainPredicatePresence::Present => 1,
+        });
+        self.carry_policy(claim.effective_carry);
+        self.byte(match claim.authority_flow {
+            ServiceEntryAuthorityFlow::Accepts => 0,
+        });
+    }
+
+    fn termination_premise(
+        &mut self,
+        premise: &ServiceProgressPremise,
+        identities: &ProviderIdentityTable,
+    ) {
+        self.string(&premise.profile);
+        match premise.subject {
+            ServiceProgressSubject::Parameter(index) => {
+                self.byte(1);
+                self.len(index);
+            }
+        }
+        self.strings(&premise.subject_projections);
+        self.len(premise.establishment_routes.len());
+        if premise.establishment_routes.len() <= 1 {
+            for route in &premise.establishment_routes {
+                self.establishment_route(route, identities);
+            }
+        } else {
             let mut routes = premise.establishment_routes.iter().collect::<Vec<_>>();
             routes.sort_by(|left, right| {
                 left.kind.cmp(&right.kind).then_with(|| {
@@ -301,15 +354,22 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                         .cmp(identities.text(right.requirement_identity))
                 })
             });
-            self.len(routes.len());
             for route in routes {
-                self.byte(match route.kind {
-                    ServiceProgressEstablishmentRouteKind::CheckedRequirement => 0,
-                    ServiceProgressEstablishmentRouteKind::BoundaryRequirement => 1,
-                });
-                self.string(identities.text(route.requirement_identity));
+                self.establishment_route(route, identities);
             }
         }
+    }
+
+    fn establishment_route(
+        &mut self,
+        route: &ServiceProgressEstablishmentRoute,
+        identities: &ProviderIdentityTable,
+    ) {
+        self.byte(match route.kind {
+            ServiceProgressEstablishmentRouteKind::CheckedRequirement => 0,
+            ServiceProgressEstablishmentRouteKind::BoundaryRequirement => 1,
+        });
+        self.string(identities.text(route.requirement_identity));
     }
 }
 

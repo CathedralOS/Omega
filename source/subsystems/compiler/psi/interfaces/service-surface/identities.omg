@@ -1,0 +1,186 @@
+// Dense 1-based `ProviderIdentityId` and flat string-pool `ProviderIdentityTable`.
+// Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs::identities` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const MAX_PROVIDER_IDENTITIES: u64 = 128u64;
+public const MAX_PROVIDER_POOL_BYTES: u64 = 4096u64;
+
+public data ProviderIdentityId [copy] {
+    raw: u32;
+}
+
+public data ProviderIdentitySpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ProviderIdentityTable {
+    count: u64;
+    starts: [u64; 128];
+    lens: [u64; 128];
+    pool_len: u64;
+    pool: [u8; 4096];
+}
+
+public machine provider_id_invalid(
+) -> ProviderIdentityId {
+    ProviderIdentityId { raw: 0u32 }
+}
+
+public machine provider_id_is_valid(
+    id: ProviderIdentityId
+) -> bool {
+    id.raw != 0u32
+}
+
+public machine provider_table_init(
+    table: @mutable ProviderIdentityTable
+) {
+    table.count = 0u64;
+    table.pool_len = 0u64;
+}
+
+machine pool_eq(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    text: @[u8]
+) -> bool
+    requires start <= pool.length && len <= pool.length - start
+    terminates?
+{
+    match text.length == len {
+        true -> cmp_loop(pool, start, text, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        pool: @[u8],
+        start: u64,
+        text: @[u8],
+        i: u64
+    ) -> bool
+        requires start <= pool.length && text.length <= pool.length - start && i <= text.length
+        terminates?
+    {
+        transition i < text.length {
+            true ->
+                match pool[start + i] == text[i] {
+                    true -> cmp_loop(pool, start, text, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine provider_table_find(
+    table: @ProviderIdentityTable,
+    text: @[u8]
+) -> ProviderIdentityId
+    terminates?
+{
+    let n: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
+        true -> table.count,
+        _ -> MAX_PROVIDER_IDENTITIES
+    };
+    scan(table, text, 0u64, n)
+
+    machine scan(
+        table: @ProviderIdentityTable,
+        text: @[u8],
+        i: u64,
+        n: u64
+    ) -> ProviderIdentityId
+        requires i <= n && n <= MAX_PROVIDER_IDENTITIES
+        terminates?
+    {
+        transition i < n {
+            true -> check_slot(table, text, i, n),
+            _ -> provider_id_invalid()
+        }
+    }
+
+    machine check_slot(
+        table: @ProviderIdentityTable,
+        text: @[u8],
+        i: u64,
+        n: u64
+    ) -> ProviderIdentityId
+        requires i < n && n <= MAX_PROVIDER_IDENTITIES
+        terminates?
+    {
+        let start: u64 = table.starts[i];
+        let len: u64 = table.lens[i];
+        match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
+            true ->
+                match pool_eq(@table.pool[..], start, len, text) {
+                    true -> ProviderIdentityId { raw: (i + 1u64) as u32 },
+                    _ -> scan(table, text, i + 1u64, n)
+                },
+            _ -> scan(table, text, i + 1u64, n)
+        }
+    }
+}
+
+// Interns `text` into `table`, returning existing or newly allocated 1-based `ProviderIdentityId`,
+// or invalid id (`raw == 0`) if capacity is exceeded.
+public machine provider_table_intern(
+    table: @mutable ProviderIdentityTable,
+    text: @[u8]
+) -> ProviderIdentityId
+    terminates?
+{
+    let existing: ProviderIdentityId = provider_table_find(table, text);
+    match provider_id_is_valid(existing) {
+        true -> existing,
+        _ -> append_new(table, text)
+    }
+
+    machine append_new(
+        table: @mutable ProviderIdentityTable,
+        text: @[u8]
+    ) -> ProviderIdentityId
+        terminates?
+    {
+        let slot: u64 = table.count;
+        let p_len: u64 = table.pool_len;
+        match slot < MAX_PROVIDER_IDENTITIES && p_len <= MAX_PROVIDER_POOL_BYTES && text.length <= MAX_PROVIDER_POOL_BYTES - p_len {
+            false -> provider_id_invalid(),
+            true -> {
+                let wr: |cb|::WriteResult = |cb|::write_bytes(@mutable table.pool[..], p_len, text);
+                match wr.ok {
+                    false -> provider_id_invalid(),
+                    true -> {
+                        table.starts[slot] = p_len;
+                        table.lens[slot] = text.length;
+                        table.count = slot + 1u64;
+                        table.pool_len = p_len + text.length;
+                        ProviderIdentityId { raw: (slot + 1u64) as u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns `(start, len)` into `table.pool` for `id`, or `(0, 0)` when invalid.
+public machine provider_table_span(
+    table: @ProviderIdentityTable,
+    id: ProviderIdentityId
+) -> ProviderIdentitySpan {
+    let raw: u64 = id.raw as u64;
+    match raw > 0u64 && raw <= table.count && raw <= MAX_PROVIDER_IDENTITIES {
+        false -> ProviderIdentitySpan { start: 0u64, len: 0u64 },
+        true -> {
+            let slot: u64 = raw - 1u64;
+            let start: u64 = table.starts[slot];
+            let len: u64 = table.lens[slot];
+            match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
+                true -> ProviderIdentitySpan { start: start, len: len },
+                _ -> ProviderIdentitySpan { start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}

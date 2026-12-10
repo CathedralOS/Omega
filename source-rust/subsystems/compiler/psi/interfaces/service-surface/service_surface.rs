@@ -31,8 +31,8 @@ pub mod identities {
 
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct ProviderIdentityTable {
-        texts: Vec<Box<str>>,
-        slots: std::collections::HashMap<Box<str>, ProviderIdentityId>,
+        texts: Vec<std::sync::Arc<str>>,
+        slots: std::collections::HashMap<std::sync::Arc<str>, ProviderIdentityId>,
     }
 
     impl ProviderIdentityTable {
@@ -41,8 +41,8 @@ pub mod identities {
                 return *identity;
             }
             let identity = ProviderIdentityId::from_slot(self.texts.len());
-            let text: Box<str> = text.into();
-            self.texts.push(text.clone());
+            let text: std::sync::Arc<str> = std::sync::Arc::from(text);
+            self.texts.push(std::sync::Arc::clone(&text));
             self.slots.insert(text, identity);
             identity
         }
@@ -540,15 +540,20 @@ impl ServiceDomainMembership {
         parameter_count: usize,
         has_result: bool,
     ) -> Result<(), &'static str> {
-        if entries
-            .iter()
-            .any(|row| !row.has_subject(parameter_count, has_result))
-        {
-            return Err("domain membership names a subject outside the signature");
+        let mut identity_or_order_invalid = false;
+        let mut previous: Option<&Self> = None;
+        for row in entries {
+            if !row.has_subject(parameter_count, has_result) {
+                return Err("domain membership names a subject outside the signature");
+            }
+            if !identity_or_order_invalid
+                && (!row.has_exact_identity() || previous.is_some_and(|prev| prev >= row))
+            {
+                identity_or_order_invalid = true;
+            }
+            previous = Some(row);
         }
-        if entries.iter().any(|row| !row.has_exact_identity())
-            || entries.windows(2).any(|pair| pair[0] >= pair[1])
-        {
+        if identity_or_order_invalid {
             return Err("domain memberships must name distinct, ordered projections and domains");
         }
         Ok(())
