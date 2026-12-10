@@ -1,0 +1,227 @@
+// Legalized operation plan sealing, preparation receipts, function ABI lookup,
+// and prepared callable invocation routing.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations/src/lib.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/execution_facts.omg as ef;
+use {target_vocabulary}/publication.omg as pubf;
+
+// LegalizedExactIntegerOperator tags.
+public const EXACT_OP_ADD: u8 = 0u8;
+public const EXACT_OP_SUBTRACT: u8 = 1u8;
+public const EXACT_OP_DIVIDE: u8 = 2u8;
+public const EXACT_OP_MULTIPLY: u8 = 3u8;
+public const EXACT_OP_REMAINDER: u8 = 4u8;
+
+// PreparedExecutionPlan::seal error codes.
+public const PLAN_SEAL_OK: u8 = 0u8;
+public const PLAN_SEAL_ERR_NO_EXECUTION: u8 = 1u8;
+public const PLAN_SEAL_ERR_ROOTS_MISMATCH: u8 = 2u8;
+
+public data LegalizedFunctionSummary [copy] {
+    machine_id: u64;
+    instruction_count: u64;
+}
+
+public data FunctionAbiRow [copy] {
+    machine_id: u64;
+    param_count: u32;
+    has_result: bool;
+}
+
+public data LegalizedOperationPlanSummary [copy] {
+    psi: |fi|::TerminalPsiIdentity;
+    optimization_unit: [u8; 32];
+    work_schedule_marker: u64;
+    target: |tp|::NativeTarget;
+    has_profile: bool;
+    profile: u8;
+    entry: u64;
+    has_execution: bool;
+    execution_roots: |ef|::NativeExecutionRoots;
+}
+
+public data PreparationReceipt [copy] {
+    validator_id: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule_marker: u64;
+    target: |tp|::NativeTarget;
+    function_count: u64;
+}
+
+public data PlanSealResult [copy] {
+    error: u8;
+    receipt: PreparationReceipt;
+}
+
+public data IndexLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+// Binary search `function_abis` (sorted by `machine_id`).
+public machine plan_find_function_abi(
+    abis: @[FunctionAbiRow],
+    machine_id: u64
+) -> IndexLookup
+    terminates?
+{
+    search(abis, 0u64, abis.length, machine_id)
+
+    machine search(
+        abis: @[FunctionAbiRow],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> IndexLookup
+        requires lo <= hi && hi <= abis.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let v: u64 = abis[mid].machine_id;
+                transition v == target {
+                    true -> IndexLookup { found: true, index: mid },
+                    _ -> {
+                        transition v < target {
+                            true -> search(abis, mid + 1u64, hi, target),
+                            _ -> search(abis, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> IndexLookup { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine plan_find_function(
+    functions: @[LegalizedFunctionSummary],
+    machine_id: u64
+) -> IndexLookup
+    terminates?
+{
+    scan(functions, machine_id, 0u64)
+
+    machine scan(
+        functions: @[LegalizedFunctionSummary],
+        target: u64,
+        i: u64
+    ) -> IndexLookup
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                transition functions[i].machine_id == target {
+                    true -> IndexLookup { found: true, index: i },
+                    _ -> scan(functions, target, i + 1u64)
+                }
+            },
+            _ -> IndexLookup { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Total target instruction count across all scalar functions (saturating on u64 overflow).
+public machine plan_target_operation_count(
+    functions: @[LegalizedFunctionSummary]
+) -> u64
+    terminates?
+{
+    sum_loop(functions, 0u64, 0u64)
+
+    machine sum_loop(
+        functions: @[LegalizedFunctionSummary],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                let c: u64 = functions[i].instruction_count;
+                let next: u64 = match c > 18446744073709551615u64 - acc {
+                    true -> 18446744073709551615u64,
+                    _ -> acc + c
+                };
+                sum_loop(functions, i + 1u64, next)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `PreparedExecutionPlan::seal`.
+public machine seal_prepared_execution_plan(
+    plan: LegalizedOperationPlanSummary,
+    function_count: u64,
+    validator_id: [u8; 32]
+) -> PlanSealResult
+    terminates?
+{
+    let empty_receipt: PreparationReceipt = PreparationReceipt {
+        validator_id: validator_id,
+        optimization_unit: plan.optimization_unit,
+        work_schedule_marker: plan.work_schedule_marker,
+        target: plan.target,
+        function_count: 0u64
+    };
+    transition !plan.has_execution {
+        true -> PlanSealResult { error: PLAN_SEAL_ERR_NO_EXECUTION, receipt: empty_receipt },
+        _ -> {
+            let same_psi: bool = |pubf|::terminal_id_eq(plan.execution_roots.psi, plan.psi);
+            let same_unit: bool = |pubf|::digest32_eq(@plan.execution_roots.optimization_unit, @plan.optimization_unit);
+            let roots_ok: bool = same_psi && same_unit && plan.execution_roots.work_schedule_marker == plan.work_schedule_marker && plan.execution_roots.entry == plan.entry;
+            transition !roots_ok {
+                true -> PlanSealResult { error: PLAN_SEAL_ERR_ROOTS_MISMATCH, receipt: empty_receipt },
+                _ ->
+                    PlanSealResult {
+                        error: PLAN_SEAL_OK,
+                        receipt: PreparationReceipt {
+                            validator_id: validator_id,
+                            optimization_unit: plan.optimization_unit,
+                            work_schedule_marker: plan.work_schedule_marker,
+                            target: plan.target,
+                            function_count: function_count
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `PreparedExecutionPlan::callable_invocations_from`:
+// checks the O(1)/O(log n) execution summary roster first, then confirms membership in `functions`.
+public machine plan_callable_invocations_from(
+    main_entry: u64,
+    execution_entries: @[|ef|::EntrySummarySpan],
+    functions: @[LegalizedFunctionSummary],
+    query_entry: u64
+) -> IndexLookup
+    terminates?
+{
+    transition query_entry == main_entry {
+        true -> {
+            transition plan_find_function(functions, query_entry).found {
+                true -> IndexLookup { found: true, index: 0u64 },
+                _ -> IndexLookup { found: false, index: 0u64 }
+            }
+        },
+        _ -> {
+            let idx: u64 = |ef|::find_entry_summary(execution_entries, query_entry);
+            transition idx >= execution_entries.length {
+                true -> IndexLookup { found: false, index: 0u64 },
+                _ -> {
+                    transition plan_find_function(functions, query_entry).found {
+                        true -> IndexLookup { found: true, index: idx + 1u64 },
+                        _ -> IndexLookup { found: false, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

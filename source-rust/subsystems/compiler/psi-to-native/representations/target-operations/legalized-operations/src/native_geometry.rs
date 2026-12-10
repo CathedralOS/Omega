@@ -174,8 +174,12 @@ impl<'a> NativeGeometries<'a> {
         target: NativeTarget,
     ) -> Result<Self, NonDenseIdentities> {
         let mut catalogs = declarations.collect::<Vec<_>>();
-        catalogs.sort_unstable_by_key(|(rows, bounds)| Self::key(rows, *bounds));
-        catalogs.dedup_by_key(|(rows, bounds)| Self::key(rows, *bounds));
+        if catalogs.len() > 1 {
+            if !catalogs.is_sorted_by_key(|(rows, bounds)| Self::key(rows, *bounds)) {
+                catalogs.sort_unstable_by_key(|(rows, bounds)| Self::key(rows, *bounds));
+            }
+            catalogs.dedup_by_key(|(rows, bounds)| Self::key(rows, *bounds));
+        }
         Ok(Self {
             catalogs: catalogs
                 .into_iter()
@@ -214,6 +218,9 @@ impl<'a> NativeGeometries<'a> {
         inputs: StorageLayoutInputs<'_>,
     ) -> Option<&NativeGeometry<'a>> {
         let key = Self::key(declarations, inputs);
+        if let [only] = self.catalogs.as_slice() {
+            return (Self::key(only, only.storage_inputs()) == key).then_some(only);
+        }
         let position = self
             .catalogs
             .binary_search_by_key(&key, |geometry| {
@@ -261,7 +268,7 @@ impl<'a, T> NativeInput<'a, T> {
         }
     }
 
-    pub fn geometry(&self) -> &'a NativeGeometry<'a> {
+    pub const fn geometry(&self) -> &'a NativeGeometry<'a> {
         self.geometry
     }
 }
@@ -295,7 +302,9 @@ impl<'a> NativeFunction<'a> {
                     }
                 }
             }
-            rows.sort_unstable_by_key(|row| row.place);
+            if !rows.is_sorted_by_key(|row| row.place) {
+                rows.sort_unstable_by_key(|row| row.place);
+            }
             rows
         });
         let first = rows.partition_point(|row| row.place < place);

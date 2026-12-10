@@ -163,26 +163,19 @@ fn validate_call_source(
             }
             validate_completion(call, ownership, claim_sources, receipts)
         }
-        NativeCallOrigin::Authored => {
-            if call.claim_transfers.is_empty() {
-                return ownership
-                    .is_empty()
-                    .then_some(())
-                    .ok_or(LegalizedCallSourceError::OwnershipMismatch);
+        NativeCallOrigin::Authored => match ownership {
+            [] if call.claim_transfers.is_empty() => Ok(()),
+            [OwnershipEvent::ClaimTransfer(claims)]
+                if claims.len() == call.claim_transfers.len()
+                    && claims
+                        .iter()
+                        .zip(&call.claim_transfers)
+                        .all(|(claim, transfer)| *claim == transfer.claim) =>
+            {
+                Ok(())
             }
-            match ownership {
-                [OwnershipEvent::ClaimTransfer(claims)]
-                    if claims.len() == call.claim_transfers.len()
-                        && claims
-                            .iter()
-                            .zip(&call.claim_transfers)
-                            .all(|(claim, transfer)| *claim == transfer.claim) =>
-                {
-                    Ok(())
-                }
-                _ => Err(LegalizedCallSourceError::OwnershipMismatch),
-            }
-        }
+            _ => Err(LegalizedCallSourceError::OwnershipMismatch),
+        },
         NativeCallOrigin::InstalledProvider {
             boundary,
             provider,
@@ -272,13 +265,8 @@ fn validate_completion(
     {
         return Err(LegalizedCallSourceError::CompletionEvidenceMismatch);
     }
-    if receipts.is_empty() {
-        return ownership
-            .is_empty()
-            .then_some(())
-            .ok_or(LegalizedCallSourceError::OwnershipMismatch);
-    }
     match ownership {
+        [] if receipts.is_empty() => Ok(()),
         [OwnershipEvent::ClaimCompletion(completed)] if completed.as_slice() == receipts => Ok(()),
         _ => Err(LegalizedCallSourceError::OwnershipMismatch),
     }

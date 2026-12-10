@@ -1,0 +1,313 @@
+// Shared native geometry catalog indexing, exact integer cast carrier checks,
+// and per-place structural producer lookup.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations/src/native_geometry.rs` 1:1.
+
+use {target_vocabulary}/arithmetic.omg as arith;
+
+public data CatalogSliceKey [copy] {
+    decl_ptr: u64;
+    decl_len: u64;
+    seq_ptr: u64;
+    seq_len: u64;
+    pkg_ptr: u64;
+    pkg_len: u64;
+    exec_ptr: u64;
+    exec_len: u64;
+    disable_x86_vec128: bool;
+}
+
+public data StructuralProducer [copy] {
+    place_id: u64;
+    block_idx: u64;
+    inst_idx: u64;
+}
+
+public data ProducerRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CatalogLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine catalog_key_eq(
+    a: CatalogSliceKey,
+    b: CatalogSliceKey
+) -> bool {
+    a.decl_ptr == b.decl_ptr && a.decl_len == b.decl_len && a.seq_ptr == b.seq_ptr && a.seq_len == b.seq_len && a.pkg_ptr == b.pkg_ptr && a.pkg_len == b.pkg_len
+        && a.exec_ptr == b.exec_ptr && a.exec_len == b.exec_len && a.disable_x86_vec128 == b.disable_x86_vec128
+}
+
+public machine catalog_key_lt(
+    a: CatalogSliceKey,
+    b: CatalogSliceKey
+) -> bool {
+    transition a.decl_ptr != b.decl_ptr {
+        true -> {
+            a.decl_ptr < b.decl_ptr
+        },
+        _ -> {
+            transition a.decl_len != b.decl_len {
+                true -> {
+                    a.decl_len < b.decl_len
+                },
+                _ -> {
+                    transition a.seq_ptr != b.seq_ptr {
+                        true -> {
+                            a.seq_ptr < b.seq_ptr
+                        },
+                        _ -> {
+                            transition a.seq_len != b.seq_len {
+                                true -> {
+                                    a.seq_len < b.seq_len
+                                },
+                                _ -> {
+                                    transition a.pkg_ptr != b.pkg_ptr {
+                                        true -> {
+                                            a.pkg_ptr < b.pkg_ptr
+                                        },
+                                        _ -> {
+                                            transition a.pkg_len != b.pkg_len {
+                                                true -> {
+                                                    a.pkg_len < b.pkg_len
+                                                },
+                                                _ -> {
+                                                    transition a.exec_ptr != b.exec_ptr {
+                                                        true -> {
+                                                            a.exec_ptr < b.exec_ptr
+                                                        },
+                                                        _ -> {
+                                                            transition a.exec_len != b.exec_len {
+                                                                true -> {
+                                                                    a.exec_len < b.exec_len
+                                                                },
+                                                                _ -> {
+                                                                    !a.disable_x86_vec128 && b.disable_x86_vec128
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeGeometries::get` with an O(1) single-catalog fast path.
+public machine find_catalog_key(
+    keys: @[CatalogSliceKey],
+    len: u64,
+    target: CatalogSliceKey
+) -> CatalogLookup
+    requires len <= keys.length
+    terminates?
+{
+    transition len == 0u64 {
+        true -> CatalogLookup { found: false, index: 0u64 },
+        _ -> {
+            transition len == 1u64 {
+                true ->
+                    match catalog_key_eq(keys[0u64], target) {
+                        true -> CatalogLookup { found: true, index: 0u64 },
+                        _ -> CatalogLookup { found: false, index: 0u64 }
+                    },
+                _ -> search(keys, 0u64, len, target)
+            }
+        }
+    }
+
+    machine search(
+        keys: @[CatalogSliceKey],
+        lo: u64,
+        hi: u64,
+        target: CatalogSliceKey
+    ) -> CatalogLookup
+        requires lo <= hi && hi <= keys.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let k: CatalogSliceKey = keys[mid];
+                transition catalog_key_eq(k, target) {
+                    true -> CatalogLookup { found: true, index: mid },
+                    _ -> {
+                        transition catalog_key_lt(k, target) {
+                            true -> search(keys, mid + 1u64, hi, target),
+                            _ -> search(keys, lo, mid, target)
+                        }
+                    }
+                }
+            },
+            _ -> CatalogLookup { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `exact_cast_has_native_carriers`: both carriers must be register-sized
+// fixed integers (`1..=64` bits) and `source.can_exact_cast_to(target)`.
+public machine exact_cast_has_native_carriers(
+    source: |arith|::ClosedIntegerDesc,
+    target: |arith|::ClosedIntegerDesc
+) -> bool {
+    let src_ok: bool = source.carrier == |arith|::CARRIER_FIXED && source.bits >= 1u16 && source.bits <= 64u16;
+    let dst_ok: bool = target.carrier == |arith|::CARRIER_FIXED && target.bits >= 1u16 && target.bits <= 64u16;
+    src_ok && dst_ok
+}
+
+// Sort `producers[0..len]` by `place_id` (skipping sort if already non-decreasing).
+public machine sort_structural_producers(
+    rows: @mutable [StructuralProducer],
+    len: u64
+)
+    requires len <= rows.length
+    terminates?
+{
+    transition len <= 1u64 {
+        true -> done(),
+        _ -> {
+            transition is_sorted(rows, len, 1u64) {
+                true -> done(),
+                _ -> insertion_sort(rows, len, 1u64)
+            }
+        }
+    }
+
+    machine done() {
+    }
+
+    machine is_sorted(
+        rows: @[StructuralProducer],
+        len: u64,
+        i: u64
+    ) -> bool
+        requires len <= rows.length && i >= 1u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition rows[i - 1u64].place_id > rows[i].place_id {
+                    true -> false,
+                    _ -> is_sorted(rows, len, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine insertion_sort(
+        rows: @mutable [StructuralProducer],
+        len: u64,
+        i: u64
+    )
+        requires len <= rows.length && i >= 1u64 && i <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let key: StructuralProducer = rows[i];
+                shift_right(rows, i, key);
+                insertion_sort(rows, len, i + 1u64)
+            },
+            _ -> done()
+        }
+    }
+
+    machine shift_right(
+        rows: @mutable [StructuralProducer],
+        j: u64,
+        key: StructuralProducer
+    )
+        requires j < rows.length
+        terminates?
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: StructuralProducer = rows[j - 1u64];
+                transition prev.place_id > key.place_id {
+                    true -> {
+                        rows[j] = prev;
+                        shift_right(rows, j - 1u64, key)
+                    },
+                    _ -> {
+                        rows[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                rows[0u64] = key;
+            }
+        }
+    }
+}
+
+// Mirrors `NativeFunction::structural_result_instructions`: `partition_point` + contiguous span.
+public machine find_structural_producers_range(
+    rows: @[StructuralProducer],
+    len: u64,
+    place_id: u64
+) -> ProducerRange
+    requires len <= rows.length
+    terminates?
+{
+    let first: u64 = lower_bound(rows, 0u64, len, place_id);
+    transition first > len {
+        true -> ProducerRange { start: 0u64, len: 0u64 },
+        _ -> {
+            let count: u64 = count_matching(rows, len, place_id, first, 0u64);
+            ProducerRange { start: first, len: count }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[StructuralProducer],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition rows[mid].place_id < target {
+                    true -> lower_bound(rows, mid + 1u64, hi, target),
+                    _ -> lower_bound(rows, lo, mid, target)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine count_matching(
+        rows: @[StructuralProducer],
+        len: u64,
+        target: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires len <= rows.length && i <= len && acc <= i
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                transition rows[i].place_id == target {
+                    true -> count_matching(rows, len, target, i + 1u64, acc + 1u64),
+                    _ -> acc
+                }
+            },
+            _ -> acc
+        }
+    }
+}

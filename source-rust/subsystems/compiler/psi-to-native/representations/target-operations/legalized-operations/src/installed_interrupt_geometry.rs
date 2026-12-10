@@ -7,6 +7,7 @@ use terminal_psi::{
 fn failure(reason: &'static str) -> &'static str {
     reason
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstalledInterruptOperandLayout {
     pub table_bytes: u32,
     pub gdt_bytes: u32,
