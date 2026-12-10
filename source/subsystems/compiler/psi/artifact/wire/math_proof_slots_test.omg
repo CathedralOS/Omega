@@ -1,0 +1,226 @@
+// Unit & parity tests for `math_proof_slots.omg`.
+
+use math_proof_slots.omg as mp;
+
+public data MathProofSlotsTestBufs {
+    actual: |mp|::MpModuleModel;
+    expected: |mp|::MpModuleModel;
+    scratch: |mp|::MpSlotScratch;
+    interner: |mp|::MpTermRowInterner;
+    ids: [u64; 5];
+    row_a: [u8; 4];
+    row_b: [u8; 4];
+    row_c: [u8; 3];
+}
+
+public trait MathProofSlotsTests {
+    machine run(
+        bufs: @mutable MathProofSlotsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data MathProofSlotsTestFn = machine(bufs: @mutable MathProofSlotsTestBufs) crashes? Trap terminates?;
+
+public machine with_math_proof_slots_bufs<const Test: MathProofSlotsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: MathProofSlotsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine setup_valid_module(
+    m: @mutable |mp|::MpModuleModel
+)
+    reaches none
+    terminates?
+{
+    m.identities[0] = 0u64;
+    m.identities[1] = 101u64;
+    m.identities[2] = 202u64;
+    m.identities_len = 3u64;
+
+    m.carriers[0] = |mp|::MpCarrierRow { type_identity: 1u32, carrier_key_hash: 9001u64 };
+    m.carriers[1] = |mp|::MpCarrierRow { type_identity: 2u32, carrier_key_hash: 9002u64 };
+    m.carriers_len = 2u64;
+
+    m.ops[0] = |mp|::MpOpSlotInput {
+        kind: 1u8,
+        ordinal: 0u64,
+        op_id: 10u64,
+        callee_id: 2u64,
+        callee_decl_hash: 777u64,
+        has_math: true,
+        formals_sig: 55u64,
+        actuals_len: 1u32,
+        formals_len: 1u32
+    };
+    m.ops_len = 1u64;
+
+    // Machine 1: block 1 (has call op 0 + conditional to blocks 2 and 3), block 2 (jump to 3), block 3 (none).
+    m.blocks[0] = |mp|::MpBlockInput {
+        block_id: 1u64,
+        ops_start: 0u32,
+        ops_len: 1u32,
+        block_formals_sig: 11u64,
+        term_kind: |mp|::MP_TERM_CONDITIONAL,
+        edge_a: 100u64,
+        target_a: 2u64,
+        has_math_a: true,
+        actuals_a: 1u32,
+        edge_b: 101u64,
+        target_b: 3u64,
+        has_math_b: true,
+        actuals_b: 2u32
+    };
+    m.blocks[1] = |mp|::MpBlockInput {
+        block_id: 2u64,
+        ops_start: 0u32,
+        ops_len: 0u32,
+        block_formals_sig: 22u64,
+        term_kind: |mp|::MP_TERM_JUMP,
+        edge_a: 102u64,
+        target_a: 3u64,
+        has_math_a: true,
+        actuals_a: 2u32,
+        edge_b: 0u64,
+        target_b: 0u64,
+        has_math_b: false,
+        actuals_b: 0u32
+    };
+    m.blocks[2] = |mp|::MpBlockInput {
+        block_id: 3u64,
+        ops_start: 0u32,
+        ops_len: 0u32,
+        block_formals_sig: 33u64,
+        term_kind: |mp|::MP_TERM_NONE,
+        edge_a: 0u64,
+        target_a: 0u64,
+        has_math_a: false,
+        actuals_a: 0u32,
+        edge_b: 0u64,
+        target_b: 0u64,
+        has_math_b: false,
+        actuals_b: 0u32
+    };
+    m.blocks_len = 3u64;
+
+    m.machines[0] = |mp|::MpMachineInput {
+        machine_id: 1u64,
+        decl_hash: 500u64,
+        contract_formals_sig: 10u64,
+        blocks_start: 0u32,
+        blocks_len: 3u32
+    };
+    m.machines_len = 1u64;
+}
+
+public machine test_identity_table_and_term_row_interner(
+    bufs: @mutable MathProofSlotsTestBufs
+)
+    satisfies MathProofSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Positive identity table: [0, 10, 20, 30, 40].
+    bufs.ids[0] = 0u64;
+    bufs.ids[1] = 10u64;
+    bufs.ids[2] = 20u64;
+    bufs.ids[3] = 30u64;
+    bufs.ids[4] = 40u64;
+    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_OK);
+
+    // Negative 1: non-empty entry 0 refused.
+    bufs.ids[0] = 1u64;
+    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
+    bufs.ids[0] = 0u64;
+
+    // Negative 2: empty tail entry refused.
+    bufs.ids[3] = 0u64;
+    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
+    bufs.ids[3] = 30u64;
+
+    // Negative 3: duplicate tail entry refused.
+    bufs.ids[4] = 20u64;
+    assert_ok(|mp|::mp_validate_identity_table(@bufs.ids[..], @mutable bufs.scratch) == |mp|::MP_ERR_IDENTITY_TABLE);
+    bufs.ids[4] = 40u64;
+
+    // Flat byte-slab term-row interner deduplicates identical rows and preserves distinct rows.
+    |mp|::mp_interner_reset(@mutable bufs.interner);
+    bufs.row_a[0] = 1u8;
+    bufs.row_a[1] = 2u8;
+    bufs.row_a[2] = 3u8;
+    bufs.row_a[3] = 4u8;
+    bufs.row_b[0] = 1u8;
+    bufs.row_b[1] = 2u8;
+    bufs.row_b[2] = 3u8;
+    bufs.row_b[3] = 5u8;
+    bufs.row_c[0] = 1u8;
+    bufs.row_c[1] = 2u8;
+    bufs.row_c[2] = 3u8;
+
+    let idx0: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]);
+    let idx1: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_b[..]);
+    let idx0_dup: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]);
+    let idx2: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]);
+    let idx2_dup: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]);
+    assert_ok(idx0 == 0u32 && idx1 == 1u32 && idx0_dup == 0u32 && idx2 == 2u32 && idx2_dup == 2u32);
+    assert_ok(bufs.interner.count == 3u64 && bufs.interner.row_bytes_len == 11u64);
+}
+
+public machine test_math_proof_slot_collection_and_binding(
+    bufs: @mutable MathProofSlotsTestBufs
+)
+    satisfies MathProofSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    setup_valid_module(@mutable bufs.actual);
+    setup_valid_module(@mutable bufs.expected);
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
+    assert_ok(bufs.scratch.actual_len == 4u64);
+
+    // Negative 1: duplicate carrier type_identity -> MP_ERR_KERNEL_CARRIER.
+    bufs.actual.carriers[1].type_identity = 1u32;
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_KERNEL_CARRIER);
+    bufs.actual.carriers[1].type_identity = 2u32;
+
+    // Negative 2: duplicate carrier identity text -> MP_ERR_SOURCE_CARRIER.
+    bufs.actual.identities[2] = 101u64;
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
+    bufs.actual.identities[2] = 202u64;
+
+    // Negative 3: duplicate block_id in machine -> MP_ERR_SOURCE_CARRIER.
+    bufs.actual.blocks[2].block_id = 2u64;
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
+    bufs.actual.blocks[2].block_id = 3u64;
+
+    // Negative 4: callee declaration hash mismatch on call slot -> MP_ERR_SOURCE_CARRIER.
+    bufs.actual.ops[0].callee_decl_hash = 888u64;
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
+    bufs.actual.ops[0].callee_decl_hash = 777u64;
+
+    // Negative 5: destination block formal signature mismatch on conditional edge -> MP_ERR_SOURCE_CARRIER.
+    bufs.actual.blocks[2].block_formals_sig = 99u64;
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_ERR_SOURCE_CARRIER);
+    bufs.actual.blocks[2].block_formals_sig = 33u64;
+
+    assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
+}

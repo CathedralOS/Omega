@@ -3,6 +3,7 @@ use wire_test.omg as wtest;
 use call_validation_test.omg as cvtest;
 use proof_scope_test.omg as pstest;
 use target_layouts_test.omg as tltest;
+use math_proof_slots_test.omg as mptest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -14,4 +15,5 @@ machine build(
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();
     _ = builder.tests.group::<|tltest|::TargetLayoutsTests::run, |tltest|::with_target_layouts_bufs>();
+    _ = builder.tests.group::<|mptest|::MathProofSlotsTests::run, |mptest|::with_math_proof_slots_bufs>();
 }

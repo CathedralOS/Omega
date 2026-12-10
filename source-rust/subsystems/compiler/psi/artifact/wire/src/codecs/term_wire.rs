@@ -37,8 +37,6 @@ pub(crate) mod contract_wire {
 pub(crate) use psi_declaration_encoding::terms::integer as integer_math_term_wire;
 
 pub(crate) mod mathematical_proof_evidence_wire {
-    use std::collections::HashMap;
-
     use mathematical_kernel::{
         Declaration, DeclarationKind, Level, MathematicalProofEvidence, Sort, Term, TermArena,
         TermHandle,
@@ -72,10 +70,15 @@ pub(crate) mod mathematical_proof_evidence_wire {
             unit: [$($u_tag:literal => $u_var:ident),* $(,)?],
             handles: [$($h_tag:literal => $h_var:ident { $($field:ident),+ }),* $(,)?],
         ) => {
-            fn simple_children(term: &Term) -> Vec<TermHandle> {
+            fn visit_simple_children_rev(term: &Term, mut push: impl FnMut(TermHandle)) {
                 match *term {
-                    $(Term::$h_var { $($field),+ } => vec![$($field),+],)*
-                    _ => Vec::new(),
+                    $(Term::$h_var { $($field),+ } => {
+                        let children = [$($field),+];
+                        for child in children.into_iter().rev() {
+                            push(child);
+                        }
+                    })*
+                    _ => {}
                 }
             }
 
@@ -290,11 +293,23 @@ pub(crate) mod mathematical_proof_evidence_wire {
         )
     }
 
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        let mut acc = 14695981039346656037u64;
+        for &byte in bytes {
+            acc = (acc ^ u64::from(byte)).wrapping_mul(1099511628211u64);
+        }
+        acc
+    }
+
     struct MathematicalTermWriter<'arena> {
         arena: &'arena TermArena,
         nodes: Writer,
         by_handle: Vec<Option<u32>>,
-        by_bytes: HashMap<Vec<u8>, u32>,
+        row_bytes: Vec<u8>,
+        row_offsets: Vec<u32>,
+        row_hashes: Vec<u64>,
+        previous: Vec<u32>,
+        buckets: Vec<u32>,
         count: u32,
     }
 
@@ -304,7 +319,11 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 arena,
                 nodes,
                 by_handle: Vec::new(),
-                by_bytes: HashMap::new(),
+                row_bytes: Vec::new(),
+                row_offsets: vec![0],
+                row_hashes: Vec::new(),
+                previous: Vec::new(),
+                buckets: Vec::new(),
                 count: 0,
             }
         }
@@ -322,6 +341,38 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 self.by_handle.resize(slot + 1, None);
             }
             self.by_handle[slot] = Some(index);
+        }
+
+        fn grow_buckets(&mut self) {
+            let new_len = (self.buckets.len() * 2).max(64);
+            let mask = new_len - 1;
+            self.buckets.clear();
+            self.buckets.resize(new_len, u32::MAX);
+            for (index, &hash) in self.row_hashes.iter().enumerate() {
+                let bucket = (hash as usize) & mask;
+                self.previous[index] = self.buckets[bucket];
+                self.buckets[bucket] = index as u32;
+            }
+        }
+
+        fn find_row(&self, hash: u64, bytes: &[u8]) -> Option<u32> {
+            if self.buckets.is_empty() {
+                return None;
+            }
+            let mask = self.buckets.len() - 1;
+            let mut cursor = self.buckets[(hash as usize) & mask];
+            while cursor != u32::MAX {
+                let idx = cursor as usize;
+                if self.row_hashes[idx] == hash {
+                    let start = self.row_offsets[idx] as usize;
+                    let end = self.row_offsets[idx + 1] as usize;
+                    if &self.row_bytes[start..end] == bytes {
+                        return Some(cursor);
+                    }
+                }
+                cursor = self.previous[idx];
+            }
+            None
         }
 
         /// Appends `handle` and every term it reaches, children before parents,
@@ -345,7 +396,7 @@ pub(crate) mod mathematical_proof_evidence_wire {
                             ));
                         }
                         pending.push(Step::Emit(handle));
-                        pending.extend(simple_children(&term).into_iter().rev().map(Step::Visit));
+                        visit_simple_children_rev(&term, |child| pending.push(Step::Visit(child)));
                     }
                     Step::Emit(handle) => {
                         if self.row(handle).is_none() {
@@ -366,13 +417,29 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 &mut node,
             )?;
             let bytes = node.finish();
-            if let Some(&index) = self.by_bytes.get(&bytes) {
+            let hash = fnv1a64(&bytes);
+            if let Some(index) = self.find_row(hash, &bytes) {
                 self.set_row(handle, index);
                 return Ok(());
             }
             let index = self.count;
             self.nodes.bytes(&bytes);
-            self.by_bytes.insert(bytes, index);
+            self.row_bytes.extend_from_slice(&bytes);
+            let offset = u32::try_from(self.row_bytes.len()).map_err(|_| {
+                CodecError::MalformedMathematicalProofEvidence(
+                    "mathematical term table exceeds wire limits",
+                )
+            })?;
+            self.row_offsets.push(offset);
+            self.row_hashes.push(hash);
+            self.previous.push(u32::MAX);
+            if (self.count as usize + 1) * 2 >= self.buckets.len() {
+                self.grow_buckets();
+            } else {
+                let bucket = (hash as usize) & (self.buckets.len() - 1);
+                self.previous[index as usize] = self.buckets[bucket];
+                self.buckets[bucket] = index;
+            }
             self.set_row(handle, index);
             self.count += 1;
             Ok(())
