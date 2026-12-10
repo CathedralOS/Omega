@@ -1,0 +1,192 @@
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as de;
+use publication_and_identities.omg as pi;
+use runtime_layout.omg as rl;
+
+public data NaTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    id_buf: [u8; 64];
+    data_buf: [u8; 128];
+    layout: |rl|::RuntimeCodeLayout;
+    seals: |pi|::SealedProviderTable;
+}
+
+public data NaTestFn = machine(bufs: @mutable NaTestBufs) crashes? Trap terminates?;
+
+public machine with_na_bufs<const Test: NaTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: NaTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait NativeArtifactTests {
+    machine run(
+        bufs: @mutable NaTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine put_u64_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u64
+)
+    requires buf.length >= 8u64 && off <= buf.length - 8u64
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
+    buf[off] = b[0u64];
+    buf[off + 1u64] = b[1u64];
+    buf[off + 2u64] = b[2u64];
+    buf[off + 3u64] = b[3u64];
+    buf[off + 4u64] = b[4u64];
+    buf[off + 5u64] = b[5u64];
+    buf[off + 6u64] = b[6u64];
+    buf[off + 7u64] = b[7u64];
+}
+
+public machine test_publication_digests_and_occurrence_identities(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+    terminates?
+{
+    let c_bytes_a: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    let c_bytes_b: [u8; 4] = [127u8, 69u8, 76u8, 71u8];
+    let cdig_a: [u8; 32] = |pi|::executable_container_digest(@mutable bufs.enc, @c_bytes_a[..]);
+    let cdig_a2: [u8; 32] = |pi|::executable_container_digest(@mutable bufs.enc, @c_bytes_a[..]);
+    let cdig_b: [u8; 32] = |pi|::executable_container_digest(@mutable bufs.enc, @c_bytes_b[..]);
+    require_ok(|pi|::bytes32_eq(cdig_a, cdig_a2));
+    require_ok(!|pi|::bytes32_eq(cdig_a, cdig_b));
+
+    mutable art_id: [u8; 32];
+    mutable sym_dig: [u8; 32];
+    mutable inv_dig: [u8; 32];
+    art_id[0u64] = 1u8;
+    sym_dig[0u64] = 2u8;
+    inv_dig[0u64] = 3u8;
+    let sem: [u8; 4] = [10u8, 20u8, 30u8, 40u8];
+    let tgt: [u8; 2] = [1u8, 1u8];
+
+    let in_no_bnd: [u8; 32] = |pi|::native_publication_inputs_digest(@mutable bufs.enc, art_id, @sem[..], @tgt[..], sym_dig, false, 0u64, inv_dig, 99u64);
+    let in_with_bnd: [u8; 32] = |pi|::native_publication_inputs_digest(@mutable bufs.enc, art_id, @sem[..], @tgt[..], sym_dig, true, 0u64, inv_dig, 99u64);
+    require_ok(!|pi|::bytes32_eq(in_no_bnd, in_with_bnd));
+
+    let ev_a: [u8; 32] = |pi|::native_publication_evidence_digest(@mutable bufs.enc, art_id, in_no_bnd, 77u64, inv_dig, 99u64, 4u64, cdig_a);
+    let ev_b: [u8; 32] = |pi|::native_publication_evidence_digest(@mutable bufs.enc, art_id, in_no_bnd, 78u64, inv_dig, 99u64, 4u64, cdig_a);
+    require_ok(!|pi|::bytes32_eq(ev_a, ev_b));
+
+    let path1: [u8; 5] = [47u8, 97u8, 47u8, 98u8, 99u8];
+    let path2: [u8; 5] = [47u8, 97u8, 47u8, 98u8, 100u8];
+    let inst1: [u8; 32] = |pi|::executable_installation_evidence_digest(@mutable bufs.enc, ev_a, 77u64, @path1[..], 4u64, cdig_a);
+    let inst2: [u8; 32] = |pi|::executable_installation_evidence_digest(@mutable bufs.enc, ev_a, 77u64, @path2[..], 4u64, cdig_a);
+    require_ok(!|pi|::bytes32_eq(inst1, inst2));
+
+    // Occurrence identity byte widths.
+    let op_r: |pi|::EncodeResult = |pi|::encode_operator_occurrence_identity(@mutable bufs.id_buf[..], 1u64, 2u64, 3u64);
+    require_ok(op_r.ok && op_r.len == 24u64);
+    let bnd_op: |pi|::EncodeResult = |pi|::encode_boundary_occurrence_identity(@mutable bufs.id_buf[..], 1u64, |pi|::SITE_OPERATION, 10u64, 0u32, 5u64, 0u64);
+    require_ok(bnd_op.ok && bnd_op.len == 33u64 && bufs.id_buf[8u64] == |pi|::SITE_OPERATION);
+    let bnd_cln: |pi|::EncodeResult = |pi|::encode_boundary_occurrence_identity(@mutable bufs.id_buf[..], 1u64, |pi|::SITE_CLEANUP, 10u64, 2u32, 5u64, 0u64);
+    require_ok(bnd_cln.ok && bnd_cln.len == 37u64 && bufs.id_buf[8u64] == |pi|::SITE_CLEANUP);
+    require_ok(!|pi|::encode_boundary_occurrence_identity(@mutable bufs.id_buf[..], 1u64, 9u8, 10u64, 0u32, 5u64, 0u64).ok);
+}
+
+public machine test_runtime_code_layout_decoding_and_uniqueness(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+    terminates?
+{
+    // Text at [0x10000, 0x10400), Data at 0x20000. Descriptor at offset 8 -> regions at 0x20020.
+    // Header: entry=0x10040, region_addr=0x20020, count=2
+    // Regions: [0x10000, len=0x80), [0x10100, len=0x40) (strictly non-overlapping, first includes entry).
+    put_u64_le(@mutable bufs.data_buf[..], 8u64, 65600u64); // 0x10040
+    put_u64_le(@mutable bufs.data_buf[..], 16u64, 131104u64); // 0x20020
+    put_u64_le(@mutable bufs.data_buf[..], 24u64, 2u64);
+    put_u64_le(@mutable bufs.data_buf[..], 32u64, 65536u64); // 0x10000
+    put_u64_le(@mutable bufs.data_buf[..], 40u64, 128u64);
+    put_u64_le(@mutable bufs.data_buf[..], 48u64, 65792u64); // 0x10100
+    put_u64_le(@mutable bufs.data_buf[..], 56u64, 64u64);
+
+    let ok: bool = |rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 8u64, @mutable bufs.layout);
+    require_ok(ok);
+    require_ok(bufs.layout.machine_id == 7u64 && bufs.layout.entry == 65600u64 && bufs.layout.region_count == 2u64);
+    require_ok(bufs.layout.region_bases[0u64] == 65536u64 && bufs.layout.region_lengths[0u64] == 128u64);
+    require_ok(bufs.layout.region_bases[1u64] == 65792u64 && bufs.layout.region_lengths[1u64] == 64u64);
+
+    // Reject unaligned offset (4).
+    require_ok(!|rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 4u64, @mutable bufs.layout));
+    // Reject touching/overlapping region (second base == first end 65664).
+    put_u64_le(@mutable bufs.data_buf[..], 48u64, 65664u64);
+    require_ok(!|rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 8u64, @mutable bufs.layout));
+    // Reject entry outside regions (restore valid region 2, move entry into gap 0x10090).
+    put_u64_le(@mutable bufs.data_buf[..], 48u64, 65792u64);
+    put_u64_le(@mutable bufs.data_buf[..], 8u64, 65680u64);
+    require_ok(!|rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 8u64, @mutable bufs.layout));
+
+    // Root descriptor uniqueness.
+    let uniq: [|rl|::RootDescriptorKey; 2] = [
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 8u64 },
+        |rl|::RootDescriptorKey { machine_id: 2u64, data_offset: 64u64 }
+    ];
+    let dup_m: [|rl|::RootDescriptorKey; 2] = [
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 8u64 },
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 64u64 }
+    ];
+    let dup_o: [|rl|::RootDescriptorKey; 2] = [
+        |rl|::RootDescriptorKey { machine_id: 1u64, data_offset: 8u64 },
+        |rl|::RootDescriptorKey { machine_id: 2u64, data_offset: 8u64 }
+    ];
+    require_ok(|rl|::validate_unique_root_descriptors(@uniq[..]));
+    require_ok(!|rl|::validate_unique_root_descriptors(@dup_m[..]));
+    require_ok(!|rl|::validate_unique_root_descriptors(@dup_o[..]));
+}
+
+public machine test_sealed_provider_classification(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable d1: [u8; 32];
+    mutable d2: [u8; 32];
+    mutable d3: [u8; 32];
+    d1[0u64] = 11u8;
+    d2[0u64] = 22u8;
+    d3[0u64] = 33u8;
+
+    // Duplicate req_hash 200: first-wins must keep d1, NOT d3.
+    let src: [|pi|::SealedProviderEntry; 3] = [
+        |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: d1 },
+        |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: d2 },
+        |pi|::SealedProviderEntry { req_hash: 200u64, plan_digest: d3 }
+    ];
+    require_ok(|pi|::build_sealed_provider_table(@src[..], @mutable bufs.seals));
+    require_ok(bufs.seals.count == 2u64);
+    let r200: |pi|::SealLookup = |pi|::lookup_sealed_provider(@bufs.seals, 200u64);
+    let r100: |pi|::SealLookup = |pi|::lookup_sealed_provider(@bufs.seals, 100u64);
+    let r300: |pi|::SealLookup = |pi|::lookup_sealed_provider(@bufs.seals, 300u64);
+    require_ok(r200.found && |pi|::bytes32_eq(r200.plan_digest, d1));
+    require_ok(r100.found && |pi|::bytes32_eq(r100.plan_digest, d2));
+    require_ok(!r300.found);
+}

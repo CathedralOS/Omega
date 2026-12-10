@@ -1274,12 +1274,12 @@ impl NativeSelectedProviderPlan {
                     .filter(|row| row.provider_plan_report_identity == report_identity)
                     .cloned()
                     .collect();
-                projected.requirement_identities.sort();
+                projected.requirement_identities.sort_unstable();
                 projected.requirement_identities.dedup();
                 projected
             })
             .collect::<Vec<_>>();
-        plans.sort_by_key(Self::report_identity);
+        plans.sort_unstable_by_key(Self::report_identity);
         plans
     }
 
@@ -1288,7 +1288,7 @@ impl NativeSelectedProviderPlan {
         plan_digest: NativeSelectedProviderPlanDigest,
         mut requirement_identities: Vec<String>,
     ) -> Self {
-        requirement_identities.sort();
+        requirement_identities.sort_unstable();
         requirement_identities.dedup();
         Self {
             report_identity,

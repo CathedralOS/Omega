@@ -1,0 +1,622 @@
+// Publication receipt BLAKE3 digests, canonical physical occurrence identity
+// encoding, and first-wins sealed-provider requirement classification.
+// Mirrors `publication.rs`, `physical/identity_bytes.rs`, and
+// `component_description.rs` in `native-artifact`.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as de;
+
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_EXTERNAL_COMPLETION: u8 = 1u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const SITE_CLEANUP: u8 = 3u8;
+
+public const MAX_SEALED_REQS: u64 = 32u64;
+
+public data SealedProviderEntry [copy] {
+    req_hash: u64;
+    plan_digest: [u8; 32];
+}
+
+public data SealedProviderTable {
+    count: u64;
+    entries: [SealedProviderEntry; 32];
+}
+
+public data SealLookup [copy] {
+    found: bool;
+    plan_digest: [u8; 32];
+}
+
+public data EncodeResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public machine bytes32_eq_loop(
+    a: [u8; 32],
+    b: [u8; 32],
+    i: u64
+) -> bool
+    requires i <= 32u64
+    terminates by 32u64 - i
+{
+    transition i < 32u64 {
+        true ->
+            match a[i] != b[i] {
+                true -> false,
+                _ -> bytes32_eq_loop(a, b, i + 1u64)
+            },
+        _ -> true
+    }
+}
+
+public machine bytes32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    bytes32_eq_loop(a, b, 0u64)
+}
+
+// Mirrors `publication.rs::executable_container_digest`.
+// Domain: "omega.published-executable-container.blake3.v1\0" (47 bytes)
+public machine executable_container_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    container_bytes: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 47] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        112u8,
+        117u8,
+        98u8,
+        108u8,
+        105u8,
+        115u8,
+        104u8,
+        101u8,
+        100u8,
+        45u8,
+        101u8,
+        120u8,
+        101u8,
+        99u8,
+        117u8,
+        116u8,
+        97u8,
+        98u8,
+        108u8,
+        101u8,
+        45u8,
+        99u8,
+        111u8,
+        110u8,
+        116u8,
+        97u8,
+        105u8,
+        110u8,
+        101u8,
+        114u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        49u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_bytes(enc, container_bytes);
+    |de|::dde_finish(enc)
+}
+
+// Mirrors `publication.rs::native_publication_inputs_digest`.
+// Domain: "omega.native-publication-inputs.blake3.v2\0" (42 bytes)
+public machine native_publication_inputs_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    native_artifact_id: [u8; 32],
+    semantic_bytes: @[u8],
+    target_wire_id: @[u8],
+    final_symbol_digest: [u8; 32],
+    has_boundary_report: bool,
+    boundary_report_fp: u64,
+    inventory_digest: [u8; 32],
+    inventory_report_fp: u64
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 42] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        112u8,
+        117u8,
+        98u8,
+        108u8,
+        105u8,
+        99u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        45u8,
+        105u8,
+        110u8,
+        112u8,
+        117u8,
+        116u8,
+        115u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        50u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @native_artifact_id[..]);
+    |de|::dde_u64(enc, semantic_bytes.length);
+    |de|::dde_raw(enc, semantic_bytes);
+    |de|::dde_raw(enc, target_wire_id);
+    |de|::dde_raw(enc, @final_symbol_digest[..]);
+    |de|::dde_byte(
+        enc,
+        match has_boundary_report {
+            true -> 1u8,
+            _ -> 0u8
+        }
+    );
+    |de|::dde_u64(
+        enc,
+        match has_boundary_report {
+            true -> boundary_report_fp,
+            _ -> 0u64
+        }
+    );
+    |de|::dde_raw(enc, @inventory_digest[..]);
+    |de|::dde_u64(enc, inventory_report_fp);
+    |de|::dde_finish(enc)
+}
+
+// Mirrors `publication.rs::native_publication_evidence_digest`.
+// Domain: "omega.native-publication-evidence.blake3.v2\0" (44 bytes)
+public machine native_publication_evidence_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    native_artifact_id: [u8; 32],
+    inputs_digest: [u8; 32],
+    callback_report_fp: u64,
+    inventory_digest: [u8; 32],
+    inventory_report_fp: u64,
+    container_byte_count: u64,
+    container_digest: [u8; 32]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 44] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        112u8,
+        117u8,
+        98u8,
+        108u8,
+        105u8,
+        99u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        45u8,
+        101u8,
+        118u8,
+        105u8,
+        100u8,
+        101u8,
+        110u8,
+        99u8,
+        101u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        50u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @native_artifact_id[..]);
+    |de|::dde_raw(enc, @inputs_digest[..]);
+    |de|::dde_raw(enc, @inventory_digest[..]);
+    |de|::dde_u64(enc, callback_report_fp);
+    |de|::dde_u64(enc, inventory_report_fp);
+    |de|::dde_u64(enc, container_byte_count);
+    |de|::dde_raw(enc, @container_digest[..]);
+    |de|::dde_finish(enc)
+}
+
+// Mirrors `publication.rs::executable_installation_evidence_digest`.
+// Domain: "omega.installed-executable-publication-evidence.blake3.v1\0" (58 bytes)
+public machine executable_installation_evidence_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    publication_evidence_digest: [u8; 32],
+    callback_report_fp: u64,
+    output_path_bytes: @[u8],
+    container_byte_count: u64,
+    container_digest: [u8; 32]
+) -> [u8; 32]
+    terminates?
+{
+    let domain: [u8; 58] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        105u8,
+        110u8,
+        115u8,
+        116u8,
+        97u8,
+        108u8,
+        108u8,
+        101u8,
+        100u8,
+        45u8,
+        101u8,
+        120u8,
+        101u8,
+        99u8,
+        117u8,
+        116u8,
+        97u8,
+        98u8,
+        108u8,
+        101u8,
+        45u8,
+        112u8,
+        117u8,
+        98u8,
+        108u8,
+        105u8,
+        99u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        45u8,
+        101u8,
+        118u8,
+        105u8,
+        100u8,
+        101u8,
+        110u8,
+        99u8,
+        101u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        49u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @publication_evidence_digest[..]);
+    |de|::dde_u64(enc, callback_report_fp);
+    |de|::dde_byte(enc, 0u8);
+    |de|::dde_u64(enc, output_path_bytes.length);
+    |de|::dde_raw(enc, output_path_bytes);
+    |de|::dde_u64(enc, container_byte_count);
+    |de|::dde_raw(enc, @container_digest[..]);
+    |de|::dde_finish(enc)
+}
+
+machine write_u64_at(
+    out: @mutable [u8],
+    pos: u64,
+    val: u64
+) -> EncodeResult
+    requires pos <= out.length
+    ensures result.len <= out.length
+{
+    match out.length >= 8u64 && pos <= out.length - 8u64 {
+        true -> {
+            let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
+            out[pos] = b[0u64];
+            out[pos + 1u64] = b[1u64];
+            out[pos + 2u64] = b[2u64];
+            out[pos + 3u64] = b[3u64];
+            out[pos + 4u64] = b[4u64];
+            out[pos + 5u64] = b[5u64];
+            out[pos + 6u64] = b[6u64];
+            out[pos + 7u64] = b[7u64];
+            EncodeResult { ok: true, len: pos + 8u64 }
+        },
+        _ -> EncodeResult { ok: false, len: pos }
+    }
+}
+
+machine write_u32_at(
+    out: @mutable [u8],
+    pos: u64,
+    val: u32
+) -> EncodeResult
+    requires pos <= out.length
+    ensures result.len <= out.length
+{
+    match out.length >= 4u64 && pos <= out.length - 4u64 {
+        true -> {
+            let b: [u8; 4] = |cb|::u32_to_le_bytes(val);
+            out[pos] = b[0u64];
+            out[pos + 1u64] = b[1u64];
+            out[pos + 2u64] = b[2u64];
+            out[pos + 3u64] = b[3u64];
+            EncodeResult { ok: true, len: pos + 4u64 }
+        },
+        _ -> EncodeResult { ok: false, len: pos }
+    }
+}
+
+// Mirrors `physical/identity_bytes.rs::append_operator_occurrence_identity`.
+public machine encode_operator_occurrence_identity(
+    out: @mutable [u8],
+    machine_id: u64,
+    operation_id: u64,
+    operation_ordinal: u64
+) -> EncodeResult
+    ensures result.len <= out.length
+{
+    let r1: EncodeResult = write_u64_at(out, 0u64, machine_id);
+    match r1.ok {
+        true -> {
+            let r2: EncodeResult = write_u64_at(out, r1.len, operation_id);
+            match r2.ok {
+                true -> write_u64_at(out, r2.len, operation_ordinal),
+                _ -> r2
+            }
+        },
+        _ -> r1
+    }
+}
+
+// Mirrors `physical/identity_bytes.rs::append_boundary_occurrence_identity`.
+public machine encode_boundary_occurrence_identity(
+    out: @mutable [u8],
+    machine_id: u64,
+    site_kind: u8,
+    site_id: u64,
+    site_action_ordinal: u32,
+    boundary_id: u64,
+    operation_ordinal: u64
+) -> EncodeResult
+    ensures result.len <= out.length
+{
+    match site_kind <= SITE_CLEANUP {
+        true -> {
+            let r1: EncodeResult = write_u64_at(out, 0u64, machine_id);
+            match r1.ok && r1.len < out.length {
+                true -> {
+                    out[r1.len] = site_kind;
+                    let r2: EncodeResult = write_u64_at(out, r1.len + 1u64, site_id);
+                    match r2.ok {
+                        true -> {
+                            let r3: EncodeResult = match site_kind == SITE_CLEANUP {
+                                true -> write_u32_at(out, r2.len, site_action_ordinal),
+                                _ -> r2
+                            };
+                            match r3.ok {
+                                true -> {
+                                    let r4: EncodeResult = write_u64_at(out, r3.len, boundary_id);
+                                    match r4.ok {
+                                        true -> write_u64_at(out, r4.len, operation_ordinal),
+                                        _ -> r4
+                                    }
+                                },
+                                _ -> r3
+                            }
+                        },
+                        _ -> r2
+                    }
+                },
+                _ -> EncodeResult { ok: false, len: r1.len }
+            }
+        },
+        _ -> EncodeResult { ok: false, len: 0u64 }
+    }
+}
+
+// First-wins flat sorted provider seal table mirroring `component_description.rs`.
+machine copy_seals_loop(
+    src: @[SealedProviderEntry],
+    n: u64,
+    i: u64,
+    table: @mutable SealedProviderTable
+)
+    requires n <= MAX_SEALED_REQS && n == src.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            table.entries[i] = src[i];
+            copy_seals_loop(src, n, i + 1u64, table)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_seal_shift(
+    table: @mutable SealedProviderTable,
+    item: SealedProviderEntry,
+    j: u64
+) -> u64
+    requires j < MAX_SEALED_REQS
+    ensures result < MAX_SEALED_REQS
+    terminates by j
+{
+    transition j > 0u64 && item.req_hash < table.entries[j - 1u64].req_hash {
+        true -> {
+            table.entries[j] = table.entries[j - 1u64];
+            insert_seal_shift(table, item, j - 1u64)
+        },
+        _ -> j
+    }
+}
+
+machine sort_seals_loop(
+    table: @mutable SealedProviderTable,
+    s: u64,
+    n: u64
+)
+    requires n <= MAX_SEALED_REQS && s <= n
+    terminates by n - s
+{
+    transition s < n {
+        true -> {
+            let item: SealedProviderEntry = table.entries[s];
+            let pos: u64 = insert_seal_shift(table, item, s);
+            table.entries[pos] = item;
+            sort_seals_loop(table, s + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_seals_first_wins(
+    table: @mutable SealedProviderTable,
+    r: u64,
+    w: u64,
+    n: u64
+) -> u64
+    requires n <= MAX_SEALED_REQS && r <= n && w <= r
+    ensures result <= n
+    terminates by n - r
+{
+    transition r < n {
+        true -> {
+            let cur: SealedProviderEntry = table.entries[r];
+            match w > 0u64 && table.entries[w - 1u64].req_hash == cur.req_hash {
+                true -> dedup_seals_first_wins(table, r + 1u64, w, n),
+                _ -> {
+                    table.entries[w] = cur;
+                    dedup_seals_first_wins(table, r + 1u64, w + 1u64, n)
+                }
+            }
+        },
+        _ -> w
+    }
+}
+
+public machine build_sealed_provider_table(
+    src: @[SealedProviderEntry],
+    table: @mutable SealedProviderTable
+) -> bool {
+    let n: u64 = src.length;
+    match n <= MAX_SEALED_REQS {
+        true -> {
+            copy_seals_loop(src, n, 0u64, table);
+            match n > 1u64 {
+                true -> {
+                    sort_seals_loop(table, 1u64, n);
+                    table.count = dedup_seals_first_wins(table, 0u64, 0u64, n);
+                },
+                _ -> {
+                    table.count = n;
+                }
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
+machine lookup_seal_loop(
+    table: @SealedProviderTable,
+    req_hash: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> SealLookup
+    requires lo <= hi && hi <= MAX_SEALED_REQS
+    terminates by rem
+{
+    transition lo < hi && rem > 0u64 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: SealedProviderEntry = table.entries[mid];
+            match row.req_hash == req_hash {
+                true -> SealLookup { found: true, plan_digest: row.plan_digest },
+                _ ->
+                    match row.req_hash < req_hash {
+                        true -> lookup_seal_loop(table, req_hash, mid + 1u64, hi, rem - 1u64),
+                        _ -> lookup_seal_loop(table, req_hash, lo, mid, rem - 1u64)
+                    }
+            }
+        },
+        _ -> {
+            mutable zero: [u8; 32];
+            SealLookup { found: false, plan_digest: zero }
+        }
+    }
+}
+
+public machine lookup_sealed_provider(
+    table: @SealedProviderTable,
+    req_hash: u64
+) -> SealLookup {
+    match table.count <= MAX_SEALED_REQS {
+        true -> lookup_seal_loop(table, req_hash, 0u64, table.count, table.count),
+        _ -> {
+            mutable zero: [u8; 32];
+            SealLookup { found: false, plan_digest: zero }
+        }
+    }
+}
