@@ -606,7 +606,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         assert!(!policy_identities[..position].contains(identity));
     }
 
-    let mut directed_identities = std::collections::HashSet::new();
+    let mut directed_identities = Vec::with_capacity(27);
     let choices = [None, Some(instruction_key(785)), Some(instruction_key(792))];
     for unary in choices {
         for binary in choices {
@@ -616,7 +616,8 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
                     row.ieee_float_directed_binary = binary;
                     row.ieee_float_directed_ternary = ternary;
                 });
-                assert!(directed_identities.insert(identity));
+                assert!(!directed_identities.contains(&identity));
+                directed_identities.push(identity);
             }
         }
     }
