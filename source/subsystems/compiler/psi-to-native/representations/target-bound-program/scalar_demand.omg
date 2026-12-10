@@ -1,0 +1,526 @@
+// Scalar reads and storage extents used by selected machines and boundaries.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/{scalar_demand.rs,scalar_demand/storage.rs}` 1:1.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const SHAPE_PLAIN: u8 = 0u8;
+public const SHAPE_OPAQUE_BORROW: u8 = 1u8;
+public const SHAPE_BORROWED_SLICE: u8 = 2u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_REFERENT: u8 = 1u8;
+
+public const DEMAND_OK: u32 = 0u32;
+public const DEMAND_ERR_CAPACITY: u32 = 1u32;
+
+public data StructuralParameterRow [copy] {
+    machine_id: u32;
+    place_id: u32;
+    structural_type_id: u32;
+    access: u8;
+    shape_kind: u8;
+}
+
+public data StructuralArgumentRow [copy] {
+    place_id: u32;
+    path_start: u64;
+    path_len: u64;
+    access: u8;
+    is_checked_borrow: bool;
+}
+
+public data ProjectionUse [copy] {
+    root_place: u32;
+    path_start: u64;
+    path_len: u64;
+    has_field: bool;
+}
+
+public data ScalarReadRow [copy] {
+    machine_id: u32;
+    application_id: u64;
+}
+
+public data CatalogConditionRow [copy] {
+    entry_machine_id: u32;
+    application_id: u64;
+    has_condition: bool;
+}
+
+public data DemandCountOutcome [copy] {
+    status: u32;
+    count: u64;
+}
+
+public machine transports_borrow_without_inline_storage(
+    shape_kind: u8,
+    access: u8
+) -> bool {
+    match access == ACCESS_OWNED {
+        true -> false,
+        false -> shape_kind == SHAPE_OPAQUE_BORROW || shape_kind == SHAPE_BORROWED_SLICE
+    }
+}
+
+public machine parameter_requires_inline_storage(
+    formal: StructuralParameterRow
+) -> bool {
+    !transports_borrow_without_inline_storage(formal.shape_kind, formal.access)
+}
+
+machine find_formal_requires_storage_loop(
+    formals: @[StructuralParameterRow],
+    place_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= formals.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> true,
+        true ->
+            match formals[idx].place_id == place_id {
+                true -> parameter_requires_inline_storage(formals[idx]),
+                false -> find_formal_requires_storage_loop(formals, place_id, idx + 1u64)
+            }
+    }
+}
+
+public machine needs_argument_storage(
+    arg: StructuralArgumentRow,
+    formals: @[StructuralParameterRow]
+) -> bool {
+    match arg.access == ACCESS_OWNED || arg.path_len > 0u64 {
+        true -> true,
+        false -> find_formal_requires_storage_loop(formals, arg.place_id, 0u64)
+    }
+}
+
+machine paths_equal_loop(
+    segments: @[u8],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= 4096u64 && b_start <= 4096u64 && len <= 4096u64
+    requires a_start + len <= segments.length && b_start + len <= segments.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match segments[a_start + idx] == segments[b_start + idx] {
+                false -> false,
+                true -> paths_equal_loop(segments, a_start, b_start, len, idx + 1u64)
+            }
+    }
+}
+
+machine matches_checked_borrow_arg_loop(
+    proj: ProjectionUse,
+    segments: @[u8],
+    args: @[StructuralArgumentRow],
+    idx: u64
+) -> bool
+    requires proj.path_start <= 4096u64 && proj.path_len <= 4096u64
+    requires proj.path_start + proj.path_len <= segments.length
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> false,
+        true -> {
+            let arg: StructuralArgumentRow = args[idx];
+            let candidate_ok: bool = arg.place_id == proj.root_place && arg.path_len == proj.path_len && arg.access != ACCESS_OWNED && arg.is_checked_borrow
+                && arg.path_start <= 4096u64;
+            match candidate_ok {
+                true ->
+                    match arg.path_start + arg.path_len <= segments.length {
+                        true ->
+                            match paths_equal_loop(segments, arg.path_start, proj.path_start, proj.path_len, 0u64) {
+                                true -> true,
+                                false -> matches_checked_borrow_arg_loop(proj, segments, args, idx + 1u64)
+                            },
+                        false -> matches_checked_borrow_arg_loop(proj, segments, args, idx + 1u64)
+                    },
+                false -> matches_checked_borrow_arg_loop(proj, segments, args, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine call_argument_storage(
+    proj: ProjectionUse,
+    segments: @[u8],
+    args: @[StructuralArgumentRow]
+) -> ProjectionUse {
+    match proj.has_field || proj.path_len == 0u64 || proj.path_start > 4096u64 || proj.path_len > 4096u64 {
+        true -> proj,
+        false -> {
+            let end_pos: u64 = proj.path_start + proj.path_len;
+            match end_pos > 0u64 && end_pos <= segments.length {
+                false -> proj,
+                true -> {
+                    let last_idx: u64 = end_pos - 1u64;
+                    match last_idx < segments.length {
+                        false -> proj,
+                        true -> {
+                            let last_seg: u8 = segments[last_idx];
+                            match last_seg == SEG_REFERENT {
+                                false -> proj,
+                                true ->
+                                    match matches_checked_borrow_arg_loop(proj, segments, args, 0u64) {
+                                        true ->
+                                            ProjectionUse {
+                                                root_place: proj.root_place,
+                                                path_start: proj.path_start,
+                                                path_len: proj.path_len - 1u64,
+                                                has_field: false
+                                            },
+                                        false -> proj
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_sorted_u32_loop(
+    items: @[u32],
+    target: u32,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires lo <= hi && hi <= items.length
+    terminates by rem
+{
+    match rem > 0u64 && lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let cur: u32 = items[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> contains_sorted_u32_loop(items, target, mid + 1u64, hi, rem - 1u64),
+                                false -> contains_sorted_u32_loop(items, target, lo, mid, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine contains_sorted_u32(
+    items: @[u32],
+    target: u32
+) -> bool {
+    contains_sorted_u32_loop(items, target, 0u64, items.length, items.length)
+}
+
+machine shift_right_u32_loop(
+    buf: @mutable [u32],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_u32_loop(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine find_insert_pos_u32_loop(
+    buf: @[u32],
+    count: u64,
+    val: u32,
+    idx: u64
+) -> u64
+    requires count <= buf.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match buf[idx] < val {
+                true -> find_insert_pos_u32_loop(buf, count, val, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+public machine insert_unique_sorted_u32(
+    buf: @mutable [u32],
+    count: u64,
+    val: u32
+) -> DemandCountOutcome
+    requires count <= buf.length
+    ensures result.count <= buf.length
+{
+    let pos: u64 = find_insert_pos_u32_loop(buf, count, val, 0u64);
+    match pos < count {
+        true ->
+            match buf[pos] == val {
+                true -> DemandCountOutcome { status: DEMAND_OK, count: count },
+                false ->
+                    match count < buf.length {
+                        false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: count },
+                        true -> {
+                            _ = shift_right_u32_loop(buf, pos, count);
+                            buf[pos] = val;
+                            DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+                        }
+                    }
+            },
+        false ->
+            match count < buf.length {
+                false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: count },
+                true -> {
+                    buf[count] = val;
+                    DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+machine collect_borrowed_slices_loop(
+    machine_id: u32,
+    formals: @[StructuralParameterRow],
+    idx: u64,
+    out_places: @mutable [u32],
+    count: u64
+) -> DemandCountOutcome
+    requires idx <= formals.length && count <= out_places.length
+    ensures result.count <= out_places.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> DemandCountOutcome { status: DEMAND_OK, count: count },
+        true -> {
+            let f: StructuralParameterRow = formals[idx];
+            let is_borrowed_slice: bool = f.machine_id == machine_id && f.access != ACCESS_OWNED && f.shape_kind == SHAPE_BORROWED_SLICE;
+            match is_borrowed_slice {
+                false -> collect_borrowed_slices_loop(machine_id, formals, idx + 1u64, out_places, count),
+                true -> {
+                    let ins: DemandCountOutcome = insert_unique_sorted_u32(out_places, count, f.place_id);
+                    match ins.status == DEMAND_OK {
+                        false -> ins,
+                        true -> collect_borrowed_slices_loop(machine_id, formals, idx + 1u64, out_places, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_borrowed_slice_places(
+    machine_id: u32,
+    formals: @[StructuralParameterRow],
+    out_places: @mutable [u32]
+) -> DemandCountOutcome {
+    collect_borrowed_slices_loop(machine_id, formals, 0u64, out_places, 0u64)
+}
+
+machine shift_right_u64_loop(
+    buf: @mutable [u64],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> true,
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_u64_loop(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine find_insert_pos_u64_loop(
+    buf: @[u64],
+    count: u64,
+    val: u64,
+    idx: u64
+) -> u64
+    requires count <= buf.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match buf[idx] < val {
+                true -> find_insert_pos_u64_loop(buf, count, val, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+public machine insert_unique_sorted_u64(
+    buf: @mutable [u64],
+    count: u64,
+    val: u64
+) -> DemandCountOutcome
+    requires count <= buf.length
+    ensures result.count <= buf.length
+{
+    let pos: u64 = find_insert_pos_u64_loop(buf, count, val, 0u64);
+    match pos < count {
+        true ->
+            match buf[pos] == val {
+                true -> DemandCountOutcome { status: DEMAND_OK, count: count },
+                false ->
+                    match count < buf.length {
+                        false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: count },
+                        true -> {
+                            _ = shift_right_u64_loop(buf, pos, count);
+                            buf[pos] = val;
+                            DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+                        }
+                    }
+            },
+        false ->
+            match count < buf.length {
+                false -> DemandCountOutcome { status: DEMAND_ERR_CAPACITY, count: count },
+                true -> {
+                    buf[count] = val;
+                    DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
+                }
+            }
+    }
+}
+
+machine scope_contains_machine(
+    emitted_machines: @[u32],
+    has_scope: bool,
+    machine_id: u32
+) -> bool {
+    match has_scope {
+        false -> true,
+        true -> contains_sorted_u32(emitted_machines, machine_id)
+    }
+}
+
+machine collect_extents_loop(
+    extent_apps: @[u64],
+    idx: u64,
+    out_apps: @mutable [u64],
+    count: u64
+) -> DemandCountOutcome
+    requires idx <= extent_apps.length && count <= out_apps.length
+    ensures result.count <= out_apps.length
+    terminates by extent_apps.length - idx
+{
+    match idx < extent_apps.length {
+        false -> DemandCountOutcome { status: DEMAND_OK, count: count },
+        true -> {
+            let ins: DemandCountOutcome = insert_unique_sorted_u64(out_apps, count, extent_apps[idx]);
+            match ins.status == DEMAND_OK {
+                false -> ins,
+                true -> collect_extents_loop(extent_apps, idx + 1u64, out_apps, ins.count)
+            }
+        }
+    }
+}
+
+machine collect_reads_loop(
+    emitted_machines: @[u32],
+    has_scope: bool,
+    reads: @[ScalarReadRow],
+    idx: u64,
+    out_apps: @mutable [u64],
+    count: u64
+) -> DemandCountOutcome
+    requires idx <= reads.length && count <= out_apps.length
+    ensures result.count <= out_apps.length
+    terminates by reads.length - idx
+{
+    match idx < reads.length {
+        false -> DemandCountOutcome { status: DEMAND_OK, count: count },
+        true -> {
+            let row: ScalarReadRow = reads[idx];
+            match scope_contains_machine(emitted_machines, has_scope, row.machine_id) {
+                false -> collect_reads_loop(emitted_machines, has_scope, reads, idx + 1u64, out_apps, count),
+                true -> {
+                    let ins: DemandCountOutcome = insert_unique_sorted_u64(out_apps, count, row.application_id);
+                    match ins.status == DEMAND_OK {
+                        false -> ins,
+                        true -> collect_reads_loop(emitted_machines, has_scope, reads, idx + 1u64, out_apps, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_catalog_loop(
+    emitted_machines: @[u32],
+    has_scope: bool,
+    catalog_rows: @[CatalogConditionRow],
+    idx: u64,
+    out_apps: @mutable [u64],
+    count: u64
+) -> DemandCountOutcome
+    requires idx <= catalog_rows.length && count <= out_apps.length
+    ensures result.count <= out_apps.length
+    terminates by catalog_rows.length - idx
+{
+    match idx < catalog_rows.length {
+        false -> DemandCountOutcome { status: DEMAND_OK, count: count },
+        true -> {
+            let row: CatalogConditionRow = catalog_rows[idx];
+            match row.has_condition && scope_contains_machine(emitted_machines, has_scope, row.entry_machine_id) {
+                false -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, idx + 1u64, out_apps, count),
+                true -> {
+                    let ins: DemandCountOutcome = insert_unique_sorted_u64(out_apps, count, row.application_id);
+                    match ins.status == DEMAND_OK {
+                        false -> ins,
+                        true -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, idx + 1u64, out_apps, ins.count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_scalar_application_demand(
+    emitted_machines: @[u32],
+    has_scope: bool,
+    extent_apps: @[u64],
+    reads: @[ScalarReadRow],
+    catalog_rows: @[CatalogConditionRow],
+    out_apps: @mutable [u64]
+) -> DemandCountOutcome {
+    let r1: DemandCountOutcome = collect_extents_loop(extent_apps, 0u64, out_apps, 0u64);
+    match r1.status == DEMAND_OK {
+        false -> r1,
+        true -> {
+            let r2: DemandCountOutcome = collect_reads_loop(emitted_machines, has_scope, reads, 0u64, out_apps, r1.count);
+            match r2.status == DEMAND_OK {
+                false -> r2,
+                true -> collect_catalog_loop(emitted_machines, has_scope, catalog_rows, 0u64, out_apps, r2.count)
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 use super::ScalarDemand;
 use semantic_vocabulary::ScalarApplicationId;
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
+use terminal_semantics::descriptor_results::FlatIdMap;
 
 fn transports_borrow_without_inline_storage(
     shape: &StructuralTypeShape,
@@ -52,7 +52,7 @@ impl ScalarDemand<'_> {
             .structural_types
             .iter()
             .map(|declaration| (declaration.id, declaration))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<FlatIdMap<_, _>>();
         for resolved in layouts.resolved_records() {
             declarations.insert(resolved.id, resolved);
         }
@@ -65,7 +65,7 @@ impl ScalarDemand<'_> {
             (!fixed_transport).then_some(formal.structural_type)
         };
         let package_sites = terminal_semantics::packages::check_package_sites(module)?;
-        let mut roots = BTreeSet::new();
+        let mut roots = Vec::new();
         for machine in module
             .machines
             .iter()
@@ -87,7 +87,7 @@ impl ScalarDemand<'_> {
             for place in &machine.structural_places {
                 roots.extend(place.kind.produced_structural_type());
             }
-            let borrowed_slices = machine
+            let mut borrowed_slices = machine
                 .structural_parameters
                 .iter()
                 .chain(machine.block_structural_parameters())
@@ -101,8 +101,12 @@ impl ScalarDemand<'_> {
                     })
                 })
                 .map(|formal| formal.place)
-                .collect::<BTreeSet<_>>();
-            let include_root = |place| !borrowed_slices.contains(&place);
+                .collect::<Vec<_>>();
+            if borrowed_slices.len() > 1 {
+                borrowed_slices.sort_unstable();
+                borrowed_slices.dedup();
+            }
+            let include_root = |place| borrowed_slices.binary_search(&place).is_err();
             let needs_argument_storage = |argument: &terminal_psi::StructuralArgument| {
                 argument.access == terminal_psi::StructuralAccess::Owned
                     || !argument.path.is_empty()
@@ -178,12 +182,16 @@ impl ScalarDemand<'_> {
                     .filter_map(&parameter_storage),
             );
             if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
-                roots.insert(result.structural_type);
+                roots.push(result.structural_type);
             }
+        }
+        if roots.len() > 1 {
+            roots.sort_unstable();
+            roots.dedup();
         }
         let witnesses = module.execution.packages.abstract_witnesses();
         calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
-            declarations.into_values(),
+            declarations.into_iter().map(|(_, declaration)| declaration),
             calling_conventions::terminal_layout::StorageLayoutInputs {
                 owned_sequences: self.owned_sequence_bounds,
                 package_witnesses: &witnesses,

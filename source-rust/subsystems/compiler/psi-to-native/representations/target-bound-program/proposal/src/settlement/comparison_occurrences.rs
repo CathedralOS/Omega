@@ -89,7 +89,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         } else {
             vec![None; plans.len()]
         };
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::with_capacity(occurrences.len());
         let mut current_scalars: Option<(
             *const terminal_psi::TerminalMachine,
             Vec<(semantic_vocabulary::ValueId, ScalarType)>,
@@ -101,7 +101,10 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             {
                 return Err("comparison occurrence belongs to another execution scope");
             }
-            if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
+            if !insert_unique_sorted(
+                &mut seen,
+                (occurrence.terminal_machine, occurrence.terminal_operation),
+            ) {
                 return Err("Terminal proposal repeats an IEEE comparison occurrence");
             }
             let digest = plan_digest_at(
@@ -228,7 +231,7 @@ impl TerminalIntegerComparisonOccurrenceProposal {
         } else {
             vec![None; plans.len()]
         };
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::with_capacity(occurrences.len());
         let mut current_machine: Option<IndexedComparisonMachine<'_>> = None;
         for occurrence in occurrences {
             if execution_machines
@@ -237,7 +240,10 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             {
                 return Err("comparison occurrence belongs to another execution scope");
             }
-            if !seen.insert((occurrence.terminal_machine, occurrence.terminal_operation)) {
+            if !insert_unique_sorted(
+                &mut seen,
+                (occurrence.terminal_machine, occurrence.terminal_operation),
+            ) {
                 return Err("Terminal proposal repeats an integer comparison occurrence");
             }
             let digest = plan_digest_at(
@@ -362,6 +368,20 @@ impl TerminalIntegerComparisonOccurrenceProposal {
             }
         }
         Ok(())
+    }
+}
+
+fn insert_unique_sorted<T: Ord>(seen: &mut Vec<T>, item: T) -> bool {
+    if seen.last().is_none_or(|last| *last < item) {
+        seen.push(item);
+        return true;
+    }
+    match seen.binary_search(&item) {
+        Ok(_) => false,
+        Err(position) => {
+            seen.insert(position, item);
+            true
+        }
     }
 }
 
