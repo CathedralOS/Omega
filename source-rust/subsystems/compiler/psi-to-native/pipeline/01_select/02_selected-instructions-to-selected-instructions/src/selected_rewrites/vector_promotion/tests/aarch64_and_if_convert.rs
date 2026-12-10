@@ -9742,6 +9742,160 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             }
         };
 
+        if !is_x86 {
+            for divisor in [3, 6, 7, 12] {
+                let mut predicate = build_fn(true, divisor);
+                let result = VirtualRegisterId(4);
+                predicate.virtual_registers.push(mk_vreg(
+                    4,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(6),
+                        operand: 0,
+                    },
+                ));
+                predicate.blocks[0].instructions.extend([
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::CompareI64Zero,
+                        keys.compare_i64_zero,
+                        env.constraint(keys.compare_i64_zero).unwrap(),
+                        &[VirtualRegisterId(3)],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::MaterializeBooleanEqual,
+                        keys.materialize_boolean,
+                        env.constraint(keys.materialize_boolean).unwrap(),
+                        &[result],
+                    ),
+                ]);
+                // The return still reads the remainder. Replacing its value with
+                // the inverse product would silently change the return value.
+                let mut shared = predicate.clone();
+                assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut shared,
+                    &env,
+                    &keys,
+                    gpr_class,
+                ));
+                assert!(shared.blocks[0].instructions.iter().any(
+                    |instruction| instruction.kind == SelectedInstructionKind::MultiplyHighU64
+                ));
+                assert_eq!(
+                    shared.blocks[0].instructions.last().unwrap().kind,
+                    SelectedInstructionKind::MaterializeBooleanEqual
+                );
+
+                selected_instructions::terminator_instruction_mut(
+                    &mut predicate.blocks[0].terminator,
+                )
+                .operands[0]
+                    .virtual_register = result;
+                let mut unequal = predicate.clone();
+                let negated = VirtualRegisterId(5);
+                unequal.virtual_registers.push(mk_vreg(
+                    5,
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(8),
+                        operand: 0,
+                    },
+                ));
+                unequal.blocks[0].instructions.extend([
+                    mk_inst(
+                        7,
+                        SelectedInstructionKind::CompareI64Zero,
+                        keys.compare_i64_zero,
+                        env.constraint(keys.compare_i64_zero).unwrap(),
+                        &[result],
+                    ),
+                    mk_inst(
+                        8,
+                        SelectedInstructionKind::MaterializeBooleanEqual,
+                        keys.materialize_boolean,
+                        env.constraint(keys.materialize_boolean).unwrap(),
+                        &[negated],
+                    ),
+                ]);
+                selected_instructions::terminator_instruction_mut(
+                    &mut unequal.blocks[0].terminator,
+                )
+                .operands[0]
+                    .virtual_register = negated;
+                assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut unequal,
+                    &env,
+                    &keys,
+                    gpr_class
+                ));
+                let unequal_ops = &unequal.blocks[0].instructions;
+                let [.., limit, cmp, cset] = unequal_ops.as_slice() else {
+                    unreachable!()
+                };
+                assert_eq!(cmp.kind, SelectedInstructionKind::CompareI64);
+                assert_eq!(
+                    cmp.operands[0].virtual_register,
+                    limit.operands[0].virtual_register
+                );
+                assert_eq!(
+                    cset.kind,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan
+                );
+                assert_eq!(
+                    unequal_ops
+                        .iter()
+                        .filter(|op| matches!(
+                            op.kind,
+                            SelectedInstructionKind::CompareI64
+                                | SelectedInstructionKind::CompareI64Zero
+                        ))
+                        .count(),
+                    1
+                );
+                assert!(super::strength_reduce::strength_reduce_constant_multiplies(
+                    &mut predicate,
+                    &env,
+                    &keys,
+                    gpr_class
+                ));
+                let ops: Vec<_> = predicate.blocks[0]
+                    .instructions
+                    .iter()
+                    .skip(2)
+                    .map(|i| i.kind)
+                    .collect();
+                let [
+                    SelectedInstructionKind::MaterializeI64 { .. },
+                    SelectedInstructionKind::WrappingMultiplyI64,
+                    tail @ ..,
+                ] = ops.as_slice()
+                else {
+                    panic!("{ops:?}")
+                };
+                let tail = if divisor % 2 == 0 {
+                    assert_eq!(
+                        tail[0],
+                        SelectedInstructionKind::RotateRightI64Immediate {
+                            shift: divisor.trailing_zeros() as u8
+                        }
+                    );
+                    &tail[1..]
+                } else {
+                    tail
+                };
+                assert!(
+                    matches!(
+                        tail,
+                        [
+                            SelectedInstructionKind::MaterializeI64 { .. },
+                            SelectedInstructionKind::CompareI64,
+                            SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                        ]
+                    ),
+                    "{ops:?}"
+                );
+            }
+        }
+
         let mut div1024 = build_fn(false, 1024);
         assert!(
             super::strength_reduce::strength_reduce_constant_multiplies(
