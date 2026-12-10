@@ -103,6 +103,7 @@ pub fn run_project_cases(
             build_directory: build_dir.clone(),
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
+            plan_tests: false,
         },
         present_test,
     )?;
@@ -142,6 +143,7 @@ fn psi_cases(
             directories.clone(),
             program_launch.clone(),
             guest_arguments.to_vec(),
+            false,
         ));
         if let TerminalOutcome::Completed(observation) = &outcome {
             input.write_observation(directory, "stdout", &observation.stdout)?;

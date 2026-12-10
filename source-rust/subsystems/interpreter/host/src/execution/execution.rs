@@ -241,6 +241,23 @@ pub fn execute_installed(
     installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_mode(host, installation, quantum, false)
+}
+
+pub fn execute_installed_streaming(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_mode(host, installation, quantum, true)
+}
+
+fn execute_installed_mode(
+    host: HostedTerminalProgram<'_>,
+    installation: TerminalRuntimeSupplies,
+    quantum: std::num::NonZeroU64,
+    stream_to_host_stdio: bool,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let cohort_entry = host.cohort_entry;
     let scalar_admission = host
         .request
@@ -251,13 +268,14 @@ pub fn execute_installed(
         .with_execution_context(Some(&installation), scalar_admission);
     let request = host.into_request();
     let callable_analysis = program.callable_analysis_for_installation(Some(&installation));
-    execute_installed_with_analysis(
+    execute_installed_with_analysis_mode(
         &program,
         cohort_entry,
         request,
         installation,
         &callable_analysis,
         quantum,
+        stream_to_host_stdio,
     )
 }
 
@@ -265,9 +283,29 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     program: &TerminalProgram<'program>,
     cohort_entry: Option<semantic_vocabulary::MachineId>,
     request: TerminalRuntimeRequest<'program>,
+    installation: TerminalRuntimeSupplies,
+    callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_installed_with_analysis_mode(
+        program,
+        cohort_entry,
+        request,
+        installation,
+        callable_analysis,
+        quantum,
+        false,
+    )
+}
+
+fn execute_installed_with_analysis_mode<'program>(
+    program: &TerminalProgram<'program>,
+    cohort_entry: Option<semantic_vocabulary::MachineId>,
+    request: TerminalRuntimeRequest<'program>,
     mut installation: TerminalRuntimeSupplies,
     callable_analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, 'program>,
     quantum: std::num::NonZeroU64,
+    stream_to_host_stdio: bool,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let component_products = request
         .provisions
@@ -364,6 +402,7 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     .with_output_limits(request.output_limits)
     .with_program_launch(request.program_launch)
     .with_guest_arguments(request.guest_arguments)
+    .with_stream_to_host_stdio(stream_to_host_stdio)
     .with_allocation_account(request.containment.map(|containment| containment.account));
     let component_slots = component_products
         .iter()
@@ -432,7 +471,11 @@ pub(crate) fn execute_installed_with_analysis<'program>(
     let private_entry_ram = instance
         .observe_private_entry_ram()
         .map_err(TerminalRuntimeError::Execution)?;
-    let effects = instance.effects().to_vec();
+    let effects = if stream_to_host_stdio {
+        Vec::new()
+    } else {
+        instance.effects().to_vec()
+    };
     drop(instance);
     host.finish_native_provider()?;
     Ok(TerminalRuntimeObservation {

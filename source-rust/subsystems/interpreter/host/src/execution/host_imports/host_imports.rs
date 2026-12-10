@@ -347,6 +347,11 @@ impl<'host> HostContext<'host> {
         self
     }
 
+    pub(crate) fn with_stream_to_host_stdio(mut self, enabled: bool) -> Self {
+        self.output.set_stream_to_host_stdio(enabled);
+        self
+    }
+
     /// Charges emulated allocations to the invocation account of a contained
     /// guest.
     pub(crate) fn with_allocation_account(

@@ -72,8 +72,10 @@ pub struct RunRequest {
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub root_path: PathBuf,
     pub target_name: Option<String>,
-    pub psi_work_budget: Option<std::num::NonZeroU64>, // None selects DEFAULT_PSI_WORK_ALLOWANCE.
+    pub psi_work_budget: Option<std::num::NonZeroU64>, // None means unbounded for trusted source runs.
     pub keep_artifacts: bool,
+    pub stream_output: bool,
+    pub run_tests: bool,
 }
 
 pub struct RunOutcome {
@@ -111,8 +113,7 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
-/// Admit the selected product, present its registered plan and run its tests
-/// before interpreting the program.
+/// Admit the selected product for interpretation (or run registered Psi tests when requested).
 fn prepare_program(
     artifact: Option<psi_authorization::AdmittedTerminalArtifact>,
     input: compilation::ProjectInput,
@@ -135,10 +136,16 @@ pub fn run_project(
     request: RunRequest,
     present_test: impl FnMut(&str),
 ) -> Result<RunOutcome, RunError> {
-    let psi_work_budget = request
-        .psi_work_budget
-        .map_or(DEFAULT_PSI_WORK_ALLOWANCE, std::num::NonZeroU64::get);
-    let output_directory = RunScratchDirectory::create("probe", request.keep_artifacts)
+    let is_contained = artifact.is_some();
+    let psi_work_budget = request.psi_work_budget.map_or(
+        if is_contained {
+            DEFAULT_PSI_WORK_ALLOWANCE
+        } else {
+            u64::MAX
+        },
+        std::num::NonZeroU64::get,
+    );
+    let output_directory = RunScratchDirectory::create("run", request.keep_artifacts)
         .map_err(RunError::TemporaryStorage)?;
     let build_dir = output_directory.path().to_path_buf();
     let report = prepare_program(
@@ -148,9 +155,28 @@ pub fn run_project(
             build_directory: build_dir.clone(),
             build_snapshot: request.build_snapshot,
             target_name: request.target_name,
+            plan_tests: request.run_tests,
         },
         present_test,
     )?;
+    if request.run_tests {
+        return Ok(RunOutcome {
+            build_dir,
+            execution: TerminalOutcome::Completed(terminal_runtime::TerminalRuntimeObservation {
+                files: Default::default(),
+                status: terminal_runtime::TerminalExecutionStatus::Complete(
+                    terminal_runtime::TerminalExecutionResult::Unit,
+                ),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                private_entry_ram: Vec::new(),
+                effects: Vec::new(),
+                work_usage: terminal_work::WorkMeter::with_budget(0).into_usage(),
+                work_suspensions: 0,
+                component_suspensions: 0,
+            }),
+        });
+    }
     if request.keep_artifacts {
         retained_artifacts::retain(&report, &build_dir)?;
     }
@@ -161,6 +187,7 @@ pub fn run_project(
         request.run_directories,
         request.program_launch,
         request.guest_arguments,
+        request.stream_output && !request.keep_artifacts,
     ));
     if request.keep_artifacts
         && let TerminalOutcome::Completed(observation) = &outcome

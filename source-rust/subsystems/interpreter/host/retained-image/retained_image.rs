@@ -273,6 +273,25 @@ pub fn execute(
     execute_sliced(request, image, std::num::NonZeroU64::MAX)
 }
 
+pub fn execute_streaming(
+    request: TerminalRuntimeRequest<'_>,
+    image: Option<&RetainedNativeArtifact>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let Some(image) = image else {
+        return crate::execute_streaming(request);
+    };
+    let host = HostedTerminalProgram::prepare(request)?;
+    let layouts = inspect(image, host.request())?;
+    let installation = host
+        .program()
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            native_code_layouts: Some(&layouts),
+            ..host.supplies()
+        })
+        .map_err(TerminalRuntimeError::Requirements)?;
+    crate::execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
+}
+
 pub fn execute_sliced(
     request: TerminalRuntimeRequest<'_>,
     image: Option<&RetainedNativeArtifact>,
