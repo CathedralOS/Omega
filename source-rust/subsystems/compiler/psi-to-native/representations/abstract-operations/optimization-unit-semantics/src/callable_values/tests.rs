@@ -153,6 +153,7 @@ fn optimized_entry_calls_resolve_formal_actuals_without_eligible_code_rosters() 
         provider_candidates: Vec::new(),
         callables: catalog(),
         identities: Default::default(),
+        proved_value_ranges: Default::default(),
         functions: vec![
             function(1, Vec::new(), operations),
             function(

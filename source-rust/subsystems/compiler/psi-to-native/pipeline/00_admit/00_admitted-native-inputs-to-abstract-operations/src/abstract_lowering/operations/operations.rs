@@ -185,6 +185,8 @@ pub(crate) fn lower_selected_module(
         .iter()
         .filter(|machine| scope.is_none_or(|scope| scope.contains_machine(machine.id)))
         .collect();
+    let proved_value_ranges =
+        abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
     let lower = |machine: &terminal_psi::TerminalMachine| {
         lower_machine(
             module,
@@ -239,5 +241,6 @@ pub(crate) fn lower_selected_module(
         callables: module.execution.callables.clone(),
         identities: module.identities.clone(),
         functions,
+        proved_value_ranges,
     })
 }

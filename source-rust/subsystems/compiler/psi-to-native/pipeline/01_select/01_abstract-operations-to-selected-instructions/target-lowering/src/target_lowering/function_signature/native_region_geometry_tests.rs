@@ -585,6 +585,7 @@ fn reference_result_plan(result: StructuralTypeId) -> abstract_operations::Abstr
         provider_candidates: Vec::new(),
         callables: Default::default(),
         identities: Default::default(),
+        proved_value_ranges: Default::default(),
         functions: Vec::new(),
     }
 }

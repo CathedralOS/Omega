@@ -35,6 +35,7 @@ pub struct AbstractOperationPlan {
     pub callables: terminal_psi::TerminalCallableCatalog,
     pub identities: terminal_psi::TerminalIdentityTable, // Sealed identity table every `TerminalIdentityIndex` on this plan resolves against.
     pub functions: Vec<AbstractFunction>,
+    pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
 }
 
 impl AbstractOperationPlan {
@@ -71,6 +72,7 @@ impl AbstractOperationPlan {
 }
 
 pub mod ownership;
+pub use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
 pub use operation_operands::access_lifecycles::AccessLifecycleOperands;
 pub use operation_operands::access_references::{
     AccessReferenceBacking, BorrowedExtentBacking, ResidentReferenceBacking,

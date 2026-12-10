@@ -1324,6 +1324,7 @@ mod tests {
             provider_candidates: Vec::new(),
             callables: Default::default(),
             identities: terminal_psi::TerminalIdentityTableBuilder::default().build(),
+            proved_value_ranges: Default::default(),
             functions: vec![AbstractFunction {
                 machine,
                 attachment: None,

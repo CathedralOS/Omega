@@ -4661,3 +4661,368 @@ fn coalesces_quad_external_load16_and_zeros_to_packed_load64_zero_extend() {
         );
     }
 }
+
+#[test]
+fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+    use selected_instructions::SelectedOperand;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u8_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let param_val_small = ValueId::new(10).unwrap();
+    let param_val_wide = ValueId::new(11).unwrap();
+    let param_val_narrow = ValueId::new(12).unwrap();
+
+    let machine_ranges = MachineValueRanges {
+        parameters: vec![
+            (param_val_small, ValueRange::new(0, 15).unwrap()),
+            (param_val_wide, ValueRange::new(0, 300).unwrap()),
+            (param_val_narrow, ValueRange::new(0, 15).unwrap()),
+        ],
+        return_range: None,
+    };
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let gpr = copy_row.operands[0].class;
+
+        let mk_vreg = |id: u32, scalar_type: ScalarType, origin: VirtualRegisterOrigin| {
+            VirtualRegister {
+                id: VirtualRegisterId(id),
+                scalar_type,
+                class: gpr,
+                origin,
+                definition_site: None,
+                entry_fixed_view: None,
+            }
+        };
+        let mk_unary = |inst_id: u32, kind: SelectedInstructionKind, src: u32, dst: u32| {
+            SelectedInstruction {
+                id: SelectedInstructionId(inst_id),
+                kind,
+                constraint: keys.copy_i64,
+                operands: vec![
+                    SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(src),
+                        access: RegisterOperandAccess::Use,
+                        class: gpr,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    SelectedOperand {
+                        operand: 1,
+                        virtual_register: VirtualRegisterId(dst),
+                        access: RegisterOperandAccess::Def,
+                        class: gpr,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        // v0: u64 in [0, 15] -> ZeroExtendU8, SignExtendI8, And(0xff), AndMask(4) all elided.
+        // v1: u64 in [0, 300] -> ZeroExtendU8 & And(0xff) MUST remain; ZeroExtendU16 elided.
+        // v2: u8 in [0, 15] -> entry ZeroExtendU8(v2 -> v10) MUST remain (ABI upper bits);
+        //                      downstream And(0xf)(v10 -> v11) IS elided.
+        let vregs = vec![
+            mk_vreg(
+                0,
+                u64_ty,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: param_val_small,
+                    parameter_index: 0,
+                },
+            ),
+            mk_vreg(
+                1,
+                u64_ty,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: param_val_wide,
+                    parameter_index: 1,
+                },
+            ),
+            mk_vreg(
+                2,
+                u8_ty,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: param_val_narrow,
+                    parameter_index: 2,
+                },
+            ),
+            mk_vreg(
+                3,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                4,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                5,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                6,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                7,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(5),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                8,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(6),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                9,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(7),
+                    operand: 1,
+                },
+            ),
+            mk_vreg(
+                10,
+                u8_ty,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(8),
+                    source_value: param_val_narrow,
+                },
+            ),
+            mk_vreg(
+                11,
+                u64_ty,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(9),
+                    operand: 1,
+                },
+            ),
+        ];
+
+        let insts = vec![
+            mk_unary(1, SelectedInstructionKind::ZeroExtendU8, 0, 3),
+            mk_unary(2, SelectedInstructionKind::SignExtendI8, 0, 4),
+            mk_unary(
+                3,
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xff },
+                0,
+                5,
+            ),
+            mk_unary(4, SelectedInstructionKind::BitwiseAndI64Mask { width: 4 }, 0, 6),
+            mk_unary(5, SelectedInstructionKind::ZeroExtendU8, 1, 7),
+            mk_unary(
+                6,
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xff },
+                1,
+                8,
+            ),
+            mk_unary(7, SelectedInstructionKind::ZeroExtendU16, 1, 9),
+            mk_unary(8, SelectedInstructionKind::ZeroExtendU8, 2, 10),
+            mk_unary(
+                9,
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xf },
+                10,
+                11,
+            ),
+        ];
+
+        let mut func = base_function(
+            Vec::new(),
+            vregs,
+            insts,
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        let multi_def =
+            crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(
+                &func,
+            );
+        assert!(
+            crate::selected_rewrites::vector_promotion::cleanup::eliminate_redundant_extensions(
+                &mut func,
+                &env,
+                &keys,
+                &multi_def,
+                Some(&machine_ranges),
+            )
+        );
+
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        // v0 ([0, 15]): all 4 elided to CopyI64
+        assert_eq!(kinds[0], SelectedInstructionKind::CopyI64, "{target:?}");
+        assert_eq!(kinds[1], SelectedInstructionKind::CopyI64, "{target:?}");
+        assert_eq!(kinds[2], SelectedInstructionKind::CopyI64, "{target:?}");
+        assert_eq!(kinds[3], SelectedInstructionKind::CopyI64, "{target:?}");
+        // v1 ([0, 300]): u8 & 0xff kept; u16 elided
+        assert_eq!(kinds[4], SelectedInstructionKind::ZeroExtendU8, "{target:?}");
+        assert_eq!(
+            kinds[5],
+            SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xff },
+            "{target:?}"
+        );
+        assert_eq!(kinds[6], SelectedInstructionKind::CopyI64, "{target:?}");
+        // v2 (narrow u8 ABI entry in [0, 15]): entry normalization kept; downstream & 0xf elided
+        assert_eq!(kinds[7], SelectedInstructionKind::ZeroExtendU8, "{target:?}");
+        assert_eq!(kinds[8], SelectedInstructionKind::CopyI64, "{target:?}");
+    }
+}
+
+#[test]
+fn known_zero_bits_propagate_through_shifts_clz_bool_and_select_i64() {
+    use selected_instructions::{SelectI64Condition, SelectedOperand};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let gpr = copy_row.operands[0].class;
+
+        let mk_vreg = |id: u32| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(id + 1),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let op_use = |idx: u16, r: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(r),
+            access: RegisterOperandAccess::Use,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let op_def = |idx: u16, r: u32| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(r),
+            access: RegisterOperandAccess::Def,
+            class: gpr,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: keys.copy_i64,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        // v0 = unknown entry param
+        // v1 = v0 >>u 56 (cb=8)
+        // v2 = LeadingZerosU64(v0) (cb=7)
+        // v3 = SelectI64(v1, v2) (cb=max(8,7)=8)
+        // v4 = ZeroExtendU8(v3) -> elided to CopyI64!
+        // v5 = MaterializeBooleanEqual() (cb=1)
+        // v6 = BitwiseAndI64Immediate(v5, mask=0xff) -> elided to CopyI64!
+        let mut vregs: Vec<_> = (0..7).map(mk_vreg).collect();
+        vregs[0].origin = VirtualRegisterOrigin::EntryParameter {
+            source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+            parameter_index: 0,
+        };
+
+        let insts = vec![
+            mk_inst(
+                1,
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 56 },
+                vec![op_use(0, 0), op_def(1, 1)],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::LeadingZerosU64,
+                vec![op_use(0, 0), op_def(1, 2)],
+            ),
+            mk_inst(
+                3,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::Equal,
+                },
+                vec![op_use(0, 1), op_use(1, 2), op_def(2, 3)],
+            ),
+            mk_inst(
+                4,
+                SelectedInstructionKind::ZeroExtendU8,
+                vec![op_use(0, 3), op_def(1, 4)],
+            ),
+            mk_inst(
+                5,
+                SelectedInstructionKind::MaterializeBooleanEqual,
+                vec![op_def(0, 5)],
+            ),
+            mk_inst(
+                6,
+                SelectedInstructionKind::BitwiseAndI64Immediate { mask: 0xff },
+                vec![op_use(0, 5), op_def(1, 6)],
+            ),
+        ];
+
+        let mut func = base_function(
+            Vec::new(),
+            vregs,
+            insts,
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        let multi_def =
+            crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(
+                &func,
+            );
+        assert!(
+            crate::selected_rewrites::vector_promotion::cleanup::eliminate_redundant_extensions(
+                &mut func, &env, &keys, &multi_def, None,
+            )
+        );
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert_eq!(kinds[3], SelectedInstructionKind::CopyI64, "{target:?}");
+        assert_eq!(kinds[5], SelectedInstructionKind::CopyI64, "{target:?}");
+    }
+}

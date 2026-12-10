@@ -143,6 +143,7 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
         provider_candidates: vec![],
         callables: Default::default(),
         identities: Default::default(),
+        proved_value_ranges: Default::default(),
         functions: functions(Op::IntegerLessThan {
             psi_operation: site,
             result: id,

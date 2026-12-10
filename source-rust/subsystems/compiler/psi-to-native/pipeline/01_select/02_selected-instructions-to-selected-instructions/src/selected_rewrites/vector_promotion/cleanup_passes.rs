@@ -2019,15 +2019,27 @@ pub(crate) fn fold_constant_branches(
     changed
 }
 
-/// Eliminates redundant `SignExtendI{8,16,32}` instructions when the source
-/// register is already guaranteed to be sign-extended to 64 bits within that
-/// width (e.g., from `LoadIndexed { signed: true }`, `SignExtendI*`, masked
-/// non-negative values, or small-immediate arithmetic on narrower signed values).
+/// Eliminates redundant `SignExtendI{8,16,32}`, `ZeroExtendU{8,16,32}`,
+/// low-bit `BitwiseAndI64{Immediate,Mask}`, and zero-shift `ExtractBitsU64`
+/// instructions when the source register is already guaranteed to fit in that
+/// width — seeded from Stage 03's proved `MachineValueRanges` side-table and
+/// propagated across ISA-invariant bit-width transfer rules.
+#[cfg(test)]
 pub(super) fn eliminate_redundant_sign_extends(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> bool {
+    eliminate_redundant_extensions(function, environment, keys, multi_def_vregs, None)
+}
+
+pub(super) fn eliminate_redundant_extensions(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    proved_value_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
 ) -> bool {
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
@@ -2086,10 +2098,45 @@ pub(super) fn eliminate_redundant_sign_extends(
                 let sb = signed_bits_of_i64(v as i64);
                 Some((dst, Some(cb), Some(sb)))
             }
+            SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+                if inst.operands.len() == 1 =>
+            {
+                Some((inst.operands[0].virtual_register, Some(1), Some(2)))
+            }
+            SelectedInstructionKind::TrailingZerosU64
+            | SelectedInstructionKind::LeadingZerosU64
+                if inst.operands.len() == 2 =>
+            {
+                Some((inst.operands[1].virtual_register, Some(7), Some(8)))
+            }
+            SelectedInstructionKind::TrailingZerosU32
+            | SelectedInstructionKind::LeadingZerosU32
+                if inst.operands.len() == 2 =>
+            {
+                Some((inst.operands[1].virtual_register, Some(6), Some(7)))
+            }
             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
                 Some((dst, get_cb(src), get_sb(src)))
+            }
+            SelectedInstructionKind::SelectI64 { .. } if inst.operands.len() == 3 => {
+                let t = inst.operands[0].virtual_register;
+                let f = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                let cb = match (get_cb(t), get_cb(f)) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+                let sb = match (get_sb(t), get_sb(f)) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                };
+                (cb.is_some() || sb.is_some()).then_some((dst, cb, sb))
             }
             SelectedInstructionKind::ZeroExtendU8
             | SelectedInstructionKind::Load8 { .. }
@@ -2141,8 +2188,38 @@ pub(super) fn eliminate_redundant_sign_extends(
             SelectedInstructionKind::BitwiseAndI64Immediate { mask }
                 if inst.operands.len() == 2 =>
             {
+                let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                let cb = (64 - mask.leading_zeros()) as u8;
+                let mask_cb = (64 - mask.leading_zeros()) as u8;
+                let cb = get_cb(src).map_or(mask_cb, |s| s.min(mask_cb));
+                Some((dst, Some(cb), Some((cb + 1).min(64))))
+            }
+            SelectedInstructionKind::BitwiseAndI64Mask { width }
+                if inst.operands.len() == 2 && width <= 64 =>
+            {
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                let cb = get_cb(src).map_or(width, |s| s.min(width));
+                Some((dst, Some(cb), Some((cb + 1).min(64))))
+            }
+            SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
+                let lhs = inst.operands[0].virtual_register;
+                let rhs = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                let cb = match (get_cb(lhs), get_cb(rhs)) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }?;
+                Some((dst, Some(cb), Some((cb + 1).min(64))))
+            }
+            SelectedInstructionKind::BitwiseOrI64 | SelectedInstructionKind::BitwiseXorI64
+                if inst.operands.len() == 3 =>
+            {
+                let lhs = inst.operands[0].virtual_register;
+                let rhs = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                let cb = get_cb(lhs)?.max(get_cb(rhs)?);
                 Some((dst, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::BitwiseOrI64Immediate { mask }
@@ -2158,12 +2235,21 @@ pub(super) fn eliminate_redundant_sign_extends(
             }
             SelectedInstructionKind::ExtractBitsU64 { shift, width }
                 if inst.operands.len() == 2
-                    && shift >= 1
                     && width >= 1
                     && u16::from(shift) + u16::from(width) <= 64 =>
             {
                 let dst = inst.operands[1].virtual_register;
                 Some((dst, Some(width), Some((width + 1).min(64))))
+            }
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                if inst.operands.len() == 2 && shift <= 63 =>
+            {
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                let src_cb = get_cb(src)?;
+                let cb = src_cb.checked_add(shift).filter(|&b| b <= 64)?;
+                let sb = (cb < 64).then_some(cb + 1);
+                Some((dst, Some(cb), sb))
             }
             SelectedInstructionKind::ShiftRightU64Immediate { shift }
                 if inst.operands.len() == 2 && shift <= 63 =>
@@ -2193,33 +2279,62 @@ pub(super) fn eliminate_redundant_sign_extends(
             {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                let sb = get_sb(src)?;
-                let off_sb = signed_bits_of_i64(i64::from(offset));
-                let new_sb = sb.max(off_sb).saturating_add(1);
-                (new_sb <= 63).then_some((dst, None, Some(new_sb)))
+                let new_cb = if offset >= 0 {
+                    get_cb(src).and_then(|cb| {
+                        let off_cb = (64 - (offset as u64).leading_zeros()) as u8;
+                        let sum_cb = cb.max(off_cb).saturating_add(1);
+                        (sum_cb <= 64).then_some(sum_cb)
+                    })
+                } else {
+                    None
+                };
+                let new_sb = get_sb(src).and_then(|sb| {
+                    let off_sb = signed_bits_of_i64(i64::from(offset));
+                    let sum_sb = sb.max(off_sb).saturating_add(1);
+                    (sum_sb <= 63).then_some(sum_sb)
+                });
+                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
             }
             SelectedInstructionKind::AddressOffset { byte_offset } if inst.operands.len() == 2 => {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                let sb = get_sb(src)?;
-                let off_sb = signed_bits_of_i64(i64::from(byte_offset));
-                let new_sb = sb.max(off_sb).saturating_add(1);
-                (new_sb <= 63).then_some((dst, None, Some(new_sb)))
+                let new_cb = get_cb(src).and_then(|cb| {
+                    let off_cb = (64 - u64::from(byte_offset).leading_zeros()) as u8;
+                    let sum_cb = cb.max(off_cb).saturating_add(1);
+                    (sum_cb <= 64).then_some(sum_cb)
+                });
+                let new_sb = get_sb(src).and_then(|sb| {
+                    let off_sb = signed_bits_of_i64(i64::from(byte_offset));
+                    let sum_sb = sb.max(off_sb).saturating_add(1);
+                    (sum_sb <= 63).then_some(sum_sb)
+                });
+                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
             }
             SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                 if inst.operands.len() == 2 =>
             {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                let sb = get_sb(src)?;
                 let imm = i64::try_from(match immediate {
                     IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
                     IntegerValue::Signed(v) => v,
                 })
                 .ok()?;
-                let off_sb = signed_bits_of_i64(imm);
-                let new_sb = sb.max(off_sb).saturating_add(1);
-                (new_sb <= 63).then_some((dst, None, Some(new_sb)))
+                let new_cb = if imm >= 0 {
+                    get_cb(src).and_then(|cb| {
+                        let off_cb = (64 - (imm as u64).leading_zeros()) as u8;
+                        let sum_cb = cb.max(off_cb).saturating_add(1);
+                        (sum_cb <= 64).then_some(sum_cb)
+                    })
+                } else {
+                    None
+                };
+                let new_sb = get_sb(src).and_then(|sb| {
+                    let off_sb = signed_bits_of_i64(imm);
+                    let sum_sb = sb.max(off_sb).saturating_add(1);
+                    (sum_sb <= 63).then_some(sum_sb)
+                });
+                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
             }
             SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
                 if inst.operands.len() == 2 =>
@@ -2241,30 +2356,114 @@ pub(super) fn eliminate_redundant_sign_extends(
         }
     };
 
-    // Global single-def fixpoint (2 passes handles cross-block def->use chains).
-    let mut global_cb: HashMap<VirtualRegisterId, u8> = HashMap::new();
-    let mut global_sb: HashMap<VirtualRegisterId, u8> = HashMap::new();
+    // Global single-def fixpoint (seeded from Stage 03's proved ValueRange side-table).
+    let vreg_cap = function
+        .virtual_registers
+        .iter()
+        .map(|r| r.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut global_cb: Vec<Option<u8>> = vec![None; vreg_cap];
+    let mut global_sb: Vec<Option<u8>> = vec![None; vreg_cap];
+    let set_min = |table: &mut Vec<Option<u8>>, id: VirtualRegisterId, b: u8| -> bool {
+        let idx = id.0 as usize;
+        if idx >= table.len() {
+            table.resize(idx + 1, None);
+        }
+        if table[idx].is_none_or(|old| b < old) {
+            table[idx] = Some(b);
+            true
+        } else {
+            false
+        }
+    };
+    if let Some(ranges) = proved_value_ranges {
+        let mut narrow_entry_params: Vec<(
+            VirtualRegisterId,
+            semantic_vocabulary::ValueId,
+            operation_evidence::value_ranges::ValueRange,
+        )> = Vec::new();
+        for reg in &function.virtual_registers {
+            if multi_def_vregs.contains(&reg.id) {
+                continue;
+            }
+            if let VirtualRegisterOrigin::EntryParameter { source_value, .. } = reg.origin
+                && let Some(range) = ranges.parameter(source_value)
+            {
+                let is_64bit_int = matches!(
+                    reg.scalar_type,
+                    semantic_vocabulary::ScalarType::Integer(int) if int.bits() == Some(64)
+                );
+                if is_64bit_int {
+                    // 64-bit ABI parameters carry all 64 proved bits directly on entry.
+                    if let Some(cb) = range.unsigned_bit_width() {
+                        set_min(&mut global_cb, reg.id, cb);
+                    }
+                    if let Some(sb) = range.signed_bit_width() {
+                        set_min(&mut global_sb, reg.id, sb);
+                    }
+                } else {
+                    // Narrow ABI parameters may have unnormalized upper bits until
+                    // entry carrier normalization runs; seed only the post-normalization def.
+                    narrow_entry_params.push((reg.id, source_value, range));
+                }
+            }
+        }
+        if !narrow_entry_params.is_empty()
+            && let Some(entry_idx) = function.block_index(function.entry_block)
+        {
+            for inst in &function.blocks[entry_idx].instructions {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ZeroExtendU8
+                        | SelectedInstructionKind::ZeroExtendU16
+                        | SelectedInstructionKind::ZeroExtendU32
+                        | SelectedInstructionKind::SignExtendI8
+                        | SelectedInstructionKind::SignExtendI16
+                        | SelectedInstructionKind::SignExtendI32
+                        | SelectedInstructionKind::CopyI64
+                ) && inst.operands.len() == 2
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if let Some(&(_, param_val, range)) =
+                        narrow_entry_params.iter().find(|(id, _, _)| *id == src)
+                        && !non_global.contains(&dst)
+                        && function.virtual_register(dst).is_some_and(|r| {
+                            matches!(
+                                r.origin,
+                                VirtualRegisterOrigin::InstructionResult { source_value, .. }
+                                    if source_value == param_val
+                            )
+                        })
+                    {
+                        if let Some(cb) = range.unsigned_bit_width() {
+                            set_min(&mut global_cb, dst, cb);
+                        }
+                        if let Some(sb) = range.signed_bit_width() {
+                            set_min(&mut global_sb, dst, sb);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     for _ in 0..3 {
         let mut added = false;
         for block in &function.blocks {
             for inst in &block.instructions {
-                if let Some((dst, cb, sb)) =
-                    derive_bits(inst, &|v| global_cb.get(&v).copied(), &|v| {
-                        global_sb.get(&v).copied()
-                    })
-                    && !non_global.contains(&dst)
+                if let Some((dst, cb, sb)) = derive_bits(
+                    inst,
+                    &|v| global_cb.get(v.0 as usize).copied().flatten(),
+                    &|v| global_sb.get(v.0 as usize).copied().flatten(),
+                ) && !non_global.contains(&dst)
                 {
-                    if let Some(b) = cb
-                        && global_cb.get(&dst).is_none_or(|&old| b < old)
-                    {
-                        global_cb.insert(dst, b);
-                        added = true;
+                    if let Some(b) = cb {
+                        added |= set_min(&mut global_cb, dst, b);
                     }
-                    if let Some(b) = sb
-                        && global_sb.get(&dst).is_none_or(|&old| b < old)
-                    {
-                        global_sb.insert(dst, b);
-                        added = true;
+                    if let Some(b) = sb {
+                        added |= set_min(&mut global_sb, dst, b);
                     }
                 }
             }
@@ -2274,51 +2473,77 @@ pub(super) fn eliminate_redundant_sign_extends(
         }
     }
 
+    let copy_in_class = copy_row.operands[0].class;
+    let copy_out_class = copy_row.operands[1].class;
+
     let mut changed = false;
     for block in &mut function.blocks {
         let mut local_cb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         let mut local_sb: HashMap<VirtualRegisterId, u8> = HashMap::new();
         for inst in &mut block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Targeted redundant sign-extension recognizer; other instructions are skipped.
-            let need_sb = match inst.kind {
-                SelectedInstructionKind::SignExtendI8 => Some(8u8),
-                SelectedInstructionKind::SignExtendI16 => Some(16u8),
-                SelectedInstructionKind::SignExtendI32 => Some(32u8),
-                _ => None,
-            };
-            if let Some(want) = need_sb
-                && inst.operands.len() == 2
-                && inst
-                    .operands
-                    .iter()
-                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
-            {
+            let can_rewrite_to_copy = inst.operands.len() == 2
+                && inst.operands.iter().all(|o| o.fixed_view.is_none())
+                && inst.operands[0].class == copy_in_class
+                && inst.operands[1].class == copy_out_class
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty();
+
+            if can_rewrite_to_copy {
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                let sb = local_sb
+                let src_cb = local_cb
                     .get(&src)
                     .copied()
-                    .or_else(|| global_sb.get(&src).copied());
-                if let Some(actual_sb) = sb
-                    && actual_sb <= want
-                {
+                    .or_else(|| global_cb.get(src.0 as usize).copied().flatten());
+                let src_sb = local_sb
+                    .get(&src)
+                    .copied()
+                    .or_else(|| global_sb.get(src.0 as usize).copied().flatten());
+
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Targeted redundant sign/zero-extension and low-bit mask recognizer.
+                let redundant = match inst.kind {
+                    SelectedInstructionKind::SignExtendI8 => src_sb.is_some_and(|sb| sb <= 8),
+                    SelectedInstructionKind::SignExtendI16 => src_sb.is_some_and(|sb| sb <= 16),
+                    SelectedInstructionKind::SignExtendI32 => src_sb.is_some_and(|sb| sb <= 32),
+                    SelectedInstructionKind::ZeroExtendU8 => src_cb.is_some_and(|cb| cb <= 8),
+                    SelectedInstructionKind::ZeroExtendU16 => src_cb.is_some_and(|cb| cb <= 16),
+                    SelectedInstructionKind::ZeroExtendU32 => src_cb.is_some_and(|cb| cb <= 32),
+                    SelectedInstructionKind::BitwiseAndI64Immediate { mask } => {
+                        let is_low_mask = mask == u64::MAX
+                            || (mask > 0 && (mask & mask.wrapping_add(1)) == 0);
+                        is_low_mask && src_cb.is_some_and(|cb| cb <= mask.trailing_ones() as u8)
+                    }
+                    SelectedInstructionKind::BitwiseAndI64Mask { width }
+                        if (1..=64).contains(&width) =>
+                    {
+                        src_cb.is_some_and(|cb| cb <= width)
+                    }
+                    SelectedInstructionKind::ExtractBitsU64 { shift: 0, width }
+                        if (1..=64).contains(&width) =>
+                    {
+                        src_cb.is_some_and(|cb| cb <= width)
+                    }
+                    _ => false,
+                };
+
+                if redundant {
                     inst.kind = SelectedInstructionKind::CopyI64;
                     inst.constraint = keys.copy_i64;
                     inst.operands = make_operands(copy_row, &[src, dst]);
                     inst.implicit_uses = copy_row.implicit_uses.clone();
                     inst.implicit_defs = copy_row.implicit_defs.clone();
                     inst.clobbers = copy_row.clobbers.clone();
-                    if let Some(cb) = local_cb
-                        .get(&src)
-                        .copied()
-                        .or_else(|| global_cb.get(&src).copied())
-                    {
+                    if let Some(cb) = src_cb {
                         local_cb.insert(dst, cb);
                     } else {
                         local_cb.remove(&dst);
                     }
-                    local_sb.insert(dst, actual_sb);
+                    if let Some(sb) = src_sb {
+                        local_sb.insert(dst, sb);
+                    } else {
+                        local_sb.remove(&dst);
+                    }
                     changed = true;
                     continue;
                 }
@@ -2330,13 +2555,13 @@ pub(super) fn eliminate_redundant_sign_extends(
                     local_cb
                         .get(&v)
                         .copied()
-                        .or_else(|| global_cb.get(&v).copied())
+                        .or_else(|| global_cb.get(v.0 as usize).copied().flatten())
                 },
                 &|v| {
                     local_sb
                         .get(&v)
                         .copied()
-                        .or_else(|| global_sb.get(&v).copied())
+                        .or_else(|| global_sb.get(v.0 as usize).copied().flatten())
                 },
             );
             for op in &inst.operands {
@@ -2349,11 +2574,30 @@ pub(super) fn eliminate_redundant_sign_extends(
                 }
             }
             if let Some((dst, cb, sb)) = derived {
+                let is_single_def = !non_global.contains(&dst);
                 if let Some(b) = cb {
-                    local_cb.insert(dst, b);
+                    let tight = if is_single_def {
+                        global_cb
+                            .get(dst.0 as usize)
+                            .copied()
+                            .flatten()
+                            .map_or(b, |g| b.min(g))
+                    } else {
+                        b
+                    };
+                    local_cb.insert(dst, tight);
                 }
                 if let Some(b) = sb {
-                    local_sb.insert(dst, b);
+                    let tight = if is_single_def {
+                        global_sb
+                            .get(dst.0 as usize)
+                            .copied()
+                            .flatten()
+                            .map_or(b, |g| b.min(g))
+                    } else {
+                        b
+                    };
+                    local_sb.insert(dst, tight);
                 }
             }
         }

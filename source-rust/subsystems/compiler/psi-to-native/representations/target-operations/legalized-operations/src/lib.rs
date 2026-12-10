@@ -78,6 +78,7 @@ pub struct LegalizedOperationPlan {
     /// Preparation fills this before sealing. A partial, unsealed operation
     /// model can omit query output; instruction selection cannot consume it.
     pub execution: Option<target_vocabulary::NativeExecutionFacts>,
+    pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
 }
 
 impl LegalizedOperationPlan {

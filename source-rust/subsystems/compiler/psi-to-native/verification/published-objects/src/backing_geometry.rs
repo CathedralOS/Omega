@@ -176,6 +176,7 @@ mod incoming_calls {
                     boundary_machines: Vec::new(),
                     provider_candidates: Vec::new(),
                     callables: Default::default(),
+                    proved_value_ranges: Default::default(),
                     functions: vec![AbstractFunction {
                         machine,
                         attachment: None,
