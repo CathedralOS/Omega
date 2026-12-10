@@ -3716,13 +3716,13 @@ public machine compute_nll_uses(
         let is_br_rd: bool = op == |fir|::OP_READ && (|fir|::is_borrow_type(a0_ty) || a0_ty == |fir|::TY_SLICE || |fir|::is_data_type(a0_ty) || a0_ty == |fir|::TY_ARRAY);
         let is_br_dr: bool = (op == |fir|::OP_DEREF_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && (ins.type_id == |fir|::TY_SLICE
             || |fir|::is_borrow_type(ins.type_id) || |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY);
-        let is_sl_src: bool = op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || op == |fir|::OP_CASE_PAYLOAD || is_br_rd || is_br_dr || op == |fir|::OP_MAKE_SLICE
-            || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_BYTE_VIEW_EST;
+        let is_sl_src: bool = op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || op == |fir|::OP_CASE_PAYLOAD
+            || is_br_rd || is_br_dr || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_BYTE_VIEW_EST;
         let is_st_dst: bool = op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE;
         transition {
             is_st_dst && ins.dst < |fir|::MAX_PLACES && ins.arg0 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg0, uses),
             op == |fir|::OP_INDEX_WRITE && ins.dst < |fir|::MAX_PLACES && ins.arg1 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg1, uses),
-            op == |fir|::OP_MAKE_CASE && ins.dst < |fir|::MAX_VALS -> prop_make_case(ir, ins.arg0, ins.arg1, uses.val_last_use[ins.dst] as u64, uses),
+            op == |fir|::OP_MAKE_CASE && ins.dst < |fir|::MAX_PLACES -> prop_make_case(ir, ins.arg0, ins.arg1, uses.place_last_use[ins.dst] as u64, uses),
             is_sl_src && ins.arg0 < |fir|::MAX_PLACES && ins.dst < |fir|::MAX_VALS -> prop_src(ins.arg0, ins.dst, uses),
             (op == |fir|::OP_RECAST || (op == |fir|::OP_CAST && |fir|::is_borrow_type(ins.type_id))) && ins.arg0 < |fir|::MAX_VALS && ins.dst < |fir|::MAX_VALS ->
                 prop_val(ins.arg0, ins.dst, uses),

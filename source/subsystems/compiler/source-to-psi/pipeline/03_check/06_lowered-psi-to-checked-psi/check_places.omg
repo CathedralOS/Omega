@@ -2022,32 +2022,6 @@ public machine check_field_read_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
         }
     }
-    machine exact_stored_loan(
-        prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
-        cs: @|cst|::CheckState,
-        slot: u64,
-        ty: u16
-    ) -> u8
-        requires slot < |fir|::MAX_PLACES
-        terminates?
-    {
-        let stored: u64 = cs.place_val[slot];
-        let recorded: u8 = cs.place_loan_id[slot];
-        let base: u16 = |fir|::strip_domains(prog, ty);
-        transition stored > 0 && stored < |fir|::MAX_VALS && |fir|::is_borrow_type(base) && |fir|::strip_domains(prog, ir.vals[stored].type_id) == base {
-            true -> {
-                let lid: u64 = cs.val_loan_id[stored] as u64;
-                transition {
-                    lid == (recorded as u64) -> recorded,
-                    lid > 0 && lid < 32 && cs.loan_val[lid] as u64 == stored && cs.loan_active[lid] == |cst|::LOAN_ACTIVE -> lid as u8,
-                    _ -> 0
-                }
-            },
-            _ -> recorded
-        }
-    }
-
     machine copy_bounds(
         prog: @|pops|::ProgramArena,
         ins: |fir|::Inst,
@@ -3778,6 +3752,32 @@ public machine check_borrow_field_inst(
     }
 }
 
+machine exact_stored_loan(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    slot: u64,
+    ty: u16
+) -> u8
+    requires slot < |fir|::MAX_PLACES
+    terminates?
+{
+    let stored: u64 = cs.place_val[slot];
+    let recorded: u8 = cs.place_loan_id[slot];
+    let base: u16 = |fir|::strip_domains(prog, ty);
+    transition stored > 0 && stored < |fir|::MAX_VALS && |fir|::is_borrow_type(base) && |fir|::strip_domains(prog, ir.vals[stored].type_id) == base {
+        true -> {
+            let lid: u64 = cs.val_loan_id[stored] as u64;
+            transition {
+                lid == (recorded as u64) -> recorded,
+                lid > 0 && lid < 32 && cs.loan_val[lid] as u64 == stored && cs.loan_active[lid] == |cst|::LOAN_ACTIVE -> lid as u8,
+                _ -> 0
+            }
+        },
+        _ -> recorded
+    }
+}
+
 public machine check_reborrow_inst(
     prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
@@ -3806,7 +3806,11 @@ public machine check_reborrow_inst(
         terminates?
     {
         let ps: u8 = cs.place_state[parent_p];
-        let plid: u64 = cs.place_loan_id[parent_p] as u64;
+        let bound: u64 = cs.place_loan_id[parent_p] as u64;
+        let plid: u64 = match bound == 0 {
+            true -> projected_reborrow_parent(prog, ir, cs, parent_p, idx),
+            _ -> bound
+        };
         let need_excl: bool = child_acc != (|fir|::ACCESS_SHARED as u8);
         let dom_m: u64 = |fir|::type_domain_mask(prog, ir.places[parent_p].elem_type) | (
             match ir.place_is_accessor[parent_p] != 0 && ir.place_acc_dom[parent_p] >= 4 && ir.place_acc_dom[parent_p] < 64 {
@@ -3852,6 +3856,89 @@ public machine check_reborrow_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }
+    // A checked field projection can materialize a descriptor for a
+    // reborrow without making the temporary its owning carrier.
+    machine projected_reborrow_parent(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        place: u64,
+        at: u64
+    ) -> u64
+        requires place < |fir|::MAX_PLACES
+        terminates?
+    {
+        let slot: u64 = |cint|::place_slot(ir, place);
+        let stored: u64 = match slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] != 0 {
+            true -> cs.place_val[slot],
+            _ -> 0
+        };
+        let def: u64 = |fir|::defining_inst(ir, stored, at);
+        transition stored < |fir|::MAX_VALS && def > 0 && def < |fir|::MAX_INSTS - 1 && def + 1 < at {
+            true -> {
+                let read: |fir|::Inst = ir.insts[def];
+                let save: |fir|::Inst = ir.insts[def + 1];
+                let matching: bool = read.op == |fir|::OP_DEREF_FIELD_READ && save.op == |fir|::OP_STORE && save.dst == place && save.arg0 == stored
+                    && cs.val_known[stored] != 0 && |fir|::observed_place_unchanged(ir, def + 2, at);
+                match matching && read.arg0 > 0 && read.arg0 < |fir|::MAX_PLACES {
+                    true -> projected_field_loan(prog, ir, cs, read, cs.place_loan_id[read.arg0] as u64),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine projected_field_loan(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        read: |fir|::Inst,
+        outer: u64
+    ) -> u64
+        terminates?
+    {
+        transition outer > 0 && outer < 32 && cs.loan_active[outer] == |cst|::LOAN_ACTIVE && cs.loan_kind[outer] == (|fir|::ACCESS_MUT as u8)
+                && cs.loan_root_fidx[outer] == 65535 && cs.loan_root_is_recast[outer] == 0 {
+            true -> backing_field_loan(prog, ir, cs, read, cs.loan_root[outer] as u64),
+            _ -> 0
+        }
+    }
+
+    machine backing_field_loan(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        read: |fir|::Inst,
+        root: u64
+    ) -> u64
+        terminates?
+    {
+        transition root > 0 && root < |fir|::MAX_PLACES && read.arg0 < |fir|::MAX_PLACES && root != read.arg0 && (ir.place_flags[root] & |fir|::PLACE_COLLAPSE_SLOTS) == 0
+                && ir.places[root].field_count <= 16 && read.arg1 < ir.places[root].field_count {
+            true -> {
+                let ty: u16 = |fir|::strip_domains(prog, ir.places[root].type_id);
+                let subject: u16 = |fir|::strip_domains(prog, ir.places[read.arg0].elem_type);
+                let base: u64 = |cint|::place_slot(ir, root);
+                let descriptor: u16 = |fir|::strip_domains(prog, read.type_id);
+                match |fir|::is_data_type(ty) && ty == subject && |fir|::is_borrow_type(descriptor) && base > 0 && base < |fir|::MAX_PLACES && base + read.arg1 < |fir|::MAX_PLACES
+                        && cs.place_live[base + read.arg1] != 0 && (cs.place_init_mask[root] & |cown|::field_bit(read.arg1)) != 0 {
+                    true -> {
+                        let slot: u64 = base + read.arg1;
+                        let value: u64 = cs.place_val[slot];
+                        let lid: u64 = exact_stored_loan(prog, ir, cs, slot, read.type_id) as u64;
+                        match value > 0 && value < |fir|::MAX_VALS && lid > 0 && lid < 32 && cs.loan_val[lid] as u64 == value && cs.loan_active[lid] != |cst|::LOAN_DEAD {
+                            true -> lid,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
     machine check_matrix(
         prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
