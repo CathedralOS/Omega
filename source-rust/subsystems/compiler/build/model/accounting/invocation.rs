@@ -242,6 +242,9 @@ impl EvaluationInvocationAccount {
     }
 
     fn release_storage(&self, cells: u64, payload_bytes: u64) {
+        if cells == 0 && payload_bytes == 0 {
+            return;
+        }
         let mut shared = self
             .account
             .sponsor
@@ -388,7 +391,9 @@ impl EvaluationStorageLease {
     }
 
     pub fn truncate_cells(&mut self, retained: u64) {
-        let retained = retained.min(self.cells);
+        if retained >= self.cells {
+            return;
+        }
         self.account.release_storage(self.cells - retained, 0);
         self.cells = retained;
     }
@@ -398,6 +403,9 @@ impl EvaluationStorageLease {
         cells: u64,
         payload_bytes: u64,
     ) -> Result<(), EvaluationAccountingError> {
+        if cells == 0 && payload_bytes == 0 {
+            return Ok(());
+        }
         let new_cells =
             self.cells
                 .checked_add(cells)

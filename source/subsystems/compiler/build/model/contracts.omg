@@ -1,0 +1,310 @@
+// Immutable measurement, limit, and usage contracts for accepted-code Build
+// evaluations.
+// Mirrors `source-rust/subsystems/compiler/build/model/contracts.rs` 1:1.
+
+public const BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION: u32 = 7u32;
+public const CURRENT_USAGE_SCHEMA_VERSION: u32 = 8u32;
+public const CURRENT_WORK_SCHEDULE_MARKER: u32 = 1u32;
+public const CURRENT_STORAGE_SCHEDULE_MARKER: u32 = 1u32;
+
+public const RES_WORK: u8 = 0u8;
+public const RES_LIVE_STORAGE: u8 = 1u8;
+public const RES_RESULT_CUSTODY: u8 = 2u8;
+public const RES_BUILD_LOG: u8 = 3u8;
+public const RES_FS_ATTEMPTS: u8 = 4u8;
+
+public const ACC_OK: u8 = 0u8;
+public const ACC_ERR_UNSUPPORTED_MEASUREMENT: u8 = 1u8;
+public const ACC_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
+public const ACC_ERR_ZERO_WORK_BUDGET: u8 = 3u8;
+public const ACC_ERR_UNAVAILABLE: u8 = 4u8;
+public const ACC_ERR_OVERFLOW: u8 = 5u8;
+public const ACC_ERR_EXHAUSTED: u8 = 6u8;
+public const ACC_ERR_LEASE_RELEASE_EXCEEDS: u8 = 7u8;
+public const ACC_ERR_LEASE_ACCOUNT_MISMATCH: u8 = 8u8;
+
+public const USAGE_OK: u8 = 0u8;
+public const USAGE_ERR_UNSUPPORTED_MEASUREMENT: u8 = 1u8;
+public const USAGE_ERR_MEASUREMENT_MISMATCH: u8 = 2u8;
+public const USAGE_ERR_UNSUPPORTED_SPONSOR_SCHEMA: u8 = 3u8;
+public const USAGE_ERR_ZERO_INVOCATION_WORK_BUDGET: u8 = 4u8;
+public const USAGE_ERR_INVOCATION_WORK_EXCEEDED: u8 = 5u8;
+public const USAGE_ERR_UNSPONSORED_SESSION_USAGE: u8 = 6u8;
+public const USAGE_ERR_ZERO_SESSION_WORK: u8 = 7u8;
+public const USAGE_ERR_ZERO_SESSION_BUILD_LOG: u8 = 8u8;
+public const USAGE_ERR_ZERO_SESSION_FS_ATTEMPTS: u8 = 9u8;
+public const USAGE_ERR_ZERO_LIVE_FS_HANDLES: u8 = 10u8;
+public const USAGE_ERR_ZERO_LIVE_STORAGE_CELLS: u8 = 11u8;
+public const USAGE_ERR_ZERO_LIVE_PAYLOAD_BYTES: u8 = 12u8;
+public const USAGE_ERR_ZERO_RESULT_STORAGE_CELLS: u8 = 13u8;
+public const USAGE_ERR_ZERO_RESULT_PAYLOAD_BYTES: u8 = 14u8;
+public const USAGE_ERR_SESSION_WORK_EXCEEDED: u8 = 15u8;
+public const USAGE_ERR_SESSION_BUILD_LOG_EXCEEDED: u8 = 16u8;
+public const USAGE_ERR_SESSION_FS_ATTEMPTS_EXCEEDED: u8 = 17u8;
+public const USAGE_ERR_LIVE_FS_HANDLES_EXCEEDED: u8 = 18u8;
+public const USAGE_ERR_LIVE_STORAGE_CELLS_EXCEEDED: u8 = 19u8;
+public const USAGE_ERR_INVOCATION_STORAGE_PEAK_EXCEEDS_SESSION: u8 = 20u8;
+public const USAGE_ERR_LIVE_PAYLOAD_BYTES_EXCEEDED: u8 = 21u8;
+public const USAGE_ERR_INVOCATION_PAYLOAD_PEAK_EXCEEDS_SESSION: u8 = 22u8;
+public const USAGE_ERR_RESULT_STORAGE_CELLS_EXCEEDED: u8 = 23u8;
+public const USAGE_ERR_RESULT_PAYLOAD_BYTES_EXCEEDED: u8 = 24u8;
+public const USAGE_ERR_INCOMPLETE_SPONSOR_IDENTITY: u8 = 25u8;
+
+public data EvaluationMeasurementIdentity [copy] {
+    work_schedule: u32;
+    storage_schedule: u32;
+}
+
+public data BuildEvaluationSponsorLimits [copy] {
+    work_budget: u64;
+    maximum_build_log_bytes: u64;
+    maximum_filesystem_operation_attempts: u64;
+    maximum_live_filesystem_handles: u64;
+    maximum_live_storage_cells: u64;
+    maximum_live_payload_bytes: u64;
+    maximum_result_storage_cells: u64;
+    maximum_result_payload_bytes: u64;
+}
+
+public data OptSponsorLimits [copy] {
+    ok: bool;
+    limits: BuildEvaluationSponsorLimits;
+}
+
+public data BuildEvaluationUsage [copy] {
+    measurement: EvaluationMeasurementIdentity;
+    usage_schema_version: u32;
+    step_schedule_marker: u32;
+    invocation_work_budget: u64;
+    has_sponsor_schema_version: bool;
+    sponsor_schema_version: u32;
+    has_session_work_budget: bool;
+    session_work_budget: u64;
+    has_session_build_log_byte_ceiling: bool;
+    session_build_log_byte_ceiling: u64;
+    has_session_filesystem_attempt_ceiling: bool;
+    session_filesystem_attempt_ceiling: u64;
+    has_session_live_filesystem_handle_ceiling: bool;
+    session_live_filesystem_handle_ceiling: u64;
+    has_session_live_storage_cell_ceiling: bool;
+    session_live_storage_cell_ceiling: u64;
+    has_session_live_payload_byte_ceiling: bool;
+    session_live_payload_byte_ceiling: u64;
+    has_session_result_storage_cell_ceiling: bool;
+    session_result_storage_cell_ceiling: u64;
+    has_session_result_payload_byte_ceiling: bool;
+    session_result_payload_byte_ceiling: u64;
+    session_peak_live_filesystem_handles: u64;
+    session_peak_live_storage_cells: u64;
+    session_peak_live_payload_bytes: u64;
+    work_units: u64;
+    build_log_bytes: u64;
+    filesystem_operation_attempts: u64;
+    peak_live_storage_cells: u64;
+    peak_live_payload_bytes: u64;
+    result_storage_cells: u64;
+    result_payload_bytes: u64;
+}
+
+public machine measurement_current(
+) -> EvaluationMeasurementIdentity {
+    EvaluationMeasurementIdentity {
+        work_schedule: CURRENT_WORK_SCHEDULE_MARKER,
+        storage_schedule: CURRENT_STORAGE_SCHEDULE_MARKER
+    }
+}
+
+public machine measurement_eq(
+    a: EvaluationMeasurementIdentity,
+    b: EvaluationMeasurementIdentity
+) -> bool {
+    a.work_schedule == b.work_schedule && a.storage_schedule == b.storage_schedule
+}
+
+public machine measurement_is_current(
+    m: EvaluationMeasurementIdentity
+) -> bool {
+    m.work_schedule == CURRENT_WORK_SCHEDULE_MARKER && m.storage_schedule == CURRENT_STORAGE_SCHEDULE_MARKER
+}
+
+public machine measurement_is_supported(
+    m: EvaluationMeasurementIdentity,
+    schema: u32,
+    schedule: u32
+) -> bool {
+    schema == CURRENT_USAGE_SCHEMA_VERSION && schedule == m.work_schedule && measurement_is_current(m)
+}
+
+public machine sponsor_limits_new(
+    work_budget: u64,
+    maximum_build_log_bytes: u64,
+    maximum_filesystem_operation_attempts: u64,
+    maximum_live_filesystem_handles: u64,
+    maximum_live_storage_cells: u64,
+    maximum_live_payload_bytes: u64,
+    maximum_result_storage_cells: u64,
+    maximum_result_payload_bytes: u64
+) -> OptSponsorLimits {
+    let all_nonzero: bool = work_budget > 0u64 && maximum_build_log_bytes > 0u64 && maximum_filesystem_operation_attempts > 0u64 && maximum_live_filesystem_handles > 0u64
+        && maximum_live_storage_cells > 0u64 && maximum_live_payload_bytes > 0u64 && maximum_result_storage_cells > 0u64 && maximum_result_payload_bytes > 0u64;
+    OptSponsorLimits {
+        ok: all_nonzero,
+        limits: BuildEvaluationSponsorLimits {
+            work_budget: work_budget,
+            maximum_build_log_bytes: maximum_build_log_bytes,
+            maximum_filesystem_operation_attempts: maximum_filesystem_operation_attempts,
+            maximum_live_filesystem_handles: maximum_live_filesystem_handles,
+            maximum_live_storage_cells: maximum_live_storage_cells,
+            maximum_live_payload_bytes: maximum_live_payload_bytes,
+            maximum_result_storage_cells: maximum_result_storage_cells,
+            maximum_result_payload_bytes: maximum_result_payload_bytes
+        }
+    }
+}
+
+machine usage_validate_sponsored_zeros(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match u.session_work_budget == 0u64 {
+        true -> USAGE_ERR_ZERO_SESSION_WORK,
+        _ ->
+            match u.session_build_log_byte_ceiling == 0u64 {
+                true -> USAGE_ERR_ZERO_SESSION_BUILD_LOG,
+                _ ->
+                    match u.session_filesystem_attempt_ceiling == 0u64 {
+                        true -> USAGE_ERR_ZERO_SESSION_FS_ATTEMPTS,
+                        _ ->
+                            match u.session_live_filesystem_handle_ceiling == 0u64 {
+                                true -> USAGE_ERR_ZERO_LIVE_FS_HANDLES,
+                                _ -> usage_validate_sponsored_zeros_part2(u)
+                            }
+                    }
+            }
+    }
+}
+
+machine usage_validate_sponsored_zeros_part2(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match u.session_live_storage_cell_ceiling == 0u64 {
+        true -> USAGE_ERR_ZERO_LIVE_STORAGE_CELLS,
+        _ ->
+            match u.session_live_payload_byte_ceiling == 0u64 {
+                true -> USAGE_ERR_ZERO_LIVE_PAYLOAD_BYTES,
+                _ ->
+                    match u.session_result_storage_cell_ceiling == 0u64 {
+                        true -> USAGE_ERR_ZERO_RESULT_STORAGE_CELLS,
+                        _ ->
+                            match u.session_result_payload_byte_ceiling == 0u64 {
+                                true -> USAGE_ERR_ZERO_RESULT_PAYLOAD_BYTES,
+                                _ -> USAGE_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine usage_validate_sponsored_ceilings(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match u.work_units > u.session_work_budget {
+        true -> USAGE_ERR_SESSION_WORK_EXCEEDED,
+        _ ->
+            match u.build_log_bytes > u.session_build_log_byte_ceiling {
+                true -> USAGE_ERR_SESSION_BUILD_LOG_EXCEEDED,
+                _ ->
+                    match u.filesystem_operation_attempts > u.session_filesystem_attempt_ceiling {
+                        true -> USAGE_ERR_SESSION_FS_ATTEMPTS_EXCEEDED,
+                        _ ->
+                            match u.session_peak_live_filesystem_handles > u.session_live_filesystem_handle_ceiling {
+                                true -> USAGE_ERR_LIVE_FS_HANDLES_EXCEEDED,
+                                _ -> usage_validate_sponsored_ceilings_part2(u)
+                            }
+                    }
+            }
+    }
+}
+
+machine usage_validate_sponsored_ceilings_part2(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match u.session_peak_live_storage_cells > u.session_live_storage_cell_ceiling || u.peak_live_storage_cells > u.session_live_storage_cell_ceiling {
+        true -> USAGE_ERR_LIVE_STORAGE_CELLS_EXCEEDED,
+        _ ->
+            match u.peak_live_storage_cells > u.session_peak_live_storage_cells {
+                true -> USAGE_ERR_INVOCATION_STORAGE_PEAK_EXCEEDS_SESSION,
+                _ ->
+                    match u.session_peak_live_payload_bytes > u.session_live_payload_byte_ceiling || u.peak_live_payload_bytes > u.session_live_payload_byte_ceiling {
+                        true -> USAGE_ERR_LIVE_PAYLOAD_BYTES_EXCEEDED,
+                        _ -> usage_validate_sponsored_ceilings_part3(u)
+                    }
+            }
+    }
+}
+
+machine usage_validate_sponsored_ceilings_part3(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match u.peak_live_payload_bytes > u.session_peak_live_payload_bytes {
+        true -> USAGE_ERR_INVOCATION_PAYLOAD_PEAK_EXCEEDS_SESSION,
+        _ ->
+            match u.result_storage_cells > u.session_result_storage_cell_ceiling {
+                true -> USAGE_ERR_RESULT_STORAGE_CELLS_EXCEEDED,
+                _ ->
+                    match u.result_payload_bytes > u.session_result_payload_byte_ceiling {
+                        true -> USAGE_ERR_RESULT_PAYLOAD_BYTES_EXCEEDED,
+                        _ -> USAGE_OK
+                    }
+            }
+    }
+}
+
+public machine usage_validate(
+    u: @BuildEvaluationUsage
+) -> u8 {
+    match !measurement_is_supported(u.measurement, u.usage_schema_version, u.step_schedule_marker) {
+        true -> USAGE_ERR_UNSUPPORTED_MEASUREMENT,
+        _ ->
+            match u.invocation_work_budget == 0u64 {
+                true -> USAGE_ERR_ZERO_INVOCATION_WORK_BUDGET,
+                _ ->
+                    match u.work_units > u.invocation_work_budget {
+                        true -> USAGE_ERR_INVOCATION_WORK_EXCEEDED,
+                        _ ->
+                            match u.has_sponsor_schema_version && u.sponsor_schema_version != BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION {
+                                true -> USAGE_ERR_UNSUPPORTED_SPONSOR_SCHEMA,
+                                _ -> usage_validate_sponsor_fields(u)
+                            }
+                    }
+            }
+    }
+
+    machine usage_validate_sponsor_fields(
+        u: @BuildEvaluationUsage
+    ) -> u8 {
+        let all_none: bool = !u.has_sponsor_schema_version && !u.has_session_work_budget && !u.has_session_build_log_byte_ceiling && !u.has_session_filesystem_attempt_ceiling
+            && !u.has_session_live_filesystem_handle_ceiling && !u.has_session_live_storage_cell_ceiling && !u.has_session_live_payload_byte_ceiling
+            && !u.has_session_result_storage_cell_ceiling && !u.has_session_result_payload_byte_ceiling;
+        let all_some: bool = u.has_sponsor_schema_version && u.has_session_work_budget && u.has_session_build_log_byte_ceiling && u.has_session_filesystem_attempt_ceiling
+            && u.has_session_live_filesystem_handle_ceiling && u.has_session_live_storage_cell_ceiling && u.has_session_live_payload_byte_ceiling
+            && u.has_session_result_storage_cell_ceiling && u.has_session_result_payload_byte_ceiling;
+        match all_none {
+            true ->
+                match u.session_peak_live_filesystem_handles != 0u64 || u.session_peak_live_storage_cells != 0u64 || u.session_peak_live_payload_bytes != 0u64 {
+                    true -> USAGE_ERR_UNSPONSORED_SESSION_USAGE,
+                    _ -> USAGE_OK
+                },
+            _ ->
+                match all_some {
+                    false -> USAGE_ERR_INCOMPLETE_SPONSOR_IDENTITY,
+                    _ -> {
+                        let z_err: u8 = usage_validate_sponsored_zeros(u);
+                        match z_err == USAGE_OK {
+                            true -> usage_validate_sponsored_ceilings(u),
+                            _ -> z_err
+                        }
+                    }
+                }
+        }
+    }
+}

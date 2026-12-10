@@ -1,0 +1,197 @@
+// Structured BuildTimeValue arena with iterative single-pass retained cell and
+// payload byte accounting, plus authored-to-published behavior exclusion records.
+// Mirrors `source-rust/subsystems/compiler/build/model/values.rs` and
+// `behavior_exclusions.rs` 1:1.
+
+public const MAX_VALUE_NODES: u64 = 64u64;
+public const MAX_VALUE_CHILDREN: u64 = 128u64;
+public const MAX_STACK: u64 = 64u64;
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const VAL_UNIT: u8 = 0u8;
+public const VAL_LAYOUT_TARGET: u8 = 1u8;
+public const VAL_INT: u8 = 2u8;
+public const VAL_BOOL: u8 = 3u8;
+public const VAL_FLOAT: u8 = 4u8;
+public const VAL_UNDETERMINED_NAN: u8 = 5u8;
+public const VAL_TEXT: u8 = 6u8;
+public const VAL_STRUCT: u8 = 7u8;
+public const VAL_CASE: u8 = 8u8;
+public const VAL_ARRAY: u8 = 9u8;
+public const VAL_STATIC_CALLABLE: u8 = 10u8;
+
+public const EXCL_CRASH_CAUSE: u8 = 0u8;
+public const EXCL_PHYSICAL_AUTHORITY: u8 = 1u8;
+public const EXCL_SERVICE: u8 = 2u8;
+
+public data BuildTimeValueNode [copy] {
+    kind: u8;
+    // For Text / LayoutTarget: byte_len0; for StaticCallable: owner/callable/requirement lengths.
+    byte_len0: u64;
+    byte_len1: u64;
+    byte_len2: u64;
+    // For Struct / Case / Array: slice into BuildTimeValueTree.children.
+    child_start: u32;
+    child_len: u32;
+}
+
+public data BuildTimeValueTree [copy] {
+    nodes: [BuildTimeValueNode; 64];
+    node_count: u64;
+    children: [u32; 128];
+    child_count: u64;
+}
+
+public data RetainedCountsResult [copy] {
+    ok: bool;
+    cells: u64;
+    text_bytes: u64;
+}
+
+public data AuthoredBehaviorExclusion [copy] {
+    kind: u8;
+    value_code: u32;
+    service_identity_id: u32;
+    case_or_service_symbol: u32;
+    selecting_machine: u32;
+    span_start: u32;
+    span_len: u32;
+}
+
+public data PublishedBehaviorExclusion [copy] {
+    kind: u8;
+    value_code: u32;
+    service_identity_id: u32;
+    span_start: u32;
+    span_len: u32;
+}
+
+public machine behavior_exclusion_publish(
+    authored: AuthoredBehaviorExclusion
+) -> PublishedBehaviorExclusion {
+    PublishedBehaviorExclusion {
+        kind: authored.kind,
+        value_code: authored.value_code,
+        service_identity_id: authored.service_identity_id,
+        span_start: authored.span_start,
+        span_len: authored.span_len
+    }
+}
+
+machine node_own_text_bytes(
+    node: BuildTimeValueNode
+) -> RetainedCountsResult {
+    match node.kind == VAL_TEXT || node.kind == VAL_LAYOUT_TARGET {
+        true -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: node.byte_len0 },
+        _ ->
+            match node.kind == VAL_STATIC_CALLABLE {
+                true ->
+                    match node.byte_len1 <= U64_MAX - node.byte_len0 {
+                        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                        _ -> {
+                            let s01: u64 = node.byte_len0 + node.byte_len1;
+                            match node.byte_len2 <= U64_MAX - s01 {
+                                false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                                _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: s01 + node.byte_len2 }
+                            }
+                        }
+                    },
+                _ -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: 0u64 }
+            }
+    }
+}
+
+public machine value_retained_counts(
+    tree: @BuildTimeValueTree,
+    root: u32
+) -> RetainedCountsResult
+    terminates?
+{
+    let r: u64 = root as u64;
+    match r < tree.node_count && tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN {
+        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+        _ -> {
+            mutable stack: [u32; 64];
+            stack[0u64] = root;
+            walk(tree, @mutable stack[..], 1u64, 0u64, 0u64, 0u64)
+        }
+    }
+
+    machine push_children(
+        tree: @BuildTimeValueTree,
+        stack: @mutable [u32],
+        top: u64,
+        c_start: u64,
+        c_len: u64,
+        i: u64
+    ) -> u64
+        requires stack.length == MAX_STACK && top <= MAX_STACK && c_start <= MAX_VALUE_CHILDREN && c_len <= MAX_VALUE_CHILDREN - c_start && i <= c_len
+        ensures result <= MAX_STACK
+        terminates?
+    {
+        match i < c_len {
+            true ->
+                match top < MAX_STACK {
+                    true -> {
+                        stack[top] = tree.children[c_start + i];
+                        push_children(tree, stack, top + 1u64, c_start, c_len, i + 1u64)
+                    },
+                    _ -> MAX_STACK
+                },
+            _ -> top
+        }
+    }
+
+    machine walk(
+        tree: @BuildTimeValueTree,
+        stack: @mutable [u32],
+        top: u64,
+        cells: u64,
+        text_bytes: u64,
+        steps: u64
+    ) -> RetainedCountsResult
+        requires stack.length == MAX_STACK && top <= MAX_STACK && tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN
+        terminates?
+    {
+        match top == 0u64 {
+            true -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes },
+            _ ->
+                match steps >= MAX_VALUE_NODES {
+                    true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                    _ -> {
+                        let cur: u64 = stack[top - 1u64] as u64;
+                        let next_top: u64 = top - 1u64;
+                        match cur < tree.node_count {
+                            false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                            _ -> {
+                                let node: BuildTimeValueNode = tree.nodes[cur];
+                                let own: RetainedCountsResult = node_own_text_bytes(node);
+                                match !own.ok || own.cells > U64_MAX - cells || own.text_bytes > U64_MAX - text_bytes {
+                                    true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                                    _ -> {
+                                        let new_cells: u64 = cells + own.cells;
+                                        let new_bytes: u64 = text_bytes + own.text_bytes;
+                                        let is_container: bool = node.kind == VAL_STRUCT || node.kind == VAL_CASE || node.kind == VAL_ARRAY;
+                                        match is_container {
+                                            true -> {
+                                                let cs: u64 = node.child_start as u64;
+                                                let cl: u64 = node.child_len as u64;
+                                                match cs <= MAX_VALUE_CHILDREN && cl <= MAX_VALUE_CHILDREN - cs && cl <= MAX_STACK - next_top {
+                                                    false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
+                                                    _ -> {
+                                                        let pushed_top: u64 = push_children(tree, stack, next_top, cs, cl, 0u64);
+                                                        walk(tree, stack, pushed_top, new_cells, new_bytes, steps + 1u64)
+                                                    }
+                                                }
+                                            },
+                                            _ -> walk(tree, stack, next_top, new_cells, new_bytes, steps + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}

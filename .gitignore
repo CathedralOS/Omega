@@ -22,6 +22,8 @@
 /tests/psi/**/omega.admissions
 /source/**/build/
 !/source/library/build/
+!/source/subsystems/compiler/build/
+/source/subsystems/compiler/build/**/build/
 /source/**/omega.lock
 /source/**/omega.admissions
 

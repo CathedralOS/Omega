@@ -1,0 +1,350 @@
+// Parity and behavioral tests for `compiler_build_model`.
+// Ports unit tests from `source-rust/subsystems/compiler/build/model/`:
+// `tests/accounts.rs`, `tests/cached_usage.rs`, `receipts/tests.rs`, and `values.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use contracts.omg as c;
+use accounting.omg as acc;
+use receipts.omg as rec;
+use values.omg as val;
+
+public data BuildModelTestBufs {
+    sponsor_a: |acc|::BuildEvaluationSponsor;
+    sponsor_b: |acc|::BuildEvaluationSponsor;
+    inv_a: |acc|::EvaluationInvocationAccount;
+    inv_b: |acc|::EvaluationInvocationAccount;
+    eval_a: |rec|::NativeBuildEvaluation;
+    eval_b: |rec|::NativeBuildEvaluation;
+    enc: |dde|::DomainDigestEncoder;
+    tree: |val|::BuildTimeValueTree;
+}
+
+public trait BuildModelTests {
+    machine run(
+        bufs: @mutable BuildModelTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data BuildModelTestFn = machine(bufs: @mutable BuildModelTestBufs) crashes? Trap terminates?;
+
+public machine with_build_model_bufs<const Test: BuildModelTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: BuildModelTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_fill32(
+    b: u8
+) -> [u8; 32]
+    terminates?
+{
+    mutable out: [u8; 32];
+    fill(@mutable out[..], b, 0u64);
+    out
+
+    machine fill(
+        out: @mutable [u8],
+        b: u8,
+        i: u64
+    )
+        requires out.length == 32u64 && i <= 32u64
+        terminates?
+    {
+        match i < 32u64 {
+            true -> {
+                out[i] = b;
+                fill(out, b, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine make_limits(
+    work: u64,
+    log: u64,
+    cells: u64,
+    bytes: u64,
+    result_cells: u64,
+    result_bytes: u64
+) -> |c|::BuildEvaluationSponsorLimits {
+    let lim: |c|::OptSponsorLimits = |c|::sponsor_limits_new(work, log, 8u64, 8u64, cells, bytes, result_cells, result_bytes);
+    lim.limits
+}
+
+machine measured_usage(
+    bufs: @mutable BuildModelTestBufs
+) -> |c|::BuildEvaluationUsage
+    crashes? Trap
+{
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+    mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    let r1: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 7u64, 3u64, 6u64, @mutable lease);
+    require_true(r1.error == |c|::ACC_OK);
+    let r2: |acc|::AccountingResult = |acc|::invocation_charge_build_log_bytes(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64);
+    require_true(r2.error == |c|::ACC_OK);
+    let r3: |acc|::AccountingResult = |acc|::invocation_charge_result_custody(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 4u64);
+    require_true(r3.error == |c|::ACC_OK);
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable lease);
+    |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a)
+}
+
+public machine test_non_current_measurement_and_atomic_combined_site(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    let other_sched: |c|::EvaluationMeasurementIdentity = |c|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
+    require_true(|acc|::sponsor_new(1u64, lim, other_sched, @mutable bufs.sponsor_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
+    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, other_sched, 10u64, @mutable bufs.inv_a) == |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, |c|::measurement_current(), 5u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+
+    // Rejected combined site (bytes 9 > 8) leaves BOTH work and storage untouched.
+    mutable lease: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    let fail_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 4u64, 9u64, @mutable lease);
+    require_true(fail_res.error == |c|::ACC_ERR_EXHAUSTED);
+    require_true(bufs.sponsor_a.work_units == 0u64 && bufs.sponsor_a.live_storage_cells == 0u64);
+
+    // Accepted combined site reserves both; second 3-work site fails invocation budget (5) without changing counters.
+    let ok_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 4u64, 8u64, @mutable lease);
+    require_true(ok_res.error == |c|::ACC_OK);
+    mutable lease2: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    let over_res: |acc|::AccountingResult = |acc|::invocation_reserve_site(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 3u64, 0u64, 0u64, @mutable lease2);
+    require_true(over_res.error == |c|::ACC_ERR_EXHAUSTED && bufs.sponsor_a.work_units == 3u64);
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable lease);
+    require_true(bufs.sponsor_a.live_storage_cells == 0u64 && bufs.sponsor_a.live_payload_bytes == 0u64 && bufs.sponsor_a.work_units == 3u64);
+}
+
+public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
+    require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 10u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 20u64, |c|::measurement_current(), 10u64, @mutable bufs.inv_b) == |c|::ACC_OK);
+
+    mutable left: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    mutable right: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 3u64, @mutable left).error == |c|::ACC_OK);
+    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_a, 2u64, 5u64, @mutable right).error == |c|::ACC_OK);
+
+    // Growth beyond ceiling & excess shrink fail without changing counters.
+    require_true(|acc|::lease_grow(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 1u64, 0u64).error == |c|::ACC_ERR_EXHAUSTED);
+    require_true(|acc|::lease_shrink(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 3u64, 0u64).error == |c|::ACC_ERR_LEASE_RELEASE_EXCEEDS);
+
+    // Absorb transfers both dimensions without recharging.
+    require_true(|acc|::lease_absorb(@mutable left, @mutable right).error == |c|::ACC_OK);
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable right);
+    require_true(bufs.sponsor_a.live_storage_cells == 4u64 && bufs.sponsor_a.live_payload_bytes == 8u64);
+
+    // Truncate above held is a no-op; truncate to 1 releases 3 cells and preserves bytes.
+    |acc|::lease_truncate_cells(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, |acc|::U64_MAX);
+    require_true(bufs.sponsor_a.live_storage_cells == 4u64);
+    |acc|::lease_truncate_cells(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left, 1u64);
+    require_true(bufs.sponsor_a.live_storage_cells == 1u64 && bufs.sponsor_a.live_payload_bytes == 8u64);
+
+    // Sibling invocation lease cannot be absorbed into left.
+    mutable sib: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_a, @mutable bufs.inv_b, 1u64, 0u64, @mutable sib).error == |c|::ACC_OK);
+    require_true(|acc|::lease_absorb(@mutable left, @mutable sib).error == |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH);
+
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_b, @mutable sib);
+    |acc|::lease_release(@mutable bufs.sponsor_a, @mutable bufs.inv_a, @mutable left);
+    require_true(bufs.sponsor_a.live_storage_cells == 0u64 && bufs.sponsor_a.live_payload_bytes == 0u64);
+}
+
+public machine test_cached_pure_usage_replay_peaks_refusal_and_overflow(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
+    require_true(|c|::usage_validate(@usage) == |c|::USAGE_OK);
+
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|acc|::sponsor_new(2u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 2u64, |c|::measurement_current(), 100u64, @mutable bufs.inv_b) == |c|::ACC_OK);
+    mutable existing: |acc|::EvaluationStorageLease = |acc|::EvaluationStorageLease { .. };
+    require_true(|acc|::invocation_reserve_storage(@mutable bufs.sponsor_b, @mutable bufs.inv_b, 0u64, 11u64, @mutable existing).error == |c|::ACC_OK);
+
+    // Replay refreshes session peak (11 + 6 = 17) while keeping live bytes at 11.
+    let rep: |acc|::ReplayResult = |acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage);
+    require_true(rep.error == |acc|::REPLAY_OK);
+    require_true(bufs.sponsor_b.work_units == 7u64);
+    require_true(bufs.sponsor_b.result_storage_cells == 2u64 && bufs.sponsor_b.result_payload_bytes == 4u64);
+    require_true(bufs.sponsor_b.live_payload_bytes == 11u64);
+    require_true(rep.usage.session_peak_live_payload_bytes == 17u64);
+    require_true(rep.usage.peak_live_payload_bytes == 6u64);
+    |acc|::lease_release(@mutable bufs.sponsor_b, @mutable bufs.inv_b, @mutable existing);
+
+    // Effectful usage cannot be replayed as pure.
+    mutable effectful: |c|::BuildEvaluationUsage = usage;
+    effectful.filesystem_operation_attempts = 1u64;
+    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, effectful).error == |acc|::REPLAY_ERR_EFFECTFUL_USAGE);
+
+    // Overflowing replay does not change any other axis.
+    let max_lim: |c|::BuildEvaluationSponsorLimits = make_limits(|acc|::U64_MAX, 100u64, 100u64, 100u64, 100u64, 100u64);
+    require_true(|acc|::sponsor_new(3u64, max_lim, |c|::measurement_current(), @mutable bufs.sponsor_b) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_b, 3u64, |c|::measurement_current(), |acc|::U64_MAX, @mutable bufs.inv_b) == |c|::ACC_OK);
+    require_true(|acc|::invocation_charge_work(@mutable bufs.sponsor_b, @mutable bufs.inv_b, |acc|::U64_MAX).error == |c|::ACC_OK);
+    require_true(|acc|::sponsor_charge_pure_usage(@mutable bufs.sponsor_b, usage).error == |acc|::REPLAY_ERR_OVERFLOW);
+    require_true(bufs.sponsor_b.result_storage_cells == 0u64);
+}
+
+public machine test_native_build_evaluation_receipt_identity_digest_distinguishes_all_fields(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
+    bufs.eval_a.vocabulary_marker = 1u32;
+    bufs.eval_a.program_fingerprint = make_fill32(9u8);
+    bufs.eval_a.usage = usage;
+    bufs.eval_a.observation_digest = make_fill32(8u8);
+    bufs.eval_a.preparations.count = 0u64;
+    require_true(|rec|::native_build_evaluation_validate(@bufs.eval_a) == |c|::USAGE_OK);
+
+    let d_plain: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+
+    // Add a product dependency preparation with child build source commitment.
+    let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
+        purpose: |rec|::DEP_SCOPE_PRODUCT,
+        request_ordinal: 0u64,
+        package_digest: make_fill32(1u8),
+        inputs: make_fill32(2u8),
+        has_child_build_source: true,
+        child_build_source: make_fill32(3u8),
+        has_handoff: false,
+        handoff: make_fill32(0u8)
+    };
+    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, prep));
+    let d_with_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    require_true(!|rec|::digest_eq(@d_plain[..], @d_with_child[..]));
+
+    // Changing child commitment or removing it changes the digest.
+    bufs.eval_b = bufs.eval_a;
+    bufs.eval_b.preparations.items[0u64].child_build_source = make_fill32(4u8);
+    let d_other_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    require_true(!|rec|::digest_eq(@d_with_child[..], @d_other_child[..]));
+
+    bufs.eval_b.preparations.items[0u64].has_child_build_source = false;
+    let d_no_child: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    require_true(!|rec|::digest_eq(@d_with_child[..], @d_no_child[..]));
+
+    // Determinism: recomputing eval_a gives identical digest.
+    let d_repeat: [u8; 32] = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    require_true(|rec|::digest_eq(@d_with_child[..], @d_repeat[..]));
+}
+
+public machine test_build_time_value_retained_cells_and_payload_bytes(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact mirror of `values.rs::structured_values_keep_their_cells_and_payload_bytes_through_storage`:
+    // Case("Settings", [Array([Text([0, 0xff]), UndeterminedNaN, LayoutTarget("example")])])
+    // => 5 cells, 9 text bytes (2 + 0 + 7).
+    bufs.tree.node_count = 5u64;
+    bufs.tree.child_count = 4u64;
+    bufs.tree.nodes[0u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_CASE,
+        byte_len0: 0u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 0u32,
+        child_len: 1u32
+    };
+    bufs.tree.nodes[1u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_ARRAY,
+        byte_len0: 0u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 1u32,
+        child_len: 3u32
+    };
+    bufs.tree.nodes[2u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_TEXT,
+        byte_len0: 2u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 0u32,
+        child_len: 0u32
+    };
+    bufs.tree.nodes[3u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_UNDETERMINED_NAN,
+        byte_len0: 0u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 0u32,
+        child_len: 0u32
+    };
+    bufs.tree.nodes[4u64] = |val|::BuildTimeValueNode {
+        kind: |val|::VAL_LAYOUT_TARGET,
+        byte_len0: 7u64,
+        byte_len1: 0u64,
+        byte_len2: 0u64,
+        child_start: 0u32,
+        child_len: 0u32
+    };
+    bufs.tree.children[0u64] = 1u32;
+    bufs.tree.children[1u64] = 2u32;
+    bufs.tree.children[2u64] = 3u32;
+    bufs.tree.children[3u64] = 4u32;
+
+    let counts: |val|::RetainedCountsResult = |val|::value_retained_counts(@bufs.tree, 0u32);
+    require_true(counts.ok && counts.cells == 5u64 && counts.text_bytes == 9u64);
+
+    // Behavior exclusion authored -> published strips selecting machine and symbol handles.
+    let authored: |val|::AuthoredBehaviorExclusion = |val|::AuthoredBehaviorExclusion {
+        kind: |val|::EXCL_CRASH_CAUSE,
+        value_code: 3u32,
+        service_identity_id: 0u32,
+        case_or_service_symbol: 99u32,
+        selecting_machine: 77u32,
+        span_start: 10u32,
+        span_len: 20u32
+    };
+    let pub_ex: |val|::PublishedBehaviorExclusion = |val|::behavior_exclusion_publish(authored);
+    require_true(pub_ex.kind == |val|::EXCL_CRASH_CAUSE && pub_ex.value_code == 3u32 && pub_ex.span_start == 10u32 && pub_ex.span_len == 20u32);
+}
