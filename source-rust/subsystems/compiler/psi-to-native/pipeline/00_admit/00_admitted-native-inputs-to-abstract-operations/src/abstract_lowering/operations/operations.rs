@@ -106,6 +106,7 @@ fn structural_result(
 }
 
 mod assembly_adjacency;
+mod loop_fusion;
 mod scalars;
 mod storage;
 
@@ -188,15 +189,17 @@ pub(crate) fn lower_selected_module(
     let proved_value_ranges =
         abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied());
     let lower = |machine: &terminal_psi::TerminalMachine| {
-        lower_machine(
+        let mut function = lower_machine(
             module,
             machine,
             &structural_types,
             scalar_applications,
             &packages,
-        )
+        )?;
+        loop_fusion::fuse_adjacent_counted_loops(&mut function);
+        Ok(function)
     };
-    let functions = if machines.len() > 1 && worker_budget::current_workers() > 1 {
+    let mut functions = if machines.len() > 1 && worker_budget::current_workers() > 1 {
         let rows: Vec<_> = machines.into_par_iter().map(lower).collect();
         rows.into_iter().collect::<Result<Vec<_>, _>>()?
     } else {
@@ -205,6 +208,7 @@ pub(crate) fn lower_selected_module(
             .map(lower)
             .collect::<Result<Vec<_>, _>>()?
     };
+    loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry);
     Ok(AbstractOperationPlan {
         psi: closed.identity(),
         entry,
