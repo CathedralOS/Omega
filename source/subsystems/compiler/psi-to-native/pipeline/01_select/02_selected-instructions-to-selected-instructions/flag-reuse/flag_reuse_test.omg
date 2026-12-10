@@ -1,0 +1,369 @@
+use flag_state.omg as fs;
+use flag_reuse.omg as fr;
+
+public data TestBufs {
+    insts: [|fs|::InstRec; 16];
+    is_multi_def: [bool; 16];
+    use_counts: [u64; 16];
+    const_01: [u8; 16];
+    bool_producers: [u8; 16];
+    targets: [|fr|::SelectTarget; 8];
+    delete_flags: [bool; 16];
+}
+
+public trait FlagReuseTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_bufs(
+    bufs: @mutable TestBufs
+) -> u64
+    terminates?
+{
+    _ = reset_bool_loop(@mutable bufs.is_multi_def[..], 0u64);
+    reset_u64_loop(@mutable bufs.use_counts[..], 0u64)
+}
+
+machine reset_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = false;
+            reset_bool_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine reset_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+) -> u64
+    terminates?
+{
+    transition idx >= buf.length {
+        true -> 0u64,
+        false -> {
+            buf[idx] = 0u64;
+            reset_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine make_cmp_pair(
+    lhs: u64,
+    rhs: u64
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_CMP_PAIR,
+        cond: |fs|::COND_NONE,
+        imm_val: 0u64,
+        op_count: 2u8,
+        op0: lhs,
+        op0_access: |fs|::ACCESS_USE,
+        op1: rhs,
+        op1_access: |fs|::ACCESS_USE,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_cmp_zero(
+    v: u64
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_CMP_ZERO,
+        cond: |fs|::COND_NONE,
+        imm_val: 0u64,
+        op_count: 1u8,
+        op0: v,
+        op0_access: |fs|::ACCESS_USE,
+        op1: 0u64,
+        op1_access: |fs|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_cmp_imm(
+    v: u64,
+    imm: u64
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_CMP_IMM,
+        cond: |fs|::COND_NONE,
+        imm_val: imm,
+        op_count: 1u8,
+        op0: v,
+        op0_access: |fs|::ACCESS_USE,
+        op1: 0u64,
+        op1_access: |fs|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: true,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_mat_bool(
+    dst: u64,
+    cond: u8
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_MAT_BOOL,
+        cond: cond,
+        imm_val: 0u64,
+        op_count: 1u8,
+        op0: dst,
+        op0_access: |fs|::ACCESS_DEF,
+        op1: 0u64,
+        op1_access: |fs|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: true,
+        writes_nzcv: false,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_mat_i64(
+    dst: u64,
+    val: u64
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_MAT_I64,
+        cond: |fs|::COND_NONE,
+        imm_val: val,
+        op_count: 1u8,
+        op0: dst,
+        op0_access: |fs|::ACCESS_DEF,
+        op1: 0u64,
+        op1_access: |fs|::ACCESS_NONE,
+        op2: 0u64,
+        op2_access: |fs|::ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: false,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+machine make_select(
+    t: u64,
+    f: u64,
+    dst: u64,
+    cond: u8
+) -> |fs|::InstRec {
+    |fs|::InstRec {
+        kind: |fs|::INST_SELECT_I64,
+        cond: cond,
+        imm_val: 0u64,
+        op_count: 3u8,
+        op0: t,
+        op0_access: |fs|::ACCESS_USE,
+        op1: f,
+        op1_access: |fs|::ACCESS_USE,
+        op2: dst,
+        op2_access: |fs|::ACCESS_DEF,
+        reads_nzcv: true,
+        writes_nzcv: false,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+public machine test_fold_cset_compare_select_and_dce(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // 0: cmp v0, v1
+    // 1: cset v2, UGE
+    // 2: cmp v2, #0
+    // 3: csel v5, v3, v4, NE  -> UGE
+    // 4: cmp v2, #0
+    // 5: csel v6, v3, v4, EQ  -> ULT
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_mat_bool(2u64, |fs|::COND_UGE);
+    bufs.insts[2u64] = make_cmp_zero(2u64);
+    bufs.insts[3u64] = make_select(3u64, 4u64, 5u64, |fs|::COND_NE);
+    bufs.insts[4u64] = make_cmp_zero(2u64);
+    bufs.insts[5u64] = make_select(3u64, 4u64, 6u64, |fs|::COND_EQ);
+
+    // v2 is used twice (by inst 2 and inst 4); v5 and v6 are live outputs.
+    bufs.use_counts[2u64] = 2u64;
+    bufs.use_counts[5u64] = 1u64;
+    bufs.use_counts[6u64] = 1u64;
+
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        6u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed);
+    // Surviving: cmp(0), csel UGE(1), csel ULT(2); both cmp_zero AND dead cset v2 deleted!
+    require_true(res.kept_len == 3u64);
+    require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.insts[1u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[1u64].cond == |fs|::COND_UGE);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_SELECT_I64 && bufs.insts[2u64].cond == |fs|::COND_ULT);
+}
+
+public machine test_fold_boolean_select_to_branch_terminator(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // 0: cmp v0, v1
+    // 1: mov v2, #1
+    // 2: mov v3, #0
+    // 3: csel v4, v2, v3, ILT   (boolean 1/0 select)
+    // 4: cmp v4, #1             (nonzero_is_true = false)
+    // term: cbz (when_zero -> v4 == 1 -> ILT!)
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_mat_i64(2u64, 1u64);
+    bufs.insts[2u64] = make_mat_i64(3u64, 0u64);
+    bufs.insts[3u64] = make_select(2u64, 3u64, 4u64, |fs|::COND_ILT);
+    bufs.insts[4u64] = make_cmp_imm(4u64, 1u64);
+
+    bufs.use_counts[2u64] = 1u64;
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+
+    let term: |fs|::TermRec = |fs|::TermRec {
+        kind: |fs|::TERM_CBR_ZERO,
+        cond: |fs|::COND_EQ,
+        reads_nzcv: true,
+        has_operands: false,
+        has_op_cont: false,
+        has_case_dispatch_cont: false,
+        can_transfer_work: true
+    };
+
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        5u64,
+        term,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed);
+    // Only cmp(0) survives; mov #1, mov #0, csel v4, and cmp v4,#1 all eliminated!
+    require_true(res.kept_len == 1u64 && bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(res.term.kind == |fs|::TERM_CBR_COND && res.term.cond == |fs|::COND_ILT);
+}
+
+public machine test_elide_duplicate_compare_and_invalidate_on_def(
+    bufs: @mutable TestBufs
+)
+    satisfies FlagReuseTests::run
+    crashes? Trap
+    terminates?
+{
+    _ = reset_bufs(bufs);
+    // 0: cmp v0, v1
+    // 1: cmp v0, v1   -> duplicate, elided!
+    // 2: mov v0, #7   -> redefines v0, invalidates live_cmp!
+    // 3: cmp v0, v1   -> must stay!
+    bufs.insts[0u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[1u64] = make_cmp_pair(0u64, 1u64);
+    bufs.insts[2u64] = make_mat_i64(0u64, 7u64);
+    bufs.insts[3u64] = make_cmp_pair(0u64, 1u64);
+
+    bufs.use_counts[0u64] = 3u64;
+    bufs.use_counts[1u64] = 3u64;
+
+    let res: |fr|::FoldResult = |fr|::fold_block_flag_reuse(
+        @mutable bufs.insts[..],
+        4u64,
+        |fs|::term_other(false),
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_producers[..],
+        @mutable bufs.targets[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(res.changed);
+    require_true(res.kept_len == 3u64);
+    require_true(bufs.insts[0u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.insts[1u64].kind == |fs|::INST_MAT_I64);
+    require_true(bufs.insts[2u64].kind == |fs|::INST_CMP_PAIR);
+    require_true(bufs.use_counts[0u64] == 2u64 && bufs.use_counts[1u64] == 2u64);
+}

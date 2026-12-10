@@ -1,0 +1,251 @@
+// Flag/condition definitions, live-compare recognition, and dense state helpers.
+//
+// 1:1 port of `LiveCompare`, `extract_live_compare`, `extract_bool_compare_operand`,
+// and condition helpers from
+// `source-rust/.../src/selected_rewrites/vector_promotion/flag_reuse.rs`.
+
+public const EMPTY_IDX: u64 = 18446744073709551615u64;
+
+// SelectI64Condition tags
+public const COND_NONE: u8 = 255u8;
+public const COND_EQ: u8 = 0u8;
+public const COND_NE: u8 = 1u8;
+public const COND_ULT: u8 = 2u8;
+public const COND_ILT: u8 = 3u8;
+public const COND_UGE: u8 = 4u8;
+public const COND_IGE: u8 = 5u8;
+public const COND_ULE: u8 = 6u8;
+public const COND_ILE: u8 = 7u8;
+public const COND_UGT: u8 = 8u8;
+public const COND_IGT: u8 = 9u8;
+
+public const CONST_NONE: u8 = 255u8;
+
+// Instruction kind tags
+public const INST_OTHER: u8 = 0u8;
+public const INST_CMP_PAIR: u8 = 1u8;
+public const INST_CMP_IMM: u8 = 2u8;
+public const INST_CMP_ZERO: u8 = 3u8;
+public const INST_MAT_I64: u8 = 4u8;
+public const INST_MAT_BOOL: u8 = 5u8;
+public const INST_SELECT_I64: u8 = 6u8;
+public const INST_COPY_I64: u8 = 7u8;
+public const INST_ZEXT_U8: u8 = 8u8;
+
+// Terminator kind tags
+public const TERM_OTHER: u8 = 0u8;
+public const TERM_CBR_NONZERO: u8 = 1u8;
+public const TERM_CBR_ZERO: u8 = 2u8;
+public const TERM_CBR_COND: u8 = 3u8;
+
+// Operand access tags
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_USE: u8 = 1u8;
+public const ACCESS_DEF: u8 = 2u8;
+public const ACCESS_USE_DEF: u8 = 3u8;
+
+// LiveCompare kind tags
+public const LCMP_NONE: u8 = 0u8;
+public const LCMP_PAIR: u8 = 1u8;
+public const LCMP_IMM: u8 = 2u8;
+public const LCMP_ZERO: u8 = 3u8;
+
+public machine cond_invert(
+    cond: u8
+) -> u8 {
+    transition cond {
+        0u8 -> COND_NE,
+        1u8 -> COND_EQ,
+        2u8 -> COND_UGE,
+        3u8 -> COND_IGE,
+        4u8 -> COND_ULT,
+        5u8 -> COND_ILT,
+        6u8 -> COND_UGT,
+        7u8 -> COND_IGT,
+        8u8 -> COND_ULE,
+        9u8 -> COND_ILE,
+        _ -> COND_NONE
+    }
+}
+
+public data InstRec [copy] {
+    kind: u8;
+    cond: u8;
+    imm_val: u64;
+    op_count: u8;
+    op0: u64;
+    op0_access: u8;
+    op1: u64;
+    op1_access: u8;
+    op2: u64;
+    op2_access: u8;
+    reads_nzcv: bool;
+    writes_nzcv: bool;
+    unprotected: bool;
+    has_mem_access: bool;
+    other_origin_dep: bool;
+    has_work_prov: bool;
+    has_edge_prov: bool;
+}
+
+public machine inst_empty(
+) -> InstRec {
+    InstRec {
+        kind: INST_OTHER,
+        cond: COND_NONE,
+        imm_val: 0u64,
+        op_count: 0u8,
+        op0: 0u64,
+        op0_access: ACCESS_NONE,
+        op1: 0u64,
+        op1_access: ACCESS_NONE,
+        op2: 0u64,
+        op2_access: ACCESS_NONE,
+        reads_nzcv: false,
+        writes_nzcv: false,
+        unprotected: true,
+        has_mem_access: false,
+        other_origin_dep: false,
+        has_work_prov: false,
+        has_edge_prov: false
+    }
+}
+
+public data TermRec [copy] {
+    kind: u8;
+    cond: u8;
+    reads_nzcv: bool;
+    has_operands: bool;
+    has_op_cont: bool;
+    has_case_dispatch_cont: bool;
+    can_transfer_work: bool;
+}
+
+public machine term_other(
+    reads_nzcv: bool
+) -> TermRec {
+    TermRec {
+        kind: TERM_OTHER,
+        cond: COND_NONE,
+        reads_nzcv: reads_nzcv,
+        has_operands: false,
+        has_op_cont: false,
+        has_case_dispatch_cont: false,
+        can_transfer_work: true
+    }
+}
+
+public data LiveCompare [copy] {
+    kind: u8;
+    lhs: u64;
+    rhs: u64;
+    imm: u64;
+    inst_idx: u64;
+}
+
+public machine live_cmp_none(
+) -> LiveCompare {
+    LiveCompare {
+        kind: LCMP_NONE,
+        lhs: 0u64,
+        rhs: 0u64,
+        imm: 0u64,
+        inst_idx: EMPTY_IDX
+    }
+}
+
+public machine live_cmp_eq(
+    a: LiveCompare,
+    b: LiveCompare
+) -> bool {
+    a.kind != LCMP_NONE && a.kind == b.kind && a.lhs == b.lhs && a.rhs == b.rhs && a.imm == b.imm
+}
+
+public machine live_cmp_uses_vreg(
+    c: LiveCompare,
+    v: u64
+) -> bool {
+    transition c.kind {
+        1u8 -> {
+            c.lhs == v || c.rhs == v
+        },
+        2u8 -> {
+            c.lhs == v
+        },
+        3u8 -> {
+            c.lhs == v
+        },
+        _ -> false
+    }
+}
+
+public machine extract_live_compare(
+    ins: InstRec,
+    idx: u64
+) -> LiveCompare {
+    transition !ins.unprotected {
+        true -> live_cmp_none(),
+        false -> {
+            transition ins.kind == INST_CMP_PAIR && ins.op_count == 2u8 && ins.op0_access == ACCESS_USE && ins.op1_access == ACCESS_USE {
+                true -> LiveCompare {
+                        kind: LCMP_PAIR,
+                        lhs: ins.op0,
+                        rhs: ins.op1,
+                        imm: 0u64,
+                        inst_idx: idx
+                    },
+                false -> {
+                    transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
+                        true -> LiveCompare {
+                                kind: LCMP_IMM,
+                                lhs: ins.op0,
+                                rhs: 0u64,
+                                imm: ins.imm_val,
+                                inst_idx: idx
+                            },
+                        false -> {
+                            transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
+                                true -> LiveCompare {
+                                        kind: LCMP_ZERO,
+                                        lhs: ins.op0,
+                                        rhs: 0u64,
+                                        imm: 0u64,
+                                        inst_idx: idx
+                                    },
+                                false -> live_cmp_none()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BoolCmpOperand [copy] {
+    valid: bool;
+    vreg: u64;
+    nonzero_is_true: bool;
+}
+
+public machine extract_bool_compare_operand(
+    ins: InstRec,
+    idx: u64
+) -> BoolCmpOperand {
+    let lc: LiveCompare = extract_live_compare(ins, idx);
+    transition lc.kind {
+        3u8 -> BoolCmpOperand { valid: true, vreg: lc.lhs, nonzero_is_true: true },
+        2u8 -> {
+            transition lc.imm == 0u64 {
+                true -> BoolCmpOperand { valid: true, vreg: lc.lhs, nonzero_is_true: true },
+                false -> {
+                    transition lc.imm == 1u64 {
+                        true -> BoolCmpOperand { valid: true, vreg: lc.lhs, nonzero_is_true: false },
+                        false -> BoolCmpOperand { valid: false, vreg: 0u64, nonzero_is_true: false }
+                    }
+                }
+            }
+        },
+        _ -> BoolCmpOperand { valid: false, vreg: 0u64, nonzero_is_true: false }
+    }
+}

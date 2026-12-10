@@ -21,10 +21,10 @@ enum LiveCompare {
 }
 
 impl LiveCompare {
-    fn uses_vreg(self, vreg: VirtualRegisterId) -> bool {
+    const fn uses_vreg(self, vreg: VirtualRegisterId) -> bool {
         match self {
-            Self::Pair(lhs, rhs) => lhs == vreg || rhs == vreg,
-            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs == vreg,
+            Self::Pair(lhs, rhs) => lhs.0 == vreg.0 || rhs.0 == vreg.0,
+            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs.0 == vreg.0,
         }
     }
 }
@@ -101,7 +101,15 @@ fn dec_vreg_use(uses: &mut [usize], vreg: VirtualRegisterId) {
     }
 }
 
-fn count_function_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
+fn bump_vreg_def(defs: &mut Vec<u8>, vreg: VirtualRegisterId) {
+    let idx = vreg.0 as usize;
+    if idx >= defs.len() {
+        defs.resize(idx + 1, 0);
+    }
+    defs[idx] = defs[idx].saturating_add(1);
+}
+
+fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Vec<bool>) {
     let cap = function
         .virtual_registers
         .iter()
@@ -109,6 +117,17 @@ fn count_function_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
         .max()
         .unwrap_or(0);
     let mut uses = vec![0usize; cap];
+    let mut def_counts = vec![0u8; cap];
+    for reg in &function.virtual_registers {
+        if matches!(
+            reg.origin,
+            VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+        ) {
+            bump_vreg_def(&mut def_counts, reg.id);
+        }
+    }
     let count_succ = |uses: &mut Vec<usize>, succ: &selected_instructions::SelectedSuccessor| {
         for b in &succ.bindings {
             if let SelectedValueTransport::Registers { argument, .. } = b.transport {
@@ -160,18 +179,31 @@ fn count_function_vreg_uses(function: &SelectedFunction) -> Vec<usize> {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
                     bump_vreg_use(&mut uses, op.virtual_register);
                 }
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    bump_vreg_def(&mut def_counts, op.virtual_register);
+                }
             }
         }
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
                 bump_vreg_use(&mut uses, op.virtual_register);
             }
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                bump_vreg_def(&mut def_counts, op.virtual_register);
+            }
         }
         for succ in terminator_successors(&block.terminator) {
             count_succ(&mut uses, succ);
         }
     }
-    uses
+    let is_multi_def = def_counts.into_iter().map(|c| c > 1).collect();
+    (uses, is_multi_def)
 }
 
 fn inst_has_other_live_origin(
@@ -226,6 +258,23 @@ pub(super) fn fold_select_flag_reuse(
         return false;
     }
 
+    // Zero-allocation fast path: skip all setup when no multi-instruction block
+    // contains a scalar compare eligible for flag reuse or duplicate elision.
+    let has_candidate_compare = function.blocks.iter().any(|block| {
+        block.instructions.len() >= 2
+            && block.instructions.iter().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CompareI64
+                        | SelectedInstructionKind::CompareI64Zero
+                        | SelectedInstructionKind::CompareI64Immediate { .. }
+                )
+            })
+    });
+    if !has_candidate_compare {
+        return false;
+    }
+
     let mut mem_access_insts: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
@@ -233,6 +282,7 @@ pub(super) fn fold_select_flag_reuse(
         .collect();
     mem_access_insts.sort_unstable();
     mem_access_insts.dedup();
+    let has_mem_accesses = !mem_access_insts.is_empty();
     let mut origin_pairs: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     for r in &function.virtual_registers {
         if let Some(inst_id) = origin_instruction(r.origin) {
@@ -240,9 +290,14 @@ pub(super) fn fold_select_flag_reuse(
         }
     }
     origin_pairs.sort_unstable();
-    let multi_def_vregs = collect_multi_def_vregs(function);
-    let mut use_counts = count_function_vreg_uses(function);
+    let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let mut changed = false;
+
+    // Reusable per-block scratch buffers hoisted out of the block loop.
+    let mut const_01: Vec<(VirtualRegisterId, u8)> = Vec::new();
+    let mut bool_producers: Vec<(VirtualRegisterId, SelectI64Condition)> = Vec::new();
+    let mut delete: Vec<bool> = Vec::new();
+    let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
 
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
@@ -251,10 +306,11 @@ pub(super) fn fold_select_flag_reuse(
         }
         let term_reads_nzcv =
             inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units);
-        let mut const_01: Vec<(VirtualRegisterId, u8)> = Vec::new();
-        let mut bool_producers: Vec<(VirtualRegisterId, SelectI64Condition)> = Vec::new();
+        const_01.clear();
+        bool_producers.clear();
         let mut live_cmp: Option<(usize, LiveCompare)> = None;
-        let mut delete = vec![false; len];
+        delete.clear();
+        delete.resize(len, false);
         let mut block_changed = false;
 
         for i in 0..len {
@@ -264,14 +320,15 @@ pub(super) fn fold_select_flag_reuse(
             // 1. Fold `CompareI64Zero(b)` / `CompareI64Immediate(0|1)(b)` when `b`
             //    was materialized from the currently live NZCV flags and every
             //    flag consumer before the next flag write is `SelectI64(NE|EQ)`.
-            if mem_access_insts
-                .binary_search(&block.instructions[i].id)
-                .is_err()
+            if (!has_mem_accesses
+                || mem_access_insts
+                    .binary_search(&block.instructions[i].id)
+                    .is_err())
                 && let Some((cond_vreg, nonzero_is_true)) =
                     extract_bool_compare_operand(&block.instructions[i])
                 && let Some(orig_cond) = get_vreg_assoc(&bool_producers, cond_vreg)
             {
-                let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
+                select_targets.clear();
                 let mut can_fold = true;
                 let mut hit_flag_write = false;
                 for (j, cand) in block.instructions.iter().enumerate().skip(i + 1) {
@@ -538,9 +595,10 @@ pub(super) fn fold_select_flag_reuse(
             }
 
             // 2. Elide duplicate consecutive compare with identical live operands.
-            if mem_access_insts
-                .binary_search(&block.instructions[i].id)
-                .is_err()
+            if (!has_mem_accesses
+                || mem_access_insts
+                    .binary_search(&block.instructions[i].id)
+                    .is_err())
                 && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
                 && let Some((prev_idx, prev_cmp)) = live_cmp
                 && prev_cmp == cur_cmp
@@ -574,7 +632,8 @@ pub(super) fn fold_select_flag_reuse(
                 .operands
                 .iter()
                 .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
-            if no_fixed && mem_access_insts.binary_search(&inst.id).is_err() {
+            if no_fixed && (!has_mem_accesses || mem_access_insts.binary_search(&inst.id).is_err())
+            {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Only tracks boolean/constant producers; unrelated instructions are already invalidated above.
                 match inst.kind {
@@ -592,8 +651,7 @@ pub(super) fn fold_select_flag_reuse(
                             IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => {}
                         }
                     }
-                    kind if SelectI64Condition::from_materialize_boolean(kind).is_some()
-                        && inst.operands.len() == 1
+                    kind if inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
                         && inst_reads_nzcv(inst, nzcv_units) =>
                     {
@@ -669,7 +727,7 @@ pub(super) fn fold_select_flag_reuse(
                             | SelectedInstructionKind::MaterializeI64 { .. }
                     );
                 if !dce_eligible
-                    || mem_access_insts.binary_search(&inst.id).is_ok()
+                    || (has_mem_accesses && mem_access_insts.binary_search(&inst.id).is_ok())
                     || !inst.implicit_defs.is_empty()
                     || !inst.clobbers.is_empty()
                     || !inst.provenance.obligations.is_empty()
@@ -694,7 +752,10 @@ pub(super) fn fold_select_flag_reuse(
                         def_op.virtual_register,
                         &use_counts,
                     )
-                    || multi_def_vregs.contains(&def_op.virtual_register)
+                    || is_multi_def
+                        .get(def_op.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
                     || use_counts
                         .get(def_op.virtual_register.0 as usize)
                         .copied()
