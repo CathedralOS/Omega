@@ -391,7 +391,9 @@ pub(super) fn location_live_positions_compact_indexed(
         );
         let stamp = scratch.stamp;
         let mut live_pos = scratch.touched_live_pos.clone();
-        live_pos.sort_unstable();
+        if live_pos.len() > 1 {
+            live_pos.sort_unstable();
+        }
         let birth_names = if !has_escape
             && let Some(birth_idx) = index.position_index(birth)
             && scratch.live_pos_stamp[birth_idx as usize] == stamp
@@ -572,15 +574,12 @@ fn run_live_positions_with_scratch(
                     }
                 });
             }
-            for derived_idx in 0..scratch.derived.len() {
-                let derived_loc = std::mem::replace(
-                    &mut scratch.derived[derived_idx],
-                    DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(1).expect("1")),
-                );
+            let mut derived = std::mem::take(&mut scratch.derived);
+            for derived_loc in derived.drain(..) {
                 let derived_id = scratch.intern_loc(derived_loc);
                 scratch.outputs.push(derived_id);
             }
-            scratch.derived.clear();
+            scratch.derived = derived;
         }
         let targets = &index.edge_targets[pos_idx as usize];
         let out_count = scratch.outputs.len();

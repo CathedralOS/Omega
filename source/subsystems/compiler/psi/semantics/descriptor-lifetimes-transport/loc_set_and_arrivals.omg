@@ -1,0 +1,209 @@
+// 1:1 port of LocSet, DescriptorContentsStep, DescriptorFlowBinding, and DeadTailCutoff
+// from descriptors/descriptor_lifetimes/{transport,arrivals,live_positions}.rs
+// 128-bit dense location set (mirrors LocSet Small(u64) + Large([u64; 2])).
+public data LocSet128 [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data LocSetInsertResult [copy] {
+    set: LocSet128;
+    changed: bool;
+}
+
+public machine loc_set_empty(
+) -> LocSet128 {
+    LocSet128 { lo: 0u64, hi: 0u64 }
+}
+
+public machine loc_set_is_empty(
+    set: LocSet128
+) -> bool {
+    set.lo == 0u64 && set.hi == 0u64
+}
+
+public machine loc_set_eq(
+    a: LocSet128,
+    b: LocSet128
+) -> bool {
+    a.lo == b.lo && a.hi == b.hi
+}
+
+public machine bit_mask_u64(
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    1u64 << shift
+}
+
+public machine loc_set_contains(
+    set: LocSet128,
+    id: u64
+) -> bool
+    requires id < 128u64
+{
+    transition (id < 64u64) {
+        true -> {
+            let bit: u64 = bit_mask_u64(id);
+            (set.lo & bit) != 0u64
+        },
+        false -> {
+            let bit: u64 = bit_mask_u64(id - 64u64);
+            (set.hi & bit) != 0u64
+        }
+    }
+}
+
+public machine loc_set_insert(
+    set: LocSet128,
+    id: u64
+) -> LocSetInsertResult
+    requires id < 128u64
+{
+    transition (id < 64u64) {
+        true -> {
+            let bit: u64 = bit_mask_u64(id);
+            let next_lo: u64 = set.lo | bit;
+            LocSetInsertResult {
+                set: LocSet128 { lo: next_lo, hi: set.hi },
+                changed: next_lo != set.lo
+            }
+        },
+        false -> {
+            let bit: u64 = bit_mask_u64(id - 64u64);
+            let next_hi: u64 = set.hi | bit;
+            LocSetInsertResult {
+                set: LocSet128 { lo: set.lo, hi: next_hi },
+                changed: next_hi != set.hi
+            }
+        }
+    }
+}
+
+public machine loc_set_union(
+    dst: LocSet128,
+    src: LocSet128
+) -> LocSetInsertResult {
+    let next_lo: u64 = dst.lo | src.lo;
+    let next_hi: u64 = dst.hi | src.hi;
+    LocSetInsertResult {
+        set: LocSet128 { lo: next_lo, hi: next_hi },
+        changed: next_lo != dst.lo || next_hi != dst.hi
+    }
+}
+
+public machine loc_set_intersect(
+    dst: LocSet128,
+    src: LocSet128
+) -> LocSet128 {
+    LocSet128 { lo: dst.lo & src.lo, hi: dst.hi & src.hi }
+}
+
+// --- arrivals.rs: DescriptorContentsStep & DescriptorFlowBinding ---
+// StepKind: 1 = Field(id), 2 = FixedIndex(idx), 3 = Case(id), 4 = Referent, 5 = Element(type_id)
+
+public data ContentsStep [copy] {
+    kind: u64;
+    payload: u64;
+}
+
+public machine contents_step_may_match(
+    left: ContentsStep,
+    right: ContentsStep
+) -> bool {
+    transition (left.kind == 5u64 && right.kind == 5u64) {
+        true -> {
+            left.payload == right.payload
+        },
+        false -> {
+            transition ((left.kind == 5u64 && right.kind == 2u64) || (left.kind == 2u64 && right.kind == 5u64)) {
+                true -> true,
+                false -> {
+                    left.kind == right.kind && left.payload == right.payload
+                }
+            }
+        }
+    }
+}
+
+// AccessKind: 0 = Owned, 1 = Shared, 2 = Mutable
+// SourceKind: 0 = Location, 1 = Contents, 2 = Unavailable
+public data FlowBindingSpec [copy] {
+    source_kind: u64;
+    access: u64;
+    source_access: u64;
+    has_captured_storage: bool;
+    captured_is_element: bool;
+    captured_descriptor_id: u64;
+    parameter_id: u64;
+}
+
+public machine flow_binding_accepts_access(
+    actual_access: u64,
+    param_access: u64
+) -> bool {
+    actual_access == param_access
+}
+
+// Mirrors DescriptorFlowBinding::indexed_borrow_source:
+// returns captured_descriptor_id if borrowing a captured element from Contents, else 0.
+public machine indexed_borrow_source(
+    binding: FlowBindingSpec
+) -> u64 {
+    let eligible: bool = binding.source_kind == 1u64 && binding.access != 0u64 && binding.source_access == binding.access && binding.has_captured_storage
+        && binding.captured_is_element;
+    transition (eligible) {
+        true -> binding.captured_descriptor_id,
+        false -> 0u64
+    }
+}
+
+// --- live_positions.rs: DeadTailCutoff ---
+
+public data DeadTailStop [copy] {
+    has_stop: bool;
+    block: u64;
+    stop_ordinal: u64;
+}
+
+public data DeadTailCutoffTable [copy] {
+    acyclic: bool;
+    len: u64;
+    p0: DeadTailStop;
+    p1: DeadTailStop;
+    p2: DeadTailStop;
+    p3: DeadTailStop;
+}
+
+machine stop_at(
+    table: DeadTailCutoffTable,
+    idx: u64
+) -> DeadTailStop
+    requires idx < 4u64
+{
+    transition (idx) {
+        0u64 -> table.p0,
+        1u64 -> table.p1,
+        2u64 -> table.p2,
+        _ -> table.p3
+    }
+}
+
+// Mirrors DeadTailCutoff::stops_after (1-based PlaceId).
+public machine dead_tail_stops_after(
+    table: DeadTailCutoffTable,
+    place_id: u64,
+    at_block: u64,
+    at_ordinal: u64
+) -> bool
+    requires table.len <= 4u64
+{
+    transition (place_id == 0u64 || place_id > table.len) {
+        true -> false,
+        false -> {
+            let stop: DeadTailStop = stop_at(table, place_id - 1u64);
+            stop.has_stop && at_block == stop.block && at_ordinal >= stop.stop_ordinal
+        }
+    }
+}
