@@ -588,44 +588,71 @@ pub(crate) struct FastScanState {
 }
 
 /// Runs the AArch64 Stage-1 clean-chunk loop starting at
-/// `state.chunk_idx` until either `full_chunks` is reached or a special/rare chunk is hit.
+/// `state.chunk_idx` until a clean run ends. Returns true when a radix literal needs rescanning.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 pub(crate) fn scan_fast_run_aarch64(
-    bytes: &[u8],
+    source: &str,
     full_chunks: usize,
     starts_masks: &mut Vec<u64>,
     state: &mut FastScanState,
-) {
-    assert!(full_chunks * 64 <= bytes.len());
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     let out_ptr = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe {
-        aarch64_impl::scan_fast_run_aarch64(bytes, full_chunks, out_ptr, state);
-    }
+    unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_ptr, state) }
 }
 
 /// Runs the branchless `pmull` (`vmull_p64`) string & `//` line-comment AArch64 Stage-1 loop
 /// starting at `state.chunk_idx`, returning as soon as it reaches a clean chunk or a rare cold
 /// chunk (`/*`, `#`, mixed `"` + `/`, escapes inside strings, raw newlines, or invalid bytes).
+/// Returns true when a radix literal needs rescanning.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 pub(crate) fn scan_special_run_aarch64(
-    bytes: &[u8],
+    source: &str,
     full_chunks: usize,
     starts_masks: &mut Vec<u64>,
     state: &mut FastScanState,
-) {
-    assert!(full_chunks * 64 <= bytes.len());
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     let out_ptr = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe {
-        aarch64_impl::scan_special_run_aarch64(bytes, full_chunks, out_ptr, state);
+    unsafe { aarch64_impl::scan_special_run_aarch64(source, full_chunks, out_ptr, state) }
+}
+
+/// Returns the 0-byte positions of binary and octal prefixes in a 64-byte window.
+#[inline(always)]
+pub(crate) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        // SAFETY: NEON is mandatory on AArch64. All loads fit in the window.
+        unsafe { aarch64_impl::short_radix_prefix_mask(bytes) }
     }
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        x86_64_impl::short_radix_prefix_mask(bytes)
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "x86_64", target_feature = "avx2"),
+    )))]
+    {
+        let mut mask = 0;
+        for (i, pair) in bytes.windows(2).enumerate() {
+            mask |= u64::from(is_short_radix_prefix(pair[0], pair[1])) << i;
+        }
+        mask
+    }
+}
+
+#[inline(always)]
+pub(crate) fn is_short_radix_prefix(first: u8, second: u8) -> bool {
+    first == b'0' && matches!(second | 0x20, b'b' | b'o')
 }
 
 /// Computes the 64-bit bitmask of complex bytes (`"`, `/`, `#`, or invalid bytes) in `chunk`.
@@ -779,6 +806,32 @@ mod aarch64_impl {
         0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40,
         0x80,
     ];
+
+    #[inline(always)]
+    pub(super) unsafe fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+        unsafe {
+            let ptr = bytes.as_ptr();
+            let zero = vdupq_n_u8(b'0');
+            let case = vdupq_n_u8(0x20);
+            let binary = vdupq_n_u8(b'b');
+            let octal = vdupq_n_u8(b'o');
+            let pair = |offset| {
+                let first = vld1q_u8(ptr.add(offset));
+                let next = vorrq_u8(vld1q_u8(ptr.add(offset + 1)), case);
+                vandq_u8(
+                    vceqq_u8(first, zero),
+                    vorrq_u8(vceqq_u8(next, binary), vceqq_u8(next, octal)),
+                )
+            };
+            let (p0, p1, p2, p3) = (pair(0), pair(16), pair(32), pair(48));
+            let any = vorrq_u8(vorrq_u8(p0, p1), vorrq_u8(p2, p3));
+            if vmaxvq_u8(any) == 0 {
+                0
+            } else {
+                movemask_bulk(p0, p1, p2, p3, vld1q_u8(BIT_MASK.as_ptr()))
+            }
+        }
+    }
 
     /// Pack four 16-byte comparison masks (each lane `0xFF` or `0x00`) into one `u64`.
     #[inline(always)]
@@ -1277,12 +1330,13 @@ mod aarch64_impl {
     /// bytes, numerical punctuation and overlapping operators go to the bridge.
     #[inline(never)]
     pub(super) unsafe fn scan_fast_run_aarch64(
-        bytes: &[u8],
+        source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
         state: &mut FastScanState,
-    ) {
+    ) -> bool {
         unsafe {
+            let bytes = source.as_bytes();
             let bytes_ptr = bytes.as_ptr();
 
             let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
@@ -1422,6 +1476,12 @@ mod aarch64_impl {
                     bit_mask,
                 );
 
+                if c_or & 0x1010_1010_1010_1010 != 0
+                    && crate::bitmask_index::has_split_radix_in_chunk(source, chunk_start, starts)
+                {
+                    return true;
+                }
+
                 *out_ptr.add(chunk_idx) = starts;
                 token_count += starts.count_ones() as usize;
                 prev_cls_vec = if (starts as i64) < 0 {
@@ -1440,6 +1500,7 @@ mod aarch64_impl {
             } else {
                 0
             };
+            false
         }
     }
 
@@ -1449,12 +1510,13 @@ mod aarch64_impl {
     /// cold chunk (`/*`, `#`, mixed `"` + `/`, escape inside string, raw newline, or invalid byte).
     #[inline(never)]
     pub(super) unsafe fn scan_special_run_aarch64(
-        bytes: &[u8],
+        source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
         state: &mut FastScanState,
-    ) {
+    ) -> bool {
         unsafe {
+            let bytes = source.as_bytes();
             let bytes_ptr = bytes.as_ptr();
 
             let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
@@ -1694,6 +1756,16 @@ mod aarch64_impl {
                     } else {
                         vandq_u8(c3, v13)
                     };
+                    if c_or & 0x1010_1010_1010_1010 != 0
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
                     *out_ptr.add(chunk_idx) = starts;
                     token_count += starts.count_ones() as usize;
                     chunk_idx += 1;
@@ -1868,6 +1940,16 @@ mod aarch64_impl {
                     } else {
                         vandq_u8(c3, v13)
                     };
+                    if c_or & 0x1010_1010_1010_1010 != 0
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
                     *out_ptr.add(chunk_idx) = starts;
                     token_count += starts.count_ones() as usize;
                     chunk_idx += 1;
@@ -1890,6 +1972,7 @@ mod aarch64_impl {
             state.open_string_start = open_string_start;
             state.prev_in_line_comment = prev_in_line_comment;
             state.prev_slash = prev_slash;
+            false
         }
     }
 
@@ -2401,6 +2484,33 @@ mod x86_64_impl {
                 colon,
                 amp,
             }
+        }
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub(super) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+        // SAFETY: AVX2 is a compile-time target feature and the 65-byte window
+        // contains both overlapping loads for each of the two vectors.
+        unsafe {
+            let ptr = bytes.as_ptr();
+            let zero = _mm256_set1_epi8(b'0' as i8);
+            let case = _mm256_set1_epi8(0x20);
+            let binary = _mm256_set1_epi8(b'b' as i8);
+            let octal = _mm256_set1_epi8(b'o' as i8);
+            let pair = |offset| {
+                let first = _mm256_loadu_si256(ptr.add(offset).cast());
+                let next = _mm256_or_si256(_mm256_loadu_si256(ptr.add(offset + 1).cast()), case);
+                let starts = _mm256_and_si256(
+                    _mm256_cmpeq_epi8(first, zero),
+                    _mm256_or_si256(
+                        _mm256_cmpeq_epi8(next, binary),
+                        _mm256_cmpeq_epi8(next, octal),
+                    ),
+                );
+                _mm256_movemask_epi8(starts) as u32 as u64
+            };
+            pair(0) | (pair(32) << 32)
         }
     }
 

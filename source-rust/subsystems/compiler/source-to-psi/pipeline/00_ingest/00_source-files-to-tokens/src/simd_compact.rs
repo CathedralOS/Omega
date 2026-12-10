@@ -13,6 +13,7 @@ use tokens::TokenKind;
 
 use crate::bitmask_index::{
     byte_balanced_ranges, classify_token_span, decode_quoted_span, scan_bitmask_chunks,
+    scan_split_radix_chunks,
 };
 use crate::{LexError, resolve_thread_count, simd};
 
@@ -132,9 +133,21 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
     let capacity = source.len().saturating_mul(2).saturating_div(5).max(16) + 16;
     starts.reserve(capacity);
 
-    match scan_bitmask_chunks(source, |chunk_idx, mask| {
+    let scan_res = scan_bitmask_chunks(source, |chunk_idx, mask| {
         simd::compact_mask64_into(mask, (chunk_idx * 64) as u32, &mut starts);
-    }) {
+    });
+    let scan_res = match scan_res {
+        Ok(None) => {
+            starts.clear();
+            scan_split_radix_chunks(source, |chunk_idx, mask| {
+                simd::compact_mask64_into(mask, (chunk_idx * 64) as u32, &mut starts);
+            })
+        }
+        Ok(Some(count)) => Ok(count),
+        Err(error) => Err(error),
+    };
+
+    match scan_res {
         Ok(token_count) => {
             debug_assert_eq!(starts.len(), token_count);
             starts.push(source.len() as u32);
@@ -211,8 +224,10 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
                 let min_err_idx = &min_err_idx;
                 handles.push(scope.spawn(move || {
                     let mut local = Vec::with_capacity(len);
-                    for (offset, (&src, slot)) in
-                        worker_sources.iter().zip(worker_slots.iter_mut()).enumerate()
+                    for (offset, (&src, slot)) in worker_sources
+                        .iter()
+                        .zip(worker_slots.iter_mut())
+                        .enumerate()
                     {
                         let global_idx = start + offset;
                         if global_idx >= min_err_idx.load(Ordering::Relaxed) {

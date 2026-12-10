@@ -220,17 +220,19 @@ pub fn index_unit_bitmask_reusing<'source>(
     starts_masks.reserve(num_chunks);
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    let scan_res = if has_split_radix_literal(source) {
-        scan_split_radix_chunks(source, |chunk_idx, mask| {
-            simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
-        })
-    } else {
-        scan_bitmask_into_buf_aarch64(source, &mut starts_masks)
-    };
+    let scan_res = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
     #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     let scan_res = scan_bitmask_chunks(source, |chunk_idx, mask| {
         simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
     });
+
+    let scan_res = match scan_res {
+        Ok(None) => scan_split_radix_chunks(source, |chunk_idx, mask| {
+            simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
+        }),
+        Ok(Some(count)) => Ok(count),
+        Err(error) => Err(error),
+    };
 
     match scan_res {
         Ok(token_count) => {
@@ -250,26 +252,33 @@ pub fn index_unit_bitmask_reusing<'source>(
 }
 
 /// A binary or octal scan can stop before an ASCII decimal digit. Test the
-/// candidate prefix with the same digit and suffix rules as the scalar scanner.
-fn has_split_radix_literal(source: &str) -> bool {
-    let bytes = source.as_bytes();
-    if bytes.len() < 64 {
-        return false;
-    }
-
-    let mut from = 0;
-    while let Some(offset) = crate::find_byte(b'0', &bytes[from..]) {
-        let start = from + offset;
-        from = start + 1;
-        if matches!(bytes.get(from), Some(b'b' | b'B' | b'o' | b'O'))
-            && (start == 0 || !is_identifier_continue(bytes[start - 1]))
-        {
-            let mut scanner = ByteScanner::at(source, from);
-            scanner.scan_number(b'0');
-            if bytes.get(scanner.offset).is_some_and(u8::is_ascii_digit) {
-                return true;
+/// candidate token starts with the scalar digit and suffix rules.
+#[inline]
+pub(crate) fn has_split_radix_in_chunk(source: &str, chunk_start: usize, starts: u64) -> bool {
+    let rest = &source.as_bytes()[chunk_start..];
+    let mut candidates = if let Some(block) = rest.first_chunk::<65>() {
+        starts & simd::short_radix_prefix_mask(block)
+    } else {
+        let mut candidates = 0;
+        for (offset, pair) in rest.windows(2).enumerate() {
+            if simd::is_short_radix_prefix(pair[0], pair[1]) {
+                candidates |= 1u64 << offset;
             }
         }
+        candidates & starts
+    };
+    while candidates != 0 {
+        let candidate = chunk_start + candidates.trailing_zeros() as usize;
+        let mut scanner = ByteScanner::at(source, candidate + 1);
+        scanner.scan_number(b'0');
+        if source
+            .as_bytes()
+            .get(scanner.offset)
+            .is_some_and(u8::is_ascii_digit)
+        {
+            return true;
+        }
+        candidates &= candidates - 1;
     }
     false
 }
@@ -278,7 +287,7 @@ fn has_split_radix_literal(source: &str) -> bool {
 /// such sources in token order so the split also takes effect across chunk boundaries
 /// and so later numeric suffixes and errors are resolved by the scalar scanner.
 #[cold]
-fn scan_split_radix_chunks(
+pub(crate) fn scan_split_radix_chunks(
     source: &str,
     mut emit_chunk: impl FnMut(usize, u64),
 ) -> Result<usize, LexError> {
@@ -317,11 +326,11 @@ fn scan_split_radix_chunks(
 fn scan_bitmask_into_buf_aarch64(
     source: &str,
     starts_masks: &mut Vec<u64>,
-) -> Result<usize, LexError> {
+) -> Result<Option<usize>, LexError> {
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {
-        return Ok(0);
+        return Ok(Some(0));
     }
 
     let full_chunks = len / 64;
@@ -342,13 +351,17 @@ fn scan_bitmask_into_buf_aarch64(
 
         if pending_end <= state.chunk_idx * 64 {
             if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
-                simd::scan_fast_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+                if simd::scan_fast_run_aarch64(source, full_chunks, starts_masks, &mut state) {
+                    return Ok(None);
+                }
                 if state.chunk_idx >= full_chunks {
                     break;
                 }
             }
             let before_special = state.chunk_idx;
-            simd::scan_special_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+            if simd::scan_special_run_aarch64(source, full_chunks, starts_masks, &mut state) {
+                return Ok(None);
+            }
             if state.chunk_idx >= full_chunks {
                 break;
             }
@@ -431,6 +444,9 @@ fn scan_bitmask_into_buf_aarch64(
             boundary_float,
             &mut pending_end,
         )?;
+        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
+            return Ok(None);
+        }
         simd::write_uninit_u64(starts_masks, chunk_idx, starts);
         state.token_count += starts.count_ones() as usize;
         if (n_ws | n_id | n_mm | n_col) != 0 {
@@ -489,7 +505,7 @@ fn scan_bitmask_into_buf_aarch64(
         simd::write_uninit_u64(starts_masks, full_chunks, starts);
     }
 
-    Ok(state.token_count)
+    Ok(Some(state.token_count))
 }
 
 /// Builds Stage-1-only [`BitmaskTokenIndex`]es on the reusable Rayon pool, preserving
@@ -666,20 +682,20 @@ pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec
 
 /// Core aligned 64-byte Stage-1-only scanner shared by Mode A (`BitmaskTokenIndex`) and
 /// Mode B (`SimdCompactOffsets`). Runs pure 4/cycle `vqtbl1q_u8` classification with branchless
-/// `::` resolution and zero `|:`/`u32:` false positives.
+/// `::` resolution and zero `|:`/`u32:` false positives. Returns `None` when the caller
+/// needs to discard the emitted masks and rescan with scalar radix boundaries.
 #[inline(always)]
-pub(crate) fn scan_bitmask_chunks<F>(source: &str, mut emit_chunk: F) -> Result<usize, LexError>
+pub(crate) fn scan_bitmask_chunks<F>(
+    source: &str,
+    mut emit_chunk: F,
+) -> Result<Option<usize>, LexError>
 where
     F: FnMut(usize, u64),
 {
-    if has_split_radix_literal(source) {
-        return scan_split_radix_chunks(source, emit_chunk);
-    }
-
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {
-        return Ok(0);
+        return Ok(Some(0));
     }
 
     let full_chunks = len / 64;
@@ -739,15 +755,20 @@ where
                 fixup_mm_pairs(bytes, chunk_start, mm_pair, &mut starts, &mut pending_end);
             }
 
-            if m.has_digit && (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
-                fixup_floats_in_chunk(
-                    source,
-                    chunk_start,
-                    m.ident_cont,
-                    m.maybe_multi,
-                    &mut starts,
-                    &mut pending_end,
-                );
+            if m.has_digit {
+                if (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
+                    fixup_floats_in_chunk(
+                        source,
+                        chunk_start,
+                        m.ident_cont,
+                        m.maybe_multi,
+                        &mut starts,
+                        &mut pending_end,
+                    );
+                }
+                if has_split_radix_in_chunk(source, chunk_start, starts) {
+                    return Ok(None);
+                }
             }
 
             if pending_end > chunk_end {
@@ -786,6 +807,9 @@ where
         prev_ident = n_id;
         prev_mm = n_mm;
         prev_colon = n_col;
+        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
+            return Ok(None);
+        }
         token_count += starts.count_ones() as usize;
         emit_chunk(chunk_idx, starts);
         chunk_idx += 1;
@@ -807,7 +831,7 @@ where
         emit_chunk(full_chunks, starts);
     }
 
-    Ok(token_count)
+    Ok(Some(token_count))
 }
 
 #[cold]
