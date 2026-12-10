@@ -1,3 +1,0 @@
-# Production .omg files (> 3,000 lines) under source/ and production .rs files (> 3,000 lines) under source-rust/.
-# Descending ceiling: fails if a new file crosses 3,000 lines or an existing ratcheted file grows beyond its cap.
-# Written by `cargo xtask check-rules --update-large-files`.

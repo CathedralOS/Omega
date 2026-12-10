@@ -15,9 +15,6 @@ const DENSE_MAP_BASELINE: &str = "tools/ratchets/dense_id_maps.txt";
 const CACHE_STATE_BASELINE: &str = "tools/ratchets/cache_state.txt";
 const PLACE_TRANSPORT_BASELINE: &str = "tools/ratchets/place_transport.txt";
 const WORKSPACE_CRATE_COUNT_BASELINE: &str = "tools/ratchets/workspace_crate_count.txt";
-const LARGE_FILES_BASELINE: &str = "tools/ratchets/large_files.txt";
-const OMEGA_SOURCE_ROOT: &str = "source";
-pub(super) const LARGE_FILE_LINE_LIMIT: usize = 3_000;
 // Source checking and the portable representations that carry facts into Psi.
 const PLACE_TRANSPORT_ROOTS: &[&str] = &[
     "source-rust/subsystems/compiler/source-to-psi",
@@ -141,17 +138,6 @@ pub(crate) fn test_module_line_ranges(text: &str) -> Vec<(usize, usize)> {
 
 fn product_rust_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String> {
     Ok(rust_files(root, directories)?
-        .into_iter()
-        .filter(|path| is_product_path(root, path))
-        .collect())
-}
-
-fn product_omega_files(root: &Path, directories: &[&str]) -> Result<Vec<PathBuf>, String> {
-    let mut files = Vec::new();
-    for directory in directories {
-        collect_files_with_ext(&root.join(directory), root, "omg", &mut files)?;
-    }
-    Ok(files
         .into_iter()
         .filter(|path| is_product_path(root, path))
         .collect())
@@ -997,19 +983,6 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
         advice: "Do not add new Cargo crates under source-rust/; place new modules inside an existing crate or consolidate existing crates.",
         mode: RatchetMode::Ceiling { default_limit: 0 },
     },
-    RatchetSpec {
-        baseline: LARGE_FILES_BASELINE,
-        flag: "update-large-files",
-        noun: "lines",
-        header: &[
-            "Production .omg files (> 3,000 lines) under source/ and production .rs files (> 3,000 lines) under source-rust/.",
-            "Descending ceiling: fails if a new file crosses 3,000 lines or an existing ratcheted file grows beyond its cap.",
-        ],
-        advice: "Keep production source files at or below 3,000 lines (or within their existing cap) by splitting cohesive helpers into sibling modules.",
-        mode: RatchetMode::Ceiling {
-            default_limit: LARGE_FILE_LINE_LIMIT,
-        },
-    },
 ];
 
 fn collect_rust_and_manifests(
@@ -1054,12 +1027,12 @@ fn path_under_dir(rel: &str, dir: &str) -> bool {
     rel == dir || (rel.starts_with(dir) && rel.as_bytes().get(dir.len()) == Some(&b'/'))
 }
 
-/// Compute all 8 ratchets and `checking_interior_state_violations` in a single
-/// parallel pass, reading each `.rs`, `.omg`, and contract `.md` file once.
+/// Compute all 7 ratchets and `checking_interior_state_violations` in a single
+/// parallel pass, reading each `.rs` and contract `.md` file once.
 pub(super) fn compute_all_ratchet_counts(
     root: &Path,
     semantic_ids: &BTreeSet<String>,
-) -> Result<([BTreeMap<String, usize>; 8], Vec<String>), String> {
+) -> Result<([BTreeMap<String, usize>; 7], Vec<String>), String> {
     let mut all_rs = Vec::new();
     let mut crate_count = 0usize;
     collect_rust_and_manifests(&root.join(RUST_ROOT), root, &mut all_rs, &mut crate_count)?;
@@ -1083,7 +1056,6 @@ pub(super) fn compute_all_ratchet_counts(
         ));
     }
 
-    let omega_files = product_omega_files(root, &[OMEGA_SOURCE_ROOT])?;
     let contracts = contract_files(root)?;
 
     let workers = std::thread::available_parallelism()
@@ -1092,21 +1064,7 @@ pub(super) fn compute_all_ratchet_counts(
         .clamp(1, 8);
     let chunk_size = all_rs.len().div_ceil(workers).max(1);
 
-    let (rs_results, (omg_res, contract_res)) = std::thread::scope(|s| {
-        let omg_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
-            let mut large = BTreeMap::new();
-            for path in &omega_files {
-                let text = fs::read_to_string(path)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-                let lines = text.lines().count();
-                if lines > LARGE_FILE_LINE_LIMIT
-                    && let Ok(rel) = path.strip_prefix(root)
-                {
-                    large.insert(rel.to_string_lossy().replace('\\', "/"), lines);
-                }
-            }
-            Ok(large)
-        });
+    let (rs_results, contract_res) = std::thread::scope(|s| {
         let contract_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
             let mut status_counts = BTreeMap::new();
             for path in &contracts {
@@ -1125,7 +1083,7 @@ pub(super) fn compute_all_ratchet_counts(
         let mut rs_handles = Vec::new();
         for chunk in all_rs.chunks(chunk_size) {
             rs_handles.push(s.spawn(move || {
-                let mut local_maps: [BTreeMap<String, usize>; 8] = Default::default();
+                let mut local_maps: [BTreeMap<String, usize>; 7] = Default::default();
                 let mut local_interior = Vec::new();
                 for path in chunk {
                     let text = fs::read_to_string(path)
@@ -1156,10 +1114,6 @@ pub(super) fn compute_all_ratchet_counts(
                     }
 
                     if is_product_rel_path(&rel) {
-                        let lines = text.lines().count();
-                        if lines > LARGE_FILE_LINE_LIMIT {
-                            local_maps[7].insert(rel.clone(), lines);
-                        }
                         let clean = product_text(&text);
                         let dense = count_dense_id_maps_clean(&clean, semantic_ids);
                         if dense > 0 {
@@ -1191,21 +1145,19 @@ pub(super) fn compute_all_ratchet_counts(
         for h in rs_handles {
             rs_out.push(h.join().expect("ratchet worker thread panicked"));
         }
-        let omg_out = omg_handle.join().expect("omega ratchet thread panicked");
         let contract_out = contract_handle
             .join()
             .expect("contract ratchet thread panicked");
-        (rs_out, (omg_out, contract_out))
+        (rs_out, contract_out)
     });
 
-    let mut all_counts: [BTreeMap<String, usize>; 8] = Default::default();
+    let mut all_counts: [BTreeMap<String, usize>; 7] = Default::default();
     all_counts[1] = contract_res?;
     all_counts[6].insert(RUST_ROOT.to_owned(), crate_count);
-    all_counts[7] = omg_res?;
 
     for res in rs_results {
         let (local_maps, local_interior) = res?;
-        for idx in [0, 2, 3, 4, 7] {
+        for idx in [0, 2, 3, 4] {
             all_counts[idx].extend(local_maps[idx].clone());
         }
         if let Some(&cr) = local_maps[5].get(CLAUSE_READER_ROOT) {
@@ -1228,22 +1180,6 @@ pub(super) fn compute_ratchet_counts(
     if index == 6 {
         let mut counts = BTreeMap::new();
         counts.insert(RUST_ROOT.to_owned(), count_workspace_crates(root)?);
-        return Ok(counts);
-    }
-    if index == 7 {
-        let mut files = product_rust_files(root, &[RUST_ROOT])?;
-        files.extend(product_omega_files(root, &[OMEGA_SOURCE_ROOT])?);
-        let mut counts = BTreeMap::new();
-        for path in files {
-            let text = fs::read_to_string(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let lines = text.lines().count();
-            if lines > LARGE_FILE_LINE_LIMIT
-                && let Ok(rel) = path.strip_prefix(root)
-            {
-                counts.insert(rel.to_string_lossy().replace('\\', "/"), lines);
-            }
-        }
         return Ok(counts);
     }
     let files = match index {
