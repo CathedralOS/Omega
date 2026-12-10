@@ -143,13 +143,8 @@ public machine obligation_table_get(
     match obligation_id >= 1u64 && obligation_id <= tbl.len && tbl.len <= OBL_MAX_ROWS {
         true -> {
             let idx: u64 = obligation_id - 1u64;
-            match idx < OBL_MAX_ROWS {
-                true -> {
-                    $out = tbl.rows[idx];
-                    true
-                },
-                false -> false
-            }
+            $out = tbl.rows[idx];
+            true
         },
         false -> false
     }

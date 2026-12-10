@@ -1,0 +1,234 @@
+// Checker refusals, unproved causes, and sorted crash summary table for lowered-program,
+// ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs`.
+
+public const CRASH_SUMMARY_MAX_MACHINES: u64 = 64u64;
+
+// Construct kinds (0..7).
+public const CONSTRUCT_MACHINE: u8 = 0u8;
+public const CONSTRUCT_BLOCK: u8 = 1u8;
+public const CONSTRUCT_OPERATION: u8 = 2u8;
+public const CONSTRUCT_EDGE: u8 = 3u8;
+public const CONSTRUCT_VALUE: u8 = 4u8;
+public const CONSTRUCT_PLACE: u8 = 5u8;
+public const CONSTRUCT_OBLIGATION: u8 = 6u8;
+public const CONSTRUCT_INVOCATION: u8 = 7u8;
+
+// LoanConflict kinds (0..6).
+public const CONFLICT_TWICE_EXCLUSIVE: u8 = 0u8;
+public const CONFLICT_EXCLUSIVE_AND_SHARED: u8 = 1u8;
+public const CONFLICT_EXCLUSIVE_OF_SHARED: u8 = 2u8;
+public const CONFLICT_OBSERVE_WHILE_EXCLUSIVE: u8 = 3u8;
+public const CONFLICT_CHANGE_WHILE_BORROWED: u8 = 4u8;
+public const CONFLICT_RELEASE_BEFORE_CHILDREN: u8 = 5u8;
+public const CONFLICT_ACCESS_EXCEEDS_PARENT: u8 = 6u8;
+
+// RefusalReason kinds (0..8).
+public const REASON_UNSUPPORTED: u8 = 0u8;
+public const REASON_UNPROVED: u8 = 1u8;
+public const REASON_UNESTABLISHED: u8 = 2u8;
+public const REASON_NOT_CONSERVED: u8 = 3u8;
+public const REASON_CONFLICT: u8 = 4u8;
+public const REASON_CONFLICTING_LOAN: u8 = 5u8;
+public const REASON_FOREIGN_IDENTITY: u8 = 6u8;
+public const REASON_VIOLATION: u8 = 7u8;
+public const REASON_EXCEEDED_CEILING: u8 = 8u8;
+
+// UnprovedCause kinds (0..6).
+public const UNPROVED_NO_DERIVATION: u8 = 0u8;
+public const UNPROVED_BUDGET_EXHAUSTED: u8 = 1u8;
+public const UNPROVED_GOAL_STEPS_EXHAUSTED: u8 = 2u8;
+public const UNPROVED_INDEX_EXPANSION_EXHAUSTED: u8 = 3u8;
+public const UNPROVED_NO_RULE_FOR_GOAL_FORM: u8 = 4u8;
+public const UNPROVED_KERNEL_REFUSED: u8 = 5u8;
+public const UNPROVED_RETURN_DOES_NOT_ESTABLISH: u8 = 6u8;
+public const UNPROVED_CAUSE_COUNT: u8 = 7u8;
+
+// RefusalSite kinds (0..2).
+public const SITE_MACHINE: u8 = 0u8;
+public const SITE_DECLARATION: u8 = 1u8;
+public const SITE_PROGRAM: u8 = 2u8;
+
+public data Refusal [copy] {
+    reason: u8;
+    // UnprovedCause, LoanConflict, or CeilingAxis payload depending on `reason`.
+    reason_payload: u8;
+    site_kind: u8;
+    machine_or_decl_id: u64;
+    construct_kind: u8;
+    construct_id: u64;
+    // 0 indicates None; positive value is the 1-based ObligationId.
+    obligation: u64;
+}
+
+public data CrashSummaryRow [copy] {
+    machine_id: u64;
+    // Bitmask of summarized crash route buckets (0 = no crash routes).
+    route_mask: u64;
+}
+
+public data CrashSummaryTable {
+    len: u64;
+    rows: [CrashSummaryRow; 64];
+}
+
+// True when the proof outcome is `Incomplete` rather than `Reject`.
+public machine unproved_cause_is_incomplete(
+    cause: u8
+) -> bool {
+    cause == UNPROVED_NO_RULE_FOR_GOAL_FORM || cause == UNPROVED_BUDGET_EXHAUSTED || cause == UNPROVED_GOAL_STEPS_EXHAUSTED || cause == UNPROVED_INDEX_EXPANSION_EXHAUSTED
+}
+
+// Returns the unproved obligation ID from `site`, or falls back to `refusal.obligation` (0 = None).
+public machine refusal_unproved_obligation(
+    refusal: @Refusal
+) -> u64 {
+    match refusal.site_kind == SITE_MACHINE && refusal.construct_kind == CONSTRUCT_OBLIGATION {
+        true -> refusal.construct_id,
+        _ -> refusal.obligation
+    }
+}
+
+public machine crash_summary_init(
+    tbl: @mutable CrashSummaryTable
+) {
+    tbl.len = 0u64;
+}
+
+machine crash_summary_lower_bound(
+    tbl: @CrashSummaryTable,
+    lo: u64,
+    hi: u64,
+    machine_id: u64
+) -> u64
+    requires lo <= hi && hi <= CRASH_SUMMARY_MAX_MACHINES
+    ensures result <= CRASH_SUMMARY_MAX_MACHINES
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition tbl.rows[mid].machine_id < machine_id {
+                true -> crash_summary_lower_bound(tbl, mid + 1u64, hi, machine_id),
+                _ -> crash_summary_lower_bound(tbl, lo, mid, machine_id)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine crash_summary_shift_right(
+    tbl: @mutable CrashSummaryTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < CRASH_SUMMARY_MAX_MACHINES
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            crash_summary_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Records `route_mask` as the local crash summary of `machine_id`, with an O(1) monotonic
+// tail fast path (for ascending MachineId summarization and repeated tail updates).
+public machine crash_summary_upsert(
+    tbl: @mutable CrashSummaryTable,
+    machine_id: u64,
+    route_mask: u64
+) -> bool
+    terminates?
+{
+    let len: u64 = tbl.len;
+    transition len <= CRASH_SUMMARY_MAX_MACHINES {
+        false -> false,
+        true -> {
+            transition len == 0u64 {
+                true -> {
+                    tbl.rows[0u64] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                    tbl.len = 1u64;
+                    true
+                },
+                _ -> {
+                    let last_id: u64 = tbl.rows[len - 1u64].machine_id;
+                    transition machine_id > last_id {
+                        true -> {
+                            transition len < CRASH_SUMMARY_MAX_MACHINES {
+                                true -> {
+                                    tbl.rows[len] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                                    tbl.len = len + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            transition machine_id == last_id {
+                                true -> {
+                                    tbl.rows[len - 1u64].route_mask = route_mask;
+                                    true
+                                },
+                                _ -> {
+                                    let pos: u64 = crash_summary_lower_bound(tbl, 0u64, len, machine_id);
+                                    let exists: bool = match pos < len {
+                                        true -> tbl.rows[pos].machine_id == machine_id,
+                                        _ -> false
+                                    };
+                                    transition exists {
+                                        true -> {
+                                            transition pos < CRASH_SUMMARY_MAX_MACHINES {
+                                                true -> {
+                                                    tbl.rows[pos].route_mask = route_mask;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> {
+                                            transition len < CRASH_SUMMARY_MAX_MACHINES && pos <= len {
+                                                true -> {
+                                                    crash_summary_shift_right(tbl, pos, len);
+                                                    tbl.rows[pos] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                                                    tbl.len = len + 1u64;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns the summarized route mask for `machine_id`, or `published_mask` if unsummarized.
+public machine crash_summary_routes(
+    tbl: @CrashSummaryTable,
+    machine_id: u64,
+    published_mask: u64
+) -> u64
+    terminates?
+{
+    let len: u64 = match tbl.len <= CRASH_SUMMARY_MAX_MACHINES {
+        true -> tbl.len,
+        _ -> CRASH_SUMMARY_MAX_MACHINES
+    };
+    let pos: u64 = crash_summary_lower_bound(tbl, 0u64, len, machine_id);
+    match pos < len {
+        true ->
+            match tbl.rows[pos].machine_id == machine_id {
+                true -> tbl.rows[pos].route_mask,
+                _ -> published_mask
+            },
+        _ -> published_mask
+    }
+}

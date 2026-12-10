@@ -268,7 +268,7 @@ pub enum RefusalSite {
 }
 
 impl RefusalSite {
-    pub fn in_machine(self) -> Option<(MachineId, Construct)> {
+    pub const fn in_machine(self) -> Option<(MachineId, Construct)> {
         match self {
             Self::Machine(machine, concerns) => Some((machine, concerns)),
             Self::Declaration(_) | Self::Program => None,
@@ -308,7 +308,7 @@ impl Refusal {
     }
 
     /// Returns the unproved check ID from `site`, or falls back to `self.obligation`.
-    pub fn unproved_obligation(&self) -> Option<ObligationId> {
+    pub const fn unproved_obligation(&self) -> Option<ObligationId> {
         match self.site {
             RefusalSite::Machine(_, Construct::Obligation(obligation)) => Some(obligation),
             _ => self.obligation,
@@ -505,6 +505,19 @@ impl MachineTables {
         machine: semantic_vocabulary::MachineId,
         routes: Vec<terminal_psi::CrashRouteBucket>,
     ) {
+        if let Some(last) = self.crash_summaries.last_mut() {
+            if machine > last.0 {
+                self.crash_summaries.push((machine, routes));
+                return;
+            }
+            if machine == last.0 {
+                last.1 = routes;
+                return;
+            }
+        } else {
+            self.crash_summaries.push((machine, routes));
+            return;
+        }
         match self
             .crash_summaries
             .binary_search_by_key(&machine, |(id, _)| *id)
@@ -586,6 +599,38 @@ mod tests {
         assert_eq!(
             refusal.site.in_machine().unwrap().1,
             Construct::Place(foreign)
+        );
+    }
+
+    #[test]
+    fn summarize_crashes_preserves_sorted_order_across_tail_and_middle_updates() {
+        let mut tables = MachineTables::default();
+        let m = |raw| MachineId::new(raw).unwrap();
+        let trap = terminal_psi::CrashRouteBucket {
+            cause: semantic_vocabulary::CrashCause::Trap,
+            alternatives: Vec::new(),
+        };
+        let abort = terminal_psi::CrashRouteBucket {
+            cause: semantic_vocabulary::CrashCause::Abort,
+            alternatives: Vec::new(),
+        };
+        tables.summarize_crashes(m(2), vec![trap.clone()]);
+        tables.summarize_crashes(m(5), vec![trap.clone(), abort.clone()]);
+        tables.summarize_crashes(m(5), vec![abort.clone()]);
+        tables.summarize_crashes(m(3), vec![]);
+        assert_eq!(tables.crash_summaries.len(), 3);
+        assert_eq!(
+            tables.crash_routes(m(2), std::slice::from_ref(&abort)),
+            std::slice::from_ref(&trap)
+        );
+        assert_eq!(tables.crash_routes(m(3), std::slice::from_ref(&abort)), &[]);
+        assert_eq!(
+            tables.crash_routes(m(5), std::slice::from_ref(&trap)),
+            &[abort]
+        );
+        assert_eq!(
+            tables.crash_routes(m(9), std::slice::from_ref(&trap)),
+            std::slice::from_ref(&trap)
         );
     }
 }

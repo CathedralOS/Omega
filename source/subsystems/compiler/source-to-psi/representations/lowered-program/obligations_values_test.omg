@@ -1,6 +1,7 @@
-// Unit & parity tests for `obligations.omg` and `values.omg`.
+// Unit & parity tests for `obligations.omg`, `values.omg`, and `refusals.omg`.
 
 use obligations.omg as obl;
+use refusals.omg as rf;
 use values.omg as val;
 
 public data ObligationsValuesBufs {
@@ -9,6 +10,7 @@ public data ObligationsValuesBufs {
     knowledge: |val|::KnowledgeRow;
     shapes: [|val|::FormalScalars; 32];
     columns: |val|::FormalColumnTable;
+    summaries: |rf|::CrashSummaryTable;
 }
 
 public trait ObligationsValuesTests {
@@ -34,13 +36,17 @@ machine require_true(
 )
     crashes? Trap
 {
-    match ok {
-        true -> {
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
 machine push_all_kinds(
@@ -51,7 +57,7 @@ machine push_all_kinds(
     requires k <= |obl|::OBL_KIND_COUNT
     terminates?
 {
-    match k < |obl|::OBL_KIND_COUNT {
+    transition k < |obl|::OBL_KIND_COUNT {
         true -> {
             let row: |obl|::ObligationRow = |obl|::ObligationRow {
                 kind: k,
@@ -62,147 +68,202 @@ machine push_all_kinds(
                 created_at: point
             };
             let id: u64 = |obl|::obligation_table_push(tbl, row);
-            match id > 0u64 {
+            transition id > 0u64 {
                 true -> push_all_kinds(tbl, k + 1u8, point),
-                false -> false
+                _ -> false
             }
         },
-        false -> true
+        _ -> true
     }
 }
 
-public data TestObligationsClassification {}
-
-TestObligationsClassification satisfies ObligationsValuesTests {
-    machine run(
-        bufs: @mutable ObligationsValuesBufs
-    )
-        crashes? Trap
-        terminates?
-    {
-        |obl|::obligation_table_init(@mutable bufs.obligations);
-        let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
-            kind: |obl|::PT_BLOCK_ENTRY,
-            primary_id: 1u64,
-            action_ordinal: 0u32
-        };
-        require_true(push_all_kinds(@mutable bufs.obligations, 0u8, pt));
-        // Negative twin: invalid kind >= OBL_KIND_COUNT is refused.
-        let bad_row: |obl|::ObligationRow = |obl|::ObligationRow {
-            kind: |obl|::OBL_KIND_COUNT,
-            primary_id: 1u64,
-            secondary_id: 0u64,
-            aux_tag: 0u8,
-            aux_id: 0u64,
-            created_at: pt
-        };
-        require_true(|obl|::obligation_table_push(@mutable bufs.obligations, bad_row) == 0u64);
-        require_true(bufs.obligations.len == 21u64);
-        require_true(|obl|::obligation_table_count_conserved(@bufs.obligations) == 5u64);
-        require_true(|obl|::obligation_table_count_preceding(@bufs.obligations) == 7u64);
-        require_true(|obl|::obligation_table_get(@bufs.obligations, 2u64, @mutable bufs.out_row));
-        require_true(bufs.out_row.kind == |obl|::OBL_LOAN);
-        require_true(|obl|::obligation_kind_is_conserved(bufs.out_row.kind));
-        require_true(|obl|::obligation_kind_precedes_execution(bufs.out_row.kind));
-        require_true(!|obl|::obligation_kind_is_proof_question(bufs.out_row.kind));
-        require_true(!|obl|::obligation_table_get(@bufs.obligations, 0u64, @mutable bufs.out_row));
-        require_true(!|obl|::obligation_table_get(@bufs.obligations, 22u64, @mutable bufs.out_row));
-        require_true(!|obl|::obligation_kind_is_conserved(|obl|::OBL_ARRIVAL_INVARIANT));
-        require_true(!|obl|::obligation_kind_precedes_execution(|obl|::OBL_ARRIVAL_INVARIANT));
-        require_true(|obl|::obligation_kind_is_proof_question(|obl|::OBL_ARRIVAL_INVARIANT));
+machine count_incomplete_causes(
+    k: u8,
+    acc: u64
+) -> u64
+    requires k <= |rf|::UNPROVED_CAUSE_COUNT && acc <= 7u64
+    terminates?
+{
+    transition k < |rf|::UNPROVED_CAUSE_COUNT {
+        true -> {
+            let inc: u64 = match |rf|::unproved_cause_is_incomplete(k) {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            transition acc < 7u64 {
+                true -> count_incomplete_causes(k + 1u8, acc + inc),
+                _ -> acc
+            }
+        },
+        _ -> acc
     }
 }
 
-public data TestValuesAndKnowledge {}
-
-TestValuesAndKnowledge satisfies ObligationsValuesTests {
-    machine run(
-        bufs: @mutable ObligationsValuesBufs
-    )
-        crashes? Trap
-        terminates?
-    {
-        let mp: |val|::ValueOrigin = |val|::ValueOrigin {
-            kind: |val|::ORIGIN_MACHINE_PARAMETER,
-            primary_id: 0u64,
-            secondary_id: 0u64,
-            after_op: 0u64
-        };
-        let sc: |val|::ValueOrigin = |val|::ValueOrigin {
-            kind: |val|::ORIGIN_STORAGE_CONTENT,
-            primary_id: 7u64,
-            secondary_id: 0u64,
-            after_op: 0u64
-        };
-        let sk: |val|::ValueOrigin = |val|::ValueOrigin {
-            kind: |val|::ORIGIN_STORAGE_CASE,
-            primary_id: 7u64,
-            secondary_id: 2u64,
-            after_op: 3u64
-        };
-        require_true(!|val|::value_origin_is_storage_observation(mp));
-        require_true(|val|::value_origin_is_storage_observation(sc));
-        require_true(|val|::value_origin_is_storage_observation(sk));
-        let rigid: |val|::ValueRow = |val|::value_row_make_rigid(1u32, mp);
-        require_true(rigid.is_rigid);
-        require_true(rigid.scalar_type == |val|::RIGID_DECLARED_AS_BOOL);
-        require_true(rigid.rigid_param == 1u32);
-        let pt: |obl|::ProgramPoint = |obl|::ProgramPoint { kind: |obl|::PT_EDGE, primary_id: 4u64, action_ordinal: 0u32 };
-        let entry_j: |val|::Justification = |val|::Justification {
-            kind: |val|::JUST_ENTRY_REQUIREMENT,
-            primary_id: 0u64,
-            clause_or_selected: 0u64,
-            holds: true
-        };
-        |val|::knowledge_row_init(@mutable bufs.knowledge, 99u64, pt, entry_j);
-        require_true(|val|::knowledge_row_is_assumption(@bufs.knowledge));
-        let derived_j: |val|::Justification = |val|::Justification {
-            kind: |val|::JUST_DERIVED,
-            primary_id: 5u64,
-            clause_or_selected: 0u64,
-            holds: true
-        };
-        |val|::knowledge_row_init(@mutable bufs.knowledge, 100u64, pt, derived_j);
-        require_true(!|val|::knowledge_row_is_assumption(@bufs.knowledge));
-        require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 1u64));
-        require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 2u64));
-        require_true(bufs.knowledge.premise_len == 2u64);
-        require_true(bufs.knowledge.premises[0u64] == 1u64);
-        require_true(bufs.knowledge.premises[1u64] == 2u64);
-    }
+public machine test_obligations_classification(
+    bufs: @mutable ObligationsValuesBufs
+)
+    satisfies ObligationsValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    |obl|::obligation_table_init(@mutable bufs.obligations);
+    let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
+        kind: |obl|::PT_BLOCK_ENTRY,
+        primary_id: 1u64,
+        action_ordinal: 0u32
+    };
+    require_true(push_all_kinds(@mutable bufs.obligations, 0u8, pt));
+    // Negative twin: invalid kind >= OBL_KIND_COUNT is refused.
+    let bad_row: |obl|::ObligationRow = |obl|::ObligationRow {
+        kind: |obl|::OBL_KIND_COUNT,
+        primary_id: 1u64,
+        secondary_id: 0u64,
+        aux_tag: 0u8,
+        aux_id: 0u64,
+        created_at: pt
+    };
+    require_true(|obl|::obligation_table_push(@mutable bufs.obligations, bad_row) == 0u64);
+    require_true(bufs.obligations.len == 21u64);
+    require_true(|obl|::obligation_table_count_conserved(@bufs.obligations) == 5u64);
+    require_true(|obl|::obligation_table_count_preceding(@bufs.obligations) == 7u64);
+    require_true(|obl|::obligation_table_get(@bufs.obligations, 2u64, @mutable bufs.out_row));
+    require_true(bufs.out_row.kind == |obl|::OBL_LOAN);
+    require_true(|obl|::obligation_kind_is_conserved(bufs.out_row.kind));
+    require_true(|obl|::obligation_kind_precedes_execution(bufs.out_row.kind));
+    require_true(!|obl|::obligation_kind_is_proof_question(bufs.out_row.kind));
+    require_true(!|obl|::obligation_table_get(@bufs.obligations, 0u64, @mutable bufs.out_row));
+    require_true(!|obl|::obligation_table_get(@bufs.obligations, 22u64, @mutable bufs.out_row));
+    require_true(!|obl|::obligation_kind_is_conserved(|obl|::OBL_ARRIVAL_INVARIANT));
+    require_true(!|obl|::obligation_kind_precedes_execution(|obl|::OBL_ARRIVAL_INVARIANT));
+    require_true(|obl|::obligation_kind_is_proof_question(|obl|::OBL_ARRIVAL_INVARIANT));
 }
 
-public data TestFormalValueColumns {}
+public machine test_values_and_knowledge(
+    bufs: @mutable ObligationsValuesBufs
+)
+    satisfies ObligationsValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let mp: |val|::ValueOrigin = |val|::ValueOrigin {
+        kind: |val|::ORIGIN_MACHINE_PARAMETER,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        after_op: 0u64
+    };
+    let sc: |val|::ValueOrigin = |val|::ValueOrigin {
+        kind: |val|::ORIGIN_STORAGE_CONTENT,
+        primary_id: 7u64,
+        secondary_id: 0u64,
+        after_op: 0u64
+    };
+    let sk: |val|::ValueOrigin = |val|::ValueOrigin {
+        kind: |val|::ORIGIN_STORAGE_CASE,
+        primary_id: 7u64,
+        secondary_id: 2u64,
+        after_op: 3u64
+    };
+    require_true(!|val|::value_origin_is_storage_observation(mp));
+    require_true(|val|::value_origin_is_storage_observation(sc));
+    require_true(|val|::value_origin_is_storage_observation(sk));
+    let rigid: |val|::ValueRow = |val|::value_row_make_rigid(1u32, mp);
+    require_true(rigid.is_rigid);
+    require_true(rigid.scalar_type == |val|::RIGID_DECLARED_AS_BOOL);
+    require_true(rigid.rigid_param == 1u32);
+    let pt: |obl|::ProgramPoint = |obl|::ProgramPoint { kind: |obl|::PT_EDGE, primary_id: 4u64, action_ordinal: 0u32 };
+    let entry_j: |val|::Justification = |val|::Justification {
+        kind: |val|::JUST_ENTRY_REQUIREMENT,
+        primary_id: 0u64,
+        clause_or_selected: 0u64,
+        holds: true
+    };
+    |val|::knowledge_row_init(@mutable bufs.knowledge, 99u64, pt, entry_j);
+    require_true(|val|::knowledge_row_is_assumption(@bufs.knowledge));
+    let derived_j: |val|::Justification = |val|::Justification {
+        kind: |val|::JUST_DERIVED,
+        primary_id: 5u64,
+        clause_or_selected: 0u64,
+        holds: true
+    };
+    |val|::knowledge_row_init(@mutable bufs.knowledge, 100u64, pt, derived_j);
+    require_true(!|val|::knowledge_row_is_assumption(@bufs.knowledge));
+    require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 1u64));
+    require_true(|val|::knowledge_row_push_premise(@mutable bufs.knowledge, 2u64));
+    require_true(bufs.knowledge.premise_len == 2u64);
+    require_true(bufs.knowledge.premises[0u64] == 1u64);
+    require_true(bufs.knowledge.premises[1u64] == 2u64);
+}
 
-TestFormalValueColumns satisfies ObligationsValuesTests {
-    machine run(
-        bufs: @mutable ObligationsValuesBufs
-    )
-        crashes? Trap
-        terminates?
-    {
-        bufs.shapes[0u64] = |val|::formal_scalars_new(true, false, false, 0u64);
-        bufs.shapes[1u64] = |val|::formal_scalars_new(false, true, true, 2u64);
-        bufs.shapes[2u64] = |val|::formal_scalars_new(true, false, true, 1u64);
-        bufs.shapes[3u64] = |val|::formal_scalars_new(true, false, false, 0u64);
-        bufs.shapes[4u64] = |val|::formal_scalars_new(true, true, false, 0u64);
-        bufs.shapes[5u64] = |val|::formal_scalars_new(false, true, true, 0u64);
-        require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, true, @mutable bufs.columns));
-        require_true(bufs.columns.len == 6u64);
-        require_true(bufs.columns.value_ids[0u64] == 1u64);
-        require_true(bufs.columns.value_ids[1u64] == 4u64);
-        require_true(bufs.columns.value_ids[2u64] == 0u64);
-        require_true(bufs.columns.value_ids[3u64] == 2u64);
-        require_true(bufs.columns.value_ids[4u64] == 6u64);
-        require_true(bufs.columns.value_ids[5u64] == 0u64);
-        require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, false, @mutable bufs.columns));
-        require_true(bufs.columns.value_ids[0u64] == 1u64);
-        require_true(bufs.columns.value_ids[1u64] == 3u64);
-        require_true(bufs.columns.value_ids[2u64] == 0u64);
-        require_true(bufs.columns.value_ids[3u64] == 2u64);
-        require_true(bufs.columns.value_ids[4u64] == 5u64);
-        require_true(bufs.columns.value_ids[5u64] == 0u64);
-        // Negative twin: count exceeding capacity fails closed.
-        require_true(!|val|::assign_formal_value_columns(@bufs.shapes, |val|::FORMAL_MAX_COLUMNS + 1u64, false, @mutable bufs.columns));
-    }
+public machine test_formal_value_columns(
+    bufs: @mutable ObligationsValuesBufs
+)
+    satisfies ObligationsValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.shapes[0u64] = |val|::formal_scalars_new(true, false, false, 0u64);
+    bufs.shapes[1u64] = |val|::formal_scalars_new(false, true, true, 2u64);
+    bufs.shapes[2u64] = |val|::formal_scalars_new(true, false, true, 1u64);
+    bufs.shapes[3u64] = |val|::formal_scalars_new(true, false, false, 0u64);
+    bufs.shapes[4u64] = |val|::formal_scalars_new(true, true, false, 0u64);
+    bufs.shapes[5u64] = |val|::formal_scalars_new(false, true, true, 0u64);
+    require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, true, @mutable bufs.columns));
+    require_true(bufs.columns.len == 6u64);
+    require_true(bufs.columns.value_ids[0u64] == 1u64);
+    require_true(bufs.columns.value_ids[1u64] == 4u64);
+    require_true(bufs.columns.value_ids[2u64] == 0u64);
+    require_true(bufs.columns.value_ids[3u64] == 2u64);
+    require_true(bufs.columns.value_ids[4u64] == 6u64);
+    require_true(bufs.columns.value_ids[5u64] == 0u64);
+    require_true(|val|::assign_formal_value_columns(@bufs.shapes, 6u64, false, @mutable bufs.columns));
+    require_true(bufs.columns.value_ids[0u64] == 1u64);
+    require_true(bufs.columns.value_ids[1u64] == 3u64);
+    require_true(bufs.columns.value_ids[2u64] == 0u64);
+    require_true(bufs.columns.value_ids[3u64] == 2u64);
+    require_true(bufs.columns.value_ids[4u64] == 5u64);
+    require_true(bufs.columns.value_ids[5u64] == 0u64);
+    // Negative twin: count exceeding capacity fails closed.
+    require_true(!|val|::assign_formal_value_columns(@bufs.shapes, |val|::FORMAL_MAX_COLUMNS + 1u64, false, @mutable bufs.columns));
+}
+
+public machine test_refusals_and_crash_summaries(
+    bufs: @mutable ObligationsValuesBufs
+)
+    satisfies ObligationsValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(count_incomplete_causes(0u8, 0u64) == 4u64);
+    let direct: |rf|::Refusal = |rf|::Refusal {
+        reason: |rf|::REASON_UNPROVED,
+        reason_payload: |rf|::UNPROVED_NO_DERIVATION,
+        site_kind: |rf|::SITE_MACHINE,
+        machine_or_decl_id: 1u64,
+        construct_kind: |rf|::CONSTRUCT_OBLIGATION,
+        construct_id: 42u64,
+        obligation: 99u64
+    };
+    let fallback: |rf|::Refusal = |rf|::Refusal {
+        reason: |rf|::REASON_UNPROVED,
+        reason_payload: |rf|::UNPROVED_NO_DERIVATION,
+        site_kind: |rf|::SITE_MACHINE,
+        machine_or_decl_id: 1u64,
+        construct_kind: |rf|::CONSTRUCT_OPERATION,
+        construct_id: 7u64,
+        obligation: 99u64
+    };
+    require_true(|rf|::refusal_unproved_obligation(@direct) == 42u64);
+    require_true(|rf|::refusal_unproved_obligation(@fallback) == 99u64);
+
+    // Monotonic append, tail overwrite, out-of-order insert, and unsummarized fallback.
+    |rf|::crash_summary_init(@mutable bufs.summaries);
+    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 2u64, 0u64));
+    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 5u64, 3u64));
+    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 5u64, 1u64));
+    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 3u64, 7u64));
+    require_true(bufs.summaries.len == 3u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 2u64, 255u64) == 0u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 3u64, 255u64) == 7u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 5u64, 255u64) == 1u64);
+    require_true(|rf|::crash_summary_routes(@bufs.summaries, 9u64, 255u64) == 255u64);
 }
