@@ -26,6 +26,24 @@ const INSTRUCTION_POINTER: RegisterClassId = RegisterClassId(7);
 const FLOAT_CONTROL: RegisterClassId = RegisterClassId(8);
 pub(crate) const VECTOR256: RegisterClassId = RegisterClassId(9);
 
+pub(crate) const VIEW_RAX: RegisterViewId = RegisterViewId(0);
+pub(crate) const VIEW_RBX: RegisterViewId = RegisterViewId(5);
+pub(crate) const VIEW_RCX: RegisterViewId = RegisterViewId(10);
+pub(crate) const VIEW_RDX: RegisterViewId = RegisterViewId(15);
+pub(crate) const VIEW_RSI: RegisterViewId = RegisterViewId(20);
+pub(crate) const VIEW_RDI: RegisterViewId = RegisterViewId(24);
+pub(crate) const VIEW_RBP: RegisterViewId = RegisterViewId(28);
+pub(crate) const VIEW_RSP: RegisterViewId = RegisterViewId(32);
+pub(crate) const VIEW_R8: RegisterViewId = RegisterViewId(36);
+pub(crate) const VIEW_R9: RegisterViewId = RegisterViewId(40);
+pub(crate) const VIEW_R10: RegisterViewId = RegisterViewId(44);
+pub(crate) const VIEW_R11: RegisterViewId = RegisterViewId(48);
+pub(crate) const VIEW_R12: RegisterViewId = RegisterViewId(52);
+pub(crate) const VIEW_R13: RegisterViewId = RegisterViewId(56);
+pub(crate) const VIEW_R14: RegisterViewId = RegisterViewId(60);
+pub(crate) const VIEW_R15: RegisterViewId = RegisterViewId(64);
+pub(crate) const VIEW_XMM0_BASE: u16 = 68;
+
 pub fn x86_64_fixed_register_view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,
@@ -33,36 +51,34 @@ pub fn x86_64_fixed_register_view(
     if model.identity() != canonical_x86_64_physical_register_model_identity() {
         return None;
     }
-    let name = match register {
+    let id = match register {
+        MachineRegister::X86Rax => VIEW_RAX,
+        MachineRegister::X86Rcx => VIEW_RCX,
+        MachineRegister::X86Rdx => VIEW_RDX,
+        MachineRegister::X86Rbx => VIEW_RBX,
+        MachineRegister::X86Rsp => VIEW_RSP,
+        MachineRegister::X86Rbp => VIEW_RBP,
+        MachineRegister::X86Rsi => VIEW_RSI,
+        MachineRegister::X86Rdi => VIEW_RDI,
+        MachineRegister::X86R8 => VIEW_R8,
+        MachineRegister::X86R9 => VIEW_R9,
+        MachineRegister::X86R10 => VIEW_R10,
+        MachineRegister::X86R11 => VIEW_R11,
+        MachineRegister::X86R12 => VIEW_R12,
+        MachineRegister::X86R13 => VIEW_R13,
+        MachineRegister::X86R14 => VIEW_R14,
+        MachineRegister::X86R15 => VIEW_R15,
         MachineRegister::X86Xmm(index @ 0..=15) => {
-            return model
-                .model()
-                .view_named(&format!("xmm{index}"))
-                .map(|view| view.id);
+            RegisterViewId(VIEW_XMM0_BASE + u16::from(index))
         }
-        MachineRegister::X86Rax => "rax",
-        MachineRegister::X86Rcx => "rcx",
-        MachineRegister::X86Rdx => "rdx",
-        MachineRegister::X86Rbx => "rbx",
-        MachineRegister::X86Rsp => "rsp",
-        MachineRegister::X86Rbp => "rbp",
-        MachineRegister::X86Rsi => "rsi",
-        MachineRegister::X86Rdi => "rdi",
-        MachineRegister::X86R8 => "r8",
-        MachineRegister::X86R9 => "r9",
-        MachineRegister::X86R10 => "r10",
-        MachineRegister::X86R11 => "r11",
-        MachineRegister::X86R12 => "r12",
-        MachineRegister::X86R13 => "r13",
-        MachineRegister::X86R14 => "r14",
-        MachineRegister::X86R15 => "r15",
         MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
         | MachineRegister::Aarch64V(_) => {
             return None;
         }
     };
-    model.model().view_named(name).map(|view| view.id)
+    debug_assert_eq!(model.model().views[usize::from(id.0)].id, id);
+    Some(id)
 }
 
 // The validated canonical model holds the only process-wide copy; the raw

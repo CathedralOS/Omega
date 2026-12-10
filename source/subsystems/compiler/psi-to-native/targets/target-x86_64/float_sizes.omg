@@ -1,0 +1,196 @@
+// Byte lengths of selected x86-64 floating-point forms.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/float_sizes.rs` 1:1.
+
+public const FLOAT_POLICY_TRAPPING: u8 = 0u8;
+public const FLOAT_POLICY_SATURATING: u8 = 1u8;
+
+public const FLOAT_FMT_BINARY32: u8 = 0u8;
+public const FLOAT_FMT_BINARY64: u8 = 1u8;
+
+public const INT_CARRIER_I8: u8 = 0u8;
+public const INT_CARRIER_I16: u8 = 1u8;
+public const INT_CARRIER_I32: u8 = 2u8;
+public const INT_CARRIER_I64: u8 = 3u8;
+public const INT_CARRIER_U8: u8 = 4u8;
+public const INT_CARRIER_U16: u8 = 5u8;
+public const INT_CARRIER_U32: u8 = 6u8;
+public const INT_CARRIER_U64: u8 = 7u8;
+
+public const TRUNC_DOMAIN_EXACT: u8 = 0u8;
+public const TRUNC_DOMAIN_TRAPPING: u8 = 1u8;
+public const TRUNC_DOMAIN_SATURATING: u8 = 2u8;
+
+public const FLOAT_OP_ADD: u8 = 0u8;
+public const FLOAT_OP_SUBTRACT: u8 = 1u8;
+public const FLOAT_OP_MULTIPLY: u8 = 2u8;
+public const FLOAT_OP_DIVIDE: u8 = 3u8;
+public const FLOAT_OP_MINIMUM: u8 = 4u8;
+public const FLOAT_OP_MAXIMUM: u8 = 5u8;
+public const FLOAT_OP_NEGATE: u8 = 6u8;
+public const FLOAT_OP_SQUARE_ROOT: u8 = 7u8;
+public const FLOAT_OP_CONVERT_FORMAT: u8 = 8u8;
+public const FLOAT_OP_FROM_INTEGER: u8 = 9u8;
+public const FLOAT_OP_TRUNCATE_TO_INTEGER: u8 = 10u8;
+public const FLOAT_OP_MULTIPLY_THEN_ADD: u8 = 11u8;
+public const FLOAT_OP_FUSED_MULTIPLY_ADD: u8 = 12u8;
+public const FLOAT_OP_IS_NAN: u8 = 13u8;
+public const FLOAT_OP_IS_INFINITE: u8 = 14u8;
+public const FLOAT_OP_IS_FINITE: u8 = 15u8;
+public const FLOAT_OP_IS_NORMAL: u8 = 16u8;
+public const FLOAT_OP_IS_SUBNORMAL: u8 = 17u8;
+public const FLOAT_OP_CLASSIFY: u8 = 18u8;
+public const FLOAT_OP_COMPARE: u8 = 19u8;
+public const FLOAT_OP_DIRECTED_BINARY: u8 = 20u8;
+public const FLOAT_OP_DIRECTED_SQUARE_ROOT: u8 = 21u8;
+public const FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD: u8 = 22u8;
+
+public data MachineSizeBounds [copy] {
+    is_exact: bool;
+    minimum_bytes: u16;
+    maximum_bytes: u16;
+}
+
+public machine float_result_policy_size(
+    policy: u8
+) -> MachineSizeBounds {
+    let exact: u16 = match policy == FLOAT_POLICY_TRAPPING {
+        true -> 38u16,
+        _ -> 103u16
+    };
+    MachineSizeBounds { is_exact: true, minimum_bytes: exact, maximum_bytes: exact }
+}
+
+data PairU16 [copy] {
+    min_b: u16;
+    max_b: u16;
+}
+
+public machine ieee_float_arithmetic_size(
+    op_kind: u8,
+    format: u8,
+    int_carrier: u8,
+    trunc_domain: u8
+) -> MachineSizeBounds {
+    let b: PairU16 = match format == FLOAT_FMT_BINARY32 {
+        true -> bounds_f32(op_kind, int_carrier, trunc_domain),
+        _ -> bounds_f64(op_kind, int_carrier, trunc_domain)
+    };
+    MachineSizeBounds {
+        is_exact: false,
+        minimum_bytes: b.min_b,
+        maximum_bytes: b.max_b
+    }
+
+    machine trunc_check(
+        trunc_domain: u8
+    ) -> u16
+        ensures result <= 72u16
+    {
+        match trunc_domain == TRUNC_DOMAIN_TRAPPING {
+            true -> 72u16,
+            _ -> 0u16
+        }
+    }
+
+    machine bounds_f32(
+        op_kind: u8,
+        int_carrier: u8,
+        trunc_domain: u8
+    ) -> PairU16 {
+        transition op_kind {
+            0u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            1u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            2u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            3u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            4u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            5u8 -> PairU16 { min_b: 16u16, max_b: 19u16 },
+            6u8 -> PairU16 { min_b: 20u16, max_b: 22u16 },
+            7u8 -> PairU16 { min_b: 12u16, max_b: 14u16 },
+            8u8 -> PairU16 { min_b: 13u16, max_b: 14u16 },
+            9u8 -> {
+                transition int_carrier {
+                    2u8 -> PairU16 { min_b: 8u16, max_b: 10u16 },
+                    3u8 -> PairU16 { min_b: 9u16, max_b: 10u16 },
+                    6u8 -> PairU16 { min_b: 11u16, max_b: 13u16 },
+                    7u8 -> PairU16 { min_b: 65u16, max_b: 66u16 },
+                    _ -> PairU16 { min_b: 26u16, max_b: 28u16 }
+                }
+            },
+            10u8 -> {
+                let c: u16 = trunc_check(trunc_domain);
+                transition int_carrier {
+                    2u8 -> PairU16 { min_b: 60u16 + c, max_b: 64u16 + c },
+                    3u8 -> PairU16 { min_b: 60u16 + c, max_b: 61u16 + c },
+                    6u8 -> PairU16 { min_b: 53u16 + c, max_b: 54u16 + c },
+                    7u8 -> PairU16 { min_b: 169u16 + c, max_b: 170u16 + c },
+                    0u8 -> PairU16 { min_b: 66u16 + c, max_b: 68u16 + c },
+                    1u8 -> PairU16 { min_b: 66u16 + c, max_b: 68u16 + c },
+                    _ -> PairU16 { min_b: 52u16 + c, max_b: 54u16 + c }
+                }
+            },
+            11u8 -> PairU16 { min_b: 24u16, max_b: 28u16 },
+            12u8 -> PairU16 { min_b: 21u16, max_b: 25u16 },
+            13u8 -> PairU16 { min_b: 149u16, max_b: 150u16 },
+            14u8 -> PairU16 { min_b: 149u16, max_b: 150u16 },
+            15u8 -> PairU16 { min_b: 149u16, max_b: 150u16 },
+            16u8 -> PairU16 { min_b: 149u16, max_b: 150u16 },
+            17u8 -> PairU16 { min_b: 149u16, max_b: 150u16 },
+            18u8 -> PairU16 { min_b: 186u16, max_b: 187u16 },
+            19u8 -> PairU16 { min_b: 22u16, max_b: 25u16 },
+            20u8 -> PairU16 { min_b: 47u16, max_b: 50u16 },
+            21u8 -> PairU16 { min_b: 43u16, max_b: 45u16 },
+            _ -> PairU16 { min_b: 52u16, max_b: 56u16 }
+        }
+    }
+
+    machine bounds_f64(
+        op_kind: u8,
+        int_carrier: u8,
+        trunc_domain: u8
+    ) -> PairU16 {
+        transition op_kind {
+            0u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            1u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            2u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            3u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            4u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            5u8 -> PairU16 { min_b: 19u16, max_b: 19u16 },
+            6u8 -> PairU16 { min_b: 23u16, max_b: 23u16 },
+            7u8 -> PairU16 { min_b: 14u16, max_b: 14u16 },
+            8u8 -> PairU16 { min_b: 13u16, max_b: 14u16 },
+            9u8 -> {
+                transition int_carrier {
+                    2u8 -> PairU16 { min_b: 9u16, max_b: 10u16 },
+                    3u8 -> PairU16 { min_b: 10u16, max_b: 10u16 },
+                    6u8 -> PairU16 { min_b: 12u16, max_b: 13u16 },
+                    7u8 -> PairU16 { min_b: 66u16, max_b: 66u16 },
+                    _ -> PairU16 { min_b: 23u16, max_b: 24u16 }
+                }
+            },
+            10u8 -> {
+                let c: u16 = trunc_check(trunc_domain);
+                transition int_carrier {
+                    2u8 -> PairU16 { min_b: 57u16 + c, max_b: 60u16 + c },
+                    3u8 -> PairU16 { min_b: 57u16 + c, max_b: 57u16 + c },
+                    6u8 -> PairU16 { min_b: 50u16 + c, max_b: 50u16 + c },
+                    7u8 -> PairU16 { min_b: 166u16 + c, max_b: 166u16 + c },
+                    0u8 -> PairU16 { min_b: 63u16 + c, max_b: 64u16 + c },
+                    1u8 -> PairU16 { min_b: 63u16 + c, max_b: 64u16 + c },
+                    _ -> PairU16 { min_b: 49u16 + c, max_b: 50u16 + c }
+                }
+            },
+            11u8 -> PairU16 { min_b: 28u16, max_b: 28u16 },
+            12u8 -> PairU16 { min_b: 25u16, max_b: 25u16 },
+            13u8 -> PairU16 { min_b: 150u16, max_b: 150u16 },
+            14u8 -> PairU16 { min_b: 150u16, max_b: 150u16 },
+            15u8 -> PairU16 { min_b: 150u16, max_b: 150u16 },
+            16u8 -> PairU16 { min_b: 150u16, max_b: 150u16 },
+            17u8 -> PairU16 { min_b: 150u16, max_b: 150u16 },
+            18u8 -> PairU16 { min_b: 187u16, max_b: 187u16 },
+            19u8 -> PairU16 { min_b: 25u16, max_b: 25u16 },
+            20u8 -> PairU16 { min_b: 50u16, max_b: 50u16 },
+            21u8 -> PairU16 { min_b: 45u16, max_b: 45u16 },
+            _ -> PairU16 { min_b: 56u16, max_b: 56u16 }
+        }
+    }
+}

@@ -1,0 +1,301 @@
+// Tests for `backend_target_x86_64` core, ABI, and instruction/entry decoders.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/plans.omg as pl;
+use hosted_kernel.omg as hk;
+use import_thunk.omg as it;
+use frame_protocol.omg as fp;
+use write_line.omg as wl;
+use callback_geometry.omg as cg;
+use model_specific_state.omg as msr;
+use float_sizes.omg as fs;
+use instruction_bytes.omg as ib;
+use generated_entry.omg as ge;
+
+public data TargetX86Bufs {
+    insts: [|pl|::GeneratedEntryInstruction; 16];
+    reg_pool: [|na|::MachineRegister; 64];
+    reads: [|na|::MachineRegister; 32];
+    writes: [|na|::MachineRegister; 32];
+}
+
+public trait TargetX86Tests {
+    machine run(
+        bufs: @mutable TargetX86Bufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TargetX86TestFn = machine(bufs: @mutable TargetX86Bufs) crashes? Trap terminates?;
+
+public machine with_x86_bufs<const Test: TargetX86TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TargetX86Bufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_abi_hosted_kernel_thunks_frames_and_msr(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Hosted kernel tables (Linux vs macOS vs Windows).
+    let lk: |hk|::OptHostedKernel = |hk|::hosted_kernel(|tp|::target_linux_x64());
+    assert_true(lk.some && lk.value.write == 1u32 && lk.value.exit == 231u32 && !lk.value.carry_reports_failure);
+    let dk: |hk|::OptHostedKernel = |hk|::hosted_kernel(|tp|::target_macos_x64());
+    assert_true(dk.some && dk.value.write == 33554436u32 && dk.value.exit == 33554433u32 && dk.value.carry_reports_failure);
+    assert_true(!|hk|::hosted_syscall_target(|tp|::target_windows_x64()));
+    assert_true(|hk|::hosted_exit_syscall_number(|tp|::target_linux_x64()).value == 231u32);
+
+    // Import thunk decoding and patching (ff 25 <disp32>).
+    mutable thunk: [u8; 6] = [255u8, 37u8, 0u8, 0u8, 0u8, 0u8];
+    let d0: |it|::OptI32 = |it|::decode_x86_64_import_thunk(@thunk[..]);
+    assert_true(d0.some && d0.value == 0i32);
+    assert_true(|it|::patch_x86_64_import_thunk(@mutable thunk[..], 4096u64, 12296u64) == |it|::THUNK_OK);
+    let d1: |it|::OptI32 = |it|::decode_x86_64_import_thunk(@thunk[..]);
+    assert_true(d1.some && d1.value == 8194i32);
+    // Re-patching a non-zero thunk fails.
+    assert_true(|it|::patch_x86_64_import_thunk(@mutable thunk[..], 4096u64, 12296u64) == |it|::THUNK_ERR_NOT_ZERO_PLACEHOLDER);
+    // Out-of-disp32 range fails without modifying zero placeholder.
+    mutable thunk2: [u8; 6] = [255u8, 37u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|it|::patch_x86_64_import_thunk(@mutable thunk2[..], 0u64, 4294967296u64) == |it|::THUNK_ERR_DISP32_OUT_OF_RANGE);
+    assert_true(|it|::x86_64_import_thunk_footprint_state().bits == |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER));
+
+    // Frame protocol validation (probes and aligned canonical slots).
+    let slots_ok: [|fp|::X86_64FrameSlot; 2] = [
+        |fp|::X86_64FrameSlot { view_id: 5u16, offset_bytes: 0u64, size_bytes: 8u64 },
+        |fp|::X86_64FrameSlot { view_id: 74u16, offset_bytes: 16u64, size_bytes: 16u64 }
+    ];
+    let probe0: |fp|::X86_64StackProbe = |fp|::X86_64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    assert_true(|fp|::validate_x86_64_frame_protocol(true, 64u64, probe0, @slots_ok[..]) == |fp|::FRAME_OK);
+    assert_true(|fp|::validate_x86_64_frame_protocol(false, 64u64, probe0, @slots_ok[..]) == |fp|::FRAME_ERR_MODEL_MISMATCH);
+    let probe2: |fp|::X86_64StackProbe = |fp|::X86_64StackProbe { interval_bytes: 4096u64, touches: 2u32 };
+    assert_true(|fp|::validate_x86_64_frame_protocol(true, 5000u64, probe2, @slots_ok[..]) == |fp|::FRAME_OK);
+    assert_true(|fp|::validate_x86_64_frame_protocol(true, 5000u64, probe0, @slots_ok[..]) == |fp|::FRAME_ERR_NON_CANONICAL_PROBE);
+
+    // Callback geometry byte widths (whole 8-byte at offset 16, rdi vs rsp SIB extra byte, r11 rejected).
+    let cb_p: [|sf|::LayoutPlacementReport; 1] = [|sf|::LayoutPlacementReport { kind: |sf|::PLACEMENT_AT, offset: 16u64, container_width: 64u64, destination_lsb: 0u64, source_lsb: 0u64, width: 64u64 }];
+    let g_rdi: |cg|::OptU16 = |cg|::callback_field_bytes(|na|::reg_x86_gpr(7u8), @cb_p[..]);
+    let g_rsp: |cg|::OptU16 = |cg|::callback_field_bytes(|na|::reg_x86_gpr(4u8), @cb_p[..]);
+    let g_r11: |cg|::OptU16 = |cg|::callback_field_bytes(|na|::reg_x86_gpr(11u8), @cb_p[..]);
+    assert_true(g_rdi.some && g_rdi.value == 17u16);
+    assert_true(g_rsp.some && g_rsp.value == 18u16);
+    assert_true(!g_r11.some);
+
+    // Model-specific register footprints.
+    let efer_w: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_WRITE, true, |msr|::IA32_EFER);
+    assert_true(efer_w.error == |msr|::MSR_OK && efer_w.clobbered_state.bits == |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE));
+    let fs_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_FS_BASE);
+    assert_true(fs_r.error == |msr|::MSR_OK && fs_r.machine_state.bits == |voc|::mstate_bit(|voc|::MSTATE_SEGMENT_STATE) && fs_r.clobbered_state.bits == 0u16);
+    let eoi_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_X2APIC_EOI);
+    assert_true(eoi_r.error == |msr|::MSR_ERR_UNMODELED_READ);
+
+    // Float form byte bounds.
+    let fp_t: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(|fs|::FLOAT_POLICY_TRAPPING);
+    let fp_s: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(|fs|::FLOAT_POLICY_SATURATING);
+    assert_true(fp_t.is_exact && fp_t.minimum_bytes == 38u16 && fp_s.minimum_bytes == 103u16);
+    let add64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_ADD, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    assert_true(!add64.is_exact && add64.minimum_bytes == 19u16 && add64.maximum_bytes == 19u16);
+    let tr_u64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(
+        |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER,
+        |fs|::FLOAT_FMT_BINARY64,
+        |fs|::INT_CARRIER_U64,
+        |fs|::TRUNC_DOMAIN_TRAPPING
+    );
+    assert_true(tr_u64.minimum_bytes == 238u16 && tr_u64.maximum_bytes == 238u16);
+
+    // Write-line layout bounds and decode check (empty literal "\n").
+    let wlay: |wl|::WriteLineLayout = |wl|::layout(0u64);
+    assert_true(wlay.ok && wlay.data_start == 52u64 && wlay.total_end == 53u64);
+    assert_true(!|wl|::layout(2147483645u64).ok);
+    // Canonical 53-byte Linux write_line sequence for empty literal "" (payload "\n" at byte 52):
+    let wl_bytes: [u8; 53] = [
+        191u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        53u8,
+        40u8,
+        0u8,
+        0u8,
+        0u8,
+        186u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        184u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        72u8,
+        133u8,
+        192u8,
+        15u8,
+        142u8,
+        17u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        1u8,
+        198u8,
+        72u8,
+        41u8,
+        194u8,
+        15u8,
+        133u8,
+        228u8,
+        255u8,
+        255u8,
+        255u8,
+        233u8,
+        3u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        11u8,
+        10u8
+    ];
+    let wdec: |wl|::WriteLineDecode = |wl|::decode(@wl_bytes[..]);
+    assert_true(wdec.ok && wdec.literal_start == 52u64 && wdec.literal_end == 52u64);
+    // Keep bufs referenced without unused warning.
+    assert_true(bufs.insts.length == 16u64);
+}
+
+machine test_instruction_decoder_and_generated_entry(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap
+    terminates?
+{
+    // Decode representative instructions from `instruction_bytes`.
+    let b_ret: [u8; 1] = [195u8];
+    let d_ret: |ib|::DecodedInst = |ib|::decode_one(@b_ret[..]);
+    assert_true(d_ret.ok && d_ret.kind == |ib|::INST_RETURN && d_ret.length == 1u64);
+
+    let b_ud2: [u8; 2] = [15u8, 11u8];
+    assert_true(|ib|::decode_one(@b_ud2[..]).kind == |ib|::INST_CRASH);
+
+    let b_stop: [u8; 4] = [250u8, 244u8, 235u8, 253u8];
+    assert_true(|ib|::decode_one(@b_stop[..]).kind == |ib|::INST_PRIVILEGED_STOP);
+
+    // `mov rdi, rsi` (48 89 f7) -> reg=rsi(6), rm=rdi(7).
+    let b_mov: [u8; 3] = [72u8, 137u8, 247u8];
+    let d_mov: |ib|::DecodedInst = |ib|::decode_one(@b_mov[..]);
+    assert_true(d_mov.ok && d_mov.kind == |ib|::INST_MOVE && d_mov.reg_a == 6u8 && d_mov.reg_b == 7u8);
+
+    // `lea rax, [rsp + 16]` (48 8d 44 24 10).
+    let b_lea: [u8; 5] = [72u8, 141u8, 68u8, 36u8, 16u8];
+    let d_lea: |ib|::DecodedInst = |ib|::decode_one(@b_lea[..]);
+    assert_true(d_lea.ok && d_lea.kind == |ib|::INST_LEA && d_lea.length == 5u64 && d_lea.reg_a == 4u8 && d_lea.reg_b == 0u8 && !d_lea.has_index
+        && d_lea.disp_i32 == 16i32);
+
+    // `mfence` (0f ae f0).
+    let b_mfence: [u8; 3] = [15u8, 174u8, 240u8];
+    let d_mf: |ib|::DecodedInst = |ib|::decode_one(@b_mfence[..]);
+    assert_true(d_mf.ok && d_mf.kind == |ib|::INST_MEMORY_FENCE && d_mf.length == 3u64);
+
+    // `lock xadd qword ptr [rdi + 0], rax` (f0 48 0f c1 87 00 00 00 00).
+    let b_xadd: [u8; 9] = [240u8, 72u8, 15u8, 193u8, 135u8, 0u8, 0u8, 0u8, 0u8];
+    let d_xadd: |ib|::DecodedInst = |ib|::decode_one(@b_xadd[..]);
+    assert_true(d_xadd.ok && d_xadd.kind == |ib|::INST_ATOMIC_LOCKED_ADD && d_xadd.length == 9u64 && d_xadd.bits == 64u16 && d_xadd.reg_a == 7u8
+        && d_xadd.reg_b == 0u8);
+
+    // Decode a complete generated entry sequence:
+    //   push rbp (55)                     @0, len 1
+    //   sub rsp, 32 (48 83 ec 20)         @1, len 4
+    //   movups [rsp], xmm0 (0f 11 04 24)  @5, len 4
+    //   call rel32 (e8 00 00 00 00)       @9, len 5 (reloc field @10)
+    //   add rsp, 32 (48 83 c4 20)         @14, len 4
+    //   pop rbp (5d)                      @18, len 1
+    //   ret (c3)                          @19, len 1
+    let entry_bytes: [u8; 20] = [
+        85u8,
+        72u8,
+        131u8,
+        236u8,
+        32u8,
+        15u8,
+        17u8,
+        4u8,
+        36u8,
+        232u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        131u8,
+        196u8,
+        32u8,
+        93u8,
+        195u8
+    ];
+    let dec: |ge|::X86GeneratedEntryDecode = |ge|::decode_x86_64_generated_entry(
+        @entry_bytes[..],
+        true,
+        10u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec.error == |ge|::X86_GEN_OK && dec.inst_count == 7u64);
+    assert_true(|voc|::mstate_set_contains_all(dec.machine_state, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_VECTOR_REGISTERS) }));
+    assert_true(|voc|::mstate_set_contains_all(
+        dec.clobbered_state,
+        |voc|::MachineStateSet {
+            bits: |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER)
+        }
+    ));
+
+    // High-byte register (mov ah, al without REX: 88 c4) must reject.
+    let bad_hi: [u8; 2] = [136u8, 196u8];
+    let dec_hi: |ge|::X86GeneratedEntryDecode = |ge|::decode_x86_64_generated_entry(
+        @bad_hi[..],
+        false,
+        0u32,
+        @mutable bufs.insts[..],
+        @mutable bufs.reg_pool[..],
+        @mutable bufs.reads[..],
+        @mutable bufs.writes[..]
+    );
+    assert_true(dec_hi.error == |ge|::X86_GEN_ERR_HIGH_BYTE_REG);
+}

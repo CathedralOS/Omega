@@ -1,0 +1,1324 @@
+// Replay and validate generated x86-64 entry and frame-transport instruction bytes.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/generated_entry.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {backend_calling_conventions}/vocabulary.omg as voc;
+use {backend_calling_conventions}/plan_identity.omg as pi;
+use {backend_calling_conventions}/plans.omg as pl;
+use instruction_bytes.omg as ib;
+
+public const X86_GEN_OK: u8 = 0u8;
+public const X86_GEN_ERR_EMPTY: u8 = 1u8;
+public const X86_GEN_ERR_TRUNCATED: u8 = 2u8;
+public const X86_GEN_ERR_HIGH_BYTE_REG: u8 = 3u8;
+public const X86_GEN_ERR_UNSUPPORTED_PREFIX: u8 = 4u8;
+public const X86_GEN_ERR_UNSUPPORTED_OPCODE: u8 = 5u8;
+public const X86_GEN_ERR_EXCEEDS_U32: u8 = 6u8;
+public const X86_GEN_ERR_BUFFER_OVERFLOW: u8 = 7u8;
+public const X86_GEN_ERR_EVIDENCE_INVALID: u8 = 8u8;
+
+public data X86GeneratedEntryDecode [copy] {
+    error: u8;
+    evidence_error: u8;
+    inst_count: u64;
+    reads_count: u64;
+    writes_count: u64;
+    machine_state: |voc|::MachineStateSet;
+    clobbered_state: |voc|::MachineStateSet;
+}
+
+data InstEffects [copy] {
+    reads_count: u8;
+    reads: [|na|::MachineRegister; 4];
+    writes_count: u8;
+    writes: [|na|::MachineRegister; 2];
+    used: |voc|::MachineStateSet;
+    clobbered: |voc|::MachineStateSet;
+}
+
+data OneInstRes [copy] {
+    error: u8;
+    length: u64;
+    effects: InstEffects;
+    control_kind: u8;
+    target_byte_offset: i64;
+    conditional: bool;
+    field_byte_offset: u32;
+}
+
+data OperandDecode [copy] {
+    ok: bool;
+    has_reg: bool;
+    reg: u8;
+    addr_count: u8;
+    addr0: u8;
+    addr1: u8;
+    relative: bool;
+    end: u64;
+}
+
+data LoopOut [copy] {
+    error: u8;
+    inst_len: u64;
+    reg_len: u64;
+}
+
+machine empty_effects(
+) -> InstEffects {
+    let z: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
+    InstEffects {
+        reads_count: 0u8,
+        reads: [z, z, z, z],
+        writes_count: 0u8,
+        writes: [z, z],
+        used: |voc|::mstate_set_empty(),
+        clobbered: |voc|::mstate_set_empty()
+    }
+}
+
+machine make_reg(
+    code: u8,
+    is_vec: bool
+) -> |na|::MachineRegister {
+    let c: u8 = code & 15u8;
+    transition is_vec {
+        true -> |na|::reg_x86_xmm(c),
+        _ -> |na|::reg_x86_gpr(c)
+    }
+}
+
+machine eff_add_read(
+    e: InstEffects,
+    code: u8,
+    is_vec: bool
+) -> InstEffects {
+    let reg: |na|::MachineRegister = make_reg(code, is_vec);
+    let sp_bit: |voc|::MachineStateSet = match !is_vec && (code & 15u8) == 4u8 {
+        true -> |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) },
+        _ -> |voc|::mstate_set_empty()
+    };
+    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(e.used, sp_bit);
+    mutable r: [|na|::MachineRegister; 4] = e.reads;
+    let next_rc: u8 = match e.reads_count < 4u8 {
+        true -> {
+            e.reads_count + 1u8
+        },
+        _ -> e.reads_count
+    };
+    write_slot(@mutable r[..], e.reads_count, reg);
+    InstEffects {
+        reads_count: next_rc,
+        reads: r,
+        writes_count: e.writes_count,
+        writes: e.writes,
+        used: next_used,
+        clobbered: e.clobbered
+    }
+
+    machine write_slot(
+        arr: @mutable [|na|::MachineRegister],
+        idx: u8,
+        val: |na|::MachineRegister
+    )
+        requires arr.length == 4u64
+    {
+        transition idx < 4u8 {
+            true -> {
+                arr[idx as u64] = val;
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine eff_add_write(
+    e: InstEffects,
+    code: u8,
+    is_vec: bool
+) -> InstEffects {
+    let reg: |na|::MachineRegister = make_reg(code, is_vec);
+    let sp_bit: |voc|::MachineStateSet = match !is_vec && (code & 15u8) == 4u8 {
+        true -> |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) },
+        _ -> |voc|::mstate_set_empty()
+    };
+    let next_clob: |voc|::MachineStateSet = |voc|::mstate_set_union(e.clobbered, sp_bit);
+    mutable w: [|na|::MachineRegister; 2] = e.writes;
+    let next_wc: u8 = match e.writes_count < 2u8 {
+        true -> {
+            e.writes_count + 1u8
+        },
+        _ -> e.writes_count
+    };
+    write_slot(@mutable w[..], e.writes_count, reg);
+    InstEffects {
+        reads_count: e.reads_count,
+        reads: e.reads,
+        writes_count: next_wc,
+        writes: w,
+        used: e.used,
+        clobbered: next_clob
+    }
+
+    machine write_slot(
+        arr: @mutable [|na|::MachineRegister],
+        idx: u8,
+        val: |na|::MachineRegister
+    )
+        requires arr.length == 2u64
+    {
+        transition idx < 2u8 {
+            true -> {
+                arr[idx as u64] = val;
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine eff_add_state(
+    e: InstEffects,
+    state_tag: u8,
+    is_write: bool
+) -> InstEffects {
+    let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(state_tag) };
+    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(e.used, bit);
+    let next_clob: |voc|::MachineStateSet = match is_write {
+        true -> |voc|::mstate_set_union(e.clobbered, bit),
+        _ -> e.clobbered
+    };
+    InstEffects {
+        reads_count: e.reads_count,
+        reads: e.reads,
+        writes_count: e.writes_count,
+        writes: e.writes,
+        used: next_used,
+        clobbered: next_clob
+    }
+}
+
+machine eff_add_flags(
+    e: InstEffects
+) -> InstEffects {
+    eff_add_state(e, |voc|::MSTATE_FLAGS, true)
+}
+
+machine eff_add_addr(
+    e: InstEffects,
+    op: OperandDecode
+) -> InstEffects {
+    let e1: InstEffects = match op.addr_count >= 1u8 {
+        true -> eff_add_read(e, op.addr0, false),
+        _ -> e
+    };
+    let e2: InstEffects = match op.addr_count >= 2u8 {
+        true -> eff_add_read(e1, op.addr1, false),
+        _ -> e1
+    };
+    match op.relative {
+        true -> eff_add_state(e2, |voc|::MSTATE_INSTRUCTION_POINTER, false),
+        _ -> e2
+    }
+}
+
+machine eff_read_op(
+    e: InstEffects,
+    op: OperandDecode
+) -> InstEffects {
+    let e1: InstEffects = match op.has_reg {
+        true -> eff_add_read(e, op.reg, false),
+        _ -> e
+    };
+    eff_add_addr(e1, op)
+}
+
+machine eff_write_op(
+    e: InstEffects,
+    op: OperandDecode
+) -> InstEffects {
+    let e1: InstEffects = match op.has_reg {
+        true -> eff_add_write(e, op.reg, false),
+        _ -> e
+    };
+    eff_add_addr(e1, op)
+}
+
+machine fail_one(
+    err: u8
+) -> OneInstRes {
+    OneInstRes {
+        error: err,
+        length: 0u64,
+        effects: empty_effects(),
+        control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
+        target_byte_offset: 0i64,
+        conditional: false,
+        field_byte_offset: 0u32
+    }
+}
+
+machine decode_operand(
+    bytes: @[u8],
+    pos: u64,
+    rex: u8
+) -> OperandDecode
+    requires pos <= 16u64
+{
+    transition pos >= bytes.length {
+        true -> OperandDecode {
+                ok: false,
+                has_reg: false,
+                reg: 0u8,
+                addr_count: 0u8,
+                addr0: 0u8,
+                addr1: 0u8,
+                relative: false,
+                end: pos
+            },
+        _ -> {
+            let modrm: u8 = bytes[pos];
+            let mode: u8 = modrm >> 6u8;
+            let rm: u8 = modrm & 7u8;
+            transition mode == 3u8 {
+                true ->
+                    OperandDecode {
+                        ok: true,
+                        has_reg: true,
+                        reg: rm | ((rex & 1u8) << 3u8),
+                        addr_count: 0u8,
+                        addr0: 0u8,
+                        addr1: 0u8,
+                        relative: false,
+                        end: pos + 1u64
+                    },
+                _ -> decode_mem(bytes, pos, mode, rm, rex)
+            }
+        }
+    }
+
+    machine decode_mem(
+        bytes: @[u8],
+        pos: u64,
+        mode: u8,
+        rm: u8,
+        rex: u8
+    ) -> OperandDecode
+        requires pos <= 16u64 && pos < bytes.length
+    {
+        let base_disp: u64 = match mode {
+            1u8 -> 1u64,
+            2u8 -> 4u64,
+            _ -> 0u64
+        };
+        transition rm == 4u8 {
+            true -> {
+                transition pos + 1u64 >= bytes.length {
+                    true -> OperandDecode {
+                            ok: false,
+                            has_reg: false,
+                            reg: 0u8,
+                            addr_count: 0u8,
+                            addr0: 0u8,
+                            addr1: 0u8,
+                            relative: false,
+                            end: pos
+                        },
+                    _ -> {
+                        let sib: u8 = bytes[pos + 1u64];
+                        let idx: u8 = (sib >> 3u8) & 7u8;
+                        let base: u8 = sib & 7u8;
+                        let has_idx: bool = idx != 4u8 || (rex & 2u8) != 0u8;
+                        let idx_reg: u8 = idx | (((rex >> 1u8) & 1u8) << 3u8);
+                        let no_base: bool = mode == 0u8 && base == 5u8;
+                        let disp: u64 = match no_base {
+                            true -> 4u64,
+                            _ -> base_disp
+                        };
+                        let end_pos: u64 = pos + 2u64 + disp;
+                        transition end_pos > bytes.length {
+                            true -> OperandDecode {
+                                    ok: false,
+                                    has_reg: false,
+                                    reg: 0u8,
+                                    addr_count: 0u8,
+                                    addr0: 0u8,
+                                    addr1: 0u8,
+                                    relative: false,
+                                    end: pos
+                                },
+                            _ -> {
+                                let base_reg: u8 = base | ((rex & 1u8) << 3u8);
+                                let ac: u8 = match has_idx && !no_base {
+                                    true -> 2u8,
+                                    _ -> {
+                                        match has_idx || !no_base {
+                                            true -> 1u8,
+                                            _ -> 0u8
+                                        }
+                                    }
+                                };
+                                let a0: u8 = match has_idx {
+                                    true -> idx_reg,
+                                    _ -> base_reg
+                                };
+                                OperandDecode {
+                                    ok: true,
+                                    has_reg: false,
+                                    reg: 0u8,
+                                    addr_count: ac,
+                                    addr0: a0,
+                                    addr1: base_reg,
+                                    relative: false,
+                                    end: end_pos
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                let is_rel: bool = mode == 0u8 && rm == 5u8;
+                let disp: u64 = match is_rel {
+                    true -> 4u64,
+                    _ -> base_disp
+                };
+                let end_pos: u64 = pos + 1u64 + disp;
+                transition end_pos > bytes.length {
+                    true -> OperandDecode {
+                            ok: false,
+                            has_reg: false,
+                            reg: 0u8,
+                            addr_count: 0u8,
+                            addr0: 0u8,
+                            addr1: 0u8,
+                            relative: false,
+                            end: pos
+                        },
+                    _ -> {
+                        let ac: u8 = match is_rel {
+                            true -> 0u8,
+                            _ -> 1u8
+                        };
+                        OperandDecode {
+                            ok: true,
+                            has_reg: false,
+                            reg: 0u8,
+                            addr_count: ac,
+                            addr0: rm | ((rex & 1u8) << 3u8),
+                            addr1: 0u8,
+                            relative: is_rel,
+                            end: end_pos
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_common(
+    bytes: @[u8],
+    offset: u64
+) -> OneInstRes
+    requires offset <= 4294967295u64
+{
+    let d: |ib|::DecodedInst = |ib|::decode_one(bytes);
+    transition !d.ok || d.length > 16u64 {
+        true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
+        _ -> map_common(d, offset)
+    }
+
+    machine finish_common(
+        len: u64,
+        e: InstEffects,
+        ctrl: u8,
+        target: i64,
+        cond: bool
+    ) -> OneInstRes {
+        let e2: InstEffects = match ctrl != |pl|::GEN_CTRL_FALL_THROUGH {
+            true -> eff_add_state(e, |voc|::MSTATE_INSTRUCTION_POINTER, true),
+            _ -> e
+        };
+        OneInstRes {
+            error: X86_GEN_OK,
+            length: len,
+            effects: e2,
+            control_kind: ctrl,
+            target_byte_offset: target,
+            conditional: cond,
+            field_byte_offset: 0u32
+        }
+    }
+
+    machine map_common(
+        d: |ib|::DecodedInst,
+        offset: u64
+    ) -> OneInstRes
+        requires offset <= 4294967295u64 && d.length <= 16u64
+    {
+        let e0: InstEffects = empty_effects();
+        transition d.kind {
+            35u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            32u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            28u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            33u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            29u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            30u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            31u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            34u8 -> finish_common(d.length, eff_add_write(e0, d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            37u8 ->
+                finish_common(d.length, eff_add_flags(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            38u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            11u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            36u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            12u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, 0u8, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            25u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            40u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            26u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            54u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            41u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            13u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_flags(eff_add_write(eff_add_read(e0, d.reg_b, false), d.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            39u8 -> {
+                let e1: InstEffects = eff_add_read(e0, d.reg_a, false);
+                let e2: InstEffects = match d.has_index {
+                    true -> eff_add_read(e1, d.index_reg, false),
+                    _ -> e1
+                };
+                finish_common(d.length, eff_add_write(e2, d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false)
+            },
+            47u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            48u8 -> finish_common(d.length, eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            5u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
+                    |pl|::GEN_CTRL_BRANCH,
+                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    true
+                ),
+            6u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
+                    |pl|::GEN_CTRL_BRANCH,
+                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    true
+                ),
+            8u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
+                    |pl|::GEN_CTRL_BRANCH,
+                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    true
+                ),
+            9u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
+                    |pl|::GEN_CTRL_BRANCH,
+                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    true
+                ),
+            10u8 ->
+                finish_common(
+                    d.length,
+                    eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
+                    |pl|::GEN_CTRL_BRANCH,
+                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    true
+                ),
+            7u8 -> finish_common(d.length, e0, |pl|::GEN_CTRL_BRANCH, (offset as i64) + (d.length as i64) + (d.disp_i32 as i64), false),
+            2u8 -> finish_common(d.length, eff_add_flags(e0), |pl|::GEN_CTRL_STOP, 0i64, false),
+            1u8 -> finish_common(d.length, e0, |pl|::GEN_CTRL_STOP, 0i64, false),
+            55u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false), |pl|::GEN_CTRL_RETURN, 0i64, false),
+            _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+        }
+    }
+}
+
+machine u8_to_i64_signed(
+    b: u8
+) -> i64
+    ensures result >= -128i64 && result <= 127i64
+{
+    transition b <= 127u8 {
+        true -> {
+            b as i64
+        },
+        _ -> {
+            let neg: u8 = 255u8 - b;
+            -((neg as i64) + 1i64)
+        }
+    }
+}
+
+machine u32_to_i64_signed(
+    raw: u32
+) -> i64
+    ensures result >= -2147483648i64 && result <= 2147483647i64
+{
+    transition raw <= 2147483647u32 {
+        true -> {
+            raw as i64
+        },
+        _ -> {
+            let neg: u32 = 4294967295u32 - raw;
+            -((neg as i64) + 1i64)
+        }
+    }
+}
+
+machine decode_instruction(
+    bytes: @[u8],
+    offset: u64
+) -> OneInstRes
+    requires offset <= 4294967295u64
+{
+    transition bytes.length == 0u64 {
+        true -> fail_one(X86_GEN_ERR_EMPTY),
+        _ -> {
+            let first: u8 = bytes[0u64];
+            let has_legacy: bool = first == 102u8 || first == 242u8 || first == 243u8;
+            let legacy: u8 = match has_legacy {
+                true -> first,
+                _ -> 0u8
+            };
+            let c1: u64 = match has_legacy {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let has_rex: bool = c1 < bytes.length && bytes[c1] >= 64u8 && bytes[c1] <= 79u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[c1],
+                _ -> 0u8
+            };
+            let c2: u64 = match has_rex {
+                true -> {
+                    c1 + 1u64
+                },
+                _ -> c1
+            };
+            transition c2 >= bytes.length {
+                true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                _ -> {
+                    let opcode: u8 = bytes[c2];
+                    let c3: u64 = c2 + 1u64;
+                    let bad_high: bool = check_high_byte(bytes, rex, opcode, c3);
+                    transition bad_high {
+                        true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
+                        _ -> {
+                            let com: OneInstRes = decode_common(bytes, offset);
+                            transition com.error == X86_GEN_OK {
+                                true -> com,
+                                _ -> decode_extended_or_primary(bytes, offset, has_legacy, legacy, rex, opcode, c3)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_high_byte(
+        bytes: @[u8],
+        rex: u8,
+        opcode: u8,
+        c3: u64
+    ) -> bool
+        requires c3 <= 3u64
+    {
+        transition rex != 0u8 {
+            true -> false,
+            _ -> {
+                let m0: u8 = match c3 < bytes.length {
+                    true -> bytes[c3],
+                    _ -> 0u8
+                };
+                let hs: bool = opcode == 136u8 && ((m0 >> 3u8) & 7u8) >= 4u8;
+                let hd: bool = (opcode == 136u8 || opcode == 128u8) && m0 >= 196u8 && (m0 & 7u8) >= 4u8;
+                let he: bool = opcode == 15u8 && c3 < bytes.length && bytes[c3] == 182u8 && c3 + 1u64 < bytes.length && bytes[c3 + 1u64] >= 192u8
+                    && (bytes[c3 + 1u64] & 7u8) >= 4u8;
+                hs || hd || he
+            }
+        }
+    }
+
+    machine decode_extended_or_primary(
+        bytes: @[u8],
+        offset: u64,
+        has_legacy: bool,
+        legacy: u8,
+        rex: u8,
+        opcode: u8,
+        c3: u64
+    ) -> OneInstRes
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length
+    {
+        let bad_mand: bool = (legacy == 242u8 || legacy == 243u8) && !(opcode == 15u8 && c3 < bytes.length && (bytes[c3] == 16u8 || bytes[c3] == 17u8));
+        transition bad_mand {
+            true -> fail_one(X86_GEN_ERR_UNSUPPORTED_PREFIX),
+            _ -> {
+                let imm_bytes: u64 = match legacy == 102u8 && (rex & 8u8) == 0u8 {
+                    true -> 2u64,
+                    _ -> 4u64
+                };
+                decode_op_switch(bytes, offset, has_legacy, legacy, rex, opcode, c3, imm_bytes)
+            }
+        }
+    }
+
+    machine ok_one(
+        bytes_len: u64,
+        end_cur: u64,
+        e: InstEffects,
+        ctrl: u8,
+        target: i64,
+        cond: bool,
+        field_off: u32
+    ) -> OneInstRes {
+        transition end_cur > bytes_len {
+            true -> fail_one(X86_GEN_ERR_TRUNCATED),
+            _ ->
+                OneInstRes {
+                    error: X86_GEN_OK,
+                    length: end_cur,
+                    effects: e,
+                    control_kind: ctrl,
+                    target_byte_offset: target,
+                    conditional: cond,
+                    field_byte_offset: field_off
+                }
+        }
+    }
+
+    machine decode_op_switch(
+        bytes: @[u8],
+        offset: u64,
+        has_legacy: bool,
+        legacy: u8,
+        rex: u8,
+        opcode: u8,
+        c3: u64,
+        imm_bytes: u64
+    ) -> OneInstRes
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
+    {
+        let e0: InstEffects = empty_effects();
+        transition opcode == 144u8 && !has_legacy && rex == 0u8 {
+            true -> ok_one(bytes.length, c3, e0, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            _ -> {
+                transition opcode == 252u8 && !has_legacy && rex == 0u8 {
+                    true -> ok_one(bytes.length, c3, eff_add_flags(e0), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    _ -> {
+                        transition opcode == 207u8 && !has_legacy && rex == 72u8 {
+                            true -> {
+                                let e1: InstEffects = eff_add_state(
+                                    eff_add_state(
+                                        eff_add_state(eff_add_state(e0, |voc|::MSTATE_FLAGS, true), |voc|::MSTATE_INSTRUCTION_POINTER, true),
+                                        |voc|::MSTATE_STACK_POINTER,
+                                        true
+                                    ),
+                                    |voc|::MSTATE_SEGMENT_STATE,
+                                    true
+                                );
+                                ok_one(bytes.length, c3, e1, |pl|::GEN_CTRL_INTERRUPT_RETURN, 0i64, false, 0u32)
+                            },
+                            _ -> {
+                                transition opcode >= 80u8 && opcode <= 95u8 && !has_legacy && (rex == 0u8 || rex == 65u8) {
+                                    true -> {
+                                        let r: u8 = (opcode & 7u8) | ((rex & 1u8) << 3u8);
+                                        let e1: InstEffects = eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false);
+                                        let e2: InstEffects = match opcode < 88u8 {
+                                            true -> eff_add_read(e1, r, false),
+                                            _ -> eff_add_write(e1, r, false)
+                                        };
+                                        ok_one(bytes.length, c3, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                    },
+                                    _ -> decode_op_switch_b(bytes, offset, has_legacy, legacy, rex, opcode, c3, imm_bytes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_op_switch_b(
+        bytes: @[u8],
+        offset: u64,
+        has_legacy: bool,
+        legacy: u8,
+        rex: u8,
+        opcode: u8,
+        c3: u64,
+        imm_bytes: u64
+    ) -> OneInstRes
+        requires offset <= 4294967295u64 && c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
+    {
+        let e0: InstEffects = empty_effects();
+        transition opcode == 232u8 && !has_legacy && rex == 0u8 {
+            true -> {
+                let field_u64: u64 = offset + c3;
+                transition field_u64 > 4294967295u64 {
+                    true -> fail_one(X86_GEN_ERR_EXCEEDS_U32),
+                    _ -> {
+                        let e1: InstEffects = eff_add_state(eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false), |voc|::MSTATE_INSTRUCTION_POINTER, true);
+                        ok_one(bytes.length, c3 + 4u64, e1, |pl|::GEN_CTRL_CALL, 0i64, false, field_u64 as u32)
+                    }
+                }
+            },
+            _ -> {
+                transition opcode >= 112u8 && opcode <= 127u8 && !has_legacy && rex == 0u8 {
+                    true -> {
+                        transition c3 >= bytes.length {
+                            true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                            _ -> {
+                                let disp: i64 = u8_to_i64_signed(bytes[c3]);
+                                let e1: InstEffects = eff_add_state(eff_add_state(e0, |voc|::MSTATE_FLAGS, false), |voc|::MSTATE_INSTRUCTION_POINTER, true);
+                                ok_one(bytes.length, c3 + 1u64, e1, |pl|::GEN_CTRL_BRANCH, (offset as i64) + ((c3 + 1u64) as i64) + disp, true, 0u32)
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition opcode >= 184u8 && opcode <= 191u8 && !has_legacy {
+                            true -> {
+                                let step: u64 = match (rex & 8u8) != 0u8 {
+                                    true -> 8u64,
+                                    _ -> 4u64
+                                };
+                                ok_one(
+                                    bytes.length,
+                                    c3 + step,
+                                    eff_add_write(e0, (opcode & 7u8) | ((rex & 1u8) << 3u8), false),
+                                    |pl|::GEN_CTRL_FALL_THROUGH,
+                                    0i64,
+                                    false,
+                                    0u32
+                                )
+                            },
+                            _ -> {
+                                transition (opcode == 37u8 || opcode == 61u8 || opcode == 169u8) && !has_legacy {
+                                    true -> {
+                                        let e1: InstEffects = eff_add_read(e0, 0u8, false);
+                                        let e2: InstEffects = match opcode == 37u8 {
+                                            true -> eff_add_write(e1, 0u8, false),
+                                            _ -> e1
+                                        };
+                                        ok_one(bytes.length, c3 + 4u64, eff_add_flags(e2), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                    },
+                                    _ -> {
+                                        transition opcode == 15u8 {
+                                            true -> decode_0f_ext(bytes, has_legacy, legacy, rex, c3),
+                                            _ -> decode_modrm_alu(bytes, rex, opcode, c3, imm_bytes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_0f_ext(
+        bytes: @[u8],
+        has_legacy: bool,
+        legacy: u8,
+        rex: u8,
+        c3: u64
+    ) -> OneInstRes
+        requires c3 <= 3u64 && c3 <= bytes.length
+    {
+        transition c3 >= bytes.length {
+            true -> fail_one(X86_GEN_ERR_TRUNCATED),
+            _ -> {
+                let second: u8 = bytes[c3];
+                let c4: u64 = c3 + 1u64;
+                let e0: InstEffects = empty_effects();
+                transition second >= 200u8 && second <= 207u8 {
+                    true -> {
+                        transition has_legacy {
+                            true -> fail_one(X86_GEN_ERR_UNSUPPORTED_PREFIX),
+                            _ -> {
+                                let r: u8 = (second & 7u8) | ((rex & 1u8) << 3u8);
+                                ok_one(bytes.length, c4, eff_add_write(eff_add_read(e0, r, false), r, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                            }
+                        }
+                    },
+                    _ -> {
+                        transition c4 >= bytes.length {
+                            true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                            _ -> {
+                                let modrm: u8 = bytes[c4];
+                                let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                                let grp: u8 = (modrm >> 3u8) & 7u8;
+                                let op: OperandDecode = decode_operand(bytes, c4, rex);
+                                transition !op.ok {
+                                    true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                                    _ -> {
+                                        transition second == 1u8 && !op.has_reg && grp <= 3u8 {
+                                            true ->
+                                                ok_one(
+                                                    bytes.length,
+                                                    op.end,
+                                                    eff_add_state(eff_add_addr(e0, op), |voc|::MSTATE_CONTROL_STATE, grp >= 2u8),
+                                                    |pl|::GEN_CTRL_FALL_THROUGH,
+                                                    0i64,
+                                                    false,
+                                                    0u32
+                                                ),
+                                            _ -> {
+                                                transition second == 0u8 && op.has_reg && (grp == 1u8 || grp == 3u8) {
+                                                    true -> {
+                                                        let e1: InstEffects = match grp == 1u8 {
+                                                            true -> eff_add_state(eff_write_op(e0, op), |voc|::MSTATE_CONTROL_STATE, false),
+                                                            _ -> eff_add_state(eff_read_op(e0, op), |voc|::MSTATE_CONTROL_STATE, true)
+                                                        };
+                                                        ok_one(bytes.length, op.end, e1, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                                    },
+                                                    _ -> {
+                                                        transition (second == 16u8 || second == 17u8) && !op.has_reg && (!has_legacy || legacy == 242u8
+                                                                || legacy == 243u8) {
+                                                            true -> {
+                                                                let e1: InstEffects = eff_add_addr(e0, op);
+                                                                let e2: InstEffects = match second == 16u8 {
+                                                                    true -> eff_add_write(e1, reg, true),
+                                                                    _ -> eff_add_read(e1, reg, true)
+                                                                };
+                                                                ok_one(bytes.length, op.end, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                                            },
+                                                            _ -> {
+                                                                transition second == 182u8 || second == 183u8 {
+                                                                    true -> {
+                                                                        transition second == 182u8 && rex == 0u8 && op.has_reg && op.reg >= 4u8 {
+                                                                            true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
+                                                                            _ ->
+                                                                                ok_one(
+                                                                                    bytes.length,
+                                                                                    op.end,
+                                                                                    eff_add_write(eff_read_op(e0, op), reg, false),
+                                                                                    |pl|::GEN_CTRL_FALL_THROUGH,
+                                                                                    0i64,
+                                                                                    false,
+                                                                                    0u32
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_modrm_alu(
+        bytes: @[u8],
+        rex: u8,
+        opcode: u8,
+        c3: u64,
+        imm_bytes: u64
+    ) -> OneInstRes
+        requires c3 <= 3u64 && c3 <= bytes.length && imm_bytes <= 4u64
+    {
+        let allowed: bool = opcode == 1u8 || opcode == 9u8 || opcode == 57u8 || opcode == 133u8 || opcode == 137u8 || opcode == 136u8 || opcode == 139u8
+            || opcode == 141u8 || opcode == 128u8 || opcode == 129u8 || opcode == 131u8 || opcode == 193u8 || opcode == 199u8 || opcode == 247u8;
+        transition !allowed {
+            true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
+            _ -> {
+                transition c3 >= bytes.length {
+                    true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                    _ -> {
+                        let modrm: u8 = bytes[c3];
+                        let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                        let grp: u8 = (modrm >> 3u8) & 7u8;
+                        let op: OperandDecode = decode_operand(bytes, c3, rex);
+                        transition !op.ok || op.end > 16u64 {
+                            true -> fail_one(X86_GEN_ERR_TRUNCATED),
+                            _ -> {
+                                transition rex == 0u8 && ((opcode == 136u8 && reg >= 4u8) || ((opcode == 136u8 || opcode == 128u8) && op.has_reg
+                                        && op.reg >= 4u8)) {
+                                    true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
+                                    _ -> apply_modrm_alu(bytes.length, opcode, reg, grp, op, imm_bytes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_modrm_alu(
+        bytes_len: u64,
+        opcode: u8,
+        reg: u8,
+        grp: u8,
+        op: OperandDecode,
+        imm_bytes: u64
+    ) -> OneInstRes
+        requires op.end <= 16u64 && imm_bytes <= 4u64
+    {
+        let e0: InstEffects = empty_effects();
+        transition opcode {
+            137u8 -> ok_one(bytes_len, op.end, eff_write_op(eff_add_read(e0, reg, false), op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            136u8 -> ok_one(bytes_len, op.end, eff_write_op(eff_add_read(e0, reg, false), op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            139u8 -> ok_one(bytes_len, op.end, eff_add_write(eff_read_op(e0, op), reg, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            141u8 -> {
+                transition op.has_reg {
+                    true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
+                    _ -> ok_one(bytes_len, op.end, eff_add_write(eff_add_addr(e0, op), reg, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                }
+            },
+            1u8 ->
+                ok_one(
+                    bytes_len,
+                    op.end,
+                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), op),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false,
+                    0u32
+                ),
+            9u8 ->
+                ok_one(
+                    bytes_len,
+                    op.end,
+                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), op),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false,
+                    0u32
+                ),
+            57u8 -> ok_one(bytes_len, op.end, eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            133u8 -> ok_one(bytes_len, op.end, eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            128u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
+            129u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
+            131u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
+            193u8 -> {
+                transition grp == 4u8 || grp == 5u8 || grp == 7u8 {
+                    true ->
+                        ok_one(bytes_len, op.end + 1u64, eff_add_flags(eff_write_op(eff_read_op(e0, op), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+                }
+            },
+            199u8 -> {
+                transition grp == 0u8 {
+                    true -> ok_one(bytes_len, op.end + imm_bytes, eff_write_op(e0, op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+                }
+            },
+            247u8 -> {
+                transition grp == 0u8 {
+                    true -> ok_one(bytes_len, op.end + imm_bytes, eff_add_flags(eff_read_op(e0, op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+                }
+            },
+            _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+        }
+    }
+
+    machine apply_imm_group(
+        bytes_len: u64,
+        opcode: u8,
+        grp: u8,
+        op: OperandDecode,
+        imm_bytes: u64
+    ) -> OneInstRes
+        requires op.end <= 16u64 && imm_bytes <= 4u64
+    {
+        transition grp == 0u8 || grp == 4u8 || grp == 5u8 || grp == 7u8 {
+            true -> {
+                let e1: InstEffects = eff_add_flags(eff_read_op(empty_effects(), op));
+                let e2: InstEffects = match grp != 7u8 {
+                    true -> eff_write_op(e1, op),
+                    _ -> e1
+                };
+                let step: u64 = match opcode == 129u8 {
+                    true -> imm_bytes,
+                    _ -> 1u64
+                };
+                ok_one(bytes_len, op.end + step, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+            },
+            _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
+        }
+    }
+}
+
+public machine decode_x86_64_generated_entry(
+    bytes: @[u8],
+    has_body_call: bool,
+    body_call_field: u32,
+    insts_out: @mutable [|pl|::GeneratedEntryInstruction],
+    reg_pool_out: @mutable [|na|::MachineRegister],
+    reads_out: @mutable [|na|::MachineRegister],
+    writes_out: @mutable [|na|::MachineRegister]
+) -> X86GeneratedEntryDecode
+    terminates?
+{
+    transition bytes.length > 4294967295u64 {
+        true -> fail_dec(X86_GEN_ERR_EXCEEDS_U32, |pl|::GEN_OK),
+        _ -> {
+            let lres: LoopOut = walk_bytes(bytes, has_body_call, body_call_field, insts_out, reg_pool_out, 0u64, 0u64, 0u64);
+            transition lres.error != X86_GEN_OK {
+                true -> fail_dec(lres.error, |pl|::GEN_OK),
+                _ -> {
+                    transition lres.inst_len > insts_out.length || lres.reg_len > reg_pool_out.length {
+                        true -> fail_dec(X86_GEN_ERR_BUFFER_OVERFLOW, |pl|::GEN_OK),
+                        _ -> {
+                            let ev: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+                                bytes.length,
+                                insts_out[0u64..lres.inst_len],
+                                reg_pool_out[0u64..lres.reg_len],
+                                has_body_call,
+                                body_call_field,
+                                reads_out,
+                                writes_out
+                            );
+                            transition ev.error != |pl|::GEN_OK {
+                                true -> fail_dec(X86_GEN_ERR_EVIDENCE_INVALID, ev.error),
+                                _ ->
+                                    X86GeneratedEntryDecode {
+                                        error: X86_GEN_OK,
+                                        evidence_error: |pl|::GEN_OK,
+                                        inst_count: lres.inst_len,
+                                        reads_count: ev.reads_count,
+                                        writes_count: ev.writes_count,
+                                        machine_state: ev.machine_state,
+                                        clobbered_state: ev.clobbered_state
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_dec(
+        err: u8,
+        ev_err: u8
+    ) -> X86GeneratedEntryDecode {
+        X86GeneratedEntryDecode {
+            error: err,
+            evidence_error: ev_err,
+            inst_count: 0u64,
+            reads_count: 0u64,
+            writes_count: 0u64,
+            machine_state: |voc|::mstate_set_empty(),
+            clobbered_state: |voc|::mstate_set_empty()
+        }
+    }
+
+    machine append_regs(
+        src: @[|na|::MachineRegister],
+        count: u64,
+        dst: @mutable [|na|::MachineRegister],
+        pos: u64,
+        k: u64
+    ) -> u64
+        requires count <= src.length && k <= count && pos <= dst.length
+        ensures result <= dst.length
+        terminates?
+    {
+        transition k < count && pos < dst.length {
+            true -> {
+                dst[pos] = src[k];
+                append_regs(src, count, dst, pos + 1u64, k + 1u64)
+            },
+            _ -> pos
+        }
+    }
+
+    machine walk_bytes(
+        bytes: @[u8],
+        has_body_call: bool,
+        body_call_field: u32,
+        insts_out: @mutable [|pl|::GeneratedEntryInstruction],
+        reg_pool_out: @mutable [|na|::MachineRegister],
+        offset: u64,
+        inst_len: u64,
+        reg_len: u64
+    ) -> LoopOut
+        requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
+        terminates?
+    {
+        transition offset < bytes.length {
+            true -> {
+                let one: OneInstRes = decode_instruction(bytes[offset..bytes.length], offset);
+                transition one.error != X86_GEN_OK {
+                    true -> LoopOut { error: one.error, inst_len: inst_len, reg_len: reg_len },
+                    _ -> {
+                        transition one.length == 0u64 || one.length > bytes.length - offset || one.length > 4294967295u64 {
+                            true -> LoopOut {
+                                    error: X86_GEN_ERR_TRUNCATED,
+                                    inst_len: inst_len,
+                                    reg_len: reg_len
+                                },
+                            _ -> {
+                                let rc: u64 = match one.effects.reads_count <= 4u8 {
+                                    true -> {
+                                        one.effects.reads_count as u64
+                                    },
+                                    _ -> 4u64
+                                };
+                                let wc: u64 = match one.effects.writes_count <= 2u8 {
+                                    true -> {
+                                        one.effects.writes_count as u64
+                                    },
+                                    _ -> 2u64
+                                };
+                                transition inst_len >= insts_out.length || rc + wc > reg_pool_out.length - reg_len {
+                                    true -> LoopOut {
+                                            error: X86_GEN_ERR_BUFFER_OVERFLOW,
+                                            inst_len: inst_len,
+                                            reg_len: reg_len
+                                        },
+                                    _ -> {
+                                        let r_end: u64 = append_regs(@one.effects.reads[..], rc, reg_pool_out, reg_len, 0u64);
+                                        transition wc > reg_pool_out.length - r_end {
+                                            true -> LoopOut {
+                                                    error: X86_GEN_ERR_BUFFER_OVERFLOW,
+                                                    inst_len: inst_len,
+                                                    reg_len: reg_len
+                                                },
+                                            _ -> {
+                                                let w_end: u64 = append_regs(@one.effects.writes[..], wc, reg_pool_out, r_end, 0u64);
+                                                let eff_sum: |pl|::StateEffectsSummary = |pl|::StateEffectsSummary {
+                                                    reads_range: |pi|::SliceRange { start: reg_len, end: r_end },
+                                                    writes_range: |pi|::SliceRange { start: r_end, end: w_end },
+                                                    machine_state: one.effects.used,
+                                                    clobbered_state: one.effects.clobbered
+                                                };
+                                                let is_local_call: bool = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
+                                                transition is_local_call {
+                                                    true -> {
+                                                        let f: u64 = one.field_byte_offset as u64;
+                                                        transition bytes.length < 4u64 || f > bytes.length - 4u64 {
+                                                            true -> LoopOut {
+                                                                    error: X86_GEN_ERR_TRUNCATED,
+                                                                    inst_len: inst_len,
+                                                                    reg_len: w_end
+                                                                },
+                                                            _ -> {
+                                                                let raw: u32 = |cb|::u32_from_le_bytes(
+                                                                    bytes[f],
+                                                                    bytes[f + 1u64],
+                                                                    bytes[f + 2u64],
+                                                                    bytes[f + 3u64]
+                                                                );
+                                                                let target: i64 = (one.field_byte_offset as i64) + 4i64 + u32_to_i64_signed(raw);
+                                                                insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
+                                                                    byte_offset: offset as u32,
+                                                                    byte_count: one.length as u32,
+                                                                    effects: eff_sum,
+                                                                    control_kind: |pl|::GEN_CTRL_LOCAL_CALL,
+                                                                    target_byte_offset: target,
+                                                                    conditional: false,
+                                                                    field_byte_offset: 0u32
+                                                                };
+                                                                walk_bytes(
+                                                                    bytes,
+                                                                    has_body_call,
+                                                                    body_call_field,
+                                                                    insts_out,
+                                                                    reg_pool_out,
+                                                                    offset + one.length,
+                                                                    inst_len + 1u64,
+                                                                    w_end
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        insts_out[inst_len] = |pl|::GeneratedEntryInstruction {
+                                                            byte_offset: offset as u32,
+                                                            byte_count: one.length as u32,
+                                                            effects: eff_sum,
+                                                            control_kind: one.control_kind,
+                                                            target_byte_offset: one.target_byte_offset,
+                                                            conditional: one.conditional,
+                                                            field_byte_offset: one.field_byte_offset
+                                                        };
+                                                        walk_bytes(
+                                                            bytes,
+                                                            has_body_call,
+                                                            body_call_field,
+                                                            insts_out,
+                                                            reg_pool_out,
+                                                            offset + one.length,
+                                                            inst_len + 1u64,
+                                                            w_end
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> LoopOut { error: X86_GEN_OK, inst_len: inst_len, reg_len: reg_len }
+        }
+    }
+}

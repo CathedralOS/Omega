@@ -16,26 +16,29 @@ use calling_conventions::{
 struct Effects {
     reads: Vec<Register>,
     writes: Vec<Register>,
-    used: Vec<State>,
-    clobbered: Vec<State>,
+    used: MachineStateSet,
+    clobbered: MachineStateSet,
 }
 impl Effects {
     fn read(&mut self, code: u8, vector: bool) {
         self.reads.push(register(code, vector));
         if !vector && code == 4 {
-            self.used.push(State::StackPointer);
+            self.used = self.used.union(MachineStateSet::new([State::StackPointer]));
         }
     }
     fn write(&mut self, code: u8, vector: bool) {
         self.writes.push(register(code, vector));
         if !vector && code == 4 {
-            self.clobbered.push(State::StackPointer);
+            self.clobbered = self
+                .clobbered
+                .union(MachineStateSet::new([State::StackPointer]));
         }
     }
     fn state(&mut self, state: State, write: bool) {
-        self.used.push(state);
+        let bit = MachineStateSet::new([state]);
+        self.used = self.used.union(bit);
         if write {
-            self.clobbered.push(state);
+            self.clobbered = self.clobbered.union(bit);
         }
     }
     fn flags(&mut self) {
@@ -45,8 +48,8 @@ impl Effects {
         StateEffectsEvidence::new(
             RegisterSet::new(self.reads),
             RegisterSet::new(self.writes),
-            MachineStateSet::new(self.used),
-            MachineStateSet::new(self.clobbered),
+            self.used,
+            self.clobbered,
         )
     }
 }
@@ -215,7 +218,8 @@ fn common(bytes: &[u8], offset: usize) -> Option<(usize, Effects, Control)> {
 
 struct Operand {
     register: Option<u8>,
-    address: Vec<u8>,
+    address: [u8; 2],
+    address_len: u8,
     relative: bool,
     end: usize,
 }
@@ -226,13 +230,15 @@ fn operand(bytes: &[u8], position: usize, rex: u8) -> Result<Operand, String> {
     if mode == 3 {
         return Ok(Operand {
             register: Some(rm | ((rex & 1) << 3)),
-            address: Vec::new(),
+            address: [0; 2],
+            address_len: 0,
             relative: false,
             end: position + 1,
         });
     }
     let mut end = position + 1;
-    let mut address = Vec::new();
+    let mut address = [0u8; 2];
+    let mut address_len = 0u8;
     let mut relative = false;
     let mut displacement = match mode {
         1 => 1,
@@ -244,19 +250,22 @@ fn operand(bytes: &[u8], position: usize, rex: u8) -> Result<Operand, String> {
         end += 1;
         let index = (sib >> 3) & 7;
         if index != 4 || rex & 2 != 0 {
-            address.push(index | (((rex >> 1) & 1) << 3));
+            address[usize::from(address_len)] = index | (((rex >> 1) & 1) << 3);
+            address_len += 1;
         }
         let base = sib & 7;
         if mode == 0 && base == 5 {
             displacement = 4;
         } else {
-            address.push(base | ((rex & 1) << 3));
+            address[usize::from(address_len)] = base | ((rex & 1) << 3);
+            address_len += 1;
         }
     } else if mode == 0 && rm == 5 {
         relative = true;
         displacement = 4;
     } else {
-        address.push(rm | ((rex & 1) << 3));
+        address[usize::from(address_len)] = rm | ((rex & 1) << 3);
+        address_len += 1;
     }
     end += displacement;
     if end > bytes.len() {
@@ -265,6 +274,7 @@ fn operand(bytes: &[u8], position: usize, rex: u8) -> Result<Operand, String> {
     Ok(Operand {
         register: None,
         address,
+        address_len,
         relative,
         end,
     })
@@ -282,7 +292,7 @@ fn write(effects: &mut Effects, operand: &Operand) {
     address(effects, operand);
 }
 fn address(effects: &mut Effects, operand: &Operand) {
-    for &register in &operand.address {
+    for &register in &operand.address[..usize::from(operand.address_len)] {
         effects.read(register, false);
     }
     if operand.relative {
@@ -529,7 +539,7 @@ pub fn decode_x86_64_generated_entry(
     bytes: &[u8],
     body_call_field: Option<u32>,
 ) -> Result<GeneratedEntryEvidence, String> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(bytes.len() / 3 + 1);
     let mut offset = 0;
     while offset < bytes.len() {
         let (length, effects, mut control) = instruction(&bytes[offset..], offset)

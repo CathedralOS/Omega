@@ -1,0 +1,93 @@
+// Fixed-frame validation and stack-probe planning for x86-64 System V AMD64.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target-x86_64/src/abi/frame_protocol.rs` 1:1.
+
+public const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
+
+public const FRAME_OK: u8 = 0u8;
+public const FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
+public const FRAME_ERR_INVALID_FRAME_SIZE: u8 = 2u8;
+public const FRAME_ERR_NON_CANONICAL_SLOTS: u8 = 3u8;
+public const FRAME_ERR_NON_CANONICAL_PROBE: u8 = 4u8;
+public const FRAME_ERR_OFFSET_OUT_OF_RANGE: u8 = 5u8;
+
+public data X86_64FrameSlot [copy] {
+    view_id: u16;
+    offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data X86_64StackProbe [copy] {
+    interval_bytes: u64;
+    touches: u32;
+}
+
+public machine expected_stack_probe_touches(
+    frame_size_bytes: u64
+) -> u64 {
+    transition frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
+        true -> {
+            let q: u64 = frame_size_bytes / X86_64_STACK_PROBE_INTERVAL_BYTES;
+            let r: u64 = frame_size_bytes % X86_64_STACK_PROBE_INTERVAL_BYTES;
+            transition r == 0u64 {
+                true -> q,
+                _ -> {
+                    q + 1u64
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+public machine validate_x86_64_frame_protocol(
+    model_matches: bool,
+    frame_size_bytes: u64,
+    probe: X86_64StackProbe,
+    slots: @[X86_64FrameSlot]
+) -> u8
+    terminates?
+{
+    transition !model_matches {
+        true -> FRAME_ERR_MODEL_MISMATCH,
+        _ -> {
+            transition frame_size_bytes > 2147483647u64 {
+                true -> FRAME_ERR_INVALID_FRAME_SIZE,
+                _ -> {
+                    let expected: u64 = expected_stack_probe_touches(frame_size_bytes);
+                    transition probe.interval_bytes != X86_64_STACK_PROBE_INTERVAL_BYTES || (probe.touches as u64) != expected {
+                        true -> FRAME_ERR_NON_CANONICAL_PROBE,
+                        _ -> validate_slots(frame_size_bytes, slots, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_slots(
+        frame_size_bytes: u64,
+        slots: @[X86_64FrameSlot],
+        i: u64,
+        prev_end: u64
+    ) -> u8
+        requires i <= slots.length
+        terminates?
+    {
+        transition i < slots.length {
+            true -> {
+                let s: X86_64FrameSlot = slots[i];
+                transition s.size_bytes > 18446744073709551615u64 - s.offset_bytes {
+                    true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
+                    _ -> {
+                        let end: u64 = s.offset_bytes + s.size_bytes;
+                        let valid_sa: bool = (s.size_bytes == 8u64 && (s.offset_bytes % 8u64) == 0u64) || (s.size_bytes == 16u64 && (s.offset_bytes % 16u64) == 0u64);
+                        transition !valid_sa || end > frame_size_bytes || (i != 0u64 && s.offset_bytes < prev_end) {
+                            true -> FRAME_ERR_NON_CANONICAL_SLOTS,
+                            _ -> validate_slots(frame_size_bytes, slots, i + 1u64, end)
+                        }
+                    }
+                }
+            },
+            _ -> FRAME_OK
+        }
+    }
+}
