@@ -18,7 +18,6 @@ use semantic_vocabulary::{
     BoundaryMachineId, CanonicalStructuralPathSegment as PathSegment, IntegerSign, IntegerType,
     IntegerValue, ScalarType,
 };
-use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -55,7 +54,7 @@ pub enum TerminalProgramLaunchDelegation {
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeProgramLaunchTable {
-    grants: BTreeMap<String, RuntimeProgramGrant>,
+    grants: Vec<RuntimeProgramGrant>,
 }
 
 impl RuntimeProgramLaunchTable {
@@ -72,19 +71,27 @@ impl RuntimeProgramLaunchTable {
     }
 
     pub fn get(&self, logical_path: &str) -> Option<&RuntimeProgramGrant> {
-        self.grants.get(logical_path)
+        self.grants
+            .binary_search_by(|grant| grant.logical_path.as_str().cmp(logical_path))
+            .ok()
+            .map(|index| &self.grants[index])
     }
 
     pub fn insert(&mut self, grant: RuntimeProgramGrant) -> Result<(), String> {
         validate_logical_program_path(&grant.logical_path)?;
-        if self.grants.contains_key(&grant.logical_path) {
-            return Err(format!(
+        match self
+            .grants
+            .binary_search_by(|existing| existing.logical_path.cmp(&grant.logical_path))
+        {
+            Ok(_) => Err(format!(
                 "duplicate program grant for `{}`",
                 grant.logical_path
-            ));
+            )),
+            Err(index) => {
+                self.grants.insert(index, grant);
+                Ok(())
+            }
         }
-        self.grants.insert(grant.logical_path.clone(), grant);
-        Ok(())
     }
 
     pub fn pin_with_artifact_store(

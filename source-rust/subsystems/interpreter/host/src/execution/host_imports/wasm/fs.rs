@@ -10,8 +10,8 @@ use super::wasi_p1::{
     WASI_FILETYPE_DIRECTORY, WASI_FILETYPE_REGULAR_FILE, WASI_FILETYPE_SYMBOLIC_LINK,
 };
 use super::{
-    DirStreamState, OpenEntry, ResolvedFsTarget, WasmHostState, host_resolve_path,
-    io_error_to_wasi, linux_errno_to_wasi,
+    OpenEntry, ResolvedFsTarget, WasmHostState, host_resolve_path, io_error_to_wasi,
+    linux_errno_to_wasi,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -212,7 +212,7 @@ pub(super) fn fd_close(state: &mut WasmHostState<'_>, fd: u32) -> Result<(), i32
     if fd == 3 {
         return Ok(());
     }
-    let entry = state.fds.remove(&fd).ok_or(WASI_EBADF)?;
+    let entry = state.take_fd(fd).ok_or(WASI_EBADF)?;
     if let OpenEntry::PrivateFd(pfd) = entry
         && let Some(fs) = state.filesystem.private()
     {
@@ -230,8 +230,9 @@ pub(super) fn fd_read(
     buf: &mut [u8],
     offset: Option<u64>,
 ) -> Result<usize, i32> {
-    match state.fds.get_mut(&fd) {
+    match state.fd_entry_mut(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
+            let pfd = *pfd;
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
             let rc = {
                 let mut guard = fs.borrow_mut();
@@ -239,12 +240,12 @@ pub(super) fn fd_read(
                     Some(off) => guard.call(
                         LinuxFilesystemOperation::Pread64,
                         &mut [
-                            KernelOperand::Descriptor(*pfd),
+                            KernelOperand::Descriptor(pfd),
                             KernelOperand::OutputView(buf),
                             KernelOperand::Value(off as i64),
                         ],
                     ),
-                    None => guard.read(*pfd, buf),
+                    None => guard.read(pfd, buf),
                 }
             };
             if rc < 0 {
@@ -281,8 +282,9 @@ pub(super) fn fd_write(
     data: &[u8],
     offset: Option<u64>,
 ) -> Result<usize, i32> {
-    match state.fds.get_mut(&fd) {
+    match state.fd_entry_mut(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
+            let pfd = *pfd;
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
             let rc = {
                 let mut guard = fs.borrow_mut();
@@ -290,12 +292,12 @@ pub(super) fn fd_write(
                     Some(off) => guard.call(
                         LinuxFilesystemOperation::Pwrite64,
                         &mut [
-                            KernelOperand::Descriptor(*pfd),
+                            KernelOperand::Descriptor(pfd),
                             KernelOperand::InputView(data),
                             KernelOperand::Value(off as i64),
                         ],
                     ),
-                    None => guard.write(*pfd, data),
+                    None => guard.write(pfd, data),
                 }
             };
             if rc < 0 {
@@ -331,7 +333,7 @@ pub(super) fn fd_write(
 }
 
 pub(super) fn fd_sync(state: &mut WasmHostState<'_>, fd: u32, data_only: bool) -> Result<(), i32> {
-    match state.fds.get(&fd) {
+    match state.fd_entry(fd) {
         Some(OpenEntry::PreopenRoot | OpenEntry::HostDir { .. }) => Ok(()),
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
@@ -362,7 +364,7 @@ pub(super) fn fd_sync(state: &mut WasmHostState<'_>, fd: u32, data_only: bool) -
 }
 
 pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i32> {
-    match state.fds.get(&fd) {
+    match state.fd_entry(fd) {
         Some(OpenEntry::PreopenRoot) => {
             if let Some(fs) = state.filesystem.private() {
                 let cdot = std::ffi::CString::new(".").unwrap();
@@ -426,7 +428,7 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
 }
 
 pub(super) fn fd_set_size(state: &mut WasmHostState<'_>, fd: u32, size: u64) -> Result<(), i32> {
-    match state.fds.get(&fd) {
+    match state.fd_entry(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
             let rc = fs.borrow_mut().call(
@@ -456,7 +458,7 @@ pub(super) fn fd_set_times(
     mtime: u64,
     fst_flags: u16,
 ) -> Result<(), i32> {
-    match state.fds.get(&fd) {
+    match state.fd_entry(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
             let utime_now: i64 = (1 << 30) - 1;
@@ -824,7 +826,7 @@ pub(super) fn list_directory(
     dir_fd: u32,
 ) -> Result<Vec<(String, u8)>, i32> {
     if let Some(fs) = state.filesystem.private() {
-        let pfd = match state.fds.get(&dir_fd) {
+        let pfd = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => {
                 let cdot = std::ffi::CString::new(".").unwrap();
                 let opened = fs.borrow_mut().call(
@@ -897,7 +899,7 @@ pub(super) fn list_directory(
     }
 
     if let Some(root) = state.host_directory.as_ref() {
-        let path = match state.fds.get(&dir_fd) {
+        let path = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => root.clone(),
             Some(OpenEntry::HostDir { rel_path }) => root.join(rel_path),
             _ => return Err(WASI_EBADF),
@@ -921,7 +923,7 @@ pub(super) fn list_directory(
     }
 
     if let Some(mappings) = state.mapped_directories.as_ref() {
-        let rel = match state.fds.get(&dir_fd) {
+        let rel = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => PathBuf::new(),
             Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
             _ => return Err(WASI_EBADF),
@@ -960,19 +962,14 @@ pub(super) fn list_directory(
 
 pub(super) fn open_dir_stream(state: &mut WasmHostState<'_>, dir_fd: u32) -> Result<u32, i32> {
     let entries = list_directory(state, dir_fd)?;
-    let id = state.next_dir_stream;
-    state.next_dir_stream = state.next_dir_stream.saturating_add(1);
-    state
-        .dir_streams
-        .insert(id, DirStreamState { entries, cursor: 0 });
-    Ok(id)
+    Ok(state.alloc_dir_stream(entries))
 }
 
 pub(super) fn read_dir_stream(
     state: &mut WasmHostState<'_>,
     stream: u32,
 ) -> Result<Option<(String, u8)>, i32> {
-    let st = state.dir_streams.get_mut(&stream).ok_or(WASI_EBADF)?;
+    let st = state.dir_stream_mut(stream).ok_or(WASI_EBADF)?;
     if st.cursor >= st.entries.len() {
         return Ok(None);
     }

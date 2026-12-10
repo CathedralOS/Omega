@@ -7,7 +7,6 @@ mod wasi_p1;
 mod wasi_p2;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -46,12 +45,9 @@ pub(in crate::execution::host_imports) struct WasmHostState<'host> {
     pub(super) allocations: Arc<Mutex<AllocationValues>>,
     cabi_cursor: u32,
     cabi_allocs: Vec<(u32, Vec<u8>)>,
-    next_fd: u32,
-    fds: BTreeMap<u32, OpenEntry>,
-    next_dir_stream: u32,
-    dir_streams: BTreeMap<u32, DirStreamState>,
-    next_pollable: u32,
-    pollables: BTreeMap<u32, u64>,
+    fds: Vec<Option<OpenEntry>>,
+    dir_streams: Vec<Option<DirStreamState>>,
+    pollables: Vec<Option<u64>>,
     next_error: u32,
 }
 
@@ -84,13 +80,14 @@ impl<'host> WasmHostState<'host> {
         guest_arguments: Vec<String>,
         allocations: Arc<Mutex<AllocationValues>>,
     ) -> Self {
-        let mut fds = BTreeMap::new();
-        if filesystem.private().is_some()
+        let preopen = if filesystem.private().is_some()
             || host_directory.is_some()
             || mapped_directories.is_some()
         {
-            fds.insert(3, OpenEntry::PreopenRoot);
-        }
+            Some(OpenEntry::PreopenRoot)
+        } else {
+            None
+        };
         Self {
             output,
             input,
@@ -102,12 +99,9 @@ impl<'host> WasmHostState<'host> {
             allocations,
             cabi_cursor: CABI_HEAP_BASE,
             cabi_allocs: Vec::new(),
-            next_fd: 4,
-            fds,
-            next_dir_stream: 1,
-            dir_streams: BTreeMap::new(),
-            next_pollable: 1,
-            pollables: BTreeMap::new(),
+            fds: vec![preopen],
+            dir_streams: Vec::new(),
+            pollables: Vec::new(),
             next_error: 1,
         }
     }
@@ -258,11 +252,76 @@ impl<'host> WasmHostState<'host> {
         Ok(buf)
     }
 
+    fn fd_entry(&self, fd: u32) -> Option<&OpenEntry> {
+        fd.checked_sub(3)
+            .and_then(|idx| self.fds.get(idx as usize))
+            .and_then(Option::as_ref)
+    }
+
+    fn fd_entry_mut(&mut self, fd: u32) -> Option<&mut OpenEntry> {
+        fd.checked_sub(3)
+            .and_then(|idx| self.fds.get_mut(idx as usize))
+            .and_then(Option::as_mut)
+    }
+
+    fn has_fd(&self, fd: u32) -> bool {
+        self.fd_entry(fd).is_some()
+    }
+
+    fn take_fd(&mut self, fd: u32) -> Option<OpenEntry> {
+        fd.checked_sub(3)
+            .and_then(|idx| self.fds.get_mut(idx as usize))
+            .and_then(Option::take)
+    }
+
     fn alloc_fd(&mut self, entry: OpenEntry) -> u32 {
-        let fd = self.next_fd;
-        self.next_fd = self.next_fd.saturating_add(1);
-        self.fds.insert(fd, entry);
+        let fd = 3u32.saturating_add(u32::try_from(self.fds.len()).unwrap_or(u32::MAX));
+        self.fds.push(Some(entry));
         fd
+    }
+
+    fn alloc_dir_stream(&mut self, entries: Vec<(String, u8)>) -> u32 {
+        let id = 1u32.saturating_add(u32::try_from(self.dir_streams.len()).unwrap_or(u32::MAX));
+        self.dir_streams
+            .push(Some(DirStreamState { entries, cursor: 0 }));
+        id
+    }
+
+    fn dir_stream_mut(&mut self, stream: u32) -> Option<&mut DirStreamState> {
+        stream
+            .checked_sub(1)
+            .and_then(|idx| self.dir_streams.get_mut(idx as usize))
+            .and_then(Option::as_mut)
+    }
+
+    fn drop_dir_stream(&mut self, stream: u32) {
+        if let Some(slot) = stream
+            .checked_sub(1)
+            .and_then(|idx| self.dir_streams.get_mut(idx as usize))
+        {
+            *slot = None;
+        }
+    }
+
+    fn alloc_pollable(&mut self, duration: u64) -> u32 {
+        let id = 1u32.saturating_add(u32::try_from(self.pollables.len()).unwrap_or(u32::MAX));
+        self.pollables.push(Some(duration));
+        id
+    }
+
+    fn pollable(&self, id: u32) -> Option<u64> {
+        id.checked_sub(1)
+            .and_then(|idx| self.pollables.get(idx as usize))
+            .and_then(|slot| *slot)
+    }
+
+    fn drop_pollable(&mut self, id: u32) {
+        if let Some(slot) = id
+            .checked_sub(1)
+            .and_then(|idx| self.pollables.get_mut(idx as usize))
+        {
+            *slot = None;
+        }
     }
 
     fn alloc_error_handle(&mut self) -> u32 {
@@ -489,7 +548,7 @@ pub(super) fn host_resolve_path(
     write: bool,
 ) -> Result<ResolvedFsTarget, i32> {
     if state.filesystem.private().is_some() {
-        let linux_at = match state.fds.get(&dir_fd) {
+        let linux_at = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => LINUX_AT_FDCWD,
             Some(OpenEntry::PrivateFd(fd)) => *fd,
             _ => return Err(wasi_p1::WASI_EBADF),
@@ -503,7 +562,7 @@ pub(super) fn host_resolve_path(
             c_path: cstr,
         });
     }
-    let rel_dir = match state.fds.get(&dir_fd) {
+    let rel_dir = match state.fd_entry(dir_fd) {
         Some(OpenEntry::PreopenRoot) => PathBuf::new(),
         Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
         _ => return Err(wasi_p1::WASI_EBADF),
