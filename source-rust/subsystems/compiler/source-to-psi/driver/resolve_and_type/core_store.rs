@@ -18,10 +18,16 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
-const CORE_MAGIC: &[u8; 8] = b"OMGCOR05";
+const CORE_MAGIC: &[u8; 8] = b"OMGCOR06";
 const CORE_FLAG_HAS_NO_PENDING: u8 = 0x01;
 const CORE_FLAG_HAS_FULL: u8 = 0x02;
-const BASE_MAGIC: &[u8; 8] = b"OMGBAS04";
+const BASE_MAGIC: &[u8; 8] = b"OMGBAS05";
+const CORE_SOURCES_DOMAIN: &[u8] = b"omega-prechecked-core-sources-v1";
+
+fn core_sources_digest(sources: &SourceMap) -> Option<[u8; 32]> {
+    let bytes = sources.canonical_core_inputs_bytes(core_record_limits())?;
+    Some(core_store::hash_domain(CORE_SOURCES_DOMAIN, &[&bytes]))
+}
 const KEY_DOMAIN: &[u8] = b"omega-prechecked-core-key-v1";
 const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v2";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v2";
@@ -480,13 +486,13 @@ pub(super) fn source_selection_digest(
     ))
 }
 
-pub(super) fn prechecked_core_key(
+pub(super) fn prechecked_core_key_with_sources_digest(
     sources: &SourceMap,
     selection_digest: &[u8; 32],
     context: &SourceContext,
     scope: &PrecheckedCoreScope,
     body_demand: &BodyDemandRequest,
-) -> Option<[u8; 32]> {
+) -> Option<([u8; 32], [u8; 32])> {
     if !has_toolchain_sources(sources) {
         return None;
     }
@@ -509,11 +515,12 @@ pub(super) fn prechecked_core_key(
     let scope_bytes =
         record_storage::encode(&(has_scope, scope_matrix), core_record_limits()).ok()?;
     let encoded_sources = sources.canonical_core_inputs_bytes(core_record_limits())?;
+    let sources_digest = core_store::hash_domain(CORE_SOURCES_DOMAIN, &[&encoded_sources]);
     let files_digest = core_store::hash_domain(
         b"omega-prechecked-core-sources-v3",
         &[&encoded_sources, selection_digest],
     );
-    Some(core_store::hash_domain(
+    let key = core_store::hash_domain(
         KEY_DOMAIN,
         &[
             compiler_id.as_bytes(),
@@ -528,7 +535,20 @@ pub(super) fn prechecked_core_key(
             &demand_bytes,
             &files_digest,
         ],
-    ))
+    );
+    Some((key, sources_digest))
+}
+
+#[cfg(test)]
+pub(super) fn prechecked_core_key(
+    sources: &SourceMap,
+    selection_digest: &[u8; 32],
+    context: &SourceContext,
+    scope: &PrecheckedCoreScope,
+    body_demand: &BodyDemandRequest,
+) -> Option<[u8; 32]> {
+    prechecked_core_key_with_sources_digest(sources, selection_digest, context, scope, body_demand)
+        .map(|(key, _)| key)
 }
 
 pub(super) fn prechecked_base_key(
@@ -667,14 +687,14 @@ pub(super) fn load_prechecked_core(
         &request.source_items,
         &request.syntax,
     )?;
-    let key = prechecked_core_key(
+    let (key, sources_digest) = prechecked_core_key_with_sources_digest(
         &request.sources,
         &selection_digest,
         context,
         &request.core_scope,
         body_demand,
     )?;
-    match load_prechecked_core_by_key(key, &request.sources, true)? {
+    match load_prechecked_core_by_key(key, Some(sources_digest), &request.sources, true)? {
         LoadedPrecheckedCore::Full(input) => Some(input),
         LoadedPrecheckedCore::Finalized { .. } => None,
     }
@@ -682,6 +702,7 @@ pub(super) fn load_prechecked_core(
 
 pub(super) fn load_prechecked_core_by_key(
     key: [u8; 32],
+    expected_sources_digest: Option<[u8; 32]>,
     sources: &Arc<SourceMap>,
     need_full: bool,
 ) -> Option<LoadedPrecheckedCore> {
@@ -704,7 +725,13 @@ pub(super) fn load_prechecked_core_by_key(
     wait_for_pending_write("core", key);
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("core", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
-    let loaded = decode_core_entry(&bytes, &key, sources, need_full)?;
+    let loaded = decode_core_entry_with_sources_digest(
+        &bytes,
+        &key,
+        expected_sources_digest,
+        sources,
+        need_full,
+    )?;
     if need_full && let LoadedPrecheckedCore::Full(ref restored) = loaded {
         insert_in_process(key, Arc::clone(restored));
     }
@@ -911,9 +938,10 @@ fn encode_core_payloads(
         0
     } | if write_full { CORE_FLAG_HAS_FULL } else { 0 };
 
+    let stored_sources_digest = core_sources_digest(stored_sources.as_ref())?;
     let fast_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
         let mut writer = record_storage::RecordWriter::new(core_record_limits());
-        stored_sources.as_ref().write(&mut writer)?;
+        stored_sources_digest.write(&mut writer)?;
         input
             .typing
             .typed()
@@ -1005,9 +1033,20 @@ fn encode_core_entry(
     )
 }
 
+#[cfg(test)]
 fn decode_core_entry(
     bytes: &[u8],
     expected_key: &[u8; 32],
+    sources: &Arc<SourceMap>,
+    need_full: bool,
+) -> Option<LoadedPrecheckedCore> {
+    decode_core_entry_with_sources_digest(bytes, expected_key, None, sources, need_full)
+}
+
+fn decode_core_entry_with_sources_digest(
+    bytes: &[u8],
+    expected_key: &[u8; 32],
+    expected_sources_digest: Option<[u8; 32]>,
     sources: &Arc<SourceMap>,
     need_full: bool,
 ) -> Option<LoadedPrecheckedCore> {
@@ -1046,8 +1085,12 @@ fn decode_core_entry(
     let decode_fast = || -> Option<(typed_trees::TypedTrees, Vec<PreCheckEvaluation>)> {
         let mut fast_reader =
             record_storage::RecordReader::<()>::new(fast_payload, core_record_limits()).ok()?;
-        let stored_sources = SourceMap::read(&mut fast_reader).ok()?;
-        if !stored_sources.equivalent_for_core_reuse(sources.as_ref()) {
+        let stored_sources_digest = <[u8; 32]>::read(&mut fast_reader).ok()?;
+        let expected_sources_digest = match expected_sources_digest {
+            Some(digest) => digest,
+            None => core_sources_digest(sources.as_ref())?,
+        };
+        if stored_sources_digest != expected_sources_digest {
             return None;
         }
         let mut typed =

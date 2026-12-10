@@ -207,14 +207,14 @@ impl ResolveAndTypeRequest {
         let should_store_core = retain_frontend
             && !matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
             && core_store::has_toolchain_sources(&self.sources);
-        let core_key = should_store_core
+        let core_key_and_digest = should_store_core
             .then(|| {
                 let selection_digest = core_store::source_selection_digest(
                     &self.root_sources,
                     &self.source_items,
                     &self.syntax,
                 )?;
-                core_store::prechecked_core_key(
+                core_store::prechecked_core_key_with_sources_digest(
                     &self.sources,
                     &selection_digest,
                     &context,
@@ -223,12 +223,17 @@ impl ResolveAndTypeRequest {
                 )
             })
             .flatten();
+        let core_key = core_key_and_digest.map(|(key, _)| key);
         let will_retain = retain_frontend && self.frontends.is_shared();
         let retain_full_core =
             will_retain && self.purpose == source_provenance::DependencyScope::Product;
-        if let Some(key) = core_key
-            && let Some(loaded) =
-                core_store::load_prechecked_core_by_key(key, &self.sources, retain_full_core)
+        if let Some((key, sources_digest)) = core_key_and_digest
+            && let Some(loaded) = core_store::load_prechecked_core_by_key(
+                key,
+                Some(sources_digest),
+                &self.sources,
+                retain_full_core,
+            )
         {
             match loaded {
                 core_store::LoadedPrecheckedCore::Finalized {

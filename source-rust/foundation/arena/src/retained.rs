@@ -81,7 +81,160 @@ impl<T: Default> RetainedArena<T> {
         rows.reserve(capacity);
         rows
     }
+}
 
+#[derive(Clone, record_storage::Record)]
+pub struct RetainedArenaSplitHeader<T> {
+    pages: Vec<(usize, T, Option<crate::ArenaSlotStorage>, u32, bool, usize)>,
+    appended: (T, Option<crate::ArenaSlotStorage>, u32, bool, usize),
+    start: usize,
+}
+
+impl<T: Default + record_storage::Record> RetainedArena<T> {
+    pub fn split_item_count(&self) -> usize {
+        self.start + self.appended.storage_slice().len()
+    }
+
+    pub fn write_split_header(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        self.directory.pages.len().write(output)?;
+        for page in &self.directory.pages {
+            let view = page.rows.storage_view();
+            page.start.write(output)?;
+            view.dummy.write(output)?;
+            view.slots.cloned().write(output)?;
+            view.fresh_generation.write(output)?;
+            view.fresh.write(output)?;
+            view.items.len().write(output)?;
+        }
+        let view = self.appended.storage_view();
+        view.dummy.write(output)?;
+        view.slots.cloned().write(output)?;
+        view.fresh_generation.write(output)?;
+        view.fresh.write(output)?;
+        view.items.len().write(output)?;
+        self.start.write(output)
+    }
+
+    pub fn write_split_range(
+        &self,
+        range: std::ops::Range<usize>,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        let count = range.end.saturating_sub(range.start);
+        count.write(output)?;
+        let mut cursor = 0usize;
+        for page in &self.directory.pages {
+            let slice = page.rows.storage_slice();
+            let end = cursor + slice.len();
+            let lo = range.start.max(cursor);
+            let hi = range.end.min(end);
+            if lo < hi {
+                for item in &slice[lo - cursor..hi - cursor] {
+                    item.write(output)?;
+                }
+            }
+            cursor = end;
+        }
+        let slice = self.appended.storage_slice();
+        let end = cursor + slice.len();
+        let lo = range.start.max(cursor);
+        let hi = range.end.min(end);
+        if lo < hi {
+            for item in &slice[lo - cursor..hi - cursor] {
+                item.write(output)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read_split_header<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<RetainedArenaSplitHeader<T>, record_storage::RecordError> {
+        use record_storage::Record;
+        RetainedArenaSplitHeader::<T>::read(input)
+    }
+
+    pub fn from_split_parts(
+        header: RetainedArenaSplitHeader<T>,
+        mut items: Vec<T>,
+    ) -> Result<Self, &'static str> {
+        let total_expected: usize = header
+            .pages
+            .iter()
+            .map(|p| p.5)
+            .sum::<usize>()
+            .saturating_add(header.appended.4);
+        if items.len() != total_expected {
+            return Err("retained arena split item count mismatch");
+        }
+        let mut drain = items.drain(..);
+        let mut pages = Vec::with_capacity(header.pages.len());
+        let mut expected = 0usize;
+        for (start, dummy, slots, fresh_gen, fresh, len) in header.pages {
+            if start != expected || len == 0 {
+                return Err("retained arena pages have invalid slot ranges");
+            }
+            let page_items: Vec<T> = drain.by_ref().take(len).collect();
+            let arena = Arena::from_storage(dummy, page_items, slots, fresh_gen, fresh)?;
+            expected = expected
+                .checked_add(len)
+                .ok_or("retained arena slot overflow")?;
+            pages.push(RetainedPage {
+                start,
+                rows: Arc::new(arena),
+            });
+        }
+        let (dummy, slots, fresh_gen, fresh, appended_len) = header.appended;
+        let appended_items: Vec<T> = drain.by_ref().take(appended_len).collect();
+        let appended = Arc::new(Arena::from_storage(
+            dummy,
+            appended_items,
+            slots,
+            fresh_gen,
+            fresh,
+        )?);
+        let start = header.start;
+        if start != expected
+            || start
+                .checked_add(appended.storage_slice().len())
+                .is_none_or(|length| length > u32::MAX as usize)
+        {
+            return Err("retained arena append range is invalid");
+        }
+        let append_only = pages.iter().all(|page| page.rows.append_epoch().is_some())
+            && appended.append_epoch().is_some();
+        let retired = pages
+            .iter()
+            .map(|page| page.rows.storage_slice().len() - page.rows.len())
+            .sum::<usize>()
+            + appended.storage_slice().len()
+            - appended.len();
+        let mut page_by_slot = Vec::with_capacity(start);
+        for (position, page) in pages.iter().enumerate() {
+            let position = u32::try_from(position).map_err(|_| "retained arena page overflow")?;
+            page_by_slot.resize(page.start + page.rows.storage_slice().len(), position);
+        }
+        Ok(Self {
+            directory: Arc::new(RetainedDirectory {
+                pages,
+                page_by_slot,
+            }),
+            appended,
+            start,
+            revision: RevisionStamp::unstamped(),
+            rewrite_revision: 0,
+            append_only,
+            retired,
+        })
+    }
+}
+
+impl<T: Default> RetainedArena<T> {
     /// An append after a fork starts a private page, rather than making an
     /// independent copy of the retained rows. Read-only forks allocate no rows.
     fn prepare_append(&mut self) {
