@@ -10370,6 +10370,50 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
                     instruction.operands[0].virtual_register = VirtualRegisterId(1);
                 }
+                let mut cross_block = pair.clone();
+                let predecessor = &mut cross_block.blocks[0];
+                let reader = predecessor.instructions.pop().unwrap();
+                let return_term = std::mem::replace(
+                    &mut predecessor.terminator,
+                    SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            env.constraint(keys.jump).unwrap(),
+                            &[],
+                        ),
+                        successor: selected_instructions::SelectedSuccessor {
+                            role: selected_instructions::SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(2).unwrap()),
+                            block: SelectedBlockId(1),
+                            source_target: BlockId::new(2).unwrap(),
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            structural_case: None,
+                            work: vec![],
+                        },
+                    },
+                );
+                cross_block.blocks.push(SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![reader],
+                    terminator: return_term,
+                });
+                assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+                    &mut cross_block,
+                    &env,
+                    &keys,
+                    gpr_class
+                ));
+                assert_eq!(
+                    cross_block.blocks[0]
+                        .instructions
+                        .iter()
+                        .any(|i| matches!(i.kind, SelectedInstructionKind::TestShiftedI64 { .. })),
+                    expect_tst
+                );
                 assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
                     &mut pair, &env, &keys, gpr_class
                 ));
