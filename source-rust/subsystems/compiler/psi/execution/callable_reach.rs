@@ -44,6 +44,9 @@ impl CallableValuePossibilities {
     }
 
     pub fn join(&mut self, other: Self) -> bool {
+        if other.is_bottom() {
+            return false;
+        }
         let before = (
             self.descriptors.len(),
             self.inputs.len(),
@@ -69,6 +72,15 @@ impl CallableValuePossibilities {
 }
 
 fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
+    if incoming.is_empty() {
+        return;
+    }
+    if values.is_empty() {
+        incoming.sort_unstable();
+        incoming.dedup();
+        *values = incoming;
+        return;
+    }
     values.append(&mut incoming);
     values.sort_unstable();
     values.dedup();
@@ -148,10 +160,11 @@ impl ReachableCallableInvocations {
         caller: MachineId,
         operation: OperationId,
     ) -> Result<Option<&ReachableCallableInvocation>, &'static str> {
-        let mut matches = self
-            .invocations
+        let start = self.invocations.partition_point(|row| row.caller < caller);
+        let mut matches = self.invocations[start..]
             .iter()
-            .filter(|row| row.caller == caller && row.invocation.operation == Some(operation));
+            .take_while(|row| row.caller == caller)
+            .filter(|row| row.invocation.operation == Some(operation));
         let first = matches.next();
         if matches.next().is_some() {
             return Err("reached callable invocation has an ambiguous operation association");

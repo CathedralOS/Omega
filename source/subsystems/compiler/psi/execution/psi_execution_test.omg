@@ -1,0 +1,361 @@
+// Functional tests for PSI execution reach, callable value catalog/widening, and root preparation.
+
+use callable_reach.omg as cr;
+use callable_values.omg as cv;
+use roots.omg as rt;
+
+public data TestBufs {
+    invocations: [|cr|::ReachableCallableInvocation; 8];
+    contracts: [|cv|::TerminalCallableContract; 4];
+    descriptors: [|cv|::TerminalMachineDescriptor; 4];
+    indexed_envs: [|cv|::TerminalIndexedEnvelope; 4];
+    decl_envs: [|cv|::TerminalDeclarationEnvelope; 4];
+    machines: [|rt|::ModuleMachineEntry; 4];
+}
+
+public trait PsiExecutionTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_envelope(
+) -> |cv|::TerminalCallableEnvelope {
+    mutable env: |cv|::TerminalCallableEnvelope;
+    env.termination_kind = |cv|::TERM_TERMINATES;
+    env.termination_premise_hash = 7u64;
+    env
+}
+
+machine base_contract(
+    id: u32
+) -> |cv|::TerminalCallableContract {
+    |cv|::TerminalCallableContract {
+        id: id,
+        has_requirement: false,
+        scalar_param_types: [1u32, 2u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32],
+        scalar_param_len: 2u64,
+        structural_param_hashes: [11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        structural_param_len: 1u64,
+        parameter_order_hash: 100u64,
+        result_hash: 200u64,
+        proof_result_hash: 300u64,
+        entry_claim_hash: 400u64,
+        result_claim_hash: 500u64,
+        result_region_hash: 600u64,
+        has_nonempty_proofs: false,
+        crash_routes_hash: 700u64,
+        evidence_contract_hash: 800u64,
+        envelope: empty_envelope()
+    }
+}
+
+machine base_decl(
+    machine_hash: u64,
+    full_hash: u64
+) -> |rt|::CheckedMachineDeclaration {
+    |rt|::CheckedMachineDeclaration {
+        machine_id_hash: machine_hash,
+        machine_local: false,
+        state_local: false,
+        semantic_decl_local: false,
+        has_specialization: true,
+        template_local: false,
+        template_entry_local: false,
+        template_semantic_decl_local: false,
+        full_identity_hash: full_hash
+    }
+}
+
+// Test 1: CallableValuePossibilities join/resolved/bottom, targets_are_resolved, site & operation lookups.
+public machine callable_reach_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable p: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
+    require_true(|cr|::possibilities_is_bottom(p));
+    require_true(!|cr|::possibilities_is_resolved(p));
+
+    // Joining bottom changes nothing.
+    let changed0: bool = |cr|::possibilities_join(@mutable p, |cr|::possibilities_empty());
+    require_true(!changed0);
+
+    // Join descriptors [2, 5].
+    mutable d1: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
+    d1.descriptors[0u64] = 2u32;
+    d1.descriptors[1u64] = 5u32;
+    d1.descriptors_len = 2u64;
+    let changed1: bool = |cr|::possibilities_join(@mutable p, d1);
+    require_true(changed1);
+    require_true(|cr|::possibilities_is_resolved(p));
+    require_true(!|cr|::possibilities_is_bottom(p));
+
+    // Idempotent join returns false.
+    let changed2: bool = |cr|::possibilities_join(@mutable p, d1);
+    require_true(!changed2);
+
+    // Join overlapping descriptors [1, 5, 8] -> [1, 2, 5, 8].
+    mutable d2: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
+    d2.descriptors[0u64] = 1u32;
+    d2.descriptors[1u64] = 5u32;
+    d2.descriptors[2u64] = 8u32;
+    d2.descriptors_len = 3u64;
+    let changed3: bool = |cr|::possibilities_join(@mutable p, d2);
+    require_true(changed3);
+    require_true(p.descriptors_len == 4u64);
+    require_true(p.descriptors[0u64] == 1u32 && p.descriptors[1u64] == 2u32);
+    require_true(p.descriptors[2u64] == 5u32 && p.descriptors[3u64] == 8u32);
+
+    // Joining an unresolved ceiling makes possibilities unresolved.
+    let changed4: bool = |cr|::possibilities_join(@mutable p, |cr|::possibilities_ceiling(9u32));
+    require_true(changed4);
+    require_true(!|cr|::possibilities_is_resolved(p));
+
+    // Build sorted invocation table for site binary search & caller operation scan.
+    bufs.invocations[0u64] = |cr|::ReachableCallableInvocation {
+        caller: 1u32,
+        site: 10u64,
+        has_operation: true,
+        operation: 100u32,
+        target_kind: |cr|::TARGET_DECLARATION,
+        possibilities: |cr|::possibilities_empty(),
+        selected_count: 1u64
+    };
+    bufs.invocations[1u64] = |cr|::ReachableCallableInvocation {
+        caller: 2u32,
+        site: 20u64,
+        has_operation: true,
+        operation: 200u32,
+        target_kind: |cr|::TARGET_CALLABLE,
+        possibilities: d1,
+        selected_count: 2u64
+    };
+    bufs.invocations[2u64] = |cr|::ReachableCallableInvocation {
+        caller: 2u32,
+        site: 30u64,
+        has_operation: true,
+        operation: 200u32,
+        target_kind: |cr|::TARGET_OPAQUE,
+        possibilities: p,
+        selected_count: 1u64
+    };
+    bufs.invocations[3u64] = |cr|::ReachableCallableInvocation {
+        caller: 3u32,
+        site: 40u64,
+        has_operation: true,
+        operation: 300u32,
+        target_kind: |cr|::TARGET_CALLABLE,
+        possibilities: p,
+        selected_count: 1u64
+    };
+
+    require_true(|cr|::invocation_targets_are_resolved(bufs.invocations[0u64]));
+    require_true(|cr|::invocation_targets_are_resolved(bufs.invocations[1u64]));
+    require_true(!|cr|::invocation_targets_are_resolved(bufs.invocations[2u64]));
+    require_true(!|cr|::invocation_targets_are_resolved(bufs.invocations[3u64]));
+
+    let s_found: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 30u64);
+    require_true(s_found.status == |cr|::LOOKUP_FOUND && s_found.index == 2u64);
+    let s_miss: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 25u64);
+    require_true(s_miss.status == |cr|::LOOKUP_NOT_FOUND);
+
+    // Operation lookup: unique for caller 1 op 100, ambiguous for caller 2 op 200, missing for caller 3 op 999.
+    let op_ok: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 1u32, 100u32);
+    require_true(op_ok.status == |cr|::LOOKUP_FOUND && op_ok.index == 0u64);
+    let op_amb: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 2u32, 200u32);
+    require_true(op_amb.status == |cr|::LOOKUP_AMBIGUOUS);
+    let op_miss: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 3u32, 999u32);
+    require_true(op_miss.status == |cr|::LOOKUP_NOT_FOUND);
+}
+
+// Test 2: Catalog 1-based lookups, unique declaration_envelope lookup, and structural_widens_from.
+public machine callable_values_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Contract 1 (src): pure, service_reach [10], terminates.
+    mutable c1: |cv|::TerminalCallableContract = base_contract(1u32);
+    c1.envelope.service_reach[0u64] = 10u32;
+    c1.envelope.service_reach_len = 1u64;
+    c1.envelope.invocations[0u64] = 55u64;
+    c1.envelope.invocations_len = 1u64;
+
+    // Contract 2 (dst): wider service_reach [10, 20], wider invocations [55, 66], suspends, NotGuaranteed.
+    mutable c2: |cv|::TerminalCallableContract = base_contract(2u32);
+    c2.envelope.service_reach[0u64] = 10u32;
+    c2.envelope.service_reach[1u64] = 20u32;
+    c2.envelope.service_reach_len = 2u64;
+    c2.envelope.invocations[0u64] = 55u64;
+    c2.envelope.invocations[1u64] = 66u64;
+    c2.envelope.invocations_len = 2u64;
+    c2.envelope.suspends = true;
+    c2.envelope.termination_kind = |cv|::TERM_NOT_GUARANTEED;
+
+    // Contract 3: requirement-bound destination (must refuse widening).
+    mutable c3: |cv|::TerminalCallableContract = c2;
+    c3.id = 3u32;
+    c3.has_requirement = true;
+
+    // Contract 4: stale id mismatch at slot 3 (id=99 instead of 4).
+    mutable c4: |cv|::TerminalCallableContract = base_contract(99u32);
+
+    bufs.contracts[0u64] = c1;
+    bufs.contracts[1u64] = c2;
+    bufs.contracts[2u64] = c3;
+    bufs.contracts[3u64] = c4;
+
+    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 0u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 2u32) == 1u64);
+    require_true(|cv|::catalog_contract_index(@bufs.contracts[..], 4u64, 4u32) == |cv|::CATALOG_NOT_FOUND);
+
+    // Structural widening checks.
+    require_true(|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 2u32, 1u32));
+    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 1u32));
+    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 1u32, 2u32));
+    require_true(!|cv|::catalog_structural_widens_from(@bufs.contracts[..], 4u64, 3u32, 1u32));
+
+    // Descriptor and indexed envelope lookups.
+    bufs.descriptors[0u64] = |cv|::TerminalMachineDescriptor { id: 1u32, contract: 1u32, machine: 10u32 };
+    bufs.descriptors[1u64] = |cv|::TerminalMachineDescriptor { id: 7u32, contract: 2u32, machine: 11u32 };
+    require_true(|cv|::catalog_descriptor_index(@bufs.descriptors[..], 2u64, 1u32) == 0u64);
+    require_true(|cv|::catalog_descriptor_index(@bufs.descriptors[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+
+    bufs.indexed_envs[0u64] = |cv|::TerminalIndexedEnvelope { present: true, owner_id: 1u32, envelope: empty_envelope() };
+    bufs.indexed_envs[1u64] = |cv|::TerminalIndexedEnvelope { present: false, owner_id: 2u32, envelope: empty_envelope() };
+    require_true(|cv|::catalog_indexed_envelope(@bufs.indexed_envs[..], 2u64, 1u32) == 0u64);
+    require_true(|cv|::catalog_indexed_envelope(@bufs.indexed_envs[..], 2u64, 2u32) == |cv|::CATALOG_NOT_FOUND);
+
+    // Sorted declaration_envelopes: contract 5 unique, contract 8 duplicated (must reject), contract 12 unique.
+    bufs.decl_envs[0u64] = |cv|::TerminalDeclarationEnvelope { contract: 5u32, envelope: empty_envelope() };
+    bufs.decl_envs[1u64] = |cv|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
+    bufs.decl_envs[2u64] = |cv|::TerminalDeclarationEnvelope { contract: 8u32, envelope: empty_envelope() };
+    bufs.decl_envs[3u64] = |cv|::TerminalDeclarationEnvelope { contract: 12u32, envelope: empty_envelope() };
+
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 5u32) == 0u64);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 8u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 12u32) == 3u64);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 9u32) == |cv|::CATALOG_NOT_FOUND);
+}
+
+// Test 3: Nominal root multiplicity, 6 invocation-local owner refusals, and retained root resolution.
+public machine roots_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let portable: |rt|::CheckedMachineDeclaration = base_decl(1001u64, 5001u64);
+    let dup_decl: |rt|::CheckedMachineDeclaration = base_decl(2002u64, 5002u64);
+
+    bufs.machines[0u64] = |rt|::ModuleMachineEntry {
+        machine_id: 10u32,
+        has_declaration: true,
+        declaration: portable
+    };
+    bufs.machines[1u64] = |rt|::ModuleMachineEntry {
+        machine_id: 20u32,
+        has_declaration: true,
+        declaration: dup_decl
+    };
+    bufs.machines[2u64] = |rt|::ModuleMachineEntry {
+        machine_id: 30u32,
+        has_declaration: true,
+        declaration: dup_decl
+    };
+
+    // Nominal root resolution: missing(0 hash), 0 matches, unique(1), duplicate(2).
+    let r_empty: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 0u64);
+    require_true(r_empty.status == |rt|::NOMINAL_MISSING_DECL);
+
+    let r_zero: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 9999u64);
+    require_true(r_zero.status == |rt|::NOMINAL_MULTIPLICITY && r_zero.multiplicity == 0u64);
+
+    let r_one: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 1001u64);
+    require_true(r_one.status == |rt|::NOMINAL_OK && r_one.machine_id == 10u32);
+
+    let r_two: |rt|::NominalResolveResult = |rt|::nominal_root_resolve(@bufs.machines[..], 3u64, 2002u64);
+    require_true(r_two.status == |rt|::NOMINAL_MULTIPLICITY && r_two.multiplicity == 2u64);
+
+    // Portable request stays available; every one of the 6 invocation-local owners becomes unavailable.
+    let req_ok: |rt|::TerminalRootRequest = |rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest {
+        decl_kind: |rt|::ROOT_DECL_AVAILABLE,
+        declaration: portable
+    });
+    require_true(req_ok.decl_kind == |rt|::ROOT_DECL_AVAILABLE);
+
+    mutable d0: |rt|::CheckedMachineDeclaration = portable;
+    d0.machine_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d0 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    mutable d1: |rt|::CheckedMachineDeclaration = portable;
+    d1.state_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d1 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    mutable d2: |rt|::CheckedMachineDeclaration = portable;
+    d2.semantic_decl_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d2 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    mutable d3: |rt|::CheckedMachineDeclaration = portable;
+    d3.template_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d3 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    mutable d4: |rt|::CheckedMachineDeclaration = portable;
+    d4.template_entry_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d4 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    mutable d5: |rt|::CheckedMachineDeclaration = portable;
+    d5.template_semantic_decl_local = true;
+    require_true(|rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: d5 }).decl_kind == |rt|::ROOT_DECL_UNAVAILABLE);
+
+    // Retained root resolution: ok, ambiguous, missing, unavailable.
+    let ret_ok: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_ok, @bufs.machines[..], 3u64);
+    require_true(ret_ok.status == |rt|::RETAINED_OK && ret_ok.machine_id == 10u32);
+
+    let req_dup: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_AVAILABLE, declaration: dup_decl };
+    let ret_amb: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_dup, @bufs.machines[..], 3u64);
+    require_true(ret_amb.status == |rt|::RETAINED_AMBIGUOUS);
+
+    let req_miss: |rt|::TerminalRootRequest = |rt|::TerminalRootRequest { decl_kind: |rt|::ROOT_DECL_MISSING, declaration: portable };
+    let ret_miss: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_miss, @bufs.machines[..], 3u64);
+    require_true(ret_miss.status == |rt|::RETAINED_MISSING_DECL);
+
+    let req_unavail: |rt|::TerminalRootRequest = |rt|::prepare_terminal_root_request(|rt|::TerminalRootRequest {
+        decl_kind: |rt|::ROOT_DECL_AVAILABLE,
+        declaration: d0
+    });
+    let ret_unavail: |rt|::RetainedRootResult = |rt|::retained_root_resolve(req_unavail, @bufs.machines[..], 3u64);
+    require_true(ret_unavail.status == |rt|::RETAINED_UNAVAILABLE);
+}

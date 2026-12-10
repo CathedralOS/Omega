@@ -1,0 +1,8 @@
+use psi_execution_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_execution" };
+    _ = builder.tests.group::<|test|::PsiExecutionTests::run, |test|::with_bufs>();
+}

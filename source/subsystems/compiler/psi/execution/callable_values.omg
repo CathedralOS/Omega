@@ -1,0 +1,405 @@
+// Checked callable contracts, catalog lookups, and structural widening rules.
+// 1:1 port of source-rust/subsystems/compiler/psi/execution/callable_values.rs.
+
+public const TERM_NOT_GUARANTEED: u8 = 0u8;
+public const TERM_TERMINATES: u8 = 1u8;
+
+public const CATALOG_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data TerminalCallableEnvelope [copy] {
+    service_reach: [u32; 8];
+    service_reach_len: u64;
+    invocations: [u64; 8];
+    invocations_len: u64;
+    suspends: bool;
+    blocks: bool;
+    termination_kind: u8;
+    termination_premise_hash: u64;
+}
+
+public data TerminalCallableContract [copy] {
+    id: u32;
+    has_requirement: bool;
+    scalar_param_types: [u32; 8];
+    scalar_param_len: u64;
+    structural_param_hashes: [u64; 8];
+    structural_param_len: u64;
+    parameter_order_hash: u64;
+    result_hash: u64;
+    proof_result_hash: u64;
+    entry_claim_hash: u64;
+    result_claim_hash: u64;
+    result_region_hash: u64;
+    has_nonempty_proofs: bool;
+    crash_routes_hash: u64;
+    evidence_contract_hash: u64;
+    envelope: TerminalCallableEnvelope;
+}
+
+public data TerminalMachineDescriptor [copy] {
+    id: u32;
+    contract: u32;
+    machine: u32;
+}
+
+public data TerminalIndexedEnvelope [copy] {
+    present: bool;
+    owner_id: u32;
+    envelope: TerminalCallableEnvelope;
+}
+
+public data TerminalDeclarationEnvelope [copy] {
+    contract: u32;
+    envelope: TerminalCallableEnvelope;
+}
+
+// 1-based indexed contract lookup verifying id matches.
+public machine catalog_contract_index(
+    contracts: @[TerminalCallableContract],
+    len: u64,
+    id: u32
+) -> u64
+    requires len <= contracts.length
+{
+    transition id == 0u32 {
+        true -> CATALOG_NOT_FOUND,
+        false -> {
+            let ordinal: u64 = (id - 1u32) as u64;
+            transition ordinal < len {
+                true -> {
+                    transition contracts[ordinal].id == id {
+                        true -> ordinal,
+                        false -> CATALOG_NOT_FOUND
+                    }
+                },
+                false -> CATALOG_NOT_FOUND
+            }
+        }
+    }
+}
+
+// 1-based indexed descriptor lookup verifying id matches.
+public machine catalog_descriptor_index(
+    descriptors: @[TerminalMachineDescriptor],
+    len: u64,
+    id: u32
+) -> u64
+    requires len <= descriptors.length
+{
+    transition id == 0u32 {
+        true -> CATALOG_NOT_FOUND,
+        false -> {
+            let ordinal: u64 = (id - 1u32) as u64;
+            transition ordinal < len {
+                true -> {
+                    transition descriptors[ordinal].id == id {
+                        true -> ordinal,
+                        false -> CATALOG_NOT_FOUND
+                    }
+                },
+                false -> CATALOG_NOT_FOUND
+            }
+        }
+    }
+}
+
+// 1-based indexed machine/boundary envelope lookup verifying presence and owner_id.
+public machine catalog_indexed_envelope(
+    envelopes: @[TerminalIndexedEnvelope],
+    len: u64,
+    owner_id: u32
+) -> u64
+    requires len <= envelopes.length
+{
+    transition owner_id == 0u32 {
+        true -> CATALOG_NOT_FOUND,
+        false -> {
+            let ordinal: u64 = (owner_id - 1u32) as u64;
+            transition ordinal < len {
+                true -> {
+                    let row: TerminalIndexedEnvelope = envelopes[ordinal];
+                    transition row.present && row.owner_id == owner_id {
+                        true -> ordinal,
+                        false -> CATALOG_NOT_FOUND
+                    }
+                },
+                false -> CATALOG_NOT_FOUND
+            }
+        }
+    }
+}
+
+machine decl_env_partition_point(
+    rows: @[TerminalDeclarationEnvelope],
+    lo: u64,
+    hi: u64,
+    contract: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition rows[mid].contract < contract {
+                true -> decl_env_partition_point(rows, mid + 1u64, hi, contract),
+                false -> decl_env_partition_point(rows, lo, mid, contract)
+            }
+        }
+    }
+}
+
+// Unique declaration_envelope lookup in contract-sorted rows (rejects duplicate contract ids).
+public machine catalog_declaration_envelope_index(
+    rows: @[TerminalDeclarationEnvelope],
+    len: u64,
+    contract: u32
+) -> u64
+    requires len <= rows.length
+    terminates?
+{
+    let pos: u64 = decl_env_partition_point(rows, 0u64, len, contract);
+    transition pos < len {
+        false -> CATALOG_NOT_FOUND,
+        true -> {
+            transition rows[pos].contract != contract {
+                true -> CATALOG_NOT_FOUND,
+                false -> {
+                    let next: u64 = pos + 1u64;
+                    transition next < len {
+                        true -> {
+                            transition rows[next].contract == contract {
+                                true -> CATALOG_NOT_FOUND,
+                                false -> pos
+                            }
+                        },
+                        false -> pos
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u32_slice_eq_step(
+    a: [u32; 8],
+    b: [u32; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                false -> u32_slice_eq_step(a, b, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine u64_slice_eq_step(
+    a: [u64; 8],
+    b: [u64; 8],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                false -> u64_slice_eq_step(a, b, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+machine u32_contains_step(
+    haystack: [u32; 8],
+    idx: u64,
+    len: u64,
+    needle: u32
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition haystack[idx] == needle {
+                true -> true,
+                false -> u32_contains_step(haystack, idx + 1u64, len, needle)
+            }
+        }
+    }
+}
+
+machine u32_subset_step(
+    src: [u32; 8],
+    idx: u64,
+    src_len: u64,
+    dst: [u32; 8],
+    dst_len: u64
+) -> bool
+    requires idx <= src_len
+    requires src_len <= 8u64
+    requires dst_len <= 8u64
+    terminates?
+{
+    transition idx == src_len {
+        true -> true,
+        false -> {
+            transition u32_contains_step(dst, 0u64, dst_len, src[idx]) {
+                false -> false,
+                true -> u32_subset_step(src, idx + 1u64, src_len, dst, dst_len)
+            }
+        }
+    }
+}
+
+machine u64_contains_step(
+    haystack: [u64; 8],
+    idx: u64,
+    len: u64,
+    needle: u64
+) -> bool
+    requires idx <= len
+    requires len <= 8u64
+    terminates?
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition haystack[idx] == needle {
+                true -> true,
+                false -> u64_contains_step(haystack, idx + 1u64, len, needle)
+            }
+        }
+    }
+}
+
+machine u64_subset_step(
+    src: [u64; 8],
+    idx: u64,
+    src_len: u64,
+    dst: [u64; 8],
+    dst_len: u64
+) -> bool
+    requires idx <= src_len
+    requires src_len <= 8u64
+    requires dst_len <= 8u64
+    terminates?
+{
+    transition idx == src_len {
+        true -> true,
+        false -> {
+            transition u64_contains_step(dst, 0u64, dst_len, src[idx]) {
+                false -> false,
+                true -> u64_subset_step(src, idx + 1u64, src_len, dst, dst_len)
+            }
+        }
+    }
+}
+
+machine termination_widens(
+    src: TerminalCallableEnvelope,
+    dst: TerminalCallableEnvelope
+) -> bool {
+    transition dst.termination_kind == TERM_NOT_GUARANTEED {
+        true -> true,
+        false -> {
+            src.termination_kind == dst.termination_kind && src.termination_premise_hash == dst.termination_premise_hash
+        }
+    }
+}
+
+machine clamp8(
+    n: u64
+) -> u64
+    ensures result <= 8u64
+{
+    transition n <= 8u64 {
+        true -> n,
+        false -> 8u64
+    }
+}
+
+public machine contract_structural_widens_from(
+    dst: TerminalCallableContract,
+    src: TerminalCallableContract
+) -> bool
+    terminates?
+{
+    transition dst.id == src.id || dst.has_requirement {
+        true -> false,
+        false -> {
+            let src_sc_len: u64 = clamp8(src.scalar_param_len);
+            let dst_sc_len: u64 = clamp8(dst.scalar_param_len);
+            let src_st_len: u64 = clamp8(src.structural_param_len);
+            let dst_st_len: u64 = clamp8(dst.structural_param_len);
+            let src_sr_len: u64 = clamp8(src.envelope.service_reach_len);
+            let dst_sr_len: u64 = clamp8(dst.envelope.service_reach_len);
+            let src_inv_len: u64 = clamp8(src.envelope.invocations_len);
+            let dst_inv_len: u64 = clamp8(dst.envelope.invocations_len);
+            let cheap_ok: bool = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
+                && src_sc_len == dst_sc_len && src.structural_param_len == dst.structural_param_len && src_st_len == dst_st_len && src.parameter_order_hash == dst.parameter_order_hash
+                && src.result_hash == dst.result_hash && src.proof_result_hash == dst.proof_result_hash && !src.has_nonempty_proofs && !dst.has_nonempty_proofs
+                && src.crash_routes_hash == dst.crash_routes_hash && src.entry_claim_hash == dst.entry_claim_hash && src.result_claim_hash == dst.result_claim_hash
+                && src.result_region_hash == dst.result_region_hash && src.evidence_contract_hash == dst.evidence_contract_hash && termination_widens(
+                src.envelope,
+                dst.envelope
+            );
+            transition cheap_ok {
+                false -> false,
+                true -> {
+                    u32_slice_eq_step(src.scalar_param_types, dst.scalar_param_types, 0u64, src_sc_len) && u64_slice_eq_step(
+                        src.structural_param_hashes,
+                        dst.structural_param_hashes,
+                        0u64,
+                        src_st_len
+                    ) && u32_subset_step(src.envelope.service_reach, 0u64, src_sr_len, dst.envelope.service_reach, dst_sr_len) && u64_subset_step(
+                        src.envelope.invocations,
+                        0u64,
+                        src_inv_len,
+                        dst.envelope.invocations,
+                        dst_inv_len
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine catalog_structural_widens_from(
+    contracts: @[TerminalCallableContract],
+    len: u64,
+    destination: u32,
+    actual: u32
+) -> bool
+    requires len <= contracts.length
+    terminates?
+{
+    transition destination == actual {
+        true -> false,
+        false -> {
+            let dst_idx: u64 = catalog_contract_index(contracts, len, destination);
+            let src_idx: u64 = catalog_contract_index(contracts, len, actual);
+            transition dst_idx < len && src_idx < len {
+                false -> false,
+                true -> contract_structural_widens_from(contracts[dst_idx], contracts[src_idx])
+            }
+        }
+    }
+}

@@ -200,17 +200,46 @@ impl TerminalCallableCatalog {
         let (Some(dst), Some(src)) = (self.contract(destination), self.contract(actual)) else {
             return false;
         };
-        if dst.requirement.is_some() {
+        if dst.requirement.is_some()
+            || (src.envelope.suspends && !dst.envelope.suspends)
+            || (src.envelope.blocks && !dst.envelope.blocks)
+            || src.scalar_parameters.len() != dst.scalar_parameters.len()
+            || src.structural_parameters.len() != dst.structural_parameters.len()
+            || !src.proof.requires.is_empty()
+            || !dst.proof.requires.is_empty()
+            || !src.proof.source_checked_requires.is_empty()
+            || !dst.proof.source_checked_requires.is_empty()
+            || !src.proof.ensures.is_empty()
+            || !dst.proof.ensures.is_empty()
+            || !src.proof.outcome_specific_ensures.is_empty()
+            || !dst.proof.outcome_specific_ensures.is_empty()
+            || !src.proof.membership_requires.is_empty()
+            || !dst.proof.membership_requires.is_empty()
+            || !src.proof.membership_ensures.is_empty()
+            || !dst.proof.membership_ensures.is_empty()
+            || !src.proof.entry_claims.is_empty()
+            || !dst.proof.entry_claims.is_empty()
+            || !src.proof.content_entry_claims.is_empty()
+            || !dst.proof.content_entry_claims.is_empty()
+            || !src.proof.erased_scalar_formals.is_empty()
+            || !dst.proof.erased_scalar_formals.is_empty()
+            || !src.proof.erased_proof_formals.is_empty()
+            || !dst.proof.erased_proof_formals.is_empty()
+            || src.parameter_order != dst.parameter_order
+            || src.result != dst.result
+            || src.proof_result != dst.proof_result
+            || (!matches!(
+                dst.envelope.termination,
+                TerminalCallableTermination::NotGuaranteed
+            ) && src.envelope.termination != dst.envelope.termination)
+            || src.proof.crash_routes != dst.proof.crash_routes
+        {
             return false;
         }
-        let scalar_params_match = src.scalar_parameters.len() == dst.scalar_parameters.len()
-            && src
-                .scalar_parameters
-                .iter()
-                .zip(&dst.scalar_parameters)
-                .all(|(s, d)| s.value_type() == d.value_type());
-        let structural_params_match = src.structural_parameters.len()
-            == dst.structural_parameters.len()
+        src.scalar_parameters
+            .iter()
+            .zip(&dst.scalar_parameters)
+            .all(|(s, d)| s.value_type() == d.value_type())
             && src
                 .structural_parameters
                 .iter()
@@ -223,37 +252,10 @@ impl TerminalCallableCatalog {
                         && s.qualifications == d.qualifications
                         && s.projected_qualifications == d.projected_qualifications
                         && s.additional_input_qualifications == d.additional_input_qualifications
-                });
-        let proofs_match = src.proof.requires.is_empty()
-            && dst.proof.requires.is_empty()
-            && src.proof.source_checked_requires.is_empty()
-            && dst.proof.source_checked_requires.is_empty()
-            && src.proof.ensures.is_empty()
-            && dst.proof.ensures.is_empty()
-            && src.proof.outcome_specific_ensures.is_empty()
-            && dst.proof.outcome_specific_ensures.is_empty()
-            && src.proof.membership_requires.is_empty()
-            && dst.proof.membership_requires.is_empty()
-            && src.proof.membership_ensures.is_empty()
-            && dst.proof.membership_ensures.is_empty()
-            && src.proof.crash_routes == dst.proof.crash_routes
-            && src.proof.entry_claims.is_empty()
-            && dst.proof.entry_claims.is_empty()
-            && src.proof.content_entry_claims.is_empty()
-            && dst.proof.content_entry_claims.is_empty()
-            && src.proof.erased_scalar_formals.is_empty()
-            && dst.proof.erased_scalar_formals.is_empty()
-            && src.proof.erased_proof_formals.is_empty()
-            && dst.proof.erased_proof_formals.is_empty();
-        scalar_params_match
-            && src.parameter_order == dst.parameter_order
-            && structural_params_match
-            && src.result == dst.result
-            && src.proof_result == dst.proof_result
+                })
             && src.entry_claim_paths == dst.entry_claim_paths
             && src.result_claim_paths == dst.result_claim_paths
             && src.result_reference_regions == dst.result_reference_regions
-            && proofs_match
             && src.evidence_contract == dst.evidence_contract
             && src
                 .envelope
@@ -265,12 +267,5 @@ impl TerminalCallableCatalog {
                 .invocations
                 .iter()
                 .all(|invocation| dst.envelope.invocations.contains(invocation))
-            && (!src.envelope.suspends || dst.envelope.suspends)
-            && (!src.envelope.blocks || dst.envelope.blocks)
-            && (src.envelope.termination == dst.envelope.termination
-                || matches!(
-                    dst.envelope.termination,
-                    TerminalCallableTermination::NotGuaranteed
-                ))
     }
 }
