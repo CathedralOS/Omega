@@ -84,28 +84,50 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
     nodes.dedup();
 
     let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
-    let mut adj: Vec<Vec<(usize, MachineId, OperationId)>> = vec![Vec::new(); nodes.len()];
+    let mut offsets = vec![0usize; nodes.len() + 1];
+    let mut total_edges = 0usize;
     for edge in edges {
         let u = node_index(&edge.before);
         let v = node_index(&edge.after);
         for (w, node) in nodes.iter().enumerate() {
             if w == v || nodes[v].conflicts_with(node) {
-                adj[u].push((w, edge.machine, edge.operation));
+                offsets[u + 1] += 1;
+                total_edges += 1;
+            }
+        }
+    }
+    for i in 0..nodes.len() {
+        offsets[i + 1] += offsets[i];
+    }
+    let mut cursor = offsets[..nodes.len()].to_vec();
+    let mut targets = Vec::with_capacity(total_edges);
+    if total_edges > 0 {
+        let first_site = (0usize, edges[0].machine, edges[0].operation);
+        targets.resize(total_edges, first_site);
+    }
+    for edge in edges {
+        let u = node_index(&edge.before);
+        let v = node_index(&edge.after);
+        for (w, node) in nodes.iter().enumerate() {
+            if w == v || nodes[v].conflicts_with(node) {
+                targets[cursor[u]] = (w, edge.machine, edge.operation);
+                cursor[u] += 1;
             }
         }
     }
 
     let mut color = vec![0u8; nodes.len()];
+    let mut stack = Vec::new();
     for start in 0..nodes.len() {
         if color[start] != 0 {
             continue;
         }
         color[start] = 1;
-        let mut stack = vec![(start, 0usize)];
+        stack.push((start, offsets[start]));
         while let Some((u, next_idx)) = stack.last_mut() {
             let u = *u;
-            if *next_idx < adj[u].len() {
-                let (v, machine, operation) = adj[u][*next_idx];
+            if *next_idx < offsets[u + 1] {
+                let (v, machine, operation) = targets[*next_idx];
                 *next_idx += 1;
                 if color[v] == 1 {
                     return Some(PrivateWaitFailure {
@@ -116,7 +138,7 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
                 }
                 if color[v] == 0 {
                     color[v] = 1;
-                    stack.push((v, 0));
+                    stack.push((v, offsets[v]));
                 }
             } else {
                 color[u] = 2;
@@ -400,13 +422,16 @@ fn check_capacity_interleaving(
     let pool_index = |id: PoolId| pool_ids.binary_search(&id).ok();
 
     let mut cross_pool_edges: Vec<LockOrderEdge<PoolId>> = Vec::new();
-    let mut nested_acquires: Vec<Vec<(usize, usize, MachineId, OperationId)>> =
-        vec![Vec::new(); pool_ids.len()];
+    // Per pool: `(total_held, min_req, first_site)`.
+    let mut pool_nested: Vec<(usize, usize, Option<(MachineId, OperationId)>)> =
+        vec![(0usize, usize::MAX, None); pool_ids.len()];
+    let mut held = vec![0usize; pool_ids.len()];
+    let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
+        vec![None; pool_ids.len()];
 
     for participant in participants {
-        let mut held = vec![0usize; pool_ids.len()];
-        let mut max_nested: Vec<Option<(usize, usize, MachineId, OperationId)>> =
-            vec![None; pool_ids.len()];
+        held.fill(0);
+        max_nested.fill(None);
         for step in &participant.steps {
             match step {
                 ProtocolStep::AcquireCapacity {
@@ -451,9 +476,14 @@ fn check_capacity_interleaving(
                 _ => {}
             }
         }
-        for (p_idx, entry) in max_nested.into_iter().enumerate() {
-            if let Some(entry) = entry {
-                nested_acquires[p_idx].push(entry);
+        for (p_idx, entry) in max_nested.iter().enumerate() {
+            if let Some((h, req, machine, operation)) = *entry {
+                let agg = &mut pool_nested[p_idx];
+                agg.0 = agg.0.saturating_add(h);
+                if req < agg.1 {
+                    agg.1 = req;
+                }
+                agg.2.get_or_insert((machine, operation));
             }
         }
     }
@@ -462,20 +492,15 @@ fn check_capacity_interleaving(
         return Some(failure);
     }
 
-    for (p_idx, entries) in nested_acquires.iter().enumerate() {
-        if entries.is_empty() {
+    for (p_idx, &(total_held, min_req, first_site)) in pool_nested.iter().enumerate() {
+        let Some((machine, operation)) = first_site else {
             continue;
-        }
+        };
         let capacity = pools
             .iter()
             .find(|p| p.id == pool_ids[p_idx])
             .map_or(0, |p| p.capacity);
-        let total_held: usize = entries
-            .iter()
-            .fold(0usize, |acc, &(h, _, _, _)| acc.saturating_add(h));
-        let min_req = entries.iter().map(|&(_, req, _, _)| req).min().unwrap_or(0);
         if total_held.saturating_add(min_req) > capacity {
-            let (_, _, machine, operation) = entries[0];
             return Some(PrivateWaitFailure {
                 machine,
                 operation,

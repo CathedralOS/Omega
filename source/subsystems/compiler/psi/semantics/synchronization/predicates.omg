@@ -1,0 +1,194 @@
+// 1:1 Omega port of exact synchronization value predicates and write-effect
+// implication / Must-lattice meet from
+// `psi/semantics/src/storage/synchronization/sync_model/predicates.rs`.
+
+public const PRED_UNKNOWN: u32 = 0u32;
+public const PRED_EQ: u32 = 1u32;
+public const PRED_NE: u32 = 2u32;
+public const PRED_MASK_EQ: u32 = 3u32;
+public const PRED_MASK_NE: u32 = 4u32;
+
+public const EFF_UNKNOWN: u32 = 0u32;
+public const EFF_STORE_CONST: u32 = 1u32;
+public const EFF_FETCH_OR_CONST: u32 = 2u32;
+public const EFF_FETCH_AND_CONST: u32 = 3u32;
+
+public const MAX_U64: u64 = 18446744073709551615u64;
+
+public data ValuePredicate [copy] {
+    kind: u32;
+    mask: u64;
+    value: u64;
+}
+
+public data WriteEffect [copy] {
+    kind: u32;
+    value: u64;
+}
+
+public machine pred_unknown(
+) -> ValuePredicate {
+    ValuePredicate { kind: PRED_UNKNOWN, mask: 0u64, value: 0u64 }
+}
+
+public machine pred_eq(
+    k: u64
+) -> ValuePredicate {
+    ValuePredicate { kind: PRED_EQ, mask: 0u64, value: k }
+}
+
+public machine pred_ne(
+    k: u64
+) -> ValuePredicate {
+    ValuePredicate { kind: PRED_NE, mask: 0u64, value: k }
+}
+
+public machine pred_mask_eq(
+    mask: u64,
+    expected: u64
+) -> ValuePredicate {
+    ValuePredicate { kind: PRED_MASK_EQ, mask: mask, value: expected }
+}
+
+public machine pred_mask_ne(
+    mask: u64,
+    forbidden: u64
+) -> ValuePredicate {
+    ValuePredicate { kind: PRED_MASK_NE, mask: mask, value: forbidden }
+}
+
+public machine eff_unknown(
+) -> WriteEffect {
+    WriteEffect { kind: EFF_UNKNOWN, value: 0u64 }
+}
+
+public machine eff_store(
+    c: u64
+) -> WriteEffect {
+    WriteEffect { kind: EFF_STORE_CONST, value: c }
+}
+
+public machine eff_fetch_or(
+    m: u64
+) -> WriteEffect {
+    WriteEffect { kind: EFF_FETCH_OR_CONST, value: m }
+}
+
+public machine eff_fetch_and(
+    m: u64
+) -> WriteEffect {
+    WriteEffect { kind: EFF_FETCH_AND_CONST, value: m }
+}
+
+public machine eff_eq(
+    a: WriteEffect,
+    b: WriteEffect
+) -> bool {
+    a.kind == b.kind && a.value == b.value
+}
+
+/// 1:1 port of `ValuePredicate::negate`.
+public machine pred_negate(
+    p: ValuePredicate
+) -> ValuePredicate {
+    match p.kind == PRED_EQ {
+        true -> pred_ne(p.value),
+        _ ->
+            match p.kind == PRED_NE {
+                true -> pred_eq(p.value),
+                _ ->
+                    match p.kind == PRED_MASK_EQ {
+                        true -> pred_mask_ne(p.mask, p.value),
+                        _ ->
+                            match p.kind == PRED_MASK_NE {
+                                true -> pred_mask_eq(p.mask, p.value),
+                                _ -> pred_unknown()
+                            }
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `WriteEffect::implies`.
+public machine effect_implies(
+    eff: WriteEffect,
+    pred: ValuePredicate
+) -> bool {
+    match eff.kind == EFF_UNKNOWN || pred.kind == PRED_UNKNOWN {
+        true -> false,
+        _ ->
+            match eff.kind == EFF_STORE_CONST {
+                true ->
+                    match pred.kind == PRED_EQ {
+                        true -> eff.value == pred.value,
+                        _ ->
+                            match pred.kind == PRED_NE {
+                                true -> eff.value != pred.value,
+                                _ ->
+                                    match pred.kind == PRED_MASK_EQ {
+                                        true -> (eff.value & pred.mask) == pred.value,
+                                        _ -> (eff.value & pred.mask) != pred.value
+                                    }
+                            }
+                    },
+                _ ->
+                    match eff.kind == EFF_FETCH_OR_CONST {
+                        true ->
+                            match pred.kind == PRED_EQ {
+                                true -> eff.value == MAX_U64 && pred.value == MAX_U64,
+                                _ ->
+                                    match pred.kind == PRED_NE {
+                                        true -> (eff.value & ~pred.value) != 0u64,
+                                        _ ->
+                                            match pred.kind == PRED_MASK_EQ {
+                                                true -> (eff.value & pred.mask) == pred.mask && pred.value == pred.mask,
+                                                _ -> ((eff.value & pred.mask) & ~pred.value) != 0u64
+                                            }
+                                    }
+                            },
+                        _ ->
+                            match eff.kind == EFF_FETCH_AND_CONST {
+                                true ->
+                                    match pred.kind == PRED_EQ {
+                                        true -> eff.value == 0u64 && pred.value == 0u64,
+                                        _ ->
+                                            match pred.kind == PRED_NE {
+                                                true -> (pred.value & ~eff.value) != 0u64,
+                                                _ ->
+                                                    match pred.kind == PRED_MASK_EQ {
+                                                        true -> (eff.value & pred.mask) == 0u64 && pred.value == 0u64,
+                                                        _ -> ((pred.value & pred.mask) & ~eff.value) != 0u64
+                                                    }
+                                            }
+                                    },
+                                _ -> false
+                            }
+                    }
+            }
+    }
+}
+
+/// 1:1 port of `WriteEffect::meet`.
+public machine effect_meet(
+    a: WriteEffect,
+    b: WriteEffect
+) -> WriteEffect {
+    match a.kind == EFF_STORE_CONST && b.kind == EFF_STORE_CONST && a.value == b.value {
+        true -> a,
+        _ ->
+            match a.kind == EFF_FETCH_OR_CONST && b.kind == EFF_FETCH_OR_CONST {
+                true -> {
+                    let both: u64 = a.value & b.value;
+                    match both != 0u64 {
+                        true -> eff_fetch_or(both),
+                        _ -> eff_unknown()
+                    }
+                },
+                _ ->
+                    match a.kind == EFF_FETCH_AND_CONST && b.kind == EFF_FETCH_AND_CONST && a.value == b.value {
+                        true -> a,
+                        _ -> eff_unknown()
+                    }
+            }
+    }
+}

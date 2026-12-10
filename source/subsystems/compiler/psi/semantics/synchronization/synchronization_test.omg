@@ -1,5 +1,7 @@
 use orbit.omg as orb;
 use masked_cycles.omg as mc;
+use predicates.omg as pr;
+use kernel.omg as kr;
 
 public trait SynchronizationTests {
     machine run()
@@ -392,4 +394,343 @@ public machine test_masked_cycles_all_five_cases()
         }
     ];
     require_true(|mc|::masked_subgraph_is_acyclic(4u64, 3u64, @e5[..], 4u64));
+}
+
+public machine test_predicates_soundness_and_meet()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // R11_01b wrong wake bitmask + consuming zero falsification.
+    let claim: |pr|::ValuePredicate = |pr|::pred_mask_eq(1u64, 1u64);
+    require_true(|pr|::effect_implies(|pr|::eff_fetch_or(1u64), claim));
+    require_true(|pr|::effect_implies(|pr|::eff_fetch_or(3u64), claim));
+    require_true(!|pr|::effect_implies(|pr|::eff_fetch_or(2u64), claim));
+    require_true(!|pr|::effect_implies(|pr|::eff_fetch_or(0u64), claim));
+    require_true(|pr|::effect_implies(|pr|::eff_store(1u64), claim));
+    require_true(!|pr|::effect_implies(|pr|::eff_store(2u64), claim));
+    require_true(!|pr|::effect_implies(|pr|::eff_unknown(), claim));
+
+    let neg_claim: |pr|::ValuePredicate = |pr|::pred_negate(claim);
+    require_true(|pr|::effect_implies(|pr|::eff_fetch_and(0u64), neg_claim));
+    require_true(|pr|::effect_implies(|pr|::eff_store(0u64), neg_claim));
+    require_true(!|pr|::effect_implies(|pr|::eff_fetch_and(1u64), neg_claim));
+
+    // Must-lattice meet.
+    require_true(|pr|::eff_eq(|pr|::effect_meet(|pr|::eff_fetch_or(3u64), |pr|::eff_fetch_or(1u64)), |pr|::eff_fetch_or(1u64)));
+    require_true(|pr|::eff_eq(|pr|::effect_meet(|pr|::eff_fetch_or(2u64), |pr|::eff_fetch_or(1u64)), |pr|::eff_unknown()));
+    require_true(|pr|::eff_eq(|pr|::effect_meet(|pr|::eff_store(1u64), |pr|::eff_store(2u64)), |pr|::eff_unknown()));
+
+    // Exhaustive soundness check over all 4-bit states `v in 0..16`.
+    check_eff_kinds(1u32);
+
+    machine eval_eff(
+        eff: |pr|::WriteEffect,
+        v: u64
+    ) -> u64 {
+        match eff.kind == |pr|::EFF_STORE_CONST {
+            true -> eff.value,
+            _ ->
+                match eff.kind == |pr|::EFF_FETCH_OR_CONST {
+                    true -> v | eff.value,
+                    _ -> v & eff.value
+                }
+        }
+    }
+
+    machine eval_pred(
+        pred: |pr|::ValuePredicate,
+        post: u64
+    ) -> bool {
+        match pred.kind == |pr|::PRED_EQ {
+            true -> post == pred.value,
+            _ ->
+                match pred.kind == |pr|::PRED_NE {
+                    true -> post != pred.value,
+                    _ ->
+                        match pred.kind == |pr|::PRED_MASK_EQ {
+                            true -> (post & pred.mask) == pred.value,
+                            _ ->
+                                match pred.kind == |pr|::PRED_MASK_NE {
+                                    true -> (post & pred.mask) != pred.value,
+                                    _ -> false
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_states(
+        eff: |pr|::WriteEffect,
+        pred: |pr|::ValuePredicate,
+        v: u64
+    )
+        crashes? Trap
+        requires v <= 16u64
+        terminates by 16u64 - v
+    {
+        transition v < 16u64 {
+            true -> {
+                require_true(eval_pred(pred, eval_eff(eff, v)));
+                check_states(eff, pred, v + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_pair(
+        eff: |pr|::WriteEffect,
+        pred: |pr|::ValuePredicate
+    )
+        crashes? Trap
+    {
+        match |pr|::effect_implies(eff, pred) {
+            true -> check_states(eff, pred, 0u64),
+            _ -> {
+            }
+        }
+    }
+
+    machine check_masks(
+        eff: |pr|::WriteEffect,
+        k: u64,
+        m: u64
+    )
+        crashes? Trap
+        requires m <= 4u64
+        terminates by 4u64 - m
+    {
+        transition m < 4u64 {
+            true -> {
+                verify_pair(eff, |pr|::pred_mask_eq(m, k));
+                verify_pair(eff, |pr|::pred_mask_ne(m, k));
+                check_masks(eff, k, m + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_ks(
+        eff: |pr|::WriteEffect,
+        k: u64
+    )
+        crashes? Trap
+        requires k <= 4u64
+        terminates by 4u64 - k
+    {
+        transition k < 4u64 {
+            true -> {
+                verify_pair(eff, |pr|::pred_eq(k));
+                verify_pair(eff, |pr|::pred_ne(k));
+                check_masks(eff, k, 0u64);
+                check_ks(eff, k + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_eff_vals(
+        kind: u32,
+        c: u64
+    )
+        crashes? Trap
+        requires c <= 4u64
+        terminates by 4u64 - c
+    {
+        transition c < 4u64 {
+            true -> {
+                let eff: |pr|::WriteEffect = |pr|::WriteEffect { kind: kind, value: c };
+                check_ks(eff, 0u64);
+                check_eff_vals(kind, c + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_eff_kinds(
+        kind: u32
+    )
+        crashes? Trap
+        requires kind >= 1u32 && kind <= 4u32
+        terminates by 4u32 - kind
+    {
+        transition kind <= 3u32 {
+            true -> {
+                check_eff_vals(kind, 0u64);
+                check_eff_kinds(kind + 1u32)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_sync_kernel_lock_order_waits_and_composition()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // 1. Lock order acyclicity.
+    let conflicts: [u64; 3] = [|mc|::bit_u64(0u64), |mc|::bit_u64(1u64), |mc|::bit_u64(2u64)];
+    let self_edge: [|kr|::LockEdge; 1] = [|kr|::LockEdge { before: 0u64, after: 0u64 }];
+    require_true(|kr|::check_lock_order_acyclic(3u64, @conflicts[..], @self_edge[..], 1u64) == |kr|::RES_DEADLOCK);
+
+    let cyc_edges: [|kr|::LockEdge; 2] = [
+        |kr|::LockEdge { before: 0u64, after: 1u64 },
+        |kr|::LockEdge { before: 1u64, after: 0u64 }
+    ];
+    require_true(|kr|::check_lock_order_acyclic(3u64, @conflicts[..], @cyc_edges[..], 2u64) == |kr|::RES_LOCK_ORDER_CYCLE);
+
+    let ok_edges: [|kr|::LockEdge; 2] = [
+        |kr|::LockEdge { before: 0u64, after: 1u64 },
+        |kr|::LockEdge { before: 1u64, after: 2u64 }
+    ];
+    require_true(|kr|::check_lock_order_acyclic(3u64, @conflicts[..], @ok_edges[..], 2u64) == |kr|::RES_OK);
+
+    // 2. Monotone wait discharge.
+    let clean_f: |kr|::ParticipantFlags = |kr|::ParticipantFlags {
+        may_diverge: false,
+        may_crash: false,
+        has_unknown_call: false
+    };
+    let crash_f: |kr|::ParticipantFlags = |kr|::ParticipantFlags { may_diverge: false, may_crash: true, has_unknown_call: false };
+    let flags_ok: [|kr|::ParticipantFlags; 3] = [clean_f, clean_f, clean_f];
+    let flags_crash: [|kr|::ParticipantFlags; 3] = [crash_f, clean_f, clean_f];
+    let init_w: [|kr|::WriteItem; 1] = [|kr|::WriteItem { participant: 0u64, resource: 0u64, effect: |pr|::eff_unknown() }];
+    let part_w: [|kr|::WriteItem; 2] = [
+        |kr|::WriteItem {
+            participant: 0u64,
+            resource: 0u64,
+            effect: |pr|::eff_store(1u64)
+        },
+        |kr|::WriteItem {
+            participant: 1u64,
+            resource: 1u64,
+            effect: |pr|::eff_fetch_or(2u64)
+        }
+    ];
+    let waits: [|kr|::WaitItem; 2] = [
+        |kr|::WaitItem {
+            participant: 1u64,
+            resource: 0u64,
+            predicate: |pr|::pred_eq(1u64)
+        },
+        |kr|::WaitItem {
+            participant: 2u64,
+            resource: 1u64,
+            predicate: |pr|::pred_mask_eq(2u64, 2u64)
+        }
+    ];
+    let exact_mask: u64 = |mc|::bit_u64(0u64) | |mc|::bit_u64(1u64);
+    require_true(|kr|::check_wait_discharge(3u64, @flags_ok[..], exact_mask, @init_w[..], 0u64, @part_w[..], 2u64, @waits[..], 2u64) == |kr|::RES_OK);
+    require_true(|kr|::check_wait_discharge(3u64, @flags_crash[..], exact_mask, @init_w[..], 0u64, @part_w[..], 2u64, @waits[..], 2u64) == |kr|::RES_UNPROVED);
+
+    // 3. Protocol composition progress.
+    let mutual_steps: [|kr|::ProtocolStep; 4] = [
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_WAIT_SIGNAL,
+            signal_mask: 2u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ENABLE_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_WAIT_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ENABLE_SIGNAL,
+            signal_mask: 2u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        }
+    ];
+    let parts2: [|kr|::ParticipantSlice; 2] = [
+        |kr|::ParticipantSlice { start: 0u64, len: 2u64 },
+        |kr|::ParticipantSlice { start: 2u64, len: 2u64 }
+    ];
+    mutable caps0: [u64; 1] = [0u64];
+    require_true(|kr|::check_protocol_progress(0u64, @mutable caps0[..], 0u64, @mutual_steps[..], @parts2[..], 2u64) == |kr|::RES_CIRCULAR_COMPLETION);
+
+    let rr_steps: [|kr|::ProtocolStep; 4] = [
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ENABLE_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_WAIT_SIGNAL,
+            signal_mask: 2u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_WAIT_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ENABLE_SIGNAL,
+            signal_mask: 2u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        }
+    ];
+    require_true(|kr|::check_protocol_progress(0u64, @mutable caps0[..], 0u64, @rr_steps[..], @parts2[..], 2u64) == |kr|::RES_OK);
+
+    let cap_steps: [|kr|::ProtocolStep; 6] = [
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ACQUIRE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_WAIT_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_RELEASE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ACQUIRE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_ENABLE_SIGNAL,
+            signal_mask: 1u64,
+            pool: |kr|::NO_POOL,
+            permits: 0u64
+        },
+        |kr|::ProtocolStep {
+            kind: |kr|::STEP_RELEASE_CAP,
+            signal_mask: 0u64,
+            pool: 0u64,
+            permits: 1u64
+        }
+    ];
+    let parts_cap: [|kr|::ParticipantSlice; 2] = [
+        |kr|::ParticipantSlice { start: 0u64, len: 3u64 },
+        |kr|::ParticipantSlice { start: 3u64, len: 3u64 }
+    ];
+    mutable caps1: [u64; 1] = [1u64];
+    require_true(|kr|::check_protocol_progress(0u64, @mutable caps1[..], 1u64, @cap_steps[..], @parts_cap[..], 2u64) == |kr|::RES_CAPACITY_EXHAUSTED);
 }
