@@ -1,0 +1,100 @@
+use clobbers.omg as cs;
+
+public data Stage02AssemblyBufs [copy] {
+    block_a: |cs|::ClobberSet;
+    block_b: |cs|::ClobberSet;
+    realized: |cs|::ClobberSet;
+    declared: |cs|::ClobberSet;
+}
+
+public trait Stage02AssemblyTests {
+    machine run(
+        bufs: @mutable Stage02AssemblyBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data Stage02AssemblyTestFn = machine(bufs: @mutable Stage02AssemblyBufs) crashes? Trap terminates?;
+
+public machine with_stage02_assembly_bufs<const Test: Stage02AssemblyTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: Stage02AssemblyBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok()
+        terminates?
+    {
+    }
+    machine fail()
+        crashes Trap
+        terminates?
+    {
+        crash Trap;
+    }
+}
+
+public machine test_assembly_clobber_set_union_and_contract_validation(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool: "eax" (0..3), "ecx" (3..6), "edx" (6..9), "flags" (9..14), "ebx" (14..17)
+    let pool: [u8; 17] = "eaxecxedxflagsebx";
+    let r_eax: |cs|::RegSlice = |cs|::RegSlice { start: 0u32, len: 3u32 };
+    let r_ecx: |cs|::RegSlice = |cs|::RegSlice { start: 3u32, len: 3u32 };
+    let r_edx: |cs|::RegSlice = |cs|::RegSlice { start: 6u32, len: 3u32 };
+    let r_flags: |cs|::RegSlice = |cs|::RegSlice { start: 9u32, len: 5u32 };
+    let r_ebx: |cs|::RegSlice = |cs|::RegSlice { start: 14u32, len: 3u32 };
+
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    |cs|::clobber_reset(@mutable bufs.block_b);
+    |cs|::clobber_reset(@mutable bufs.realized);
+    |cs|::clobber_reset(@mutable bufs.declared);
+
+    let ins0: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_edx);
+    let ins1: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
+    // Duplicate insert returns false.
+    let dup: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
+
+    _ = |cs|::clobber_insert(@mutable bufs.block_b, @pool[..], r_flags);
+    _ = |cs|::clobber_insert(@mutable bufs.block_b, @pool[..], r_edx);
+    _ = |cs|::clobber_insert(@mutable bufs.block_b, @pool[..], r_ecx);
+
+    |cs|::clobber_union_from(@mutable bufs.realized, @bufs.block_a, @pool[..]);
+    |cs|::clobber_union_from(@mutable bufs.realized, @bufs.block_b, @pool[..]);
+
+    // Positive twin: exact matching declaration `{eax, ecx, edx, flags}` inserted out of order.
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_flags);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_ecx);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_eax);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_edx);
+    let v_ok: |cs|::ClobberContractVerdict = |cs|::clobber_validate_contract(@bufs.declared, @bufs.realized, @pool[..]);
+
+    // Negative twin: missing `edx` and `flags`, plus extra `ebx`.
+    |cs|::clobber_reset(@mutable bufs.declared);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_eax);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_ebx);
+    _ = |cs|::clobber_insert(@mutable bufs.declared, @pool[..], r_ecx);
+    let v_bad: |cs|::ClobberContractVerdict = |cs|::clobber_validate_contract(@bufs.declared, @bufs.realized, @pool[..]);
+
+    let ok: bool = ins0 && ins1 && !dup && bufs.realized.len == 4u64 && v_ok.ok && v_ok.missing_count == 0u64 && v_ok.extra_count == 0u64 && !v_bad.ok
+        && v_bad.missing_count == 2u64 && v_bad.extra_count == 1u64;
+
+    require_true(ok);
+}

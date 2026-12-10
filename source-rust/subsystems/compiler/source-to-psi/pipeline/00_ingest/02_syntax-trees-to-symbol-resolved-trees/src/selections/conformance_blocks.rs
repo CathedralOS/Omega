@@ -158,48 +158,50 @@ pub(crate) fn normalize_closed_conformance_blocks(
             .next()
             .expect("one normalized row map per conformance");
     });
-    let selected_realizations: std::collections::HashSet<_, arena::BuildIndexHasher> = program
-        .conformances
-        .iter()
-        .flat_map(|conformance| {
-            conformance
-                .rows
-                .iter()
-                .map(|row| row.realization_machine)
-                .filter(|symbol| symbol.is_valid())
-        })
-        .collect();
-    let discarded_roots: std::collections::HashSet<_, arena::BuildIndexHasher> =
-        synthesized_default_candidates
-            .into_iter()
-            .filter(|symbol| !selected_realizations.contains(symbol))
-            .collect();
-    let discarded: std::collections::HashSet<_, arena::BuildIndexHasher> =
-        if discarded_roots.is_empty() {
-            Default::default()
-        } else {
-            program
-                .machines
-                .iter()
-                .filter(|machine| {
-                    discarded_roots.contains(&machine.lexical_root(&program.machines).symbol)
-                })
-                .map(|machine| machine.symbol)
-                .collect()
-        };
     let mut ordinals = Vec::with_capacity(program.machines.len());
-    if discarded.is_empty() {
+    if synthesized_default_candidates.is_empty() {
         ordinals.extend((0..program.machines.len()).map(Some));
     } else {
-        let mut retained_count = 0;
-        program.machines.retain(|machine| {
-            let retain = !discarded.contains(&machine.symbol);
-            ordinals.push(retain.then_some(retained_count));
-            retained_count += usize::from(retain);
-            retain
-        });
-        for declaration in discarded {
-            program.symbols.clear_declaration_owner(declaration);
+        let selected_realizations =
+            SymbolKeySet::from_handles(program.conformances.iter().flat_map(|conformance| {
+                conformance
+                    .rows
+                    .iter()
+                    .map(|row| row.realization_machine)
+                    .filter(|symbol| symbol.is_valid())
+            }));
+        let discarded_roots = SymbolKeySet::from_handles(
+            synthesized_default_candidates
+                .into_iter()
+                .filter(|symbol| !selected_realizations.contains(*symbol)),
+        );
+        if discarded_roots.is_empty() {
+            ordinals.extend((0..program.machines.len()).map(Some));
+        } else {
+            let mut discarded_symbols = Vec::new();
+            let mut discarded_keys = Vec::new();
+            for machine in program.machines.iter() {
+                if discarded_roots.contains(machine.lexical_root(&program.machines).symbol) {
+                    discarded_symbols.push(machine.symbol);
+                    discarded_keys
+                        .push((machine.symbol.arena_index(), machine.symbol.generation()));
+                }
+            }
+            let discarded = SymbolKeySet::from_keys(discarded_keys);
+            if discarded.is_empty() {
+                ordinals.extend((0..program.machines.len()).map(Some));
+            } else {
+                let mut retained_count = 0;
+                program.machines.retain(|machine| {
+                    let retain = !discarded.contains(machine.symbol);
+                    ordinals.push(retain.then_some(retained_count));
+                    retained_count += usize::from(retain);
+                    retain
+                });
+                for declaration in discarded_symbols {
+                    program.symbols.clear_declaration_owner(declaration);
+                }
+            }
         }
     }
     for machine in program.machines.iter() {
@@ -211,6 +213,41 @@ pub(crate) fn normalize_closed_conformance_blocks(
         }
     }
     Ok(ordinals)
+}
+
+struct SymbolKeySet {
+    keys: Vec<(u32, u32)>,
+}
+
+impl SymbolKeySet {
+    fn from_handles(handles: impl IntoIterator<Item = SymbolHandle>) -> Self {
+        Self::from_keys(
+            handles
+                .into_iter()
+                .map(|handle| (handle.arena_index(), handle.generation()))
+                .collect(),
+        )
+    }
+
+    fn from_keys(mut keys: Vec<(u32, u32)>) -> Self {
+        if keys.len() > 1 && !keys.windows(2).all(|pair| pair[0] < pair[1]) {
+            keys.sort_unstable();
+            keys.dedup();
+        }
+        Self { keys }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    fn contains(&self, handle: SymbolHandle) -> bool {
+        !self.keys.is_empty()
+            && self
+                .keys
+                .binary_search(&(handle.arena_index(), handle.generation()))
+                .is_ok()
+    }
 }
 
 #[derive(Clone)]
@@ -569,19 +606,21 @@ pub(crate) fn route_conformance_requirement_calls(
         return Ok(());
     }
     let relevant_owners = (!headers_rewalked).then(|| {
-        program
-            .machines
-            .iter()
-            .filter(|machine| work.contains(machine.symbol))
-            .map(|machine| machine.lexical_root(&program.machines).symbol)
-            .collect::<std::collections::HashSet<_, arena::BuildIndexHasher>>()
+        SymbolKeySet::from_handles(
+            program
+                .machines
+                .iter()
+                .filter(|machine| work.contains(machine.symbol))
+                .map(|machine| machine.lexical_root(&program.machines).symbol),
+        )
     });
     if let Some(owners) = &relevant_owners
-        && !program.conformances.iter().any(|conformance| {
-            conformance.rows.iter().any(|row| {
-                row.source.owns_realization() && owners.contains(&row.realization_machine)
-            })
-        })
+        && (owners.is_empty()
+            || !program.conformances.iter().any(|conformance| {
+                conformance.rows.iter().any(|row| {
+                    row.source.owns_realization() && owners.contains(row.realization_machine)
+                })
+            }))
     {
         return Ok(());
     }
@@ -593,7 +632,7 @@ pub(crate) fn route_conformance_requirement_calls(
             .filter(|conformance| {
                 relevant_owners.as_ref().is_none_or(|owners| {
                     conformance.rows.iter().any(|row| {
-                        row.source.owns_realization() && owners.contains(&row.realization_machine)
+                        row.source.owns_realization() && owners.contains(row.realization_machine)
                     })
                 })
             })

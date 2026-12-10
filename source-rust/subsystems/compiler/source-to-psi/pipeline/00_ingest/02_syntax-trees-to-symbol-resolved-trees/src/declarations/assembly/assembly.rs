@@ -96,7 +96,8 @@ fn expand(
         .map(|&value| syntax_trees.copy_expression_from(source, value))
         .collect();
     let mut flags = flags::HardwareFlags::default();
-    let mut realized_clobbers = std::collections::BTreeSet::new();
+    let mut realized_clobbers: Vec<&'static str> = Vec::new();
+    let mut block_clobbers: Vec<&'static str> = Vec::new();
     let mut entry_register_inits = Vec::new();
     let mut entry_register_writes = Vec::new();
     if !contract.registers.is_empty() {
@@ -107,7 +108,7 @@ fn expand(
                 "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
             ));
         }
-        let mut bound_registers = std::collections::BTreeSet::new();
+        let mut bound_registers: Vec<&str> = Vec::with_capacity(contract.registers.len());
         for (binding_index, (register, expression)) in contract.registers.iter().enumerate() {
             let reg_name = register.as_str(source);
             let Some((_, register_target, clobber)) = scratch_register(reg_name) else {
@@ -119,13 +120,14 @@ fn expand(
                     ),
                 ));
             };
-            if !bound_registers.insert(reg_name) {
+            if bound_registers.contains(&reg_name) {
                 return Err(error(
                     register.source_span(),
                     ResolutionRefusalKind::InvalidAssemblyOperand,
                     format!("assembly `registers` binds `{reg_name}` more than once"),
                 ));
             }
+            bound_registers.push(reg_name);
             target_requirement =
                 target_requirement
                     .intersect(register_target)
@@ -136,7 +138,7 @@ fn expand(
                             "assembly `registers` bindings require incompatible targets",
                         )
                     })?;
-            realized_clobbers.insert(clobber);
+            insert_sorted_unique(&mut realized_clobbers, clobber);
             let copied_value = syntax_trees.copy_expression_from(source, *expression);
             let temp_name = format!("asm#reg_init#{scope}#{binding_index}");
             let temp_type = generated_statements::unsigned_type(syntax_trees);
@@ -162,7 +164,7 @@ fn expand(
     let mut place_forms_only = true;
 
     for (index, authored) in contract.blocks.iter().enumerate() {
-        let mut block_clobbers = std::collections::BTreeSet::new();
+        block_clobbers.clear();
         let mut requires = Vec::new();
         if index == 0 {
             requires.extend_from_slice(&body_requires);
@@ -269,7 +271,9 @@ fn expand(
                         "assembly body mixes incompatible catalog targets",
                     )
                 })?;
-            block_clobbers.extend(instruction.contract.clobbers.iter().copied());
+            for &clobber in instruction.contract.clobbers {
+                insert_sorted_unique(&mut block_clobbers, clobber);
+            }
             flags.record(&instruction);
             if let StatementNode::Assignment(assignment) =
                 syntax_trees.statements.statement(instruction.statement)
@@ -283,7 +287,7 @@ fn expand(
                     .identifier_path_members(path.to_owned())
                 && let Some((_, _, clobber)) = scratch_register(name.as_str(syntax_trees))
             {
-                block_clobbers.insert(clobber);
+                insert_sorted_unique(&mut block_clobbers, clobber);
             }
             block.has_no_local_post_state |= matches!(
                 instruction.contract.shape,
@@ -362,13 +366,12 @@ fn expand(
             ));
         }
         if let Some(clobbers) = &authored.clobbers {
-            let declared = clobbers
-                .iter()
-                .map(|name| name.as_str(source).to_owned())
-                .collect();
+            let declared = sorted_unique_names(clobbers.iter().map(|name| name.as_str(source)));
             validate_asm_clobber_contract(&declared, &block_clobbers, span)?;
         }
-        realized_clobbers.extend(block_clobbers);
+        for &clobber in &block_clobbers {
+            insert_sorted_unique(&mut realized_clobbers, clobber);
+        }
         blocks.push(block);
     }
     for (index, block) in blocks.iter().enumerate() {
@@ -408,6 +411,7 @@ fn expand(
             ));
         }
     }
+    let mut uses_scratch = false;
     for (_, node) in syntax_trees.expressions.iter_expressions() {
         let ExpressionNode::Name {
             members: path,
@@ -425,19 +429,17 @@ fn expand(
         else {
             continue;
         };
-        if is_unmodeled_aarch64_scratch_view(name.as_str(syntax_trees)) {
+        let name = name.as_str(syntax_trees);
+        if is_unmodeled_aarch64_scratch_view(name) {
             return Err(error(
                 span,
                 ResolutionRefusalKind::UnsupportedAssemblyInstruction,
                 format!(
-                    "unsupported AArch64 scratch register view `{}`: register aliases require shared-bit state modeling",
-                    name.as_str(syntax_trees)
+                    "unsupported AArch64 scratch register view `{name}`: register aliases require shared-bit state modeling"
                 ),
             ));
         }
-        if language_core::inline_assembly::is_unmodeled_x86_scratch_view(name.as_str(syntax_trees))
-        {
-            let name = name.as_str(syntax_trees);
+        if language_core::inline_assembly::is_unmodeled_x86_scratch_view(name) {
             return Err(error(
                 span,
                 ResolutionRefusalKind::UnsupportedAssemblyInstruction,
@@ -446,10 +448,14 @@ fn expand(
                 ),
             ));
         }
+        if !uses_scratch
+            && generated_statements::NAMES
+                .iter()
+                .any(|register| !register.is_empty() && *register == name)
+        {
+            uses_scratch = true;
+        }
     }
-    let uses_scratch = syntax_trees.expressions.iter_expressions().any(|(_, node)| {
-        matches!(node, ExpressionNode::Name { members: path, application: path_application } if path_application.is_none() && matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if generated_statements::NAMES.iter().any(|register| !register.is_empty() && *register == name.as_str(syntax_trees))))
-    });
     if target_requirement == AsmTargetApplicability::Aarch64 && flags.observes() {
         return Err(error(
             span,
@@ -476,10 +482,11 @@ fn expand(
     }
     last.ensures.extend(body_ensures);
     if let Some(declared_clobbers) = &contract.clobbers {
-        let declared = declared_clobbers
-            .iter()
-            .map(|clobber| clobber.as_str(syntax_trees).to_owned())
-            .collect();
+        let declared = sorted_unique_names(
+            declared_clobbers
+                .iter()
+                .map(|clobber| clobber.as_str(syntax_trees)),
+        );
         validate_asm_clobber_contract(&declared, &realized_clobbers, span)?;
     }
     // Place instructions run as ordinary assignments. Only an earlier write
@@ -560,24 +567,63 @@ struct PreparedBlock {
     exit: AssemblyExit,
 }
 
+fn insert_sorted_unique<T: Ord>(items: &mut Vec<T>, value: T) {
+    if let Some(last) = items.last() {
+        match last.cmp(&value) {
+            std::cmp::Ordering::Less => {
+                items.push(value);
+                return;
+            }
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        items.push(value);
+        return;
+    }
+    if let Err(index) = items.binary_search(&value) {
+        items.insert(index, value);
+    }
+}
+
+fn sorted_unique_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = names.into_iter().collect();
+    if out.len() > 1 && !out.windows(2).all(|pair| pair[0] < pair[1]) {
+        out.sort_unstable();
+        out.dedup();
+    }
+    out
+}
+
 fn validate_asm_clobber_contract(
-    declared: &std::collections::BTreeSet<String>,
-    realized: &std::collections::BTreeSet<&'static str>,
+    declared: &[&str],
+    realized: &[&'static str],
     span: SourceSpan,
 ) -> Result<(), Diagnostic> {
-    let missing = realized
-        .iter()
-        .filter(|register| !declared.contains(**register))
-        .copied()
-        .collect::<Vec<_>>();
-    let extra = declared
-        .iter()
-        .filter(|register| !realized.contains(register.as_str()))
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    if missing.is_empty() && extra.is_empty() {
+    if declared == realized {
         return Ok(());
     }
+    let mut missing = Vec::new();
+    let mut extra = Vec::new();
+    let (mut d_idx, mut r_idx) = (0usize, 0usize);
+    while d_idx < declared.len() && r_idx < realized.len() {
+        match declared[d_idx].cmp(realized[r_idx]) {
+            std::cmp::Ordering::Equal => {
+                d_idx += 1;
+                r_idx += 1;
+            }
+            std::cmp::Ordering::Less => {
+                extra.push(declared[d_idx]);
+                d_idx += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                missing.push(realized[r_idx]);
+                r_idx += 1;
+            }
+        }
+    }
+    extra.extend_from_slice(&declared[d_idx..]);
+    missing.extend_from_slice(&realized[r_idx..]);
 
     let mut details = Vec::new();
     if !missing.is_empty() {

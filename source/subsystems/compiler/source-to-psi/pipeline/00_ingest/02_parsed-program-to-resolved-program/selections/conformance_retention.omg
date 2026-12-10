@@ -1,0 +1,146 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/selections/conformance_retention.omg:
+1:1 Omega port of synthesized default realization discarding and machine ordinal
+compaction from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/conformance_blocks.rs`.
+
+Uses flat sorted `SortedExpressionHandles` sets (zero `HashSet`s) and short-
+circuits when no synthesized default candidates exist.
+*/
+
+use sorted_handles.omg as seh;
+
+public const CR_MAX_MACHINES: u64 = 128u64;
+public const ORDINAL_DISCARDED: u32 = 4294967295u32;
+
+public data MachineOwnerRow [copy] {
+    symbol: |seh|::ExprHandleKey;
+    lexical_root: |seh|::ExprHandleKey;
+}
+
+public data RetentionPlan [copy] {
+    ordinals: [u32; 128];
+    machine_count: u64;
+    retained_count: u32;
+    discarded_count: u32;
+}
+
+machine cr_fill_identity(
+    plan: @mutable RetentionPlan,
+    i: u64,
+    n: u64
+)
+    requires n <= CR_MAX_MACHINES && i <= n
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            plan.ordinals[i] = i as u32;
+            cr_fill_identity(plan, i + 1u64, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cr_collect_discarded_roots(
+    candidates: @[|seh|::ExprHandleKey],
+    i: u64,
+    selected: @|seh|::SortedExpressionHandles,
+    discarded_roots: @mutable |seh|::SortedExpressionHandles
+)
+    requires i <= candidates.length
+    reaches none
+    terminates?
+{
+    transition i < candidates.length {
+        true -> {
+            let sym: |seh|::ExprHandleKey = candidates[i];
+            transition !|seh|::seh_contains(selected, sym) {
+                true -> {
+                    _ = |seh|::seh_push_raw(discarded_roots, sym);
+                    cr_collect_discarded_roots(candidates, i + 1u64, selected, discarded_roots)
+                },
+                _ -> cr_collect_discarded_roots(candidates, i + 1u64, selected, discarded_roots)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine cr_assign_ordinals(
+    machines: @[MachineOwnerRow],
+    i: u64,
+    n: u64,
+    discarded_roots: @|seh|::SortedExpressionHandles,
+    plan: @mutable RetentionPlan,
+    retained: u32,
+    discarded: u32
+)
+    requires n <= CR_MAX_MACHINES && n <= machines.length && i <= n && (retained as u64) <= i && (discarded as u64) <= i
+    reaches none
+    terminates?
+{
+    transition i < n {
+        true -> {
+            let root: |seh|::ExprHandleKey = machines[i].lexical_root;
+            transition |seh|::seh_contains(discarded_roots, root) {
+                true -> {
+                    plan.ordinals[i] = ORDINAL_DISCARDED;
+                    cr_assign_ordinals(machines, i + 1u64, n, discarded_roots, plan, retained, discarded + 1u32)
+                },
+                _ -> {
+                    plan.ordinals[i] = retained;
+                    cr_assign_ordinals(machines, i + 1u64, n, discarded_roots, plan, retained + 1u32, discarded)
+                }
+            }
+        },
+        _ -> {
+            plan.machine_count = n;
+            plan.retained_count = retained;
+            plan.discarded_count = discarded;
+        }
+    }
+}
+
+// Compute retained machine ordinals after discarding unselected synthesized
+// conformance default realizations and all machines lexically nested under them.
+public machine cr_plan_retention(
+    machines: @[MachineOwnerRow],
+    selected_realizations: @|seh|::SortedExpressionHandles,
+    synthesized_candidates: @[|seh|::ExprHandleKey],
+    discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
+    plan: @mutable RetentionPlan
+)
+    requires machines.length <= CR_MAX_MACHINES
+    reaches none
+    terminates?
+{
+    let n: u64 = machines.length;
+    transition synthesized_candidates.length == 0u64 {
+        true -> {
+            cr_fill_identity(plan, 0u64, n);
+            plan.machine_count = n;
+            plan.retained_count = n as u32;
+            plan.discarded_count = 0u32;
+        },
+        _ -> {
+            |seh|::seh_reset(discarded_roots_scratch);
+            cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch);
+            |seh|::seh_finalize(discarded_roots_scratch);
+            transition discarded_roots_scratch.len == 0u64 {
+                true -> {
+                    cr_fill_identity(plan, 0u64, n);
+                    plan.machine_count = n;
+                    plan.retained_count = n as u32;
+                    plan.discarded_count = 0u32;
+                },
+                _ -> {
+                    cr_assign_ordinals(machines, 0u64, n, discarded_roots_scratch, plan, 0u32, 0u32);
+                }
+            }
+        }
+    }
+}
