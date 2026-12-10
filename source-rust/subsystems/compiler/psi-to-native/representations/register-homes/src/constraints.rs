@@ -77,12 +77,22 @@ pub fn allocator_availability_identity(
     AllocatorAvailabilityIdentity::from_bytes(encoder.finish())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct AllocationLegalityPlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program whose live ranges this legality covers
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
     pub allocator_availability: AllocatorAvailabilityIdentity, // Allocator availability digest
     pub functions: Vec<Arc<FunctionAllocationLegality>>, // Per-function legality rows
+}
+
+impl PartialEq for AllocationLegalityPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 impl AllocationLegalityPlan {
@@ -140,7 +150,7 @@ pub enum FixedPrecoloredIntervalPolicy {
     FixedConstraintPointIntervalsV1, // Fixed constraints occupy [point, point + 1)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct FixedPrecoloredIntervalPlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program the ranges and legality describe
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
@@ -151,6 +161,21 @@ pub struct FixedPrecoloredIntervalPlan {
     pub budget: OptimizationWorkBudget,         // Optimization work budget
     pub usage: OptimizationWorkUsage,           // Optimization work usage
     pub functions: Vec<FunctionFixedPrecoloredIntervals>, // Per-function intervals
+}
+
+impl PartialEq for FixedPrecoloredIntervalPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.work_schedule == other.work_schedule
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.optimization_unit == other.optimization_unit
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +200,7 @@ pub enum FixedPrecoloredSplitRequirementPolicy {
     FixedUseBoundaryRequirementsV1, // Partition acyclic fragment trees when a fixed use empties the domain
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct FixedPrecoloredSplitRequirementPlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program the ranges and legality describe
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
@@ -187,6 +212,22 @@ pub struct FixedPrecoloredSplitRequirementPlan {
     pub budget: OptimizationWorkBudget,         // Optimization work budget
     pub usage: OptimizationWorkUsage,           // Optimization work usage
     pub functions: Vec<FunctionFixedPrecoloredSplitRequirements>, // Per-function split requirements
+}
+
+impl PartialEq for FixedPrecoloredSplitRequirementPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.target == other.target
+            && self.work_schedule == other.work_schedule
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.optimization_unit == other.optimization_unit
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -103,10 +103,17 @@ use selected_instructions::{
 use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
 use target::NativeTarget;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct AllocatedProgram {
     pub selected: Arc<SelectedInstructionPlan>, // Selected instruction plan
     pub homes: Arc<RegisterHomePlan>,           // Assigned physical register homes
+}
+
+impl PartialEq for AllocatedProgram {
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.homes, &other.homes) || *self.homes == *other.homes)
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 impl AllocatedProgram {
@@ -136,7 +143,7 @@ pub struct AllocatedProgramFacts<'program> {
     pub homes: &'program Arc<RegisterHomePlan>,     // Register-home plan
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct RegisterHomePlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program whose virtual registers get these homes
     pub register_environment: TargetRegisterEnvironmentIdentity, // Target register environment digest
@@ -144,8 +151,24 @@ pub struct RegisterHomePlan {
     pub functions: Vec<FunctionRegisterHomes>,                   // Per-function home assignments
 }
 
+impl PartialEq for RegisterHomePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
+}
+
 impl RegisterHomePlan {
     pub fn function(&self, machine: MachineId) -> Option<&FunctionRegisterHomes> {
+        if let Ok(index) = usize::try_from(machine.get().saturating_sub(1))
+            && let Some(function) = self.functions.get(index)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)
@@ -173,7 +196,7 @@ pub enum FixedPrecoloredSegmentHomePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FixedPrecoloredHomeDomainId(pub u32);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct FixedPrecoloredSegmentHomePlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program the segment homes describe
     pub register_environment: TargetRegisterEnvironmentIdentity, // Register environment digest
@@ -185,6 +208,22 @@ pub struct FixedPrecoloredSegmentHomePlan {
     pub budget: OptimizationWorkBudget,         // Optimization work budget
     pub usage: OptimizationWorkUsage,           // Optimization work usage
     pub functions: Vec<FunctionFixedPrecoloredSegmentHomes>, // Per-function segment homes
+}
+
+impl PartialEq for FixedPrecoloredSegmentHomePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.target == other.target
+            && self.work_schedule == other.work_schedule
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.optimization_unit == other.optimization_unit
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,3 +365,187 @@ pub use pressure_rematerialization::{
 };
 
 pub mod literal_fold;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy,
+        AllocatedCalleeSavedUnitRequirement, AllocationPublicationFacts,
+        AllocatorAvailabilityIdentity, CalleeSavedModificationWitness,
+        FunctionAllocatedCalleeSavedRequirements, FunctionRegisterHomes,
+        PostAllocationManifestStage, PostAllocationOptimizationManifest, PostAllocationSpillStatus,
+        PostAllocationStatistics, PostAllocationUnavailableData, RegisterHomePlan,
+        RegisterHomePlanHandle, VirtualRegisterHome,
+    };
+    use optimization_core::{
+        OptimizationSelectionIdentity, OptimizationSelections, OptimizationUnitIdentity,
+        OptimizationWorkBudget, OptimizationWorkUsage,
+    };
+    use register_model::{
+        FrameAbiPreservationConvention, PhysicalRegisterModelIdentity, RegisterClassId,
+        RegisterUnitId, RegisterViewId, TargetRegisterEnvironmentIdentity,
+    };
+    use selected_instructions::{
+        SelectedBlockId, SelectedInstructionId, SelectedInstructionPlanHandle, VirtualRegisterId,
+        test_support::placeholder_plan,
+    };
+    use semantic_vocabulary::MachineId;
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    #[test]
+    fn register_home_plan_function_lookup_handles_dense_sparse_and_missing() {
+        let selected = placeholder_plan(1);
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m9 = MachineId::new(9).unwrap();
+        let m99 = MachineId::new(99).unwrap();
+        let plan = RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([1; 32]),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([2; 32]),
+            functions: vec![
+                FunctionRegisterHomes {
+                    machine: m1,
+                    assignments: vec![VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(0),
+                        class: RegisterClassId(0),
+                        view: RegisterViewId(1),
+                    }],
+                },
+                FunctionRegisterHomes {
+                    machine: m2,
+                    assignments: vec![VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(1),
+                        class: RegisterClassId(0),
+                        view: RegisterViewId(2),
+                    }],
+                },
+                FunctionRegisterHomes {
+                    machine: m9,
+                    assignments: vec![VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(2),
+                        class: RegisterClassId(0),
+                        view: RegisterViewId(3),
+                    }],
+                },
+            ],
+        };
+
+        assert_eq!(
+            plan.function(m1).unwrap().assignments[0].view,
+            RegisterViewId(1)
+        );
+        assert_eq!(
+            plan.function(m2).unwrap().assignments[0].view,
+            RegisterViewId(2)
+        );
+        assert_eq!(
+            plan.function(m9).unwrap().assignments[0].view,
+            RegisterViewId(3)
+        );
+        assert!(plan.function(m99).is_none());
+
+        // Out-of-order machine IDs still resolve cleanly via fallback scan.
+        let reversed = RegisterHomePlan {
+            selected,
+            register_environment: plan.register_environment,
+            allocator_availability: plan.allocator_availability,
+            functions: vec![plan.functions[2].clone(), plan.functions[0].clone()],
+        };
+        assert_eq!(
+            reversed.function(m1).unwrap().assignments[0].view,
+            RegisterViewId(1)
+        );
+        assert_eq!(
+            reversed.function(m9).unwrap().assignments[0].view,
+            RegisterViewId(3)
+        );
+        assert!(reversed.function(m2).is_none());
+    }
+
+    #[test]
+    fn register_home_plan_handle_and_modified_units_and_publication_facts() {
+        let selected = placeholder_plan(1);
+        let homes = Arc::new(RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            functions: Vec::new(),
+        });
+        let clone_homes = Arc::new((*homes).clone());
+        let handle = RegisterHomePlanHandle::of(&homes);
+        let clone_handle = RegisterHomePlanHandle::of(&clone_homes);
+        assert!(handle.names(&homes));
+        assert!(handle.names(&clone_homes));
+        assert_eq!(handle, clone_handle);
+        assert!(handle.upgrade().is_some());
+
+        let budget = OptimizationWorkBudget::new(5, 5, 5, 5, 5).unwrap();
+        let manifest = Arc::new(PostAllocationOptimizationManifest {
+            stage: PostAllocationManifestStage::RegisterHomes,
+            optimization_unit: OptimizationUnitIdentity::from_canonical_bytes(b"unit"),
+            selection: OptimizationSelectionIdentity::from_bytes([3; 32]),
+            budget_per_pass: budget,
+            target: NativeTarget::linux_x64(),
+            selected: SelectedInstructionPlanHandle::of(&selected),
+            selected_lowering_output: None,
+            pre_allocation_output: None,
+            selected_transformations: Vec::new(),
+            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            homes: handle.clone(),
+            spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
+            frame: PostAllocationUnavailableData::Unavailable,
+            emission: PostAllocationUnavailableData::Unavailable,
+            publication: PostAllocationUnavailableData::Unavailable,
+            statistics: PostAllocationStatistics::default(),
+        });
+        let facts = AllocationPublicationFacts::retain(
+            Arc::clone(&manifest),
+            OptimizationSelections::default(),
+            budget,
+        );
+        assert_eq!(facts.record(), &manifest);
+        assert_eq!(facts.selections(), &OptimizationSelections::default());
+        assert_eq!(facts.budget(), budget);
+
+        let reqs = AllocatedCalleeSavedRequirementPlan {
+            selected: SelectedInstructionPlanHandle::of(&selected),
+            homes: handle,
+            post_allocation_manifest: manifest,
+            register_environment: TargetRegisterEnvironmentIdentity::from_bytes([4; 32]),
+            physical_register_model: PhysicalRegisterModelIdentity::from_bytes([7; 32]),
+            target: NativeTarget::linux_x64(),
+            abi: FrameAbiPreservationConvention::SystemVAMD64,
+            callee_saved_units: vec![RegisterUnitId(3), RegisterUnitId(5)],
+            policy: AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
+            budget,
+            usage: OptimizationWorkUsage::default(),
+            functions: vec![
+                FunctionAllocatedCalleeSavedRequirements {
+                    machine: MachineId::new(1).unwrap(),
+                    modified_units: vec![AllocatedCalleeSavedUnitRequirement {
+                        unit: RegisterUnitId(3),
+                        witnesses: vec![CalleeSavedModificationWitness::ImplicitClobber {
+                            block: SelectedBlockId(0),
+                            instruction: SelectedInstructionId(1),
+                        }],
+                    }],
+                },
+                FunctionAllocatedCalleeSavedRequirements {
+                    machine: MachineId::new(2).unwrap(),
+                    modified_units: vec![AllocatedCalleeSavedUnitRequirement {
+                        unit: RegisterUnitId(5),
+                        witnesses: vec![CalleeSavedModificationWitness::ImplicitDefinition {
+                            block: SelectedBlockId(1),
+                            instruction: SelectedInstructionId(2),
+                        }],
+                    }],
+                },
+            ],
+        };
+        let units: Vec<RegisterUnitId> = reqs.modified_units().map(|item| item.unit).collect();
+        assert_eq!(units, vec![RegisterUnitId(3), RegisterUnitId(5)]);
+    }
+}

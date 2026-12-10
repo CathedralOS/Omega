@@ -1,6 +1,9 @@
 // Selected literal-fold policy bitset and rewrite action records.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/register-homes/src/literal_fold.rs` 1:1.
 
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {optimization_core}/budget.omg as bud;
+
 public const LITERAL_FOLD_EXACT_ADD_BIT: u32 = 1u32;
 public const LITERAL_FOLD_EXACT_SUBTRACT_BIT: u32 = 2u32;
 public const LITERAL_FOLD_COMPARE_BIT: u32 = 4u32;
@@ -46,6 +49,25 @@ public data LiteralFoldAction [copy] {
     immediate: u64;
     immediate_constraint_family: u8;
     immediate_constraint_variant: u32;
+}
+
+public data FunctionLiteralFold [copy] {
+    machine: u64;
+    actions: |rv|::SliceRange;
+}
+
+public data LiteralFoldPlan [copy] {
+    source_selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    machine_effect_catalog: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    policy: LiteralFoldPolicy;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+    transformed_selected_handle: u64;
 }
 
 public machine literal_fold_policy_empty(

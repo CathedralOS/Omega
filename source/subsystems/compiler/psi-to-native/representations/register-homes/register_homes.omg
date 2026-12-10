@@ -1,0 +1,272 @@
+// Crate-root register home plans, fixed-precolored segment homes, callee-saved
+// modification requirements, and weak handle comparisons.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/register-homes/src/lib.rs` 1:1.
+
+use {backend_register_model}/register_vocabulary.omg as rv;
+use {backend_target}/target_profile.omg as tp;
+use {optimization_core}/budget.omg as bud;
+use post_allocation_manifest.omg as man;
+use recovery.omg as rec;
+
+public data AllocatedProgram [copy] {
+    selected_handle: u64;
+    homes_handle: u64;
+}
+
+public data RegisterHomePlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    functions: |rv|::SliceRange;
+}
+
+public data RegisterHomePlanHandle [copy] {
+    plan_id: u64;
+    alive: bool;
+}
+
+public data FunctionFixedPrecoloredSegmentHomes [copy] {
+    machine: u64;
+    assignments: |rv|::SliceRange;
+}
+
+public data FixedPrecoloredSegmentHomePlan [copy] {
+    selected_handle: u64;
+    register_environment: [u8; 32];
+    allocator_availability: [u8; 32];
+    optimization_unit: [u8; 32];
+    work_schedule: u64;
+    target: |tp|::NativeTarget;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+public data AllocatedCalleeSavedUnitRequirement [copy] {
+    unit: u16;
+    witnesses: |rv|::SliceRange;
+}
+
+public data FunctionAllocatedCalleeSavedRequirements [copy] {
+    machine: u64;
+    modified_units: |rv|::SliceRange;
+}
+
+public data AllocatedCalleeSavedRequirementPlan [copy] {
+    selected_handle: u64;
+    homes: RegisterHomePlanHandle;
+    post_allocation_manifest_handle: u64;
+    register_environment: [u8; 32];
+    physical_register_model: [u8; 32];
+    target: |tp|::NativeTarget;
+    abi: u8;
+    callee_saved_units: |rv|::SliceRange;
+    policy: u8;
+    budget: |bud|::OptimizationWorkBudget;
+    usage: |bud|::OptimizationWorkUsage;
+    functions: |rv|::SliceRange;
+}
+
+public machine register_home_plan_handle_of(
+    plan_id: u64,
+    alive: bool
+) -> RegisterHomePlanHandle {
+    RegisterHomePlanHandle { plan_id: plan_id, alive: alive }
+}
+
+public machine register_home_plan_handle_names(
+    handle: RegisterHomePlanHandle,
+    plan_id: u64,
+    structurally_equal: bool
+) -> bool {
+    handle.plan_id == plan_id || (handle.alive && structurally_equal)
+}
+
+public machine register_home_plan_handles_eq(
+    left: RegisterHomePlanHandle,
+    right: RegisterHomePlanHandle,
+    structurally_equal: bool
+) -> bool {
+    left.plan_id == right.plan_id || (left.alive && right.alive && structurally_equal)
+}
+
+public machine virtual_register_home_eq(
+    a: @|rec|::VirtualRegisterHome,
+    b: @|rec|::VirtualRegisterHome
+) -> bool {
+    a.virtual_register == b.virtual_register && a.class_id == b.class_id && a.view == b.view
+}
+
+machine virtual_register_home_slice_eq(
+    a: @[|rec|::VirtualRegisterHome],
+    b: @[|rec|::VirtualRegisterHome]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[|rec|::VirtualRegisterHome],
+        b: @[|rec|::VirtualRegisterHome],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match virtual_register_home_eq(@a[i], @b[i]) {
+                    true -> walk(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine function_register_homes_eq(
+    a: @|rec|::FunctionRegisterHomes,
+    b: @|rec|::FunctionRegisterHomes,
+    homes_a: @[|rec|::VirtualRegisterHome],
+    homes_b: @[|rec|::VirtualRegisterHome]
+) -> bool
+    terminates?
+{
+    match a.machine == b.machine && |rv|::range_valid(a.assignments, homes_a.length) && |rv|::range_valid(b.assignments, homes_b.length) {
+        true -> virtual_register_home_slice_eq(@homes_a[a.assignments.start..a.assignments.end], @homes_b[b.assignments.start..b.assignments.end]),
+        _ -> false
+    }
+}
+
+machine function_register_homes_slice_eq(
+    a: @[|rec|::FunctionRegisterHomes],
+    b: @[|rec|::FunctionRegisterHomes],
+    homes_a: @[|rec|::VirtualRegisterHome],
+    homes_b: @[|rec|::VirtualRegisterHome]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> walk(a, b, homes_a, homes_b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        a: @[|rec|::FunctionRegisterHomes],
+        b: @[|rec|::FunctionRegisterHomes],
+        homes_a: @[|rec|::VirtualRegisterHome],
+        homes_b: @[|rec|::VirtualRegisterHome],
+        i: u64
+    ) -> bool
+        requires i <= a.length
+        requires a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match function_register_homes_eq(@a[i], @b[i], homes_a, homes_b) {
+                    true -> walk(a, b, homes_a, homes_b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Structural equality matching `RegisterHomePlan::eq`, checking cheap digests
+// and function lengths before comparing per-function assignments and selected handle.
+public machine register_home_plan_eq(
+    a: @RegisterHomePlan,
+    b: @RegisterHomePlan,
+    funcs_a: @[|rec|::FunctionRegisterHomes],
+    funcs_b: @[|rec|::FunctionRegisterHomes],
+    homes_a: @[|rec|::VirtualRegisterHome],
+    homes_b: @[|rec|::VirtualRegisterHome]
+) -> bool
+    terminates?
+{
+    match |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
+            && |rv|::range_valid(a.functions, funcs_a.length) && |rv|::range_valid(b.functions, funcs_b.length) {
+        true ->
+            function_register_homes_slice_eq(@funcs_a[a.functions.start..a.functions.end], @funcs_b[b.functions.start..b.functions.end], homes_a, homes_b)
+                && a.selected_handle == b.selected_handle,
+        _ -> false
+    }
+}
+
+// Looks up `machine` in `plan.functions` using dense 1-based probe + linear fallback.
+public machine register_home_plan_function(
+    plan: @RegisterHomePlan,
+    functions: @[|rec|::FunctionRegisterHomes],
+    machine: u64
+) -> |rec|::OptIndex
+    terminates?
+{
+    match |rv|::range_valid(plan.functions, functions.length) {
+        true -> {
+            let slice_len: u64 = plan.functions.end - plan.functions.start;
+            let local: |rec|::OptIndex = |rec|::lookup_function_homes(@functions[plan.functions.start..plan.functions.end], machine);
+            match local.found && local.index < slice_len {
+                true -> |rec|::OptIndex { found: true, index: plan.functions.start + local.index },
+                _ -> |rec|::OptIndex { found: false, index: 0u64 }
+            }
+        },
+        _ -> |rec|::OptIndex { found: false, index: 0u64 }
+    }
+}
+
+public machine callee_saved_witness_eq(
+    a: @|rec|::CalleeSavedModificationWitness,
+    b: @|rec|::CalleeSavedModificationWitness
+) -> bool {
+    a.kind == b.kind && a.block == b.block && a.instruction == b.instruction && match a.kind {
+        0u8 -> a.operand == b.operand && a.virtual_register == b.virtual_register && a.home_view == b.home_view && a.write_semantics == b.write_semantics,
+        _ -> true
+    }
+}
+
+// Counts total modified ABI-preserved register units across a requirement plan,
+// mirroring `AllocatedCalleeSavedRequirementPlan::modified_units().count()`.
+public machine count_modified_callee_saved_units(
+    plan: @AllocatedCalleeSavedRequirementPlan,
+    functions: @[FunctionAllocatedCalleeSavedRequirements],
+    units_pool_len: u64
+) -> u64
+    terminates?
+{
+    match |rv|::range_valid(plan.functions, functions.length) {
+        true -> walk(@functions[plan.functions.start..plan.functions.end], units_pool_len, 0u64, 0u64),
+        _ -> 0u64
+    }
+
+    machine walk(
+        rows: @[FunctionAllocatedCalleeSavedRequirements],
+        units_pool_len: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates?
+    {
+        transition i < rows.length {
+            true -> {
+                let r: |rv|::SliceRange = rows[i].modified_units;
+                let n: u64 = match |rv|::range_valid(r, units_pool_len) {
+                    true -> r.end - r.start,
+                    _ -> 0u64
+                };
+                let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
+                    true -> acc + n,
+                    _ -> 18446744073709551615u64
+                };
+                walk(rows, units_pool_len, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}

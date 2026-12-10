@@ -25,7 +25,7 @@ pub enum RecoveryClassificationPolicy {
     SelectedVictimImmediateU64EligibilityV1, // Named bounded policy for classifying the already selected pressure victim
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct RecoveryClassificationPlan {
     pub selected: Arc<SelectedInstructionPlan>,
     pub register_environment: TargetRegisterEnvironmentIdentity,
@@ -36,6 +36,21 @@ pub struct RecoveryClassificationPlan {
     pub budget: OptimizationWorkBudget,
     pub usage: OptimizationWorkUsage,
     pub functions: Vec<FunctionRecoveryClassification>,
+}
+
+impl PartialEq for RecoveryClassificationPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.work_schedule == other.work_schedule
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.optimization_unit == other.optimization_unit
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +119,7 @@ pub enum SpillChoicePolicy {
     SingleBlockFarthestEndThenHighestVregV1, // Structural policy for the first locally witnessed pressure point
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct SpillChoicePlan {
     pub selected: Arc<SelectedInstructionPlan>, // Program whose pressure points these choices cover
     pub register_environment: TargetRegisterEnvironmentIdentity,
@@ -113,6 +128,19 @@ pub struct SpillChoicePlan {
     pub budget: OptimizationWorkBudget,
     pub usage: OptimizationWorkUsage,
     pub functions: Vec<FunctionSpillChoices>,
+}
+
+impl PartialEq for SpillChoicePlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.functions.len() == other.functions.len()
+            && self.functions == other.functions
+            && (Arc::ptr_eq(&self.selected, &other.selected) || *self.selected == *other.selected)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,7 +192,7 @@ pub enum PressureRematerializationPolicy {
     SelectedActiveResidentImmediateU64BeforeFirstOfMultipleFutureFlexibleUsesV1,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct FixedViewCopyPlan {
     pub source_selected: Arc<SelectedInstructionPlan>,
     pub register_environment: TargetRegisterEnvironmentIdentity,
@@ -174,6 +202,22 @@ pub struct FixedViewCopyPlan {
     pub usage: OptimizationWorkUsage,
     pub copies: Vec<FixedViewCopy>,
     pub transformed: Arc<SelectedInstructionPlan>,
+}
+
+impl PartialEq for FixedViewCopyPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.policy == other.policy
+            && self.budget == other.budget
+            && self.usage == other.usage
+            && self.register_environment == other.register_environment
+            && self.allocator_availability == other.allocator_availability
+            && self.copies.len() == other.copies.len()
+            && self.copies == other.copies
+            && (Arc::ptr_eq(&self.source_selected, &other.source_selected)
+                || *self.source_selected == *other.source_selected)
+            && (Arc::ptr_eq(&self.transformed, &other.transformed)
+                || *self.transformed == *other.transformed)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
