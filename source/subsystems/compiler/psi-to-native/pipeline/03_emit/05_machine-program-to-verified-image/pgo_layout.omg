@@ -1,0 +1,2560 @@
+// Profile-Guided Optimization (PGO) — Hot/Cold Basic-Block Layout & Branch Weighting.
+//
+// 1:1 pure-Omega port of `source-rust/.../encoding-and-layout/src/pgo_layout/`
+// (`profile.rs`, `branch_flip.rs`, and `pgo_layout.rs`) with zero `Unsafe`.
+//
+// Key guarantees:
+// - `entry_block` (index 0) is strictly pinned at position 0.
+// - Every conditional branch preserves its fallthrough adjacency invariant:
+//   either its original fallthrough stays immediately after it, or its
+//   condition sense is inverted and its original taken target is placed
+//   immediately after it as a 0-cycle fallthrough.
+// - Cold blocks (traps, crashes, aborts, cold conditional calls, or blocks
+//   with zero empirical execution count) sink cleanly to the tail of the
+//   function, keeping hot loop bodies and fallthrough traces contiguous.
+// --- Capacities & Constants ---
+
+public const MAX_PGO_EDGES: u64 = 128u64;
+public const MAX_LAYOUT_BLOCKS: u64 = 64u64;
+public const MAX_LAYOUT_EDGES: u64 = 128u64;
+public const NO_BLOCK: u64 = 65535u64;
+
+// Static branch-weight priors (matches `profile.rs` 1:1).
+public const WEIGHT_HOT: u64 = 100u64;
+public const WEIGHT_WARM: u64 = 10u64;
+public const WEIGHT_COLD: u64 = 1u64;
+
+// Block terminator kinds.
+public const TERM_NONE: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_COND: u8 = 2u8;
+public const TERM_RETURN: u8 = 3u8;
+public const TERM_TRAP: u8 = 4u8;
+
+// Conditional branch predicates (matches `FunctionFragmentConditionalBranchPredicate` 1:1).
+public const PRED_NON_ZERO: u8 = 0u8;
+public const PRED_ZERO: u8 = 1u8;
+public const PRED_BR_NON_ZERO_I64: u8 = 2u8;
+public const PRED_BR_ZERO_I64: u8 = 3u8;
+public const PRED_U64_LT: u8 = 4u8;
+public const PRED_U64_GE: u8 = 5u8;
+public const PRED_I64_LT: u8 = 6u8;
+public const PRED_I64_GE: u8 = 7u8;
+public const PRED_U64_LE: u8 = 8u8;
+public const PRED_U64_GT: u8 = 9u8;
+
+// --- Option Helpers ---
+
+public data OptU64 [copy] {
+    some: bool;
+    val: u64;
+}
+
+public data OptU32 [copy] {
+    some: bool;
+    val: u32;
+}
+
+public data OptU8 [copy] {
+    some: bool;
+    val: u8;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        _ -> 18446744073709551615u64
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    match a >= b {
+        true -> a - b,
+        _ -> 0u64
+    }
+}
+
+// --- 1. Compact Flat PGO Edge-Count Table (`PgoEdgeTable`) ---
+
+public data PgoEdgeEntry [copy] {
+    machine_id: u64;
+    src_block: u32;
+    dst_block: u32;
+    count: u64;
+}
+
+public data PgoEdgeTable [copy] {
+    count: u64;
+    entries: [PgoEdgeEntry; 128];
+}
+
+public machine pgo_table_init(
+    tbl: @mutable PgoEdgeTable
+)
+    terminates?
+{
+    tbl.count = 0u64;
+}
+
+public machine pgo_table_is_empty(
+    tbl: @PgoEdgeTable
+) -> bool
+    terminates?
+{
+    tbl.count == 0u64
+}
+
+public machine pgo_record_edge(
+    tbl: @mutable PgoEdgeTable,
+    machine_id: u64,
+    src_block: u32,
+    dst_block: u32,
+    count: u64
+) -> bool
+    terminates?
+{
+    let n: u64 = match tbl.count <= MAX_PGO_EDGES {
+        true -> tbl.count,
+        _ -> MAX_PGO_EDGES
+    };
+    scan_or_insert(tbl, n, 0u64, machine_id, src_block, dst_block, count)
+
+    machine scan_or_insert(
+        tbl: @mutable PgoEdgeTable,
+        n: u64,
+        i: u64,
+        machine_id: u64,
+        src_block: u32,
+        dst_block: u32,
+        count: u64
+    ) -> bool
+        requires n <= MAX_PGO_EDGES
+        terminates?
+    {
+        transition i < n {
+            true -> check_slot(tbl, n, i, machine_id, src_block, dst_block, count),
+            _ -> append_slot(tbl, n, machine_id, src_block, dst_block, count)
+        }
+    }
+
+    machine check_slot(
+        tbl: @mutable PgoEdgeTable,
+        n: u64,
+        i: u64,
+        machine_id: u64,
+        src_block: u32,
+        dst_block: u32,
+        count: u64
+    ) -> bool
+        requires n <= MAX_PGO_EDGES, i < n
+        terminates?
+    {
+        let e: PgoEdgeEntry = tbl.entries[i];
+        transition e.machine_id == machine_id && e.src_block == src_block && e.dst_block == dst_block {
+            true -> {
+                tbl.entries[i].count = count;
+                true
+            },
+            _ -> scan_or_insert(tbl, n, i + 1u64, machine_id, src_block, dst_block, count)
+        }
+    }
+
+    machine append_slot(
+        tbl: @mutable PgoEdgeTable,
+        n: u64,
+        machine_id: u64,
+        src_block: u32,
+        dst_block: u32,
+        count: u64
+    ) -> bool
+        requires n <= MAX_PGO_EDGES
+        terminates?
+    {
+        transition n < MAX_PGO_EDGES {
+            true -> {
+                tbl.entries[n] = PgoEdgeEntry {
+                    machine_id: machine_id,
+                    src_block: src_block,
+                    dst_block: dst_block,
+                    count: count
+                };
+                tbl.count = n + 1u64;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine pgo_lookup_edge(
+    tbl: @PgoEdgeTable,
+    machine_id: u64,
+    src_block: u32,
+    dst_block: u32
+) -> OptU64
+    terminates?
+{
+    let n: u64 = match tbl.count <= MAX_PGO_EDGES {
+        true -> tbl.count,
+        _ -> MAX_PGO_EDGES
+    };
+    scan(tbl, n, 0u64, machine_id, src_block, dst_block)
+
+    machine scan(
+        tbl: @PgoEdgeTable,
+        n: u64,
+        i: u64,
+        machine_id: u64,
+        src_block: u32,
+        dst_block: u32
+    ) -> OptU64
+        requires n <= MAX_PGO_EDGES
+        terminates?
+    {
+        transition i < n {
+            true -> step(tbl, n, i, machine_id, src_block, dst_block),
+            _ -> OptU64 { some: false, val: 0u64 }
+        }
+    }
+
+    machine step(
+        tbl: @PgoEdgeTable,
+        n: u64,
+        i: u64,
+        machine_id: u64,
+        src_block: u32,
+        dst_block: u32
+    ) -> OptU64
+        requires n <= MAX_PGO_EDGES, i < n
+        terminates?
+    {
+        let e: PgoEdgeEntry = tbl.entries[i];
+        transition e.machine_id == machine_id && e.src_block == src_block && e.dst_block == dst_block {
+            true -> OptU64 { some: true, val: e.count },
+            _ -> scan(tbl, n, i + 1u64, machine_id, src_block, dst_block)
+        }
+    }
+}
+
+// --- 2. Branch Predicate & Opcode Inversion (`branch_flip.rs` 1:1) ---
+
+public machine invert_predicate(
+    pred: u8
+) -> u8
+    terminates?
+{
+    transition pred {
+        0u8 -> PRED_ZERO,
+        1u8 -> PRED_NON_ZERO,
+        2u8 -> PRED_BR_ZERO_I64,
+        3u8 -> PRED_BR_NON_ZERO_I64,
+        4u8 -> PRED_U64_GE,
+        5u8 -> PRED_U64_LT,
+        6u8 -> PRED_I64_GE,
+        7u8 -> PRED_I64_LT,
+        8u8 -> PRED_U64_GT,
+        9u8 -> PRED_U64_LE,
+        _ -> pred
+    }
+}
+
+// Invert AArch64 `b.<cond> imm19` or `cbz`/`cbnz` 32-bit instruction word.
+public machine invert_aarch64_cond_word(
+    word: u32
+) -> OptU32
+    terminates?
+{
+    // `b.<cond> imm19`: top 8 bits = 0x54, bit 4 = 0. XOR bit 0 inverts condition.
+    let is_bcond: bool = (word & 4278190096u32) == 1409286144u32;
+    // `cbz`/`cbnz` (32-bit 0x34/0x35 or 64-bit 0xb4/0xb5): bit 24 distinguishes cbz vs cbnz.
+    let is_cbz: bool = (word & 2113929216u32) == 872415232u32;
+    transition {
+        is_bcond -> OptU32 { some: true, val: word ^ 1u32 },
+        is_cbz -> OptU32 { some: true, val: word ^ 16777216u32 },
+        _ -> OptU32 { some: false, val: 0u32 }
+    }
+}
+
+// Invert x86-64 short `jcc rel8` opcode byte (`0x70..=0x7f`).
+public machine invert_x86_jcc_rel8(
+    op: u8
+) -> OptU8
+    terminates?
+{
+    transition op >= 112u8 && op <= 127u8 {
+        true -> OptU8 { some: true, val: op ^ 1u8 },
+        _ -> OptU8 { some: false, val: 0u8 }
+    }
+}
+
+// Invert x86-64 near `jcc rel32` second opcode byte (`0x0f`, `0x80..=0x8f`).
+public machine invert_x86_jcc_rel32(
+    op0: u8,
+    op1: u8
+) -> OptU8
+    terminates?
+{
+    transition op0 == 15u8 && op1 >= 128u8 && op1 <= 143u8 {
+        true -> OptU8 { some: true, val: op1 ^ 1u8 },
+        _ -> OptU8 { some: false, val: 0u8 }
+    }
+}
+
+// --- 3. CFG Function Representation ---
+
+public data CfgBlock [copy] {
+    block_id: u32;
+    term_kind: u8;
+    taken_block: u32;
+    fall_block: u32;
+    cond_pred: u8;
+    has_call: u8;
+    has_return: u8;
+    directly_cold: u8;
+    can_flip: u8;
+}
+
+public data CfgFunction [copy] {
+    machine_id: u64;
+    block_count: u64;
+    blocks: [CfgBlock; 64];
+}
+
+public machine cfg_init(
+    cfg: @mutable CfgFunction,
+    machine_id: u64
+)
+    terminates?
+{
+    cfg.machine_id = machine_id;
+    cfg.block_count = 0u64;
+}
+
+public machine cfg_push_block(
+    cfg: @mutable CfgFunction,
+    blk: CfgBlock
+) -> bool
+    terminates?
+{
+    let n: u64 = cfg.block_count;
+    transition n < MAX_LAYOUT_BLOCKS {
+        true -> {
+            cfg.blocks[n] = blk;
+            cfg.block_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine cfg_index_of(
+    cfg: @CfgFunction,
+    n: u64,
+    block_id: u32
+) -> u64
+    requires n <= MAX_LAYOUT_BLOCKS
+    terminates?
+{
+    scan(cfg, n, 0u64, block_id)
+
+    machine scan(
+        cfg: @CfgFunction,
+        n: u64,
+        i: u64,
+        block_id: u32
+    ) -> u64
+        requires n <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> step(cfg, n, i, block_id),
+            _ -> NO_BLOCK
+        }
+    }
+
+    machine step(
+        cfg: @CfgFunction,
+        n: u64,
+        i: u64,
+        block_id: u32
+    ) -> u64
+        requires n <= MAX_LAYOUT_BLOCKS, i < n
+        terminates?
+    {
+        transition cfg.blocks[i].block_id == block_id {
+            true -> i,
+            _ -> scan(cfg, n, i + 1u64, block_id)
+        }
+    }
+}
+
+// --- 4. Static Branch-Weight Analyzer (`FunctionBranchWeights`) ---
+
+public data FunctionBranchWeights [copy] {
+    block_count: u64;
+    is_cold: [u8; 64];
+    in_loop: [u8; 64];
+    edge_count: u64;
+    edge_src: [u16; 128];
+    edge_dst: [u16; 128];
+    edge_w: [u64; 128];
+}
+
+public machine weights_edge_weight(
+    w: @FunctionBranchWeights,
+    src: u64,
+    dst: u64
+) -> u64
+    terminates?
+{
+    let ec: u64 = match w.edge_count <= MAX_LAYOUT_EDGES {
+        true -> w.edge_count,
+        _ -> MAX_LAYOUT_EDGES
+    };
+    scan(w, ec, 0u64, src, dst)
+
+    machine scan(
+        w: @FunctionBranchWeights,
+        ec: u64,
+        i: u64,
+        src: u64,
+        dst: u64
+    ) -> u64
+        requires ec <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition i < ec {
+            true -> step(w, ec, i, src, dst),
+            _ -> WEIGHT_WARM
+        }
+    }
+
+    machine step(
+        w: @FunctionBranchWeights,
+        ec: u64,
+        i: u64,
+        src: u64,
+        dst: u64
+    ) -> u64
+        requires ec <= MAX_LAYOUT_EDGES, i < ec
+        terminates?
+    {
+        transition (w.edge_src[i] as u64) == src && (w.edge_dst[i] as u64) == dst {
+            true -> w.edge_w[i],
+            _ -> scan(w, ec, i + 1u64, src, dst)
+        }
+    }
+}
+
+// Analyze static branch priors + empirical PGO edge counts for one function.
+public machine analyze_branch_weights(
+    cfg: @CfgFunction,
+    profile: @PgoEdgeTable,
+    out: @mutable FunctionBranchWeights
+) -> bool
+    terminates?
+{
+    let count: u64 = cfg.block_count;
+    transition count <= MAX_LAYOUT_BLOCKS {
+        true -> run_analyze(cfg, count, profile, out),
+        _ -> false
+    }
+
+    machine run_analyze(
+        cfg: @CfgFunction,
+        count: u64,
+        profile: @PgoEdgeTable,
+        out: @mutable FunctionBranchWeights
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        out.block_count = count;
+        out.edge_count = 0u64;
+
+        // Per-block adjacency (at most 2 outgoing edges per block).
+        mutable succ_cnt: [u8; 64];
+        mutable succ0: [u64; 64];
+        mutable succ1: [u64; 64];
+        mutable cond_has: [u8; 64];
+        mutable cond_taken: [u64; 64];
+        mutable cond_fall: [u64; 64];
+        mutable directly_cold: [u8; 64];
+        mutable is_cold: [u8; 64];
+
+        // Extract CFG edges and direct cold markers.
+        extract_blocks(
+            cfg,
+            count,
+            0u64,
+            @mutable succ_cnt,
+            @mutable succ0,
+            @mutable succ1,
+            @mutable cond_has,
+            @mutable cond_taken,
+            @mutable cond_fall,
+            @mutable directly_cold
+        );
+
+        // Entry block (index 0) is never cold.
+        if_nonzero_clear0(count, @mutable directly_cold);
+        copy_u8_arr(@directly_cold, @mutable is_cold, count, 0u64);
+
+        // Cold conditional-only call detour detection:
+        // non-entry block with call, no return, >= 1 pred, where every pred is a
+        // conditional branch whose sibling arm is non-call and non-cold.
+        mark_cold_call_detours(cfg, count, 1u64, @succ_cnt, @succ0, @succ1, @cond_has, @cond_taken, @cond_fall, @directly_cold, @mutable is_cold);
+
+        // Backward fixed-point: non-entry block whose every successor is cold is cold.
+        propagate_cold_fixpoint(count, 0u64, @succ_cnt, @succ0, @succ1, @mutable is_cold);
+
+        // DFS back-edge detection from entry block 0.
+        mutable back_src: [u16; 128];
+        mutable back_dst: [u16; 128];
+        let raw_back: u64 = find_back_edges(count, @succ_cnt, @succ0, @succ1, @mutable back_src, @mutable back_dst);
+        let back_cnt: u64 = match raw_back <= MAX_LAYOUT_EDGES {
+            true -> raw_back,
+            _ -> MAX_LAYOUT_EDGES
+        };
+
+        // Natural loop-body detection via backward reachability from each back-edge tail.
+        mutable in_loop: [u8; 64];
+        mark_natural_loops(count, back_cnt, 0u64, @back_src, @back_dst, @succ_cnt, @succ0, @succ1, @mutable in_loop);
+
+        // Assign edge weights (empirical overrides static) and collect empirical incoming sums.
+        mutable emp_has: [u8; 64];
+        mutable emp_sum: [u64; 64];
+        assign_edges(
+            cfg,
+            count,
+            0u64,
+            profile,
+            @succ_cnt,
+            @succ0,
+            @succ1,
+            @is_cold,
+            @in_loop,
+            @back_src,
+            @back_dst,
+            back_cnt,
+            @mutable emp_has,
+            @mutable emp_sum,
+            out
+        );
+
+        // Empirical profile overrides static coldness for non-entry blocks with profiled incoming edges.
+        apply_empirical_coldness(count, 1u64, @emp_has, @emp_sum, @mutable is_cold);
+
+        // Publish final `is_cold` and `in_loop` arrays.
+        copy_u8_arr(@is_cold, @mutable out.is_cold, count, 0u64);
+        copy_u8_arr(@in_loop, @mutable out.in_loop, count, 0u64);
+        true
+    }
+
+    machine if_nonzero_clear0(
+        count: u64,
+        arr: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition count > 0u64 {
+            true -> {
+                arr[0u64] = 0u8;
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine copy_u8_arr(
+        src: @[u8; 64],
+        dst: @mutable [u8; 64],
+        n: u64,
+        i: u64
+    )
+        requires n <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_u8_arr(src, dst, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine extract_blocks(
+        cfg: @CfgFunction,
+        count: u64,
+        i: u64,
+        succ_cnt: @mutable [u8; 64],
+        succ0: @mutable [u64; 64],
+        succ1: @mutable [u64; 64],
+        cond_has: @mutable [u8; 64],
+        cond_taken: @mutable [u64; 64],
+        cond_fall: @mutable [u64; 64],
+        directly_cold: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                let b: CfgBlock = cfg.blocks[i];
+                let dc: u8 = match b.directly_cold != 0u8 || b.term_kind == TERM_TRAP {
+                    true -> 1u8,
+                    _ -> 0u8
+                };
+                directly_cold[i] = dc;
+                succ_cnt[i] = 0u8;
+                cond_has[i] = 0u8;
+                extract_term(cfg, count, i, b, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall);
+                extract_blocks(cfg, count, i + 1u64, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine extract_term(
+        cfg: @CfgFunction,
+        count: u64,
+        i: u64,
+        b: CfgBlock,
+        succ_cnt: @mutable [u8; 64],
+        succ0: @mutable [u64; 64],
+        succ1: @mutable [u64; 64],
+        cond_has: @mutable [u8; 64],
+        cond_taken: @mutable [u64; 64],
+        cond_fall: @mutable [u64; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, i < count
+        terminates?
+    {
+        transition b.term_kind {
+            1u8 -> {
+                let dst: u64 = cfg_index_of(cfg, count, b.taken_block);
+                transition dst < count {
+                    true -> {
+                        succ0[i] = dst;
+                        succ_cnt[i] = 1u8;
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            2u8 -> {
+                let t: u64 = cfg_index_of(cfg, count, b.taken_block);
+                let f: u64 = cfg_index_of(cfg, count, b.fall_block);
+                add_cond_succs(count, i, t, f, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine add_cond_succs(
+        count: u64,
+        i: u64,
+        t: u64,
+        f: u64,
+        succ_cnt: @mutable [u8; 64],
+        succ0: @mutable [u64; 64],
+        succ1: @mutable [u64; 64],
+        cond_has: @mutable [u8; 64],
+        cond_taken: @mutable [u64; 64],
+        cond_fall: @mutable [u64; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, i < count
+        terminates?
+    {
+        transition {
+            t < count && f < count -> {
+                succ0[i] = t;
+                succ1[i] = f;
+                succ_cnt[i] = 2u8;
+                cond_has[i] = 1u8;
+                cond_taken[i] = t;
+                cond_fall[i] = f;
+            },
+            t < count -> {
+                succ0[i] = t;
+                succ_cnt[i] = 1u8;
+            },
+            f < count -> {
+                succ0[i] = f;
+                succ_cnt[i] = 1u8;
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine has_edge(
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        u: u64,
+        v: u64
+    ) -> bool
+        requires u < MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        let sc: u8 = succ_cnt[u];
+        (sc >= 1u8 && succ0[u] == v) || (sc >= 2u8 && succ1[u] == v)
+    }
+
+    machine mark_cold_call_detours(
+        cfg: @CfgFunction,
+        count: u64,
+        blk: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        cond_has: @[u8; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        directly_cold: @[u8; 64],
+        is_cold: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition blk < count {
+            true -> {
+                let b: CfgBlock = cfg.blocks[blk];
+                let elig: bool = is_cold[blk] == 0u8 && b.has_call != 0u8 && b.has_return == 0u8 && b.term_kind != TERM_RETURN;
+                check_detour(cfg, count, blk, elig, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold, is_cold);
+                mark_cold_call_detours(cfg, count, blk + 1u64, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold, is_cold)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine check_detour(
+        cfg: @CfgFunction,
+        count: u64,
+        blk: u64,
+        elig: bool,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        cond_has: @[u8; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        directly_cold: @[u8; 64],
+        is_cold: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, blk < count
+        terminates?
+    {
+        transition elig {
+            true -> {
+                let ok: bool = all_preds_cold_call(cfg, count, blk, 0u64, false, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold);
+                transition ok {
+                    true -> {
+                        is_cold[blk] = 1u8;
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine all_preds_cold_call(
+        cfg: @CfgFunction,
+        count: u64,
+        blk: u64,
+        p: u64,
+        saw_pred: bool,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        cond_has: @[u8; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        directly_cold: @[u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS, blk < count
+        terminates?
+    {
+        transition p < count {
+            true -> {
+                let is_pred: bool = has_edge(succ_cnt, succ0, succ1, p, blk);
+                transition is_pred {
+                    true -> check_pred_sibling(cfg, count, blk, p, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold),
+                    _ -> all_preds_cold_call(cfg, count, blk, p + 1u64, saw_pred, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold)
+                }
+            },
+            _ -> saw_pred
+        }
+    }
+
+    machine check_pred_sibling(
+        cfg: @CfgFunction,
+        count: u64,
+        blk: u64,
+        p: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        cond_has: @[u8; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        directly_cold: @[u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS, blk < count, p < count
+        terminates?
+    {
+        transition cond_has[p] != 0u8 {
+            true -> {
+                let sib: u64 = match cond_taken[p] == blk {
+                    true -> cond_fall[p],
+                    _ -> cond_taken[p]
+                };
+                transition sib < count && sib != blk && cfg.blocks[sib].has_call == 0u8 && directly_cold[sib] == 0u8 {
+                    true -> all_preds_cold_call(cfg, count, blk, p + 1u64, true, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine propagate_cold_fixpoint(
+        count: u64,
+        iter: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        is_cold: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition iter < count {
+            true -> {
+                let changed: bool = propagate_once(count, 1u64, false, succ_cnt, succ0, succ1, is_cold);
+                transition changed {
+                    true -> propagate_cold_fixpoint(count, iter + 1u64, succ_cnt, succ0, succ1, is_cold),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine propagate_once(
+        count: u64,
+        blk: u64,
+        changed: bool,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        is_cold: @mutable [u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition blk < count {
+            true -> {
+                let sc: u8 = succ_cnt[blk];
+                let all_cold: bool = is_cold[blk] == 0u8 && sc > 0u8 && succs_all_cold(count, sc, succ0[blk], succ1[blk], is_cold);
+                let next_ch: bool = match all_cold {
+                    true -> {
+                        is_cold[blk] = 1u8;
+                        true
+                    },
+                    _ -> changed
+                };
+                propagate_once(count, blk + 1u64, next_ch, succ_cnt, succ0, succ1, is_cold)
+            },
+            _ -> changed
+        }
+    }
+
+    machine succs_all_cold(
+        count: u64,
+        sc: u8,
+        s0: u64,
+        s1: u64,
+        is_cold: @[u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        let c0: bool = s0 < count && is_cold[s0] != 0u8;
+        let c1: bool = sc < 2u8 || (s1 < count && is_cold[s1] != 0u8);
+        c0 && c1
+    }
+
+    // Iterative 3-color DFS from entry (0) to detect loop back-edges.
+    machine find_back_edges(
+        count: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        back_src: @mutable [u16; 128],
+        back_dst: @mutable [u16; 128]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition count > 0u64 {
+            true -> {
+                mutable state: [u8; 64];
+                mutable stack_u: [u64; 64];
+                mutable stack_e: [u8; 64];
+                state [0u64] = 1u8;
+                stack_u[0u64] = 0u64;
+                stack_e[0u64] = 0u8;
+                dfs_loop(count, 1u64, 0u64, 0u64, succ_cnt, succ0, succ1, @mutable state, @mutable stack_u, @mutable stack_e, back_src, back_dst)
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine dfs_loop(
+        count: u64,
+        sp: u64,
+        back_cnt: u64,
+        steps: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        state: @mutable [u8; 64],
+        stack_u: @mutable [u64; 64],
+        stack_e: @mutable [u8; 64],
+        back_src: @mutable [u16; 128],
+        back_dst: @mutable [u16; 128]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition sp > 0u64 && steps < 512u64 {
+            true -> dfs_step(count, sp - 1u64, back_cnt, steps + 1u64, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst),
+            _ -> back_cnt
+        }
+    }
+
+    machine dfs_step(
+        count: u64,
+        top: u64,
+        back_cnt: u64,
+        steps: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        state: @mutable [u8; 64],
+        stack_u: @mutable [u64; 64],
+        stack_e: @mutable [u8; 64],
+        back_src: @mutable [u16; 128],
+        back_dst: @mutable [u16; 128]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, top < MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        let u: u64 = stack_u[top];
+        let eidx: u8 = stack_e[top];
+        transition u < count {
+            true -> {
+                let sc: u8 = succ_cnt[u];
+                transition eidx < sc && eidx < 2u8 {
+                    true -> {
+                        let v: u64 = match eidx == 0u8 {
+                            true -> succ0[u],
+                            _ -> succ1[u]
+                        };
+                        stack_e[top] = eidx + 1u8;
+                        dfs_visit_edge(count, top + 1u64, u, v, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+                    },
+                    _ -> {
+                        state [u] = 2u8;
+                        dfs_loop(count, top, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+                    }
+                }
+            },
+            _ -> dfs_loop(count, top, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+        }
+    }
+
+    machine dfs_visit_edge(
+        count: u64,
+        sp: u64,
+        u: u64,
+        v: u64,
+        back_cnt: u64,
+        steps: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        state: @mutable [u8; 64],
+        stack_u: @mutable [u64; 64],
+        stack_e: @mutable [u8; 64],
+        back_src: @mutable [u16; 128],
+        back_dst: @mutable [u16; 128]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, u < count, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition v < count {
+            true -> {
+                let st: u8 = state [v];
+                transition {
+                    st == 0u8 && sp < MAX_LAYOUT_BLOCKS -> {
+                        state [v] = 1u8;
+                        stack_u[sp] = v;
+                        stack_e[sp] = 0u8;
+                        dfs_loop(count, sp + 1u64, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+                    },
+                    st == 1u8 && back_cnt < MAX_LAYOUT_EDGES -> {
+                        back_src[back_cnt] = u as u16;
+                        back_dst[back_cnt] = v as u16;
+                        dfs_loop(count, sp, back_cnt + 1u64, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+                    },
+                    _ -> dfs_loop(count, sp, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+                }
+            },
+            _ -> dfs_loop(count, sp, back_cnt, steps, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst)
+        }
+    }
+
+    machine mark_natural_loops(
+        count: u64,
+        back_cnt: u64,
+        bi: u64,
+        back_src: @[u16; 128],
+        back_dst: @[u16; 128],
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        in_loop: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition bi < back_cnt {
+            true -> {
+                let tail: u64 = back_src[bi] as u64;
+                let header: u64 = back_dst[bi] as u64;
+                mark_one_loop(count, tail, header, succ_cnt, succ0, succ1, in_loop);
+                mark_natural_loops(count, back_cnt, bi + 1u64, back_src, back_dst, succ_cnt, succ0, succ1, in_loop)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine mark_one_loop(
+        count: u64,
+        tail: u64,
+        header: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        in_loop: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition header < count && tail < count {
+            true -> {
+                in_loop[header] = 1u8;
+                transition in_loop[tail] == 0u8 {
+                    true -> {
+                        in_loop[tail] = 1u8;
+                        mutable q: [u64; 64];
+                        q[0u64] = tail;
+                        bfs_preds(count, header, 0u64, 1u64, succ_cnt, succ0, succ1, @mutable q, in_loop)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine bfs_preds(
+        count: u64,
+        header: u64,
+        q_head: u64,
+        q_tail: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        q: @mutable [u64; 64],
+        in_loop: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, q_tail <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition q_head < q_tail && q_head < MAX_LAYOUT_BLOCKS {
+            true -> {
+                let curr: u64 = q[q_head];
+                let raw_tail: u64 = enqueue_preds(count, header, curr, 0u64, q_tail, succ_cnt, succ0, succ1, q, in_loop);
+                let next_tail: u64 = match raw_tail <= MAX_LAYOUT_BLOCKS {
+                    true -> raw_tail,
+                    _ -> MAX_LAYOUT_BLOCKS
+                };
+                bfs_preds(count, header, q_head + 1u64, next_tail, succ_cnt, succ0, succ1, q, in_loop)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine enqueue_preds(
+        count: u64,
+        header: u64,
+        curr: u64,
+        p: u64,
+        q_tail: u64,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        q: @mutable [u64; 64],
+        in_loop: @mutable [u8; 64]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, q_tail <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition p < count {
+            true -> {
+                let can_add: bool = p != header && in_loop[p] == 0u8 && has_edge(succ_cnt, succ0, succ1, p, curr) && q_tail < MAX_LAYOUT_BLOCKS;
+                let nt: u64 = match can_add && q_tail < MAX_LAYOUT_BLOCKS {
+                    true -> {
+                        in_loop[p] = 1u8;
+                        q[q_tail] = p;
+                        q_tail + 1u64
+                    },
+                    _ -> q_tail
+                };
+                enqueue_preds(count, header, curr, p + 1u64, nt, succ_cnt, succ0, succ1, q, in_loop)
+            },
+            _ -> q_tail
+        }
+    }
+
+    machine is_back_edge(
+        back_src: @[u16; 128],
+        back_dst: @[u16; 128],
+        back_cnt: u64,
+        i: u64,
+        src: u64,
+        dst: u64
+    ) -> bool
+        requires back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition i < back_cnt {
+            true ->
+                match (back_src[i] as u64) == src && (back_dst[i] as u64) == dst {
+                    true -> true,
+                    _ -> is_back_edge(back_src, back_dst, back_cnt, i + 1u64, src, dst)
+                },
+            _ -> false
+        }
+    }
+
+    machine assign_edges(
+        cfg: @CfgFunction,
+        count: u64,
+        src: u64,
+        profile: @PgoEdgeTable,
+        succ_cnt: @[u8; 64],
+        succ0: @[u64; 64],
+        succ1: @[u64; 64],
+        is_cold: @[u8; 64],
+        in_loop: @[u8; 64],
+        back_src: @[u16; 128],
+        back_dst: @[u16; 128],
+        back_cnt: u64,
+        emp_has: @mutable [u8; 64],
+        emp_sum: @mutable [u64; 64],
+        out: @mutable FunctionBranchWeights
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition src < count {
+            true -> {
+                let sc: u8 = succ_cnt[src];
+                if_assign_one(cfg, count, src, sc >= 1u8, succ0[src], profile, is_cold, in_loop, back_src, back_dst, back_cnt, emp_has, emp_sum, out);
+                if_assign_one(cfg, count, src, sc >= 2u8, succ1[src], profile, is_cold, in_loop, back_src, back_dst, back_cnt, emp_has, emp_sum, out);
+                assign_edges(cfg, count, src + 1u64, profile, succ_cnt, succ0, succ1, is_cold, in_loop, back_src, back_dst, back_cnt, emp_has, emp_sum, out)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine if_assign_one(
+        cfg: @CfgFunction,
+        count: u64,
+        src: u64,
+        active: bool,
+        dst: u64,
+        profile: @PgoEdgeTable,
+        is_cold: @[u8; 64],
+        in_loop: @[u8; 64],
+        back_src: @[u16; 128],
+        back_dst: @[u16; 128],
+        back_cnt: u64,
+        emp_has: @mutable [u8; 64],
+        emp_sum: @mutable [u64; 64],
+        out: @mutable FunctionBranchWeights
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, src < count, back_cnt <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition active && dst < count {
+            true -> {
+                let src_id: u32 = cfg.blocks[src].block_id;
+                let dst_id: u32 = cfg.blocks[dst].block_id;
+                let emp: OptU64 = pgo_lookup_edge(profile, cfg.machine_id, src_id, dst_id);
+                let w: u64 = match emp.some {
+                    true -> {
+                        emp_has[dst] = 1u8;
+                        emp_sum[dst] = sat_add_u64(emp_sum[dst], emp.val);
+                        emp.val
+                    },
+                    _ ->
+                        match is_cold[dst] != 0u8 {
+                            true -> WEIGHT_COLD,
+                            _ ->
+                                match is_back_edge(back_src, back_dst, back_cnt, 0u64, src, dst) || (in_loop[src] != 0u8 && in_loop[dst] != 0u8) {
+                                    true -> WEIGHT_HOT,
+                                    _ -> WEIGHT_WARM
+                                }
+                        }
+                };
+                record_weight(out, src, dst, w)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine record_weight(
+        out: @mutable FunctionBranchWeights,
+        src: u64,
+        dst: u64,
+        w: u64
+    )
+        requires src < MAX_LAYOUT_BLOCKS, dst < MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        let ec: u64 = out.edge_count;
+        transition ec < MAX_LAYOUT_EDGES {
+            true -> {
+                out.edge_src[ec] = src as u16;
+                out.edge_dst[ec] = dst as u16;
+                out.edge_w[ec] = w;
+                out.edge_count = ec + 1u64;
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine apply_empirical_coldness(
+        count: u64,
+        blk: u64,
+        emp_has: @[u8; 64],
+        emp_sum: @[u64; 64],
+        is_cold: @mutable [u8; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition blk < count {
+            true -> {
+                set_emp_cold(blk, emp_has, emp_sum, is_cold);
+                apply_empirical_coldness(count, blk + 1u64, emp_has, emp_sum, is_cold)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine set_emp_cold(
+        blk: u64,
+        emp_has: @[u8; 64],
+        emp_sum: @[u64; 64],
+        is_cold: @mutable [u8; 64]
+    )
+        requires blk < MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition emp_has[blk] != 0u8 {
+            true -> {
+                is_cold[blk] = match emp_sum[blk] > 0u64 {
+                    true -> 0u8,
+                    _ -> 1u8
+                };
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// --- 5. Pettis-Hansen Hot/Cold Trace Chaining + Branch Inversion ---
+
+public data BlockLayoutPlan [copy] {
+    block_count: u64;
+    // Permutation of original block indices (`0..block_count`), strictly `order[0] == 0`.
+    order: [u64; 64];
+    // Indexed by original block index: `1` if that block's conditional branch was inverted.
+    flipped_conditionals: [u8; 64];
+    // Indexed by new position in `order`: `1` if unconditional jump at `order[pos]` targets `order[pos + 1]`.
+    elide_jump: [u8; 64];
+}
+
+machine init_identity_plan(
+    count: u64,
+    out: @mutable BlockLayoutPlan
+)
+    requires count <= MAX_LAYOUT_BLOCKS
+    terminates?
+{
+    out.block_count = count;
+    fill(count, 0u64, out)
+
+    machine fill(
+        count: u64,
+        i: u64,
+        out: @mutable BlockLayoutPlan
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                out.order[i] = i;
+                out.flipped_conditionals[i] = 0u8;
+                out.elide_jump[i] = 0u8;
+                fill(count, i + 1u64, out)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine chain_head(
+    preceding: @[u64; 64],
+    node: u64,
+    steps: u64
+) -> u64
+    requires node < MAX_LAYOUT_BLOCKS
+    terminates?
+{
+    transition steps < MAX_LAYOUT_BLOCKS {
+        true -> {
+            let p: u64 = preceding[node];
+            transition p < MAX_LAYOUT_BLOCKS {
+                true -> chain_head(preceding, p, steps + 1u64),
+                _ -> node
+            }
+        },
+        _ -> node
+    }
+}
+
+// Compute a deterministic hot/cold basic-block layout plan using Pettis-Hansen
+// trace chaining with safe conditional-branch sense inversion.
+public machine compute_block_order(
+    cfg: @CfgFunction,
+    weights: @FunctionBranchWeights,
+    out: @mutable BlockLayoutPlan
+) -> bool
+    terminates?
+{
+    let count: u64 = cfg.block_count;
+    transition count <= MAX_LAYOUT_BLOCKS {
+        true -> {
+            init_identity_plan(count, out);
+            transition count <= 1u64 {
+                true -> true,
+                _ -> run_layout(cfg, weights, count, out)
+            }
+        },
+        _ -> false
+    }
+
+    machine run_layout(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        out: @mutable BlockLayoutPlan
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS, count > 1u64
+        terminates?
+    {
+        mutable following: [u64; 64];
+        mutable preceding: [u64; 64];
+        init_none_u64(count, 0u64, @mutable following);
+        init_none_u64(count, 0u64, @mutable preceding);
+
+        // Conditional branches and unconditional jumps.
+        mutable cond_src: [u64; 64];
+        mutable cond_taken: [u64; 64];
+        mutable cond_fall: [u64; 64];
+        mutable jmp_src: [u64; 64];
+        mutable jmp_dst: [u64; 64];
+
+        // Incoming edges flat list for Phase 3 affinity scoring.
+        mutable in_src: [u64; 128];
+        mutable in_dst: [u64; 128];
+        mutable in_w: [u64; 128];
+        mutable counts: [u64; 3]; // [cond_cnt, jmp_cnt, in_cnt]
+
+        let seed_ok: bool = seed_chains(
+            cfg,
+            weights,
+            count,
+            0u64,
+            @mutable following,
+            @mutable preceding,
+            @mutable cond_src,
+            @mutable cond_taken,
+            @mutable cond_fall,
+            @mutable jmp_src,
+            @mutable jmp_dst,
+            @mutable in_src,
+            @mutable in_dst,
+            @mutable in_w,
+            @mutable counts
+        );
+
+        transition seed_ok && verify_acyclic(count, @following, @preceding) {
+            true ->
+                finish_phases(
+                    cfg,
+                    weights,
+                    count,
+                    counts[0u64],
+                    counts[1u64],
+                    counts[2u64],
+                    @mutable following,
+                    @mutable preceding,
+                    @cond_src,
+                    @cond_taken,
+                    @cond_fall,
+                    @jmp_src,
+                    @jmp_dst,
+                    @in_src,
+                    @in_dst,
+                    @in_w,
+                    out
+                ),
+            _ -> {
+                init_identity_plan(count, out);
+                true
+            }
+        }
+    }
+
+    machine init_none_u64(
+        count: u64,
+        i: u64,
+        arr: @mutable [u64; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < count {
+            true -> {
+                arr[i] = NO_BLOCK;
+                init_none_u64(count, i + 1u64, arr)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine seed_chains(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        src: u64,
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64],
+        cond_src: @mutable [u64; 64],
+        cond_taken: @mutable [u64; 64],
+        cond_fall: @mutable [u64; 64],
+        jmp_src: @mutable [u64; 64],
+        jmp_dst: @mutable [u64; 64],
+        in_src: @mutable [u64; 128],
+        in_dst: @mutable [u64; 128],
+        in_w: @mutable [u64; 128],
+        counts: @mutable [u64; 3]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition src < count {
+            true -> {
+                let b: CfgBlock = cfg.blocks[src];
+                let ok: bool = seed_one(
+                    cfg,
+                    weights,
+                    count,
+                    src,
+                    b,
+                    following,
+                    preceding,
+                    cond_src,
+                    cond_taken,
+                    cond_fall,
+                    jmp_src,
+                    jmp_dst,
+                    in_src,
+                    in_dst,
+                    in_w,
+                    counts
+                );
+                transition ok {
+                    true ->
+                        seed_chains(
+                            cfg,
+                            weights,
+                            count,
+                            src + 1u64,
+                            following,
+                            preceding,
+                            cond_src,
+                            cond_taken,
+                            cond_fall,
+                            jmp_src,
+                            jmp_dst,
+                            in_src,
+                            in_dst,
+                            in_w,
+                            counts
+                        ),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine push_incoming(
+        in_src: @mutable [u64; 128],
+        in_dst: @mutable [u64; 128],
+        in_w: @mutable [u64; 128],
+        counts: @mutable [u64; 3],
+        s: u64,
+        d: u64,
+        w: u64
+    )
+        terminates?
+    {
+        let ic: u64 = counts[2u64];
+        transition ic < MAX_LAYOUT_EDGES {
+            true -> {
+                in_src[ic] = s;
+                in_dst[ic] = d;
+                in_w[ic] = w;
+                counts[2u64] = ic + 1u64;
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine seed_one(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        src: u64,
+        b: CfgBlock,
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64],
+        cond_src: @mutable [u64; 64],
+        cond_taken: @mutable [u64; 64],
+        cond_fall: @mutable [u64; 64],
+        jmp_src: @mutable [u64; 64],
+        jmp_dst: @mutable [u64; 64],
+        in_src: @mutable [u64; 128],
+        in_dst: @mutable [u64; 128],
+        in_w: @mutable [u64; 128],
+        counts: @mutable [u64; 3]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS, src < count
+        terminates?
+    {
+        transition b.term_kind {
+            1u8 -> {
+                let dst: u64 = cfg_index_of(cfg, count, b.taken_block);
+                let jc: u64 = counts[1u64];
+                transition dst < count && jc < MAX_LAYOUT_BLOCKS {
+                    true -> {
+                        jmp_src[jc] = src;
+                        jmp_dst[jc] = dst;
+                        counts[1u64] = jc + 1u64;
+                        push_incoming(in_src, in_dst, in_w, counts, src, dst, weights_edge_weight(weights, src, dst));
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            2u8 -> {
+                let taken: u64 = cfg_index_of(cfg, count, b.taken_block);
+                let fall: u64 = cfg_index_of(cfg, count, b.fall_block);
+                let cc: u64 = counts[0u64];
+                transition taken < count && fall < count && cc < MAX_LAYOUT_BLOCKS {
+                    true -> {
+                        transition fall != 0u64 && fall != src && preceding[fall] == NO_BLOCK {
+                            true -> {
+                                following[src] = fall;
+                                preceding[fall] = src;
+                                cond_src[cc] = src;
+                                cond_taken[cc] = taken;
+                                cond_fall[cc] = fall;
+                                counts[0u64] = cc + 1u64;
+                                push_incoming(in_src, in_dst, in_w, counts, src, taken, weights_edge_weight(weights, src, taken));
+                                push_incoming(in_src, in_dst, in_w, counts, src, fall, weights_edge_weight(weights, src, fall));
+                                true
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine verify_acyclic(
+        count: u64,
+        following: @[u64; 64],
+        preceding: @[u64; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        mutable visited: [u8; 64];
+        let ok_walk: bool = walk_roots(count, 0u64, following, preceding, @mutable visited);
+        ok_walk && all_visited(count, 0u64, @visited)
+    }
+
+    machine walk_roots(
+        count: u64,
+        root: u64,
+        following: @[u64; 64],
+        preceding: @[u64; 64],
+        visited: @mutable [u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition root < count {
+            true -> {
+                let ok: bool = match preceding[root] == NO_BLOCK {
+                    true -> walk_chain(count, root, 0u64, following, visited),
+                    _ -> true
+                };
+                transition ok {
+                    true -> walk_roots(count, root + 1u64, following, preceding, visited),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine walk_chain(
+        count: u64,
+        cur: u64,
+        steps: u64,
+        following: @[u64; 64],
+        visited: @mutable [u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition cur < count {
+            true -> {
+                transition steps < MAX_LAYOUT_BLOCKS && visited[cur] == 0u8 {
+                    true -> {
+                        visited[cur] = 1u8;
+                        walk_chain(count, following[cur], steps + 1u64, following, visited)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine all_visited(
+        count: u64,
+        i: u64,
+        visited: @[u8; 64]
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < count {
+            true ->
+                match visited[i] != 0u8 {
+                    true -> all_visited(count, i + 1u64, visited),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine finish_phases(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        cond_cnt: u64,
+        jmp_cnt: u64,
+        in_cnt: u64,
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64],
+        cond_src: @[u64; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        jmp_src: @[u64; 64],
+        jmp_dst: @[u64; 64],
+        in_src: @[u64; 128],
+        in_dst: @[u64; 128],
+        in_w: @[u64; 128],
+        out: @mutable BlockLayoutPlan
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        let cc: u64 = match cond_cnt <= MAX_LAYOUT_BLOCKS {
+            true -> cond_cnt,
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+        let jc: u64 = match jmp_cnt <= MAX_LAYOUT_BLOCKS {
+            true -> jmp_cnt,
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+        let ic: u64 = match in_cnt <= MAX_LAYOUT_EDGES {
+            true -> in_cnt,
+            _ -> MAX_LAYOUT_EDGES
+        };
+
+        // Phase 1: Greedily flip conditional branches when taken arm is hotter than fallthrough.
+        mutable flip_used: [u8; 64];
+        phase1_flips(cfg, weights, count, cc, 0u64, cond_src, cond_taken, cond_fall, @mutable flip_used, following, preceding, out);
+
+        // Phase 2: Greedily merge unconditional jump chains without attaching cold onto warm/hot.
+        mutable jmp_used: [u8; 64];
+        phase2_jumps(weights, count, jc, 0u64, jmp_src, jmp_dst, @mutable jmp_used, following, preceding);
+
+        // Phase 3: Emit entry chain strictly first, then warm chains by affinity, then cold chains at tail.
+        mutable warm_heads: [u64; 64];
+        mutable cold_heads: [u64; 64];
+        mutable head_cnts: [u64; 2]; // [warm_cnt, cold_cnt]
+        collect_heads(weights, count, 1u64, preceding, @mutable warm_heads, @mutable cold_heads, @mutable head_cnts);
+
+        mutable placed: [u8; 64];
+        mutable warm_used: [u8; 64];
+        let raw_entry: u64 = emit_chain(count, 0u64, 0u64, following, @mutable placed, out);
+        let after_entry: u64 = match raw_entry <= MAX_LAYOUT_BLOCKS {
+            true -> raw_entry,
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+        let warm_cnt: u64 = match head_cnts[0u64] <= MAX_LAYOUT_BLOCKS {
+            true -> head_cnts[0u64],
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+        let cold_cnt: u64 = match head_cnts[1u64] <= MAX_LAYOUT_BLOCKS {
+            true -> head_cnts[1u64],
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+
+        let raw_warm: u64 = emit_warm_chains(
+            weights,
+            count,
+            warm_cnt,
+            ic,
+            0u64,
+            after_entry,
+            @warm_heads,
+            @mutable warm_used,
+            in_src,
+            in_dst,
+            in_w,
+            following,
+            @mutable placed,
+            out
+        );
+        let after_warm: u64 = match raw_warm <= MAX_LAYOUT_BLOCKS {
+            true -> raw_warm,
+            _ -> MAX_LAYOUT_BLOCKS
+        };
+        let final_len: u64 = emit_cold_chains(count, cold_cnt, 0u64, after_warm, @cold_heads, following, @mutable placed, out);
+
+        transition final_len == count && count > 0u64 && out.order[0u64] == 0u64 {
+            true -> {
+                compute_elide_jumps(cfg, count, 0u64, out);
+                true
+            },
+            _ -> {
+                init_identity_plan(count, out);
+                true
+            }
+        }
+    }
+
+    // Phase 1: repeatedly pick best eligible conditional flip candidate.
+    machine phase1_flips(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        cc: u64,
+        iter: u64,
+        cond_src: @[u64; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        flip_used: @mutable [u8; 64],
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64],
+        out: @mutable BlockLayoutPlan
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition iter < cc {
+            true -> {
+                let best: u64 = pick_best_flip(cfg, weights, count, cc, 0u64, NO_BLOCK, 0u8, 0u64, 0u64, NO_BLOCK, cond_src, cond_taken, cond_fall, flip_used);
+                transition best < cc {
+                    true -> {
+                        flip_used[best] = 1u8;
+                        let src: u64 = cond_src[best];
+                        let taken: u64 = cond_taken[best];
+                        let fall: u64 = cond_fall[best];
+                        try_commit_flip(count, src, taken, fall, following, preceding, out);
+                        phase1_flips(cfg, weights, count, cc, iter + 1u64, cond_src, cond_taken, cond_fall, flip_used, following, preceding, out)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine pick_best_flip(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        cc: u64,
+        i: u64,
+        best_i: u64,
+        best_cf: u8,
+        best_diff: u64,
+        best_wt: u64,
+        best_src: u64,
+        cond_src: @[u64; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        flip_used: @[u8; 64]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < cc {
+            true -> {
+                let src: u64 = cond_src[i];
+                let taken: u64 = cond_taken[i];
+                let fall: u64 = cond_fall[i];
+                let elig: bool = flip_used[i] == 0u8 && src < count && taken < count && fall < count && cfg.blocks[src].can_flip != 0u8;
+                transition elig {
+                    true ->
+                        eval_flip(
+                            cfg,
+                            weights,
+                            count,
+                            cc,
+                            i,
+                            src,
+                            taken,
+                            fall,
+                            best_i,
+                            best_cf,
+                            best_diff,
+                            best_wt,
+                            best_src,
+                            cond_src,
+                            cond_taken,
+                            cond_fall,
+                            flip_used
+                        ),
+                    _ ->
+                        pick_best_flip(
+                            cfg,
+                            weights,
+                            count,
+                            cc,
+                            i + 1u64,
+                            best_i,
+                            best_cf,
+                            best_diff,
+                            best_wt,
+                            best_src,
+                            cond_src,
+                            cond_taken,
+                            cond_fall,
+                            flip_used
+                        )
+                }
+            },
+            _ -> best_i
+        }
+    }
+
+    machine eval_flip(
+        cfg: @CfgFunction,
+        weights: @FunctionBranchWeights,
+        count: u64,
+        cc: u64,
+        i: u64,
+        src: u64,
+        taken: u64,
+        fall: u64,
+        best_i: u64,
+        best_cf: u8,
+        best_diff: u64,
+        best_wt: u64,
+        best_src: u64,
+        cond_src: @[u64; 64],
+        cond_taken: @[u64; 64],
+        cond_fall: @[u64; 64],
+        flip_used: @[u8; 64]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS, i < cc, src < count, taken < count, fall < count
+        terminates?
+    {
+        let wt: u64 = weights_edge_weight(weights, src, taken);
+        let wf: u64 = weights_edge_weight(weights, src, fall);
+        let cf_b: bool = weights.is_cold[fall] != 0u8 && weights.is_cold[taken] == 0u8;
+        let cf: u8 = match cf_b {
+            true -> 1u8,
+            _ -> 0u8
+        };
+        let want: bool = wt > wf || (cf_b && wt >= wf);
+        let diff: u64 = sat_sub_u64(wt, wf);
+        let better: bool = want && (best_i == NO_BLOCK || cf > best_cf || (cf == best_cf && diff > best_diff) || (cf == best_cf && diff == best_diff
+            && wt > best_wt) || (cf == best_cf && diff == best_diff && wt == best_wt && src < best_src));
+        transition better {
+            true -> pick_best_flip(cfg, weights, count, cc, i + 1u64, i, cf, diff, wt, src, cond_src, cond_taken, cond_fall, flip_used),
+            _ -> pick_best_flip(cfg, weights, count, cc, i + 1u64, best_i, best_cf, best_diff, best_wt, best_src, cond_src, cond_taken, cond_fall, flip_used)
+        }
+    }
+
+    machine try_commit_flip(
+        count: u64,
+        src: u64,
+        taken: u64,
+        fall: u64,
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64],
+        out: @mutable BlockLayoutPlan
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition src < count && taken < count && fall < count {
+            true -> {
+                let legal: bool = taken != 0u64 && taken != src && preceding[taken] == NO_BLOCK && chain_head(preceding, src, 0u64) != taken;
+                transition legal {
+                    true -> {
+                        following[src] = taken;
+                        preceding[fall] = NO_BLOCK;
+                        preceding[taken] = src;
+                        out.flipped_conditionals[src] = 1u8;
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    // Phase 2: repeatedly pick highest-weight unconditional jump candidate.
+    machine phase2_jumps(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        jc: u64,
+        iter: u64,
+        jmp_src: @[u64; 64],
+        jmp_dst: @[u64; 64],
+        jmp_used: @mutable [u8; 64],
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition iter < jc {
+            true -> {
+                let best: u64 = pick_best_jump(weights, count, jc, 0u64, NO_BLOCK, 0u64, 0u8, NO_BLOCK, jmp_src, jmp_dst, jmp_used);
+                transition best < jc {
+                    true -> {
+                        jmp_used[best] = 1u8;
+                        let src: u64 = jmp_src[best];
+                        let dst: u64 = jmp_dst[best];
+                        try_merge_jump(weights, count, src, dst, following, preceding);
+                        phase2_jumps(weights, count, jc, iter + 1u64, jmp_src, jmp_dst, jmp_used, following, preceding)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine pick_best_jump(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        jc: u64,
+        i: u64,
+        best_i: u64,
+        best_w: u64,
+        best_warm: u8,
+        best_src: u64,
+        jmp_src: @[u64; 64],
+        jmp_dst: @[u64; 64],
+        jmp_used: @[u8; 64]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < jc {
+            true -> {
+                let src: u64 = jmp_src[i];
+                let dst: u64 = jmp_dst[i];
+                transition jmp_used[i] == 0u8 && src < count && dst < count {
+                    true -> {
+                        let w: u64 = weights_edge_weight(weights, src, dst);
+                        let warm: u8 = match weights.is_cold[dst] == 0u8 {
+                            true -> 1u8,
+                            _ -> 0u8
+                        };
+                        let better: bool = best_i == NO_BLOCK || w > best_w || (w == best_w && warm > best_warm) || (w == best_w && warm == best_warm
+                            && src < best_src);
+                        transition better {
+                            true -> pick_best_jump(weights, count, jc, i + 1u64, i, w, warm, src, jmp_src, jmp_dst, jmp_used),
+                            _ -> pick_best_jump(weights, count, jc, i + 1u64, best_i, best_w, best_warm, best_src, jmp_src, jmp_dst, jmp_used)
+                        }
+                    },
+                    _ -> pick_best_jump(weights, count, jc, i + 1u64, best_i, best_w, best_warm, best_src, jmp_src, jmp_dst, jmp_used)
+                }
+            },
+            _ -> best_i
+        }
+    }
+
+    machine try_merge_jump(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        src: u64,
+        dst: u64,
+        following: @mutable [u64; 64],
+        preceding: @mutable [u64; 64]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition src < count && dst < count {
+            true -> {
+                let legal: bool = following[src] == NO_BLOCK && dst != 0u64 && dst != src && preceding[dst] == NO_BLOCK && chain_head(preceding, src, 0u64) != dst
+                    && !(weights.is_cold[src] == 0u8 && weights.is_cold[dst] != 0u8);
+                transition legal {
+                    true -> {
+                        following[src] = dst;
+                        preceding[dst] = src;
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine collect_heads(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        root: u64,
+        preceding: @[u64; 64],
+        warm_heads: @mutable [u64; 64],
+        cold_heads: @mutable [u64; 64],
+        head_cnts: @mutable [u64; 2]
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition root < count {
+            true -> {
+                collect_one_head(weights, root, preceding, warm_heads, cold_heads, head_cnts);
+                collect_heads(weights, count, root + 1u64, preceding, warm_heads, cold_heads, head_cnts)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine collect_one_head(
+        weights: @FunctionBranchWeights,
+        root: u64,
+        preceding: @[u64; 64],
+        warm_heads: @mutable [u64; 64],
+        cold_heads: @mutable [u64; 64],
+        head_cnts: @mutable [u64; 2]
+    )
+        requires root < MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition preceding[root] == NO_BLOCK {
+            true -> {
+                transition weights.is_cold[root] != 0u8 {
+                    true -> {
+                        let ci: u64 = head_cnts[1u64];
+                        transition ci < MAX_LAYOUT_BLOCKS {
+                            true -> {
+                                cold_heads[ci] = root;
+                                head_cnts[1u64] = ci + 1u64;
+                            },
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> {
+                        let wi: u64 = head_cnts[0u64];
+                        transition wi < MAX_LAYOUT_BLOCKS {
+                            true -> {
+                                warm_heads[wi] = root;
+                                head_cnts[0u64] = wi + 1u64;
+                            },
+                            _ -> {
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine emit_chain(
+        count: u64,
+        cur: u64,
+        pos: u64,
+        following: @[u64; 64],
+        placed: @mutable [u8; 64],
+        out: @mutable BlockLayoutPlan
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, pos <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition cur < count && pos < MAX_LAYOUT_BLOCKS && placed[cur] == 0u8 {
+            true -> {
+                out.order[pos] = cur;
+                placed[cur] = 1u8;
+                emit_chain(count, following[cur], pos + 1u64, following, placed, out)
+            },
+            _ -> pos
+        }
+    }
+
+    machine emit_warm_chains(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        warm_cnt: u64,
+        ic: u64,
+        iter: u64,
+        pos: u64,
+        warm_heads: @[u64; 64],
+        warm_used: @mutable [u8; 64],
+        in_src: @[u64; 128],
+        in_dst: @[u64; 128],
+        in_w: @[u64; 128],
+        following: @[u64; 64],
+        placed: @mutable [u8; 64],
+        out: @mutable BlockLayoutPlan
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES, pos <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition iter < warm_cnt {
+            true -> {
+                let last_placed: u64 = match pos > 0u64 {
+                    true -> out.order[pos - 1u64],
+                    _ -> 0u64
+                };
+                let best: u64 = pick_best_warm(
+                    weights,
+                    count,
+                    warm_cnt,
+                    ic,
+                    0u64,
+                    last_placed,
+                    NO_BLOCK,
+                    0u64,
+                    0u64,
+                    NO_BLOCK,
+                    warm_heads,
+                    warm_used,
+                    in_src,
+                    in_dst,
+                    in_w,
+                    placed
+                );
+                transition best < warm_cnt {
+                    true -> {
+                        warm_used[best] = 1u8;
+                        let head: u64 = warm_heads[best];
+                        let raw_next: u64 = emit_chain(count, head, pos, following, placed, out);
+                        let next_pos: u64 = match raw_next <= MAX_LAYOUT_BLOCKS {
+                            true -> raw_next,
+                            _ -> MAX_LAYOUT_BLOCKS
+                        };
+                        emit_warm_chains(
+                            weights,
+                            count,
+                            warm_cnt,
+                            ic,
+                            iter + 1u64,
+                            next_pos,
+                            warm_heads,
+                            warm_used,
+                            in_src,
+                            in_dst,
+                            in_w,
+                            following,
+                            placed,
+                            out
+                        )
+                    },
+                    _ -> pos
+                }
+            },
+            _ -> pos
+        }
+    }
+
+    machine pick_best_warm(
+        weights: @FunctionBranchWeights,
+        count: u64,
+        warm_cnt: u64,
+        ic: u64,
+        i: u64,
+        last_placed: u64,
+        best_i: u64,
+        best_score: u64,
+        best_from_last: u64,
+        best_head: u64,
+        warm_heads: @[u64; 64],
+        warm_used: @[u8; 64],
+        in_src: @[u64; 128],
+        in_dst: @[u64; 128],
+        in_w: @[u64; 128],
+        placed: @[u8; 64]
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition i < warm_cnt {
+            true -> {
+                let head: u64 = warm_heads[i];
+                transition warm_used[i] == 0u8 && head < count {
+                    true -> {
+                        let aff: u64 = sum_placed_affinity(head, ic, 0u64, 0u64, in_src, in_dst, in_w, placed);
+                        let fl: u64 = sum_from_last(head, last_placed, ic, 0u64, 0u64, in_src, in_dst, in_w, placed);
+                        let loop_bonus: u64 = match weights.in_loop[head] != 0u8 {
+                            true -> WEIGHT_HOT,
+                            _ -> 0u64
+                        };
+                        let score: u64 = sat_add_u64(sat_add_u64(aff, fl), loop_bonus);
+                        let better: bool = best_i == NO_BLOCK || score > best_score || (score == best_score && fl > best_from_last) || (score == best_score
+                            && fl == best_from_last && head < best_head);
+                        transition better {
+                            true ->
+                                pick_best_warm(
+                                    weights,
+                                    count,
+                                    warm_cnt,
+                                    ic,
+                                    i + 1u64,
+                                    last_placed,
+                                    i,
+                                    score,
+                                    fl,
+                                    head,
+                                    warm_heads,
+                                    warm_used,
+                                    in_src,
+                                    in_dst,
+                                    in_w,
+                                    placed
+                                ),
+                            _ ->
+                                pick_best_warm(
+                                    weights,
+                                    count,
+                                    warm_cnt,
+                                    ic,
+                                    i + 1u64,
+                                    last_placed,
+                                    best_i,
+                                    best_score,
+                                    best_from_last,
+                                    best_head,
+                                    warm_heads,
+                                    warm_used,
+                                    in_src,
+                                    in_dst,
+                                    in_w,
+                                    placed
+                                )
+                        }
+                    },
+                    _ ->
+                        pick_best_warm(
+                            weights,
+                            count,
+                            warm_cnt,
+                            ic,
+                            i + 1u64,
+                            last_placed,
+                            best_i,
+                            best_score,
+                            best_from_last,
+                            best_head,
+                            warm_heads,
+                            warm_used,
+                            in_src,
+                            in_dst,
+                            in_w,
+                            placed
+                        )
+                }
+            },
+            _ -> best_i
+        }
+    }
+
+    machine sum_placed_affinity(
+        head: u64,
+        ic: u64,
+        i: u64,
+        acc: u64,
+        in_src: @[u64; 128],
+        in_dst: @[u64; 128],
+        in_w: @[u64; 128],
+        placed: @[u8; 64]
+    ) -> u64
+        requires ic <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition i < ic {
+            true -> {
+                let s: u64 = in_src[i];
+                let next_acc: u64 = match in_dst[i] == head && s < MAX_LAYOUT_BLOCKS && placed[s] != 0u8 {
+                    true -> sat_add_u64(acc, in_w[i]),
+                    _ -> acc
+                };
+                sum_placed_affinity(head, ic, i + 1u64, next_acc, in_src, in_dst, in_w, placed)
+            },
+            _ -> acc
+        }
+    }
+
+    machine sum_from_last(
+        head: u64,
+        last_placed: u64,
+        ic: u64,
+        i: u64,
+        acc: u64,
+        in_src: @[u64; 128],
+        in_dst: @[u64; 128],
+        in_w: @[u64; 128],
+        placed: @[u8; 64]
+    ) -> u64
+        requires ic <= MAX_LAYOUT_EDGES
+        terminates?
+    {
+        transition i < ic {
+            true -> {
+                let s: u64 = in_src[i];
+                let next_acc: u64 = match in_dst[i] == head && s == last_placed && s < MAX_LAYOUT_BLOCKS && placed[s] != 0u8 {
+                    true -> sat_add_u64(acc, in_w[i]),
+                    _ -> acc
+                };
+                sum_from_last(head, last_placed, ic, i + 1u64, next_acc, in_src, in_dst, in_w, placed)
+            },
+            _ -> acc
+        }
+    }
+
+    machine emit_cold_chains(
+        count: u64,
+        cold_cnt: u64,
+        i: u64,
+        pos: u64,
+        cold_heads: @[u64; 64],
+        following: @[u64; 64],
+        placed: @mutable [u8; 64],
+        out: @mutable BlockLayoutPlan
+    ) -> u64
+        requires count <= MAX_LAYOUT_BLOCKS, cold_cnt <= MAX_LAYOUT_BLOCKS, pos <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition i < cold_cnt {
+            true -> {
+                let raw_next: u64 = emit_chain(count, cold_heads[i], pos, following, placed, out);
+                let next_pos: u64 = match raw_next <= MAX_LAYOUT_BLOCKS {
+                    true -> raw_next,
+                    _ -> MAX_LAYOUT_BLOCKS
+                };
+                emit_cold_chains(count, cold_cnt, i + 1u64, next_pos, cold_heads, following, placed, out)
+            },
+            _ -> pos
+        }
+    }
+
+    machine compute_elide_jumps(
+        cfg: @CfgFunction,
+        count: u64,
+        pos: u64,
+        out: @mutable BlockLayoutPlan
+    )
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition pos < count {
+            true -> {
+                let orig_idx: u64 = out.order[pos];
+                let next_elide: u8 = match orig_idx < count && pos + 1u64 < count {
+                    true -> {
+                        let b: CfgBlock = cfg.blocks[orig_idx];
+                        let next_idx: u64 = out.order[pos + 1u64];
+                        match b.term_kind == TERM_JUMP && next_idx < count && b.taken_block == cfg.blocks[next_idx].block_id {
+                            true -> 1u8,
+                            _ -> 0u8
+                        }
+                    },
+                    _ -> 0u8
+                };
+                out.elide_jump[pos] = next_elide;
+                compute_elide_jumps(cfg, count, pos + 1u64, out)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Convenience wrapper: analyze branch weights then compute Pettis-Hansen layout plan.
+public machine plan_function_layout(
+    cfg: @CfgFunction,
+    profile: @PgoEdgeTable,
+    weights: @mutable FunctionBranchWeights,
+    plan: @mutable BlockLayoutPlan
+) -> bool
+    terminates?
+{
+    analyze_branch_weights(cfg, profile, weights) && compute_block_order(cfg, weights, plan)
+}
+
+// Apply a computed `BlockLayoutPlan` to `cfg`, permuting blocks into `out` and
+// inverting predicate + swapping `taken_block <-> fall_block` on flipped conditionals.
+public machine apply_layout_to_cfg(
+    cfg: @CfgFunction,
+    plan: @BlockLayoutPlan,
+    out: @mutable CfgFunction
+) -> bool
+    terminates?
+{
+    let count: u64 = cfg.block_count;
+    transition count <= MAX_LAYOUT_BLOCKS && plan.block_count == count {
+        true -> {
+            out.machine_id = cfg.machine_id;
+            out.block_count = count;
+            apply_loop(cfg, plan, count, 0u64, out)
+        },
+        _ -> false
+    }
+
+    machine apply_loop(
+        cfg: @CfgFunction,
+        plan: @BlockLayoutPlan,
+        count: u64,
+        pos: u64,
+        out: @mutable CfgFunction
+    ) -> bool
+        requires count <= MAX_LAYOUT_BLOCKS
+        terminates?
+    {
+        transition pos < count {
+            true -> {
+                let old_idx: u64 = plan.order[pos];
+                transition old_idx < count {
+                    true -> {
+                        let b: CfgBlock = cfg.blocks[old_idx];
+                        let flipped: bool = plan.flipped_conditionals[old_idx] != 0u8 && b.term_kind == TERM_COND;
+                        out.blocks[pos] = match flipped {
+                            true ->
+                                CfgBlock {
+                                    block_id: b.block_id,
+                                    term_kind: b.term_kind,
+                                    taken_block: b.fall_block,
+                                    fall_block: b.taken_block,
+                                    cond_pred: invert_predicate(b.cond_pred),
+                                    has_call: b.has_call,
+                                    has_return: b.has_return,
+                                    directly_cold: b.directly_cold,
+                                    can_flip: b.can_flip
+                                },
+                            _ -> b
+                        };
+                        apply_loop(cfg, plan, count, pos + 1u64, out)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
