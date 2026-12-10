@@ -682,72 +682,84 @@ impl<'a> Printer<'a> {
 
     fn format_machine_parameters(
         &mut self,
-        open_paren_index: usize,
-        close_paren_index: usize,
+        parameter_open_paren_index: usize,
+        parameter_close_paren_index: usize,
         indent: usize,
-        has_return_type: bool,
+        has_immediate_return_type: bool,
     ) {
-        let first_parameter_index = self.scratch_items.len();
-        self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
-        let end_parameter_index = self.scratch_items.len();
-        let has_parenthesis_comments = self.tokens[open_paren_index].has_trailing_comment()
-            || self.tokens[close_paren_index].has_leading_comments()
-            || self.tokens[close_paren_index].has_inline_comments();
+        let first_scratch_parameter_index = self.scratch_items.len();
+        self.collect_comma_separated_item_ranges(
+            parameter_open_paren_index + 1,
+            parameter_close_paren_index,
+        );
+        let scratch_parameter_limit_index = self.scratch_items.len();
+        let parameter_delimiters_have_comments = self.tokens[parameter_open_paren_index]
+            .has_trailing_comment()
+            || self.tokens[parameter_close_paren_index].has_leading_comments()
+            || self.tokens[parameter_close_paren_index].has_inline_comments();
 
-        if end_parameter_index == first_parameter_index && !has_parenthesis_comments {
-            self.scratch_items.truncate(first_parameter_index);
-            if has_return_type && self.rules.break_empty_parameters_before_return_type {
-                self.emit_token_text(open_paren_index);
+        if scratch_parameter_limit_index == first_scratch_parameter_index
+            && !parameter_delimiters_have_comments
+        {
+            self.scratch_items.truncate(first_scratch_parameter_index);
+            if has_immediate_return_type && self.rules.break_empty_parameters_before_return_type {
+                self.emit_token_text(parameter_open_paren_index);
                 self.push_newline();
                 self.start_line(indent);
-                self.emit_token_text(close_paren_index);
+                self.emit_token_text(parameter_close_paren_index);
             } else {
-                self.emit_token_text(open_paren_index);
-                self.emit_token_text(close_paren_index);
+                self.emit_token_text(parameter_open_paren_index);
+                self.emit_token_text(parameter_close_paren_index);
             }
             return;
         }
 
         match self.rules.parameter_layout {
             ParameterLayout::Vertical => {
-                self.emit_token_text(open_paren_index);
-                self.emit_trailing_comment(open_paren_index);
+                self.emit_token_text(parameter_open_paren_index);
+                self.emit_trailing_comment(parameter_open_paren_index);
                 self.push_newline();
-                let parameter_indent = indent + self.rules.indent_width;
-                for parameter_index in first_parameter_index..end_parameter_index {
-                    let (parameter_start_index, parameter_end_index, comma_token_index) =
-                        self.scratch_items[parameter_index];
-                    let is_last_parameter = parameter_index + 1 == end_parameter_index;
+                let parameter_indent_columns = indent + self.rules.indent_width;
+                for scratch_parameter_index in
+                    first_scratch_parameter_index..scratch_parameter_limit_index
+                {
+                    let (
+                        parameter_start_token_index,
+                        parameter_limit_token_index,
+                        following_comma_token_index,
+                    ) = self.scratch_items[scratch_parameter_index];
+                    let is_last_parameter =
+                        scratch_parameter_index + 1 == scratch_parameter_limit_index;
                     self.emit_leading_comments_and_blank_lines(
-                        parameter_start_index,
-                        parameter_indent,
-                        parameter_index > first_parameter_index,
+                        parameter_start_token_index,
+                        parameter_indent_columns,
+                        scratch_parameter_index > first_scratch_parameter_index,
                     );
-                    self.start_line(parameter_indent);
+                    self.start_line(parameter_indent_columns);
                     self.format_inline_tokens(
-                        parameter_start_index,
-                        parameter_end_index,
-                        parameter_indent,
+                        parameter_start_token_index,
+                        parameter_limit_token_index,
+                        parameter_indent_columns,
                     );
                     self.emit_list_item_comma_and_trailing(
-                        parameter_start_index,
-                        parameter_end_index,
-                        comma_token_index,
+                        parameter_start_token_index,
+                        parameter_limit_token_index,
+                        following_comma_token_index,
                         is_last_parameter,
-                        parameter_indent,
+                        parameter_indent_columns,
                     );
                     self.push_newline();
                 }
                 self.emit_leading_comments_and_blank_lines(
-                    close_paren_index,
-                    parameter_indent,
+                    parameter_close_paren_index,
+                    parameter_indent_columns,
                     false,
                 );
                 self.start_line(indent);
-                self.emit_token_text(close_paren_index);
+                self.emit_token_text(parameter_close_paren_index);
             }
         }
-        self.scratch_items.truncate(first_parameter_index);
+        self.scratch_items.truncate(first_scratch_parameter_index);
     }
 
     fn format_clause(
