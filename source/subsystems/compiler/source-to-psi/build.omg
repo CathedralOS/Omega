@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/simd_lexer_test.omg as simd_lexer_test;
 use index_test.omg as index_test;
 use lower_test.omg as lower_test;
 use case_copies_test.omg as case_copies_test;
@@ -19,6 +20,8 @@ machine build(builder: @mutable BuildPlan) {
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../../../foundation/bignum"
     }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
     _ = builder.tests.group::<|index_test|::IndexTests::run, |index_test|::with_index_arenas>();
     _ = builder.tests.group::<|lower_test|::LowerTests::run, |lower_test|::with_lower_arenas>();
     _ = builder.tests.group::<|case_copies_test|::CheckIrTests::run, |case_copies_test|::with_check_ir>();
