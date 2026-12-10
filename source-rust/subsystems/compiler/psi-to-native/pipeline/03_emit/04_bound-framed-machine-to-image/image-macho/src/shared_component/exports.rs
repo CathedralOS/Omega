@@ -16,29 +16,29 @@ fn uleb128_len(value: u64) -> usize {
     ((64 - value.leading_zeros()).max(1) as usize).div_ceil(7)
 }
 
-pub(super) fn encode(exports: &[(Vec<u8>, u64)]) -> Result<Vec<u8>, Diagnostic> {
+pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
     let mut nodes = vec![Node::default()];
-    for (name, address) in exports {
+    for &(name, address) in exports {
         if name.is_empty() || name.contains(&0) {
             return Err(invalid(
                 "export name is absent or outside the supported byte extent",
             ));
         }
         let mut node = 0;
-        for byte in name {
+        for &byte in name {
             let next = if let Some((_, index)) =
-                nodes[node].children.iter().find(|(edge, _)| edge == byte)
+                nodes[node].children.iter().find(|(edge, _)| *edge == byte)
             {
                 *index
             } else {
                 let index = nodes.len();
                 nodes.push(Node::default());
-                nodes[node].children.push((*byte, index));
+                nodes[node].children.push((byte, index));
                 index
             };
             node = next;
         }
-        if nodes[node].address.replace(*address).is_some() {
+        if nodes[node].address.replace(address).is_some() {
             return Err(invalid("duplicate exported name"));
         }
     }
@@ -118,14 +118,14 @@ fn unsigned(bytes: &[u8], cursor: &mut usize) -> Result<u64, Diagnostic> {
     Err(invalid("ULEB overflow"))
 }
 
-pub(super) fn validate(bytes: &[u8], expected: &[(Vec<u8>, u64)]) -> Result<(), Diagnostic> {
+pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Diagnostic> {
     if bytes.is_empty() {
         return Err(invalid("missing root node"));
     }
     let mut visited = vec![false; bytes.len()];
     let mut pending = vec![(0usize, Vec::<u8>::new())];
     let mut extents = Vec::new();
-    let mut actual = Vec::new();
+    let mut actual = Vec::with_capacity(expected.len());
     while let Some((offset, prefix)) = pending.pop() {
         let seen = visited
             .get_mut(offset)
@@ -170,7 +170,8 @@ pub(super) fn validate(bytes: &[u8], expected: &[(Vec<u8>, u64)]) -> Result<(), 
                 return Err(invalid("absent or ambiguous edge"));
             }
             first_bytes[usize::from(bytes[start])] = true;
-            let mut name = prefix.clone();
+            let mut name = Vec::with_capacity(prefix.len() + (cursor - start));
+            name.extend_from_slice(&prefix);
             name.extend_from_slice(&bytes[start..cursor]);
             if name.len() > bytes.len() {
                 return Err(invalid("expanded name exceeds its byte extent"));
@@ -194,9 +195,15 @@ pub(super) fn validate(bytes: &[u8], expected: &[(Vec<u8>, u64)]) -> Result<(), 
         return Err(invalid("unreachable trailing bytes"));
     }
     actual.sort_unstable();
-    let mut expected = expected.to_vec();
-    expected.sort_unstable();
-    if actual != expected {
+    let mut expected_sorted: Vec<(&[u8], u64)> = expected.to_vec();
+    expected_sorted.sort_unstable();
+    let matches = actual.len() == expected_sorted.len()
+        && actual.iter().zip(&expected_sorted).all(
+            |((act_name, act_addr), &(exp_name, exp_addr))| {
+                act_name.as_slice() == exp_name && *act_addr == exp_addr
+            },
+        );
+    if !matches {
         return Err(invalid(
             "names or offsets differ from original selected exports",
         ));

@@ -113,13 +113,12 @@ fn validate_component_exports(
     exports: &[MachoComponentExport],
 ) -> Result<Vec<SharedLibraryExport>, Diagnostic> {
     let mut shared = Vec::with_capacity(exports.len());
-    for (position, export) in exports.iter().enumerate() {
+    let mut names: Vec<&[u8]> = Vec::with_capacity(exports.len());
+    let mut commitments: Vec<&[u8; 32]> = Vec::with_capacity(exports.len());
+    for export in exports {
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
-            || exports[..position].iter().any(|prior| {
-                prior.name == export.name || prior.slot_commitment == export.slot_commitment
-            })
             || !image.symbol_table.symbols.is_valid(export.symbol)
         {
             return Err(invalid(
@@ -139,21 +138,32 @@ fn validate_component_exports(
                 "selected export is not a complete emitted text function",
             ));
         }
+        names.push(export.name.as_slice());
+        commitments.push(&export.slot_commitment);
         shared.push(SharedLibraryExport {
             symbol: export.symbol,
             name: export.name.clone(),
             ordinal: None,
         });
     }
+    names.sort_unstable();
+    commitments.sort_unstable();
+    if names.windows(2).any(|pair| pair[0] == pair[1])
+        || commitments.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err(invalid(
+            "absent, duplicate or invalid selected export custody",
+        ));
+    }
     Ok(shared)
 }
 
-fn selected_addresses(
+fn selected_addresses<'a>(
     image: &FinalImage,
-    exports: &[SharedLibraryExport],
+    exports: &'a [SharedLibraryExport],
     text_offset: usize,
     data_offset: usize,
-) -> Result<Vec<(Vec<u8>, u64)>, Diagnostic> {
+) -> Result<Vec<(&'a [u8], u64)>, Diagnostic> {
     validate_shared_library_exports(image, exports, false).map_err(invalid)?;
     let mut addresses = Vec::with_capacity(exports.len());
     for export in exports {
@@ -171,7 +181,7 @@ fn selected_addresses(
             .checked_add(symbol.offset)
             .and_then(|value| u64::try_from(value).ok())
             .ok_or_else(|| invalid("export address overflows"))?;
-        addresses.push((export.name.clone(), address));
+        addresses.push((export.name.as_slice(), address));
     }
     Ok(addresses)
 }
@@ -197,6 +207,7 @@ pub fn emit_macho_shared_component(
     image: FinalImage,
     exports: Vec<MachoComponentExport>,
 ) -> Result<MachoSharedComponentImage, Box<MachoSharedComponentEmissionError>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let result = (|| {
         if exports.is_empty() {
             return Err(invalid("no selected callable exports"));
@@ -215,13 +226,19 @@ pub fn emit_macho_shared_component(
             identity.bytes(&export.name);
             identity.raw(&export.slot_commitment);
         }
-        let mut label = String::from("omega-component-");
-        use std::fmt::Write;
-        for byte in identity.finish() {
-            write!(&mut label, "{byte:02x}").expect("writing into String");
+        let digest = identity.finish();
+        let mut label_bytes = Vec::with_capacity(16 + digest.len() * 2);
+        label_bytes.extend_from_slice(b"omega-component-");
+        for byte in digest {
+            label_bytes.push(HEX[usize::from(byte >> 4)]);
+            label_bytes.push(HEX[usize::from(byte & 0x0f)]);
         }
-        let install_name =
-            MachoDylib::from_install_name(format!("@rpath/lib{label}.dylib").into_bytes());
+        let label = String::from_utf8(label_bytes).expect("ASCII hex label");
+        let mut install_bytes = Vec::with_capacity(10 + label.len() + 6);
+        install_bytes.extend_from_slice(b"@rpath/lib");
+        install_bytes.extend_from_slice(label.as_bytes());
+        install_bytes.extend_from_slice(b".dylib");
+        let install_name = MachoDylib::from_install_name(install_bytes);
         emit_macho_container_contents(
             image.clone(),
             &label,
