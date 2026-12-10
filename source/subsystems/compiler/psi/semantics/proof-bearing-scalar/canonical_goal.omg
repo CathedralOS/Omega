@@ -1,0 +1,245 @@
+// Canonical safety goals and kernel proposition shapes for proof-bearing scalar
+// arithmetic, casts, shifts, and divisions.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/canonical_goal.rs`.
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public const CARRIER_FIXED: u8 = 0u8;
+public const CARRIER_UNBOUNDED: u8 = 1u8;
+public const CARRIER_ADDRESS: u8 = 2u8;
+public const CARRIER_PARAM_WIDTH: u8 = 3u8;
+
+public const GOAL_EXACT_CAST: u8 = 0u8;
+public const GOAL_EXACT_SHIFT_COUNT: u8 = 1u8;
+public const GOAL_EXACT_SHIFT_LEFT: u8 = 2u8;
+public const GOAL_EXACT_ARITH: u8 = 3u8;
+public const GOAL_EXACT_DIVISION: u8 = 4u8;
+public const GOAL_NONZERO_DIVISOR: u8 = 5u8;
+
+public const PROP_ERR: u8 = 0u8;
+public const PROP_TRUTH: u8 = 1u8;
+public const PROP_FALSEHOOD: u8 = 2u8;
+public const PROP_LOWER_ONLY: u8 = 3u8;
+public const PROP_UPPER_ONLY: u8 = 4u8;
+public const PROP_BOTH_BOUNDS: u8 = 5u8;
+public const PROP_SIGNED_NONZERO_DISJ: u8 = 6u8;
+public const PROP_SIGNED_DIV_THREE_WAY: u8 = 7u8;
+public const PROP_SIGNED_DIV_ONE_BIT: u8 = 8u8;
+
+public data IntegerTypeMeta [copy] {
+    sign: u8;
+    carrier: u8;
+    bits: u64;
+}
+
+public machine is_computational(
+    ty: IntegerTypeMeta
+) -> bool {
+    ty.carrier == CARRIER_FIXED || ty.carrier == CARRIER_UNBOUNDED || ty.carrier == CARRIER_PARAM_WIDTH
+}
+
+// Mirrors our zero-allocation `canonical_pair` helper in Rust.
+public machine canonical_pair_shape(
+    has_lower: bool,
+    has_upper: bool
+) -> u8 {
+    transition (has_lower && has_upper) {
+        true -> PROP_BOTH_BOUNDS,
+        false -> {
+            transition (has_lower) {
+                true -> PROP_LOWER_ONLY,
+                false -> {
+                    transition (has_upper) {
+                        true -> PROP_UPPER_ONLY,
+                        false -> PROP_TRUTH
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exact_add_representability_proposition` structural shape.
+public machine exact_add_goal_shape(
+    ty: IntegerTypeMeta,
+    left_matches_ty: bool,
+    right_matches_ty: bool,
+    left_is_zero: bool,
+    right_is_zero: bool
+) -> u8 {
+    transition (ty.carrier == CARRIER_UNBOUNDED) {
+        true -> PROP_TRUTH,
+        false -> {
+            transition ((right_matches_ty && left_is_zero) || (left_matches_ty && right_is_zero)) {
+                true -> PROP_TRUTH,
+                false -> canonical_pair_shape(ty.sign == SIGN_SIGNED, true)
+            }
+        }
+    }
+}
+
+// Mirrors `exact_subtract_representability_proposition` structural shape.
+public machine exact_sub_goal_shape(
+    ty: IntegerTypeMeta,
+    left_matches_ty: bool,
+    right_is_zero: bool,
+    operands_equal: bool
+) -> u8 {
+    transition ((left_matches_ty && right_is_zero) || operands_equal) {
+        true -> PROP_TRUTH,
+        false -> {
+            let has_lower: bool = ty.carrier != CARRIER_UNBOUNDED;
+            let has_upper: bool = ty.carrier != CARRIER_UNBOUNDED && (ty.sign == SIGN_SIGNED || !left_matches_ty);
+            canonical_pair_shape(has_lower, has_upper)
+        }
+    }
+}
+
+// Mirrors `exact_multiply_representability_proposition` structural shape.
+public machine exact_mul_goal_shape(
+    ty: IntegerTypeMeta,
+    any_zero: bool,
+    any_one: bool,
+    any_neg_one: bool
+) -> u8 {
+    transition (!is_computational(ty)) {
+        true -> PROP_ERR,
+        false -> {
+            transition (ty.carrier == CARRIER_UNBOUNDED || any_zero || any_one) {
+                true -> PROP_TRUTH,
+                false -> {
+                    let has_lower: bool = ty.sign == SIGN_SIGNED && !any_neg_one;
+                    canonical_pair_shape(has_lower, true)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerType::can_exact_cast_to` carrier compatibility rules.
+public machine can_exact_cast_to(
+    source: IntegerTypeMeta,
+    target: IntegerTypeMeta
+) -> bool {
+    transition (source.carrier == CARRIER_PARAM_WIDTH) {
+        true -> false,
+        false -> {
+            transition (source.carrier == CARRIER_ADDRESS && (target.carrier == CARRIER_ADDRESS || target.carrier == CARRIER_UNBOUNDED)) {
+                true -> false,
+                false -> {
+                    transition (source.carrier == CARRIER_UNBOUNDED && target.carrier == CARRIER_ADDRESS) {
+                        true -> false,
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exact_cast_representability_proposition` + `exact_cast_to_parameter_width`.
+public machine exact_cast_goal_shape(
+    source: IntegerTypeMeta,
+    target: IntegerTypeMeta
+) -> u8 {
+    transition (!can_exact_cast_to(source, target)) {
+        true -> PROP_ERR,
+        false -> {
+            transition (target.carrier == CARRIER_PARAM_WIDTH) {
+                true -> canonical_pair_shape(source.sign == SIGN_SIGNED, true),
+                false -> {
+                    transition (target.carrier == CARRIER_UNBOUNDED) {
+                        true -> canonical_pair_shape(target.sign == SIGN_UNSIGNED && source.sign == SIGN_SIGNED, false),
+                        false -> {
+                            let need_lower: bool = source.sign == SIGN_SIGNED && (target.sign == SIGN_UNSIGNED || source.carrier == CARRIER_UNBOUNDED
+                                || target.bits < source.bits);
+                            let need_upper: bool = source.carrier == CARRIER_UNBOUNDED || (target.sign == SIGN_UNSIGNED && source.sign == SIGN_UNSIGNED
+                                && target.bits < source.bits) || (target.sign == SIGN_SIGNED && source.sign == SIGN_UNSIGNED && target.bits <= source.bits)
+                                || (target.sign == SIGN_SIGNED && source.sign == SIGN_SIGNED && target.bits < source.bits) || (target.sign == SIGN_UNSIGNED
+                                && source.sign == SIGN_SIGNED && source.bits > 0u64 && target.bits < source.bits - 1u64);
+                            canonical_pair_shape(need_lower, need_upper)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exact_shift_count_proposition`.
+public machine exact_shift_count_goal_shape(
+    value_ty: IntegerTypeMeta,
+    count_ty: IntegerTypeMeta,
+    is_literal_count: bool,
+    literal_count_nonneg: bool,
+    literal_count: u64
+) -> u8 {
+    transition ((value_ty.carrier != CARRIER_FIXED && value_ty.carrier != CARRIER_PARAM_WIDTH) || (count_ty.carrier != CARRIER_FIXED && count_ty.carrier != CARRIER_PARAM_WIDTH)) {
+        true -> PROP_ERR,
+        false -> {
+            transition (value_ty.carrier == CARRIER_PARAM_WIDTH || count_ty.carrier == CARRIER_PARAM_WIDTH) {
+                true -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, true),
+                false -> {
+                    transition (is_literal_count) {
+                        true -> {
+                            transition (literal_count_nonneg && literal_count < value_ty.bits) {
+                                true -> PROP_TRUTH,
+                                false -> PROP_FALSEHOOD
+                            }
+                        },
+                        false -> {
+                            let has_lower: bool = count_ty.sign == SIGN_SIGNED;
+                            canonical_pair_shape(has_lower, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `nonzero_divisor_proposition`.
+public machine nonzero_divisor_goal_shape(
+    ty: IntegerTypeMeta
+) -> u8 {
+    transition (ty.carrier != CARRIER_FIXED && ty.carrier != CARRIER_PARAM_WIDTH) {
+        true -> PROP_ERR,
+        false -> {
+            transition (ty.sign == SIGN_UNSIGNED) {
+                true -> PROP_LOWER_ONLY,
+                false -> {
+                    transition (ty.carrier == CARRIER_FIXED && ty.bits == 1u64) {
+                        true -> PROP_UPPER_ONLY,
+                        false -> PROP_SIGNED_NONZERO_DISJ
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `exact_division_defined_proposition`.
+public machine exact_division_defined_goal_shape(
+    ty: IntegerTypeMeta
+) -> u8 {
+    transition (!is_computational(ty)) {
+        true -> PROP_ERR,
+        false -> {
+            transition (ty.sign == SIGN_UNSIGNED) {
+                true -> PROP_LOWER_ONLY,
+                false -> {
+                    transition (ty.carrier == CARRIER_UNBOUNDED) {
+                        true -> PROP_SIGNED_NONZERO_DISJ,
+                        false -> {
+                            transition (ty.carrier == CARRIER_FIXED && ty.bits == 1u64) {
+                                true -> PROP_SIGNED_DIV_ONE_BIT,
+                                false -> PROP_SIGNED_DIV_THREE_WAY
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
