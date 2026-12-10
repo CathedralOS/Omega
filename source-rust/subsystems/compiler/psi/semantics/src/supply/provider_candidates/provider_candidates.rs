@@ -49,6 +49,7 @@ pub fn selected_candidate_positions(
         .collect::<Vec<_>>();
     candidate_index.sort_unstable();
     let mut selections = Vec::with_capacity(query.rows.len());
+    let mut requirements = Vec::new();
     for row in query.rows {
         let requirement = row.requirement;
         let key = (requirement, row.machine);
@@ -74,11 +75,13 @@ pub fn selected_candidate_positions(
                     && boundary_slot_belongs_to_surface(query.surface, module, candidate.boundary)
             })
             .collect::<Vec<_>>();
-        let mut requirements = matching
-            .iter()
-            .map(|position| module.interfaces.provider_candidates[*position].requirement_identity)
-            .collect::<Vec<_>>();
-        requirements.sort();
+        requirements.clear();
+        requirements.extend(
+            matching.iter().map(|position| {
+                module.interfaces.provider_candidates[*position].requirement_identity
+            }),
+        );
+        requirements.sort_unstable();
         if requirements.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(format!(
                 "selected provider requirement `{requirement}` has duplicate canonical realizations: {:?}",
@@ -192,10 +195,7 @@ fn boundary_slot_belongs_to_surface(
         return true;
     };
     let Some(service_identity) = module
-        .interfaces
-        .services
-        .iter()
-        .find(|service| service.id == service_id)
+        .service(service_id)
         .and_then(|service| module.identities.text(service.identity))
     else {
         return true;

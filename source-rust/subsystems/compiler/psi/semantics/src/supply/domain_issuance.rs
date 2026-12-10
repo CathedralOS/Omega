@@ -118,10 +118,7 @@ pub(crate) fn issuer_route_authorizes(
                                 .and_then(|boundary| boundary.declaration.as_ref())
                                 .is_some_and(|boundary_decl| {
                                     let same_direct = boundary_decl.source.state == *issuer
-                                        && (candidate.source_requirement_identity
-                                            == *requirement_identity
-                                            || boundary_decl.source.callable
-                                                == *requirement_identity);
+                                        && boundary_decl.source.callable == *requirement_identity;
                                     let same_specialized =
                                         boundary_decl.source.specialization.as_ref().is_some_and(
                                             |spec| spec.template_callable == *requirement_identity,

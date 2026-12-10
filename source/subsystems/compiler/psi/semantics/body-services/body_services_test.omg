@@ -1,0 +1,242 @@
+use body_services.omg as bs;
+
+public trait BodyServicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_service_dag_validation_and_reach_propagation()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    // Diamond service DAG:
+    //   pos 0 (id 10): parents []
+    //   pos 1 (id 20): parents [0]
+    //   pos 2 (id 30): parents [0]
+    //   pos 3 (id 40): parents [1, 2]
+    let services: [|bs|::ServiceNode; 4] = [
+        |bs|::ServiceNode { id: 10u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 20u64, parent_start: 0u64, parent_len: 1u64 },
+        |bs|::ServiceNode { id: 30u64, parent_start: 1u64, parent_len: 1u64 },
+        |bs|::ServiceNode { id: 40u64, parent_start: 2u64, parent_len: 2u64 }
+    ];
+    let parent_pool: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    mutable colors: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let empty_frame: |bs|::DfsFrame = |bs|::DfsFrame { pos: 0u64, leaving: false };
+    mutable stack: [|bs|::DfsFrame; 16] = [
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame,
+        empty_frame
+    ];
+    require_true(|bs|::validate_service_dag(@services[..], @parent_pool[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_OK);
+
+    // Unordered parent list [2, 1] is rejected.
+    let bad_order_pool: [u64; 4] = [0u64, 0u64, 2u64, 1u64];
+    require_true(|bs|::validate_service_dag(@services[..], @bad_order_pool[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_ERR_UNORDERED_PARENTS);
+
+    // Cycle 0 -> 1 -> 0 is rejected.
+    let cyclic_services: [|bs|::ServiceNode; 2] = [
+        |bs|::ServiceNode { id: 10u64, parent_start: 0u64, parent_len: 1u64 },
+        |bs|::ServiceNode { id: 20u64, parent_start: 1u64, parent_len: 1u64 }
+    ];
+    let cyclic_pool: [u64; 2] = [1u64, 0u64];
+    require_true(|bs|::validate_service_dag(@cyclic_services[..], @cyclic_pool[..], @mutable colors[..], @mutable stack[..]) == |bs|::DAG_ERR_CYCLE);
+
+    // Contract row validation: [10, 20, 30, 40] ok; [10, 40] missing parents 20 & 30; [20, 10] not canonical; [99] absent.
+    let row_ok: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let row_missing_parent: [u64; 2] = [10u64, 40u64];
+    let row_unsorted: [u64; 2] = [20u64, 10u64];
+    let row_absent: [u64; 1] = [99u64];
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @row_ok[..]) == |bs|::ROW_OK);
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @row_missing_parent[..]) == |bs|::ROW_ERR_MISSING_PARENT);
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @row_unsorted[..]) == |bs|::ROW_ERR_NOT_CANONICAL);
+    require_true(|bs|::validate_service_row(@services[..], @parent_pool[..], @row_absent[..]) == |bs|::ROW_ERR_ABSENT_SERVICE);
+
+    // Generation-stamped closure expansion: pos 3 reaches {0, 1, 2, 3} = 0b1111 = 15; pos 1 reaches {0, 1} = 0b0011 = 3.
+    mutable marks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let m3: u64 = |bs|::expand_service_closure_mask(@services[..], @parent_pool[..], 3u64, @mutable marks[..], 1u64, @mutable pending[..]);
+    require_true(m3 == 15u64);
+    let m1: u64 = |bs|::expand_service_closure_mask(@services[..], @parent_pool[..], 1u64, @mutable marks[..], 2u64, @mutable pending[..]);
+    require_true(m1 == 3u64);
+
+    // Reverse-graph fixed-point propagation on cyclic call graph:
+    //   m0 calls m1, m1 calls m2, m2 calls m0, m3 calls m1.
+    //   predecessors[0] = [2], predecessors[1] = [0, 3], predecessors[2] = [1], predecessors[3] = [].
+    //   Initial rows: m0 has bit 0 (1), m2 has bit 2 (4), m1/m3 have 0.
+    //   After fixed-point: m0, m1, m2, m3 all reach bits {0, 2} = 5!
+    let preds: [|bs|::PredNode; 4] = [
+        |bs|::PredNode { pred_start: 0u64, pred_len: 1u64 },
+        |bs|::PredNode { pred_start: 1u64, pred_len: 2u64 },
+        |bs|::PredNode { pred_start: 3u64, pred_len: 1u64 },
+        |bs|::PredNode { pred_start: 4u64, pred_len: 0u64 }
+    ];
+    let pred_pool: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
+    mutable rows: [u64; 4] = [1u64, 0u64, 4u64, 0u64];
+    mutable queue: [u64; 32] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable queued: [bool; 4] = [false, false, false, false];
+    _ = |bs|::propagate_body_service_reaches(@preds[..], @pred_pool[..], @mutable rows[..], @mutable queue[..], @mutable queued[..]);
+    require_true(rows[0u64] == 5u64 && rows[1u64] == 5u64 && rows[2u64] == 5u64 && rows[3u64] == 5u64);
+}
+
+public machine test_domain_issuance_routes()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    let decl: |bs|::MachineDecl = |bs|::MachineDecl {
+        machine_id: 7u64,
+        semantic_declaration: 100u64,
+        callable_identity: 200u64,
+        evidence_identity: 201u64,
+        has_specialization: true,
+        template_callable: 300u64,
+        template_semantic_decl: 101u64
+    };
+    let conformances: [|bs|::ConformanceRow; 1] = [|bs|::ConformanceRow { public_requirement_identity: 400u64, requirement_decl: 102u64, realization_callable_identity: 200u64, realization_machine_id: 7u64 }];
+    let candidates: [|bs|::ProviderCandidateRow; 1] = [|bs|::ProviderCandidateRow { candidate_machine_id: 7u64, source_requirement_identity: 500u64, has_boundary_decl: true, boundary_source_state: 103u64, boundary_source_callable: 501u64, has_boundary_spec: true, boundary_spec_template_callable: 502u64 }];
+
+    // ExactMachine: direct evidence match + specialization template match + mismatch.
+    let r_direct: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_EXACT_MACHINE,
+        issuer_decl: 100u64,
+        target_identity: 201u64
+    };
+    let r_template: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_EXACT_MACHINE,
+        issuer_decl: 101u64,
+        target_identity: 300u64
+    };
+    let r_wrong: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_EXACT_MACHINE,
+        issuer_decl: 100u64,
+        target_identity: 999u64
+    };
+    require_true(|bs|::issuer_route_authorizes(decl, r_direct, @conformances[..], @candidates[..]));
+    require_true(|bs|::issuer_route_authorizes(decl, r_template, @conformances[..], @candidates[..]));
+    require_true(!|bs|::issuer_route_authorizes(decl, r_wrong, @conformances[..], @candidates[..]));
+
+    // CheckedRequirement: closed conformance match.
+    let r_checked: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_CHECKED_REQUIREMENT,
+        issuer_decl: 102u64,
+        target_identity: 400u64
+    };
+    require_true(|bs|::issuer_route_authorizes(decl, r_checked, @conformances[..], @candidates[..]));
+
+    // BoundaryRequirement: candidate source req, boundary source callable, boundary spec template, and closed conformance fallback.
+    let r_b_direct: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_decl: 999u64,
+        target_identity: 500u64
+    };
+    let r_b_callable: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_decl: 103u64,
+        target_identity: 501u64
+    };
+    let r_b_spec: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_decl: 999u64,
+        target_identity: 502u64
+    };
+    let r_b_conf: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_decl: 102u64,
+        target_identity: 400u64
+    };
+    require_true(|bs|::issuer_route_authorizes(decl, r_b_direct, @conformances[..], @candidates[..]));
+    require_true(|bs|::issuer_route_authorizes(decl, r_b_callable, @conformances[..], @candidates[..]));
+    require_true(|bs|::issuer_route_authorizes(decl, r_b_spec, @conformances[..], @candidates[..]));
+    require_true(|bs|::issuer_route_authorizes(decl, r_b_conf, @conformances[..], @candidates[..]));
+
+    // excludes_machine: false if no declaration or any route authorizes; true if all routes reject.
+    let denied_routes: [|bs|::IssuanceRoute; 1] = [r_wrong];
+    let mixed_routes: [|bs|::IssuanceRoute; 2] = [r_wrong, r_b_spec];
+    require_true(!|bs|::excludes_machine(false, decl, @denied_routes[..], @conformances[..], @candidates[..]));
+    require_true(|bs|::excludes_machine(true, decl, @denied_routes[..], @conformances[..], @candidates[..]));
+    require_true(!|bs|::excludes_machine(true, decl, @mixed_routes[..], @conformances[..], @candidates[..]));
+}
