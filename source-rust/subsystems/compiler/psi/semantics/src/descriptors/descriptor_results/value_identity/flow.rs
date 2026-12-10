@@ -3,7 +3,7 @@ use super::*;
 pub(crate) fn adapt(
     module: &TerminalModule,
     machine: &DescriptorMachine,
-    operations: &BTreeMap<DescriptorPosition, &Operation>,
+    operations: &HashIndexMap<DescriptorPosition, &Operation>,
     analysis: &mut DescriptorAnalysis<'_>,
     relevant: &payload_reachability::Reachability,
     observation: DescriptorPosition,
@@ -145,14 +145,64 @@ pub(crate) fn identity_operation(operation: &OperationKind) -> bool {
     )
 }
 
+pub(crate) fn require_acyclic_relevant(
+    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    relevant: &payload_reachability::Reachability,
+    entry: DescriptorPosition,
+) -> Result<(), &'static str> {
+    let mut incoming = HashIndexMap::with_hasher(arena::BuildIndexHasher);
+    for &position in flow.keys() {
+        if relevant.contains(position) {
+            incoming.insert(position, 0usize);
+        }
+    }
+    for (&position, step) in flow {
+        if !relevant.contains(position) {
+            continue;
+        }
+        for (ordinal, edge) in step.successors.iter().enumerate() {
+            if !relevant.includes_edge(position, ordinal) {
+                continue;
+            }
+            *incoming
+                .get_mut(&edge.target)
+                .ok_or("value identity edge has no target")? += 1;
+        }
+    }
+    if incoming.get(&entry) != Some(&0) {
+        return Err("value identity entry is cyclic or absent");
+    }
+    let mut pending = vec![entry];
+    let mut count = 0usize;
+    while let Some(position) = pending.pop() {
+        count += 1;
+        for (ordinal, edge) in flow[&position].successors.iter().enumerate() {
+            if !relevant.includes_edge(position, ordinal) {
+                continue;
+            }
+            let remaining = incoming
+                .get_mut(&edge.target)
+                .ok_or("value identity edge has no target")?;
+            *remaining -= 1;
+            if *remaining == 0 {
+                pending.push(edge.target);
+            }
+        }
+    }
+    if count != incoming.len() {
+        return Err("value identity crosses cyclic or unavailable incoming flow");
+    }
+    Ok(())
+}
+
 pub(crate) fn require_acyclic(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let mut incoming = flow
-        .keys()
-        .map(|position| (*position, 0usize))
-        .collect::<BTreeMap<_, _>>();
+    let mut incoming = HashIndexMap::with_capacity_and_hasher(flow.len(), arena::BuildIndexHasher);
+    for &position in flow.keys() {
+        incoming.insert(position, 0usize);
+    }
     for step in flow.values() {
         for edge in &step.successors {
             *incoming

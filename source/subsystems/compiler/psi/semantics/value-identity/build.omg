@@ -1,0 +1,8 @@
+use value_identity_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "value_identity" };
+    _ = builder.tests.group::<|test|::ValueIdentityTests::run>();
+}
