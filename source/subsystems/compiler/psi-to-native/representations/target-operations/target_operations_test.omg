@@ -1,0 +1,312 @@
+use {backend_target}/target_profile.omg as tp;
+use {target_vocabulary}/operations.omg as tvops;
+use control_flow.omg as cf;
+use operations.omg as toops;
+use target_operations.omg as to;
+
+public trait TargetOperationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_plan_and_control_flow()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // TargetOperationPlan::function lookup.
+    let funcs: [|cf|::TargetFunctionDesc; 3] = [
+        |cf|::TargetFunctionDesc {
+            machine_id: 10u64,
+            has_attachment: false,
+            attachment: 0u64,
+            entry_block: 0u64,
+            block_start: 0u64,
+            block_len: 2u64
+        },
+        |cf|::TargetFunctionDesc {
+            machine_id: 25u64,
+            has_attachment: true,
+            attachment: 9u64,
+            entry_block: 2u64,
+            block_start: 2u64,
+            block_len: 1u64
+        },
+        |cf|::TargetFunctionDesc {
+            machine_id: 42u64,
+            has_attachment: false,
+            attachment: 0u64,
+            entry_block: 3u64,
+            block_start: 3u64,
+            block_len: 0u64
+        }
+    ];
+    let f_hit: |cf|::LookupIndex = |to|::find_function(@funcs[..], 25u64);
+    require_true(f_hit.found && f_hit.index == 1u64);
+    require_true(!|to|::find_function(@funcs[..], 99u64).found);
+
+    // TargetControlBlock::structural_parameter & graph_operation_count.
+    let blocks: [|cf|::TargetControlBlock; 3] = [
+        |cf|::TargetControlBlock {
+            block: 0u64,
+            struct_param_start: 0u64,
+            struct_param_len: 2u64,
+            op_start: 0u64,
+            op_len: 4u64,
+            terminator_kind: |cf|::TERM_JUMP
+        },
+        |cf|::TargetControlBlock {
+            block: 1u64,
+            struct_param_start: 2u64,
+            struct_param_len: 1u64,
+            op_start: 4u64,
+            op_len: 3u64,
+            terminator_kind: |cf|::TERM_RETURN
+        },
+        |cf|::TargetControlBlock {
+            block: 2u64,
+            struct_param_start: 0u64,
+            struct_param_len: 0u64,
+            op_start: 7u64,
+            op_len: 5u64,
+            terminator_kind: |cf|::TERM_RETURN_SCALAR
+        }
+    ];
+    let params: [|cf|::StructuralParameterDesc; 3] = [
+        |cf|::StructuralParameterDesc {
+            place: 100u64,
+            position: 0u32,
+            structural_type: 1u64,
+            multiplicity: 0u8,
+            access: |tvops|::ACCESS_OWNED
+        },
+        |cf|::StructuralParameterDesc {
+            place: 101u64,
+            position: 1u32,
+            structural_type: 2u64,
+            multiplicity: 0u8,
+            access: |tvops|::ACCESS_SHARED
+        },
+        |cf|::StructuralParameterDesc {
+            place: 200u64,
+            position: 0u32,
+            structural_type: 3u64,
+            multiplicity: 1u8,
+            access: |tvops|::ACCESS_EXCLUSIVE
+        }
+    ];
+    let p_hit: |cf|::LookupIndex = |cf|::find_structural_parameter(blocks[0u64], @params[..], 101u64);
+    require_true(p_hit.found && p_hit.index == 1u64);
+    require_true(!|cf|::find_structural_parameter(blocks[0u64], @params[..], 200u64).found);
+    require_true(|cf|::graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
+    require_true(|cf|::graph_operation_count(@blocks[..], 2u64, 1u64) == 5u64);
+
+    // TargetControlSuccessor::structural_binding.
+    let bindings: [|cf|::StructuralBindingDesc; 2] = [
+        |cf|::StructuralBindingDesc {
+            parameter: 300u64,
+            source_place: 10u64,
+            access: |tvops|::ACCESS_SHARED
+        },
+        |cf|::StructuralBindingDesc {
+            parameter: 301u64,
+            source_place: 11u64,
+            access: |tvops|::ACCESS_OWNED
+        }
+    ];
+    let succ: |cf|::TargetControlSuccessor = |cf|::TargetControlSuccessor {
+        psi_edge: 5u64,
+        target: 1u64,
+        binding_start: 0u64,
+        binding_len: 2u64
+    };
+    let b_hit: |cf|::LookupIndex = |cf|::find_structural_binding(succ, @bindings[..], 301u64);
+    require_true(b_hit.found && b_hit.index == 1u64);
+    require_true(!|cf|::find_structural_binding(succ, @bindings[..], 999u64).found);
+
+    // TargetStructuralCaseSource accessors (Home vs Parameter).
+    let home_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
+        kind: |tvops|::HOME_SUM,
+        shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        sum_layout_digest: 77u64
+    };
+    let param_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
+        kind: |tvops|::HOME_AGGREGATE,
+        shape: |tvops|::ValueShape { byte_size: 24u32, alignment: 8u16 },
+        sum_layout_digest: 0u64
+    };
+    let home_req: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
+        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
+        operation_or_block_id: 7u64,
+        place_id: 50u64,
+        structural_type_id: 60u64,
+        multiplicity: 0u8,
+        block_param_access: |tvops|::ACCESS_OWNED,
+        claim_count: 0u32,
+        layout: home_layout
+    };
+    let src_home: |cf|::TargetStructuralCaseSource = |cf|::TargetStructuralCaseSource {
+        kind: |cf|::CASE_SRC_HOME,
+        home: home_req,
+        param_place: 0u64,
+        param_structural_type: 0u64,
+        param_layout: param_layout
+    };
+    let src_param: |cf|::TargetStructuralCaseSource = |cf|::TargetStructuralCaseSource {
+        kind: |cf|::CASE_SRC_BORROWED_PARAMETER,
+        home: home_req,
+        param_place: 80u64,
+        param_structural_type: 90u64,
+        param_layout: param_layout
+    };
+    require_true(|cf|::case_source_place(src_home) == 50u64);
+    require_true(|cf|::case_source_structural_type(src_home) == 60u64);
+    require_true(|cf|::case_source_layout(src_home).shape.byte_size == 16u32);
+    require_true(|cf|::case_source_place(src_param) == 80u64);
+    require_true(|cf|::case_source_structural_type(src_param) == 90u64);
+    require_true(|cf|::case_source_layout(src_param).shape.byte_size == 24u32);
+
+    // Header smoke check using TargetProfile tag.
+    let hdr: |to|::TargetOperationPlanHeader = |to|::TargetOperationPlanHeader {
+        target_arch: |tp|::ARCH_AARCH64,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        entry_machine: 10u64,
+        function_count: 3u64,
+        callback_argument_count: 0u64
+    };
+    require_true(|to|::plan_has_profile(hdr) && hdr.entry_machine == 10u64);
+}
+
+public machine test_operation_result_and_home_queries()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
+        kind: |tvops|::HOME_AGGREGATE,
+        shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        sum_layout_digest: 0u64
+    };
+    let matching_home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
+        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
+        operation_or_block_id: 12u64,
+        place_id: 500u64,
+        structural_type_id: 77u64,
+        multiplicity: 1u8,
+        block_param_access: |tvops|::ACCESS_OWNED,
+        claim_count: 0u32,
+        layout: empty_layout
+    };
+    let mismatched_home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
+        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
+        operation_or_block_id: 999u64,
+        place_id: 501u64,
+        structural_type_id: 78u64,
+        multiplicity: 0u8,
+        block_param_access: |tvops|::ACCESS_OWNED,
+        claim_count: 0u32,
+        layout: empty_layout
+    };
+    let direct_res: |toops|::StructuralOperationResultDesc = |toops|::StructuralOperationResultDesc { place: 400u64, structural_type: 55u64, multiplicity: 0u8 };
+
+    // InstallStaticInterrupt reports installation_operation and no structural home.
+    let op_install: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_INSTALL_STATIC_INTERRUPT,
+        psi_operation: 7u64,
+        view_place: 0u64,
+        has_direct_result: false,
+        direct_result: direct_res,
+        has_result_home: false,
+        result_home: matching_home
+    };
+    let inst_q: |toops|::OptOperationId = |toops|::installation_operation(op_install);
+    require_true(inst_q.some && inst_q.operation == 7u64);
+    require_true(!|toops|::structural_result_home(op_install).found);
+
+    // Home producer with matching operation_id resolves both home and structural_result.
+    let op_home_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_HOME_PRODUCER,
+        psi_operation: 12u64,
+        view_place: 0u64,
+        has_direct_result: false,
+        direct_result: direct_res,
+        has_result_home: true,
+        result_home: matching_home
+    };
+    require_true(!|toops|::installation_operation(op_home_ok).some);
+    let hq: |toops|::StructuralHomeQuery = |toops|::structural_result_home(op_home_ok);
+    require_true(hq.found && hq.operation == 12u64 && hq.home.place_id == 500u64);
+    let rq: |toops|::StructuralResultQuery = |toops|::structural_result(op_home_ok);
+    require_true(rq.found && rq.operation == 12u64 && rq.result.place == 500u64 && rq.result.structural_type == 77u64);
+
+    // Home producer with mismatched home.operation_id exposes home, but structural_result rejects it.
+    let op_home_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_HOME_PRODUCER,
+        psi_operation: 12u64,
+        view_place: 0u64,
+        has_direct_result: false,
+        direct_result: direct_res,
+        has_result_home: true,
+        result_home: mismatched_home
+    };
+    require_true(|toops|::structural_result_home(op_home_bad).found);
+    require_true(!|toops|::structural_result(op_home_bad).found);
+
+    // IeeeFloatClassify resolves structural_result from operation_result even without producer==origin check.
+    let op_classify: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_IEEE_FLOAT_CLASSIFY,
+        psi_operation: 20u64,
+        view_place: 0u64,
+        has_direct_result: false,
+        direct_result: direct_res,
+        has_result_home: true,
+        result_home: mismatched_home
+    };
+    let cq: |toops|::StructuralResultQuery = |toops|::structural_result(op_classify);
+    require_true(cq.found && cq.operation == 20u64 && cq.result.place == 501u64);
+
+    // View subslice requires view_place == direct_result.place.
+    let op_view_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH,
+        psi_operation: 30u64,
+        view_place: 400u64,
+        has_direct_result: true,
+        direct_result: direct_res,
+        has_result_home: false,
+        result_home: matching_home
+    };
+    let vq_ok: |toops|::StructuralResultQuery = |toops|::structural_result(op_view_ok);
+    require_true(vq_ok.found && vq_ok.operation == 30u64 && vq_ok.result.place == 400u64);
+
+    let op_view_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH,
+        psi_operation: 30u64,
+        view_place: 401u64,
+        has_direct_result: true,
+        direct_result: direct_res,
+        has_result_home: false,
+        result_home: matching_home
+    };
+    require_true(!|toops|::structural_result(op_view_bad).found);
+}

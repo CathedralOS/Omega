@@ -1,0 +1,48 @@
+// TargetOperationPlan root header and machine lookup.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-operations/src/lib.rs` 1:1.
+
+use {backend_target}/target_profile.omg as tp;
+use control_flow.omg as cf;
+
+public data TargetOperationPlanHeader [copy] {
+    target_arch: u8;
+    profile: u8;
+    entry_machine: u64;
+    function_count: u64;
+    callback_argument_count: u64;
+}
+
+public machine plan_has_profile(
+    header: TargetOperationPlanHeader
+) -> bool {
+    header.profile != |tp|::PROFILE_NONE
+}
+
+// Mirrors `TargetOperationPlan::function`.
+public machine find_function(
+    functions: @[|cf|::TargetFunctionDesc],
+    machine_id: u64
+) -> |cf|::LookupIndex
+    terminates?
+{
+    scan(functions, 0u64, machine_id)
+
+    machine scan(
+        functions: @[|cf|::TargetFunctionDesc],
+        i: u64,
+        machine_id: u64
+    ) -> |cf|::LookupIndex
+        requires i <= functions.length
+        terminates?
+    {
+        transition i < functions.length {
+            true -> {
+                transition functions[i].machine_id == machine_id {
+                    true -> |cf|::LookupIndex { found: true, index: i },
+                    _ -> scan(functions, i + 1u64, machine_id)
+                }
+            },
+            _ -> |cf|::LookupIndex { found: false, index: 0u64 }
+        }
+    }
+}

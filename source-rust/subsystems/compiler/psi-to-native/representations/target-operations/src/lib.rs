@@ -59,3 +59,57 @@ pub use control_flow::{
 };
 pub mod operations;
 pub use operations::{TargetInstruction, TargetInstructionSource, TargetUnitOperation};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::ValueShape;
+    use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
+    use terminal_psi::{StructuralMultiplicity, StructuralOperationResult};
+
+    fn sample_home(operation: u64, place: u64, ty: u64) -> TargetStructuralHomeRequirement {
+        TargetStructuralHomeRequirement {
+            origin: TargetStructuralHomeOrigin::OperationResult {
+                operation: OperationId::new(operation).unwrap(),
+                result: StructuralOperationResult {
+                    place: PlaceId::new(place).unwrap(),
+                    structural_type: StructuralTypeId::new(ty).unwrap(),
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+            },
+            layout: TargetStructuralHomeLayout::Aggregate(ValueShape::integer(8, 8)),
+        }
+    }
+
+    #[test]
+    fn structural_result_checks_matching_operation_and_case_source_accessors() {
+        let op12 = OperationId::new(12).unwrap();
+        let place500 = PlaceId::new(500).unwrap();
+        let ty77 = StructuralTypeId::new(77).unwrap();
+
+        let matching = TargetUnitOperation::EstablishZeroedStructural {
+            psi_operation: op12,
+            result_home: sample_home(12, 500, 77),
+        };
+        assert_eq!(matching.installation_operation(), None);
+        let (op_id, result) = matching.structural_result().expect("matching producer");
+        assert_eq!(op_id, op12);
+        assert_eq!(result.place, place500);
+
+        let mismatched = TargetUnitOperation::EstablishZeroedStructural {
+            psi_operation: op12,
+            result_home: sample_home(99, 501, 78),
+        };
+        assert!(mismatched.structural_result_home().is_some());
+        assert!(mismatched.structural_result().is_none());
+
+        let case_src = TargetStructuralCaseSource::Home(sample_home(12, 500, 77));
+        assert_eq!(case_src.place(), place500);
+        assert_eq!(case_src.structural_type(), ty77);
+    }
+}
