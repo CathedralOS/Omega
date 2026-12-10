@@ -136,7 +136,7 @@ machine init_valid_program(
     bufs.roots = |prog|::ProgramRoots {
         contracts_identity: contracts_id,
         psi_fingerprint: psi_fp,
-        psi_vocabulary_marker: 1u32,
+        psi_vocabulary_marker: 1u16,
         work_schedule_marker: 1u64,
         entry_machine_id: 1u64,
         target: linux_x64,
@@ -358,4 +358,95 @@ machine test_operand_footprint_lookup_and_instruction_counts(
     };
     let total: u64 = |inst|::count_function_instructions(@bufs.phys_blocks[..], |rv|::SliceRange { start: 0u64, end: 2u64 });
     require_true(total == 7u64);
+}
+
+machine test_replay_correspondence_and_function_lookup(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+    terminates?
+{
+    init_valid_program(bufs);
+    // Dense 1-based function lookup + sparse fallback.
+    let f1: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 1u64);
+    let fm: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 9u64);
+    require_true(f1.found && f1.index == 0u64 && !fm.found);
+    let s1: |prog|::OptFunctionIndex = |prog|::find_selected_function(@bufs.sel_funcs[0u64..1u64], 1u64);
+    require_true(s1.found && s1.index == 0u64);
+
+    // Sparse machine_id = 9 hits linear fallback.
+    bufs.phys_funcs[1u64] = |inst|::PostAllocationMachineFunction {
+        machine_id: 9u64,
+        local_storage_slot_count: 0u32,
+        outgoing_argument_count: 0u32,
+        blocks_range: |rv|::SliceRange { start: 0u64, end: 0u64 }
+    };
+    let f9: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..2u64], 9u64);
+    require_true(f9.found && f9.index == 1u64);
+
+    // Full replay validation matches valid program and catches tampering across roots.
+    mutable replay: |prog|::PhysicalProgramReplay = |prog|::PhysicalProgramReplay {
+        selected_contracts_identity: bufs.roots.contracts_identity,
+        selected_plan_identity: bufs.roots.machine_selected_identity,
+        selected_psi_fingerprint: bufs.roots.psi_fingerprint,
+        selected_psi_vocabulary_marker: bufs.roots.psi_vocabulary_marker,
+        selected_work_schedule_marker: bufs.roots.work_schedule_marker,
+        selected_entry_machine_id: bufs.roots.entry_machine_id,
+        selected_target: bufs.roots.machine_target,
+        original_machine_identity: make_digest(0x71u8),
+        current_machine_identity: make_digest(0x71u8),
+        original_env_target: bufs.roots.env_target,
+        original_env_identity: bufs.roots.env_identity,
+        original_physical_model_identity: bufs.roots.physical_model_identity,
+        original_pres_identity: make_digest(0x72u8),
+        current_pres_identity: make_digest(0x72u8),
+        original_pub_identity: make_digest(0x73u8),
+        current_pub_identity: make_digest(0x73u8),
+        original_phase: bufs.roots.phase
+    };
+    let ok: u8 = |prog|::validate_current_program(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @replay,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    );
+    require_true(ok == |prog|::VAL_OK);
+
+    // Tamper current machine identity -> MachineMismatch.
+    replay.current_machine_identity[0u64] = replay.current_machine_identity[0u64] ^ 1u8;
+    require_true(|prog|::validate_current_program(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @replay,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    ) == |prog|::VAL_ERR_MACHINE_MISMATCH);
+    replay.current_machine_identity[0u64] = replay.current_machine_identity[0u64] ^ 1u8;
+
+    // Tamper selected entry -> SourceMismatch.
+    replay.selected_entry_machine_id = 42u64;
+    require_true(|prog|::validate_current_program(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @replay,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
 }

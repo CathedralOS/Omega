@@ -15,7 +15,7 @@ use crate::PostAllocationMachinePlan;
 /// The physical plan owns chosen alternatives and operands. Functions retain
 /// unchanged operation/control chunks and the contracts needed to publish their
 /// bytes. No consumer can recover an earlier program from this form.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PostAllocationMachineProgram {
     pub contracts: Arc<selected_instructions::SelectedProgramContracts>,
     pub psi: TerminalPsiIdentity,
@@ -30,6 +30,24 @@ pub struct PostAllocationMachineProgram {
     pub identity: [u8; 32],
 }
 
+impl PartialEq for PostAllocationMachineProgram {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.entry == other.entry
+            && self.work_schedule == other.work_schedule
+            && self.psi == other.psi
+            && self.phase == other.phase
+            && self.functions.len() == other.functions.len()
+            && (Arc::ptr_eq(&self.contracts, &other.contracts) || self.contracts == other.contracts)
+            && (Arc::ptr_eq(&self.machine, &other.machine) || self.machine == other.machine)
+            && (Arc::ptr_eq(&self.publication, &other.publication)
+                || self.publication == other.publication)
+            && self.environment == other.environment
+            && self.preservation == other.preservation
+            && self.functions == other.functions
+    }
+}
+
 /// Unchanged function-owned contract and operation columns. Physical choices
 /// live in the matching machine rows; sharing this chunk does not retain an
 /// earlier program root or a producer-stage object.
@@ -37,6 +55,12 @@ pub type PhysicalFunction = selected_instructions::SelectedFunction;
 
 impl PostAllocationMachineProgram {
     pub fn function(&self, machine: MachineId) -> Option<&PhysicalFunction> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(function) = self.functions.get(probe)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)

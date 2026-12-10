@@ -92,9 +92,32 @@ public machine find_operand_footprint(
 ) -> OptFootprintIndex
     terminates?
 {
-    let r: |rv|::SliceRange = inst.operands_range;
-    match r.start <= r.end && r.end <= operand_pool.length {
-        true -> scan(operand_pool, r.start, r.end, operand),
+    let start: u64 = inst.operands_range.start;
+    let end: u64 = inst.operands_range.end;
+    transition start <= end {
+        true -> {
+            transition end <= operand_pool.length {
+                true -> {
+                    let sub: @[|op|::PhysicalOperandFootprint] = @operand_pool[start..end];
+                    let off: u64 = operand as u64;
+                    transition off < sub.length {
+                        true -> {
+                            transition sub[off].operand == operand {
+                                true -> {
+                                    transition off <= 18446744073709551615u64 - start {
+                                        true -> OptFootprintIndex { found: true, index: start + off },
+                                        _ -> scan(operand_pool, start, end, operand)
+                                    }
+                                },
+                                _ -> scan(operand_pool, start, end, operand)
+                            }
+                        },
+                        _ -> scan(operand_pool, start, end, operand)
+                    }
+                },
+                _ -> OptFootprintIndex { found: false, index: 0u64 }
+            }
+        },
         _ -> OptFootprintIndex { found: false, index: 0u64 }
     }
 

@@ -680,4 +680,29 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn dense_and_sparse_function_lookup_and_equality_work() {
+        let (_selected, mut program) = fixture();
+        let m1 = MachineId::new(1).unwrap();
+        let m9 = MachineId::new(9).unwrap();
+        assert_eq!(program.function(m1).map(|f| f.machine), Some(m1));
+        assert_eq!(program.machine.function(m1).map(|f| f.machine), Some(m1));
+        assert!(program.function(m9).is_none());
+        assert!(program.machine.function(m9).is_none());
+
+        let cloned = program.clone();
+        assert_eq!(program, cloned);
+        assert_eq!(*program.machine, *cloned.machine);
+
+        // Sparse non-1-based machine id exercises linear fallback after dense probe miss.
+        let mut sparse_machine = (*program.machine).clone();
+        sparse_machine.functions[0].machine = m9;
+        assert_eq!(sparse_machine.function(m9).map(|f| f.machine), Some(m9));
+        assert!(sparse_machine.function(m1).is_none());
+        assert_ne!(*program.machine, sparse_machine);
+
+        program.identity[0] ^= 1;
+        assert_ne!(program, cloned);
+    }
 }
