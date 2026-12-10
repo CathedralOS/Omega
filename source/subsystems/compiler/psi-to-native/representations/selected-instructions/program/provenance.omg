@@ -1,0 +1,235 @@
+// Semantic operations, values, edges, proof obligations, and logical work
+// settlements retained by a `SelectedInstruction`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/program/provenance.rs` 1:1
+// using zero-allocation uniqueness checks for work settlements.
+
+public const PROV_MAX_OPS: u64 = 64u64;
+public const PROV_MAX_VALS: u64 = 64u64;
+public const PROV_MAX_EDGES: u64 = 64u64;
+public const PROV_MAX_OBLIGATIONS: u64 = 64u64;
+public const PROV_MAX_WORK: u64 = 64u64;
+
+public const SITE_KIND_OPERATION: u8 = 0u8;
+public const SITE_KIND_EDGE: u8 = 1u8;
+
+public data PsiProvenanceSite [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data WorkSettlement [copy] {
+    site: PsiProvenanceSite;
+    units: u64;
+}
+
+public data SelectedInstructionProvenance {
+    operation_count: u64;
+    operations: [u32; 64];
+    value_count: u64;
+    values: [u32; 64];
+    edge_count: u64;
+    edges: [u32; 64];
+    obligation_count: u64;
+    obligations: [u32; 64];
+    work_count: u64;
+    work: [WorkSettlement; 64];
+}
+
+public machine prov_init(
+    p: @mutable SelectedInstructionProvenance
+) {
+    p.operation_count = 0u64;
+    p.value_count = 0u64;
+    p.edge_count = 0u64;
+    p.obligation_count = 0u64;
+    p.work_count = 0u64;
+}
+
+public machine prov_is_empty(
+    p: @SelectedInstructionProvenance
+) -> bool {
+    p.operation_count == 0u64 && p.value_count == 0u64 && p.edge_count == 0u64 && p.obligation_count == 0u64 && p.work_count == 0u64
+}
+
+public machine prov_clear_work(
+    p: @mutable SelectedInstructionProvenance
+) {
+    p.work_count = 0u64;
+}
+
+public machine prov_push_operation(
+    p: @mutable SelectedInstructionProvenance,
+    op_id: u32
+) -> bool {
+    let n: u64 = p.operation_count;
+    match n < PROV_MAX_OPS {
+        true -> {
+            p.operations[n] = op_id;
+            p.operation_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine prov_push_value(
+    p: @mutable SelectedInstructionProvenance,
+    val_id: u32
+) -> bool {
+    let n: u64 = p.value_count;
+    match n < PROV_MAX_VALS {
+        true -> {
+            p.values[n] = val_id;
+            p.value_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine prov_push_edge(
+    p: @mutable SelectedInstructionProvenance,
+    edge_id: u32
+) -> bool {
+    let n: u64 = p.edge_count;
+    match n < PROV_MAX_EDGES {
+        true -> {
+            p.edges[n] = edge_id;
+            p.edge_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine prov_push_obligation(
+    p: @mutable SelectedInstructionProvenance,
+    ob_id: u32
+) -> bool {
+    let n: u64 = p.obligation_count;
+    match n < PROV_MAX_OBLIGATIONS {
+        true -> {
+            p.obligations[n] = ob_id;
+            p.obligation_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine prov_push_work(
+    p: @mutable SelectedInstructionProvenance,
+    settlement: WorkSettlement
+) -> bool {
+    let n: u64 = p.work_count;
+    match n < PROV_MAX_WORK {
+        true -> {
+            p.work[n] = settlement;
+            p.work_count = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine prov_site_eq(
+    a: PsiProvenanceSite,
+    b: PsiProvenanceSite
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine contains_u32(
+    buf: @[u32; 64],
+    i: u64,
+    n: u64,
+    needle: u32
+) -> bool
+    requires i <= n && n <= 64u64
+    terminates?
+{
+    transition i < n {
+        true ->
+            match buf[i] == needle {
+                true -> true,
+                _ -> contains_u32(buf, i + 1u64, n, needle)
+            },
+        _ -> false
+    }
+}
+
+machine has_duplicate_prior_site(
+    work: @[WorkSettlement; 64],
+    j: u64,
+    limit: u64,
+    target: PsiProvenanceSite
+) -> bool
+    requires j <= limit && limit <= 64u64
+    terminates?
+{
+    transition j < limit {
+        true ->
+            match prov_site_eq(work[j].site, target) {
+                true -> true,
+                _ -> has_duplicate_prior_site(work, j + 1u64, limit, target)
+            },
+        _ -> false
+    }
+}
+
+machine check_work_entries(
+    p: @SelectedInstructionProvenance,
+    i: u64,
+    wc: u64,
+    oc: u64,
+    ec: u64
+) -> bool
+    requires i <= wc && wc <= 64u64 && oc <= 64u64 && ec <= 64u64
+    terminates?
+{
+    transition i < wc {
+        true -> {
+            let s: WorkSettlement = p.work[i];
+            match s.units == 0u64 {
+                true -> false,
+                _ -> {
+                    let claimed: bool = match s.site.kind == SITE_KIND_OPERATION {
+                        true -> contains_u32(@p.operations, 0u64, oc, s.site.id),
+                        _ ->
+                            match s.site.kind == SITE_KIND_EDGE {
+                                true -> contains_u32(@p.edges, 0u64, ec, s.site.id),
+                                _ -> false
+                            }
+                    };
+                    match claimed {
+                        true ->
+                            match has_duplicate_prior_site(@p.work, 0u64, i, s.site) {
+                                true -> false,
+                                _ -> check_work_entries(p, i + 1u64, wc, oc, ec)
+                            },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine prov_work_settles_only_claimed_sites(
+    p: @SelectedInstructionProvenance
+) -> bool
+    terminates?
+{
+    let wc: u64 = p.work_count;
+    let oc: u64 = p.operation_count;
+    let ec: u64 = p.edge_count;
+    match wc == 0u64 {
+        true -> true,
+        _ ->
+            match wc <= PROV_MAX_WORK && oc <= PROV_MAX_OPS && ec <= PROV_MAX_EDGES {
+                true -> check_work_entries(p, 0u64, wc, oc, ec),
+                _ -> false
+            }
+    }
+}

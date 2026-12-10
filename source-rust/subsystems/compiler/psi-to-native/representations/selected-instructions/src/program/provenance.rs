@@ -93,15 +93,31 @@ impl SelectedInstructionProvenance {
         if data.work.is_empty() {
             return true;
         }
-        let mut settled = std::collections::BTreeSet::new();
-        data.work.iter().all(|settlement| {
+        if !data.work.iter().all(|settlement| {
             settlement.units != 0
-                && settled.insert(settlement.site)
                 && match settlement.site {
                     PsiProvenance::Operation(operation) => data.operations.contains(&operation),
                     PsiProvenance::Edge(edge) => data.edges.contains(&edge),
                 }
-        })
+        }) {
+            return false;
+        }
+        if data.work.len() <= 16 {
+            for (index, settlement) in data.work.iter().enumerate() {
+                if data.work[..index]
+                    .iter()
+                    .any(|prior| prior.site == settlement.site)
+                {
+                    return false;
+                }
+            }
+            true
+        } else {
+            let mut sites: Vec<PsiProvenance> =
+                data.work.iter().map(|settlement| settlement.site).collect();
+            sites.sort_unstable();
+            sites.windows(2).all(|pair| pair[0] != pair[1])
+        }
     }
 }
 

@@ -1,0 +1,8 @@
+use provenance_test.omg as ptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_instruction_program" };
+    _ = builder.tests.group::<|ptest|::ProvenanceTests::run, |ptest|::with_provenance_bufs>();
+}
