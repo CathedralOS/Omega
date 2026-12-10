@@ -1,6 +1,8 @@
 use {omega}/build/dependency.omg;
 use graphs/reach_test.omg as rtest;
 use optimization-selections/selections_test.omg as ostest;
+use source-provenance/source_provenance_test.omg as sptest;
+use declaration-scope/declaration_scope_test.omg as dstest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +11,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = builder.tests.group::<|rtest|::ReachTests::run, |rtest|::with_reach_workspace>();
     _ = builder.tests.group::<|ostest|::OptSelTests::run, |ostest|::with_opt_sel_bufs>();
+    _ = builder.tests.group::<|sptest|::SourceProvenanceTests::run, |sptest|::with_prov_bufs>();
+    _ = builder.tests.group::<|dstest|::DeclarationScopeTests::run, |dstest|::with_scope_bufs>();
 }

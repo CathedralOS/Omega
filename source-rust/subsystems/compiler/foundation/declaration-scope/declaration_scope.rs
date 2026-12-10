@@ -85,12 +85,13 @@ impl PackageDeclarationScope {
                 .ok_or("current declaration scope does not cover a requesting package")?;
             let kept = match previous {
                 None => new.binary_search(&requester).is_ok(),
-                Some(previous) => previous
-                    .owners
-                    .get(&requester)
-                    .ok_or("retained declaration scope does not cover a requesting package")?
-                    .iter()
-                    .all(|owner| new.binary_search(owner).is_ok()),
+                Some(previous) => {
+                    let prev_owners = previous
+                        .owners
+                        .get(&requester)
+                        .ok_or("retained declaration scope does not cover a requesting package")?;
+                    is_sorted_subset(prev_owners, new)
+                }
             };
             if !kept {
                 return Err("requesting package lost a declaration selection grant");
@@ -119,19 +120,49 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
         self.allows_declaration_selection(requester, owner)
     }
     fn package_label(&self, identity: PackageKeyIdentity) -> String {
-        use std::fmt::Write;
-        let mut digest = String::with_capacity(64);
-        for byte in identity.digest() {
-            let _ = write!(digest, "{byte:02x}");
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut hex_bytes = [0u8; 64];
+        for (i, byte) in identity.digest().into_iter().enumerate() {
+            hex_bytes[i * 2] = HEX[(byte >> 4) as usize];
+            hex_bytes[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
         }
+        let digest =
+            std::str::from_utf8(&hex_bytes).expect("hex nibbles are always valid ASCII UTF-8");
         match &self.names {
             Some(names) => match names.get(&identity) {
-                Some(name) => format!("`{name}` ({digest})"),
-                None => digest,
+                Some(name) => {
+                    let mut out = String::with_capacity(name.len() + 64 + 5);
+                    out.push('`');
+                    out.push_str(name);
+                    out.push_str("` (");
+                    out.push_str(digest);
+                    out.push(')');
+                    out
+                }
+                None => digest.to_owned(),
             },
-            None => format!("package {digest}"),
+            None => {
+                let mut out = String::with_capacity(8 + 64);
+                out.push_str("package ");
+                out.push_str(digest);
+                out
+            }
         }
     }
+}
+
+fn is_sorted_subset(subset: &[PackageKeyIdentity], superset: &[PackageKeyIdentity]) -> bool {
+    let mut j = 0usize;
+    for item in subset {
+        while j < superset.len() && superset[j] < *item {
+            j += 1;
+        }
+        if j == superset.len() || superset[j] != *item {
+            return false;
+        }
+        j += 1;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -189,5 +220,20 @@ mod tests {
         let unrelated = PackageDeclarationScope::from_direct_dependencies(&[kit], []);
         assert!(!reuse(None, Some(&unrelated)));
         assert!(!reuse(Some(&with_kit), Some(&unrelated)));
+    }
+
+    #[test]
+    fn package_label_formats_named_unnamed_and_unindexed_identities() {
+        let a = PackageKeyIdentity::from_digest([0xab; 32]).unwrap();
+        let b = PackageKeyIdentity::from_digest([0x01; 32]).unwrap();
+        let hex_a = "ab".repeat(32);
+        let hex_b = "01".repeat(32);
+        let unnamed = PackageDeclarationScope::from_direct_dependencies(&[a], []);
+        assert_eq!(unnamed.package_label(a), format!("package {hex_a}"));
+        let mut names = BTreeMap::new();
+        names.insert(a, "alpha".to_owned());
+        let named = unnamed.with_package_names(names);
+        assert_eq!(named.package_label(a), format!("`alpha` ({hex_a})"));
+        assert_eq!(named.package_label(b), hex_b);
     }
 }

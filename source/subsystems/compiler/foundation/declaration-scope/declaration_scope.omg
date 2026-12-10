@@ -1,0 +1,558 @@
+// Direct package permissions and custody rules for selecting declarations during compilation.
+// Mirrors `source-rust/subsystems/compiler/foundation/declaration-scope/{declaration_scope,custody}.rs`
+// and `semantic-records/src/source/compiler_evaluation.rs::declaration_authority_request` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use source-provenance/source_provenance.omg as prov;
+
+public const SCOPE_MAX_PACKAGES: u64 = 64u64;
+
+public const CUSTODY_PACKAGE: u8 = 0u8;
+public const CUSTODY_TOOLCHAIN: u8 = 1u8;
+public const CUSTODY_UNOWNED_USER: u8 = 2u8;
+public const CUSTODY_MISSING: u8 = 3u8;
+public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 4u8;
+
+public const AUTH_REQ_NONE: u8 = 0u8;
+public const AUTH_REQ_CHECK_EDGE: u8 = 1u8;
+public const AUTH_REQ_ERR_MISSING_PROVENANCE: u8 = 2u8;
+public const AUTH_REQ_ERR_UNOWNED_USER: u8 = 3u8;
+public const AUTH_REQ_ERR_CONTRACT_PACKAGE_CROSSING: u8 = 4u8;
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_MISSING_PROVENANCE: u8 = 1u8;
+public const SEL_ERR_UNOWNED_USER: u8 = 2u8;
+public const SEL_ERR_CONTRACT_PACKAGE_CROSSING: u8 = 3u8;
+public const SEL_ERR_NO_AUTHORITY: u8 = 4u8;
+public const SEL_ERR_NO_DIRECT_DEPENDENCY: u8 = 5u8;
+
+public const REUSE_OK: u8 = 0u8;
+public const REUSE_ERR_LOST_AUTHORITY: u8 = 1u8;
+public const REUSE_ERR_UNCOVERED_CURRENT: u8 = 2u8;
+public const REUSE_ERR_UNCOVERED_PREVIOUS: u8 = 3u8;
+public const REUSE_ERR_LOST_GRANT: u8 = 4u8;
+
+public data DeclarationCustody [copy] {
+    kind: u8;
+    package: |prov|::PackageKeyIdentity;
+}
+
+public data AuthorityRequestResult [copy] {
+    status: u8;
+    requester: |prov|::PackageKeyIdentity;
+    owner: |prov|::PackageKeyIdentity;
+}
+
+public data PackageDeclarationScope {
+    count: u64;
+    // Sorted unique package identities in indices `0..count`.
+    packages: [|prov|::PackageKeyIdentity; 64];
+    // Bit `j` in `allow_mask[i]` is 1 iff package `i` may select declarations from package `j`.
+    allow_mask: [u64; 64];
+}
+
+public data PackageLabelResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
+public machine custody_package(
+    pkg: |prov|::PackageKeyIdentity
+) -> DeclarationCustody {
+    DeclarationCustody { kind: CUSTODY_PACKAGE, package: pkg }
+}
+
+public machine custody_kind(
+    kind: u8
+) -> DeclarationCustody {
+    DeclarationCustody { kind: kind, package: |prov|::package_key_zero() }
+}
+
+public machine declaration_authority_request(
+    requester: DeclarationCustody,
+    owner: DeclarationCustody
+) -> AuthorityRequestResult {
+    let zero: |prov|::PackageKeyIdentity = |prov|::package_key_zero();
+    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+        true -> AuthorityRequestResult {
+                status: AUTH_REQ_ERR_MISSING_PROVENANCE,
+                requester: zero,
+                owner: zero
+            },
+        _ ->
+            match requester.kind == CUSTODY_UNOWNED_USER || owner.kind == CUSTODY_UNOWNED_USER {
+                true -> AuthorityRequestResult {
+                        status: AUTH_REQ_ERR_UNOWNED_USER,
+                        requester: zero,
+                        owner: zero
+                    },
+                _ ->
+                    match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
+                            && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
+                        true -> AuthorityRequestResult {
+                                status: AUTH_REQ_ERR_CONTRACT_PACKAGE_CROSSING,
+                                requester: zero,
+                                owner: zero
+                            },
+                        _ ->
+                            match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
+                                true -> AuthorityRequestResult {
+                                        status: AUTH_REQ_CHECK_EDGE,
+                                        requester: requester.package,
+                                        owner: owner.package
+                                    },
+                                _ -> AuthorityRequestResult { status: AUTH_REQ_NONE, requester: zero, owner: zero }
+                            }
+                    }
+            }
+    }
+}
+
+public machine scope_clear(
+    scope: @mutable PackageDeclarationScope
+)
+    terminates?
+{
+    scope.count = 0u64;
+    zero_loop(scope, 0u64)
+
+    machine zero_loop(
+        scope: @mutable PackageDeclarationScope,
+        i: u64
+    )
+        requires i <= 64u64
+        terminates?
+    {
+        transition i < 64u64 {
+            true -> {
+                scope.packages[i] = |prov|::package_key_zero();
+                scope.allow_mask[i] = 0u64;
+                zero_loop(scope, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Binary searches `scope.packages[0..count]` for `key`. Returns `SCOPE_MAX_PACKAGES` if absent.
+public machine scope_find_package(
+    scope: @PackageDeclarationScope,
+    key: |prov|::PackageKeyIdentity
+) -> u64
+    terminates?
+{
+    let n: u64 = match scope.count <= 64u64 {
+        true -> scope.count,
+        _ -> 64u64
+    };
+    bsearch(scope, key, 0u64, n)
+
+    machine bsearch(
+        scope: @PackageDeclarationScope,
+        key: |prov|::PackageKeyIdentity,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= 64u64
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let ord: i8 = |prov|::package_key_cmp(scope.packages[mid], key);
+                match ord == 0i8 {
+                    true -> mid,
+                    _ ->
+                        match ord < 0i8 {
+                            true -> bsearch(scope, key, mid + 1u64, hi),
+                            _ -> bsearch(scope, key, lo, mid)
+                        }
+                }
+            },
+            _ -> SCOPE_MAX_PACKAGES
+        }
+    }
+}
+
+// Inserts `key` into sorted `scope.packages[0..count]` if not present. Returns false if full.
+machine scope_insert_package(
+    scope: @mutable PackageDeclarationScope,
+    key: |prov|::PackageKeyIdentity
+) -> bool
+    terminates?
+{
+    let existing: u64 = scope_find_package(scope, key);
+    match existing < SCOPE_MAX_PACKAGES {
+        true -> true,
+        _ ->
+            match scope.count >= 64u64 {
+                true -> false,
+                _ -> {
+                    let n: u64 = scope.count;
+                    let ins: u64 = find_insert_pos(scope, key, 0u64, n);
+                    shift_right(scope, n, ins);
+                    scope.packages[ins] = key;
+                    scope.allow_mask[ins] = 0u64;
+                    scope.count = n + 1u64;
+                    true
+                }
+            }
+    }
+
+    machine find_insert_pos(
+        scope: @PackageDeclarationScope,
+        key: |prov|::PackageKeyIdentity,
+        i: u64,
+        n: u64
+    ) -> u64
+        requires i <= n && n < 64u64
+        ensures result <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match |prov|::package_key_cmp(scope.packages[i], key) < 0i8 {
+                    true -> find_insert_pos(scope, key, i + 1u64, n),
+                    _ -> i
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        scope: @mutable PackageDeclarationScope,
+        k: u64,
+        stop: u64
+    )
+        requires stop <= k && k < 64u64
+        terminates?
+    {
+        transition k > stop {
+            true -> {
+                scope.packages[k] = scope.packages[k - 1u64];
+                scope.allow_mask[k] = scope.allow_mask[k - 1u64];
+                shift_right(scope, k - 1u64, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Builds `scope` from `packages` and direct dependency `(edge_reqs[i], edge_owners[i])` pairs.
+public machine scope_from_direct_dependencies(
+    scope: @mutable PackageDeclarationScope,
+    packages: @[|prov|::PackageKeyIdentity],
+    edge_reqs: @[|prov|::PackageKeyIdentity],
+    edge_owners: @[|prov|::PackageKeyIdentity]
+) -> bool
+    requires edge_reqs.length == edge_owners.length
+    terminates?
+{
+    scope_clear(scope);
+    match insert_all(scope, packages, 0u64) {
+        false -> false,
+        _ -> {
+            let n: u64 = match scope.count <= 64u64 {
+                true -> scope.count,
+                _ -> 64u64
+            };
+            grant_self(scope, 0u64, n);
+            add_edges(scope, edge_reqs, edge_owners, 0u64);
+            true
+        }
+    }
+
+    machine insert_all(
+        scope: @mutable PackageDeclarationScope,
+        pkgs: @[|prov|::PackageKeyIdentity],
+        i: u64
+    ) -> bool
+        requires i <= pkgs.length
+        terminates?
+    {
+        transition i < pkgs.length {
+            true ->
+                match scope_insert_package(scope, pkgs[i]) {
+                    true -> insert_all(scope, pkgs, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine grant_self(
+        scope: @mutable PackageDeclarationScope,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= 64u64
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                scope.allow_mask[i] = 1u64 << i;
+                grant_self(scope, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine add_edges(
+        scope: @mutable PackageDeclarationScope,
+        reqs: @[|prov|::PackageKeyIdentity],
+        owners: @[|prov|::PackageKeyIdentity],
+        i: u64
+    )
+        requires i <= reqs.length && reqs.length == owners.length
+        terminates?
+    {
+        transition i < reqs.length {
+            true -> {
+                let ri: u64 = scope_find_package(scope, reqs[i]);
+                let oi: u64 = scope_find_package(scope, owners[i]);
+                match ri < 64u64 && oi < 64u64 {
+                    true -> {
+                        scope.allow_mask[ri] = scope.allow_mask[ri] | (1u64 << oi);
+                    },
+                    _ -> {
+                    }
+                };
+                add_edges(scope, reqs, owners, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine scope_allows_declaration_selection(
+    scope: @PackageDeclarationScope,
+    requester: |prov|::PackageKeyIdentity,
+    owner: |prov|::PackageKeyIdentity
+) -> bool
+    terminates?
+{
+    let ri: u64 = scope_find_package(scope, requester);
+    let oi: u64 = scope_find_package(scope, owner);
+    match ri < 64u64 && oi < 64u64 {
+        true -> (scope.allow_mask[ri] & (1u64 << oi)) != 0u64,
+        _ -> false
+    }
+}
+
+public machine scope_owner_count(
+    scope: @PackageDeclarationScope,
+    requester: |prov|::PackageKeyIdentity
+) -> u64
+    terminates?
+{
+    let ri: u64 = scope_find_package(scope, requester);
+    match ri < 64u64 {
+        true -> popcount_loop(scope.allow_mask[ri], 0u64, 0u64),
+        _ -> 0u64
+    }
+
+    machine popcount_loop(
+        mask: u64,
+        bit: u64,
+        acc: u64
+    ) -> u64
+        requires bit <= 64u64 && acc <= bit
+        terminates?
+    {
+        transition bit < 64u64 {
+            true -> {
+                let next_acc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                popcount_loop(mask, bit + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine scope_require_current(
+    has_previous: bool,
+    previous: @PackageDeclarationScope,
+    has_current: bool,
+    current: @PackageDeclarationScope,
+    requesters: @[|prov|::PackageKeyIdentity]
+) -> u8
+    terminates?
+{
+    match !has_current {
+        true ->
+            match has_previous {
+                true -> REUSE_ERR_LOST_AUTHORITY,
+                _ -> REUSE_OK
+            },
+        _ -> check_requesters(has_previous, previous, current, requesters, 0u64)
+    }
+
+    machine check_requesters(
+        has_prev: bool,
+        prev: @PackageDeclarationScope,
+        curr: @PackageDeclarationScope,
+        reqs: @[|prov|::PackageKeyIdentity],
+        i: u64
+    ) -> u8
+        requires i <= reqs.length
+        terminates?
+    {
+        transition i < reqs.length {
+            true -> {
+                let req: |prov|::PackageKeyIdentity = reqs[i];
+                let ci: u64 = scope_find_package(curr, req);
+                match ci >= 64u64 {
+                    true -> REUSE_ERR_UNCOVERED_CURRENT,
+                    _ ->
+                        match !has_prev {
+                            true ->
+                                match (curr.allow_mask[ci] & (1u64 << ci)) != 0u64 {
+                                    true -> check_requesters(has_prev, prev, curr, reqs, i + 1u64),
+                                    _ -> REUSE_ERR_LOST_GRANT
+                                },
+                            _ -> {
+                                let pi: u64 = scope_find_package(prev, req);
+                                match pi >= 64u64 {
+                                    true -> REUSE_ERR_UNCOVERED_PREVIOUS,
+                                    _ -> {
+                                        let pn: u64 = match prev.count <= 64u64 {
+                                            true -> prev.count,
+                                            _ -> 64u64
+                                        };
+                                        match check_prev_grants(prev, curr, req, prev.allow_mask[pi], 0u64, pn) {
+                                            true -> check_requesters(has_prev, prev, curr, reqs, i + 1u64),
+                                            _ -> REUSE_ERR_LOST_GRANT
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> REUSE_OK
+        }
+    }
+
+    machine check_prev_grants(
+        prev: @PackageDeclarationScope,
+        curr: @PackageDeclarationScope,
+        req: |prov|::PackageKeyIdentity,
+        prev_mask: u64,
+        j: u64,
+        pn: u64
+    ) -> bool
+        requires j <= pn && pn <= 64u64
+        terminates?
+    {
+        transition j < pn {
+            true ->
+                match (prev_mask & (1u64 << j)) != 0u64 {
+                    true ->
+                        match scope_allows_declaration_selection(curr, req, prev.packages[j]) {
+                            true -> check_prev_grants(prev, curr, req, prev_mask, j + 1u64, pn),
+                            _ -> false
+                        },
+                    _ -> check_prev_grants(prev, curr, req, prev_mask, j + 1u64, pn)
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine require_declaration_selection(
+    requester: DeclarationCustody,
+    owner: DeclarationCustody,
+    has_scope: bool,
+    scope: @PackageDeclarationScope
+) -> u8
+    terminates?
+{
+    let req: AuthorityRequestResult = declaration_authority_request(requester, owner);
+    match req.status {
+        0u8 -> SEL_OK,
+        2u8 -> SEL_ERR_MISSING_PROVENANCE,
+        3u8 -> SEL_ERR_UNOWNED_USER,
+        4u8 -> SEL_ERR_CONTRACT_PACKAGE_CROSSING,
+        _ ->
+            match |prov|::package_key_eq(req.requester, req.owner) {
+                true -> SEL_OK,
+                _ ->
+                    match !has_scope {
+                        true -> SEL_ERR_NO_AUTHORITY,
+                        _ ->
+                            match scope_allows_declaration_selection(scope, req.requester, req.owner) {
+                                true -> SEL_OK,
+                                _ -> SEL_ERR_NO_DIRECT_DEPENDENCY
+                            }
+                    }
+            }
+    }
+}
+
+// Formats diagnostic label for `identity`:
+// - if `has_name_table` and `has_name`: `` `<name>` (<hex64>) ``
+// - if `has_name_table` and `!has_name`: `<hex64>`
+// - if `!has_name_table`: `package <hex64>`
+public machine format_package_label(
+    identity: |prov|::PackageKeyIdentity,
+    has_name_table: bool,
+    has_name: bool,
+    name: @[u8],
+    out: @mutable [u8]
+) -> PackageLabelResult
+    terminates?
+{
+    mutable hex_buf: [u8; 64];
+    let hr: |dde|::HexEncodeResult = |dde|::hex_encode(@identity.digest[..], @mutable hex_buf[..]);
+    match !hr.ok || hr.out_len != 64u64 {
+        true -> PackageLabelResult { ok: false, written: 0u64 },
+        _ ->
+            match has_name_table {
+                true ->
+                    match has_name {
+                        true -> {
+                            let r1: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 96u8);
+                            let r2: |cb|::WriteResult = match r1.ok {
+                                true -> |cb|::write_bytes(out, r1.next_pos, name),
+                                _ -> r1
+                            };
+                            let sep: [u8; 3] = "` (";
+                            let r3: |cb|::WriteResult = match r2.ok {
+                                true -> |cb|::write_bytes(out, r2.next_pos, @sep[..]),
+                                _ -> r2
+                            };
+                            let r4: |cb|::WriteResult = match r3.ok {
+                                true -> |cb|::write_bytes(out, r3.next_pos, @hex_buf[..]),
+                                _ -> r3
+                            };
+                            let r5: |cb|::WriteResult = match r4.ok {
+                                true -> |cb|::write_byte(out, r4.next_pos, 41u8),
+                                _ -> r4
+                            };
+                            PackageLabelResult { ok: r5.ok, written: r5.next_pos }
+                        },
+                        _ -> {
+                            let r1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
+                            PackageLabelResult { ok: r1.ok, written: r1.next_pos }
+                        }
+                    },
+                _ -> {
+                    let prefix: [u8; 8] = "package ";
+                    let r1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @prefix[..]);
+                    let r2: |cb|::WriteResult = match r1.ok {
+                        true -> |cb|::write_bytes(out, r1.next_pos, @hex_buf[..]),
+                        _ -> r1
+                    };
+                    PackageLabelResult { ok: r2.ok, written: r2.next_pos }
+                }
+            }
+    }
+}

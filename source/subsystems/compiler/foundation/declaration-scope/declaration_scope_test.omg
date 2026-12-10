@@ -1,0 +1,236 @@
+// Unit tests for `source/subsystems/compiler/foundation/declaration-scope/`.
+// Ports all 4 unit tests from `declaration_scope.rs` and `custody.rs`.
+
+use source-provenance/source_provenance.omg as prov;
+use declaration-scope/declaration_scope.omg as ds;
+
+public data ScopeTestBufs {
+    scope_a: |ds|::PackageDeclarationScope;
+    scope_b: |ds|::PackageDeclarationScope;
+    scope_c: |ds|::PackageDeclarationScope;
+    scope_d: |ds|::PackageDeclarationScope;
+    scope_e: |ds|::PackageDeclarationScope;
+    label_buf: [u8; 128];
+}
+
+public trait DeclarationScopeTests {
+    machine run(
+        bufs: @mutable ScopeTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap terminates?;
+
+public machine with_scope_bufs<const Test: ScopeTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ScopeTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill_pkg(
+    b: u8
+) -> |prov|::PackageKeyIdentity
+    terminates?
+{
+    mutable arr: [u8; 32];
+    fill_loop(@mutable arr, b, 0u64);
+    |prov|::PackageKeyIdentity { digest: arr }
+
+    machine fill_loop(
+        arr: @mutable [u8; 32],
+        b: u8,
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                arr[i] = b;
+                fill_loop(arr, b, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    terminates?
+{
+    match a.length == b.length {
+        true -> loop_eq(a, b, 0u64),
+        _ -> false
+    }
+
+    machine loop_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates?
+    {
+        transition i < a.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> loop_eq(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_scope_grants_only_direct_dependencies(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let a: |prov|::PackageKeyIdentity = fill_pkg(1u8);
+    let b: |prov|::PackageKeyIdentity = fill_pkg(2u8);
+    let c: |prov|::PackageKeyIdentity = fill_pkg(3u8);
+    let outsider: |prov|::PackageKeyIdentity = fill_pkg(4u8);
+
+    let pkgs: [|prov|::PackageKeyIdentity; 3] = [a, b, c];
+    let reqs: [|prov|::PackageKeyIdentity; 5] = [a, a, b, a, outsider];
+    let owners: [|prov|::PackageKeyIdentity; 5] = [b, b, c, outsider, b];
+
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @owners[..]));
+    require_true(|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, a));
+    require_true(|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, b));
+    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, c));
+    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, a, outsider));
+    require_true(!|ds|::scope_allows_declaration_selection(@bufs.scope_a, outsider, b));
+    require_true(|ds|::scope_owner_count(@bufs.scope_a, a) == 2u64);
+}
+
+public machine test_retained_source_survives_new_grant_not_lost_one(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let root: |prov|::PackageKeyIdentity = fill_pkg(1u8);
+    let kit: |prov|::PackageKeyIdentity = fill_pkg(2u8);
+    let other: |prov|::PackageKeyIdentity = fill_pkg(3u8);
+
+    let all3: [|prov|::PackageKeyIdentity; 3] = [root, kit, other];
+    let empty_e: [|prov|::PackageKeyIdentity; 0] = [];
+    let req1: [|prov|::PackageKeyIdentity; 1] = [root];
+    let own_kit: [|prov|::PackageKeyIdentity; 1] = [kit];
+    let own_other: [|prov|::PackageKeyIdentity; 1] = [other];
+    let req2: [|prov|::PackageKeyIdentity; 2] = [root, root];
+    let own2: [|prov|::PackageKeyIdentity; 2] = [kit, other];
+    let only_kit_pkg: [|prov|::PackageKeyIdentity; 1] = [kit];
+
+    // scope_a = none, scope_b = with_kit, scope_c = with_both, scope_d = only_other, scope_e = unrelated
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @all3[..], @empty_e[..], @empty_e[..]));
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_b, @all3[..], @req1[..], @own_kit[..]));
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_c, @all3[..], @req2[..], @own2[..]));
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_d, @all3[..], @req1[..], @own_other[..]));
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_e, @only_kit_pkg[..], @empty_e[..], @empty_e[..]));
+
+    let reqs: [|prov|::PackageKeyIdentity; 1] = [root];
+    require_true(|ds|::scope_require_current(false, @bufs.scope_a, false, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current(false, @bufs.scope_a, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_a, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_c, @reqs[..]) == |ds|::REUSE_OK);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_b, @reqs[..]) == |ds|::REUSE_OK);
+
+    // Losing kit or authority rejects.
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_d, @reqs[..]) == |ds|::REUSE_ERR_LOST_GRANT);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_ERR_LOST_GRANT);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, false, @bufs.scope_a, @reqs[..]) == |ds|::REUSE_ERR_LOST_AUTHORITY);
+
+    // Uncovered requester rejects.
+    require_true(|ds|::scope_require_current(false, @bufs.scope_a, true, @bufs.scope_e, @reqs[..]) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
+    require_true(|ds|::scope_require_current(true, @bufs.scope_b, true, @bufs.scope_e, @reqs[..]) == |ds|::REUSE_ERR_UNCOVERED_CURRENT);
+}
+
+public machine test_closed_contract_custody_and_labels(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+    terminates?
+{
+    let p1: |prov|::PackageKeyIdentity = fill_pkg(1u8);
+    let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
+    let pkgs: [|prov|::PackageKeyIdentity; 2] = [p1, p2];
+    let reqs: [|prov|::PackageKeyIdentity; 1] = [p1];
+    let owners: [|prov|::PackageKeyIdentity; 1] = [p2];
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @owners[..]));
+
+    let pkg1: |ds|::DeclarationCustody = |ds|::custody_package(p1);
+    let pkg2: |ds|::DeclarationCustody = |ds|::custody_package(p2);
+    let contract: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_TOOLCHAIN_CONTRACT);
+    let core: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_TOOLCHAIN);
+    let missing: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_MISSING);
+    let unowned: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_UNOWNED_USER);
+
+    // Rejected custody crossings.
+    require_true(|ds|::require_declaration_selection(pkg1, contract, true, @bufs.scope_a) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
+    require_true(|ds|::require_declaration_selection(contract, pkg1, true, @bufs.scope_a) == |ds|::SEL_ERR_CONTRACT_PACKAGE_CROSSING);
+    require_true(|ds|::require_declaration_selection(missing, contract, true, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+    require_true(|ds|::require_declaration_selection(core, unowned, true, @bufs.scope_a) == |ds|::SEL_ERR_UNOWNED_USER);
+    require_true(|ds|::require_declaration_selection(unowned, core, true, @bufs.scope_a) == |ds|::SEL_ERR_UNOWNED_USER);
+
+    // Allowed crossings.
+    require_true(|ds|::require_declaration_selection(contract, contract, true, @bufs.scope_a) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection(contract, core, true, @bufs.scope_a) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection(core, contract, true, @bufs.scope_a) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection(pkg1, pkg1, false, @bufs.scope_a) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection(pkg1, pkg2, false, @bufs.scope_a) == |ds|::SEL_ERR_NO_AUTHORITY);
+    require_true(|ds|::require_declaration_selection(pkg1, pkg2, true, @bufs.scope_a) == |ds|::SEL_OK);
+    require_true(|ds|::require_declaration_selection(pkg2, pkg1, true, @bufs.scope_a) == |ds|::SEL_ERR_NO_DIRECT_DEPENDENCY);
+    require_true(|ds|::require_declaration_selection(missing, core, false, @bufs.scope_a) == |ds|::SEL_ERR_MISSING_PROVENANCE);
+
+    // Package label formatting.
+    let pa: |prov|::PackageKeyIdentity = fill_pkg(171u8); // 0xab
+    let name: [u8; 5] = "alpha";
+    let empty_name: [u8; 0] = [];
+    let lr1: |ds|::PackageLabelResult = |ds|::format_package_label(pa, false, false, @empty_name[..], @mutable bufs.label_buf[..]);
+    let exp_prefix: [u8; 10] = "package ab";
+    require_true(lr1.ok && lr1.written == 72u64);
+    require_true(bytes_eq(@bufs.label_buf[..10u64], @exp_prefix[..]));
+
+    let lr2: |ds|::PackageLabelResult = |ds|::format_package_label(pa, true, true, @name[..], @mutable bufs.label_buf[..]);
+    let exp_named: [u8; 11] = "`alpha` (ab";
+    require_true(lr2.ok && lr2.written == 74u64);
+    require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_named[..]));
+    require_true(bufs.label_buf[73u64] == 41u8);
+
+    let lr3: |ds|::PackageLabelResult = |ds|::format_package_label(pa, true, false, @empty_name[..], @mutable bufs.label_buf[..]);
+    let exp_hex: [u8; 4] = "abab";
+    require_true(lr3.ok && lr3.written == 64u64);
+    require_true(bytes_eq(@bufs.label_buf[..4u64], @exp_hex[..]));
+}
