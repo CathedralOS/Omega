@@ -1,0 +1,302 @@
+// Scalar array binding table with retirement preservation and cell-budgeted
+// garbage collection of unreferenced retired homes.
+// Mirrors `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/{bindings.rs, storage.rs}`.
+
+public const SAB_OK: u8 = 0u8;
+public const SAB_ERR_OCCUPIED: u8 = 1u8;
+public const SAB_ERR_BUDGET: u8 = 2u8;
+public const SAB_ERR_CAPACITY: u8 = 3u8;
+
+public data BindingRow [copy] {
+    place_id: u64;
+    live: bool;
+    backing_id: u64;
+    payload_cells: u64;
+}
+
+public data CellBudget [copy] {
+    live_cells: u64;
+    peak_cells: u64;
+    limit_cells: u64;
+}
+
+public data BindingsState [copy] {
+    row_len: u64;
+    live_count: u64;
+    budget: CellBudget;
+}
+
+public data BindingsOpResult [copy] {
+    status: u8;
+    state: BindingsState;
+}
+
+public data BindingLookup [copy] {
+    found: bool;
+    index: u64;
+    backing_id: u64;
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine find_place_loop(
+    rows: @[BindingRow],
+    row_len: u64,
+    idx: u64,
+    place_id: u64
+) -> BindingLookup
+    requires row_len <= rows.length
+    terminates?
+{
+    transition (idx >= row_len) {
+        true -> BindingLookup { found: false, index: row_len, backing_id: 0u64 },
+        false -> {
+            let row: BindingRow = rows[idx];
+            transition (row.place_id == place_id) {
+                true -> BindingLookup { found: true, index: idx, backing_id: row.backing_id },
+                false -> find_place_loop(rows, row_len, idx + 1u64, place_id)
+            }
+        }
+    }
+}
+
+public machine bindings_get_live(
+    rows: @[BindingRow],
+    state: BindingsState,
+    place_id: u64
+) -> BindingLookup
+    requires state.row_len <= rows.length
+    terminates?
+{
+    let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
+    transition (!hit.found || hit.index >= state.row_len) {
+        true -> BindingLookup { found: false, index: state.row_len, backing_id: 0u64 },
+        false -> {
+            transition (rows[hit.index].live) {
+                true -> hit,
+                false -> BindingLookup { found: false, index: state.row_len, backing_id: 0u64 }
+            }
+        }
+    }
+}
+
+public machine bindings_get_backing(
+    rows: @[BindingRow],
+    state: BindingsState,
+    place_id: u64
+) -> BindingLookup
+    requires state.row_len <= rows.length
+    terminates?
+{
+    find_place_loop(rows, state.row_len, 0u64, place_id)
+}
+
+public machine bindings_has_retired(
+    state: BindingsState
+) -> bool {
+    state.row_len != state.live_count
+}
+
+// Mirrors `ScalarArrayBindings::publish`: refuses rebinding any occupied (live
+// or retired) home, and charges 1 row cell + `payload_cells` against `budget`.
+public machine bindings_publish(
+    rows: @mutable [BindingRow],
+    state: BindingsState,
+    place_id: u64,
+    backing_id: u64,
+    payload_cells: u64
+) -> BindingsOpResult
+    requires state.row_len <= rows.length
+    ensures result.state.row_len <= rows.length
+    terminates?
+{
+    let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
+    transition (hit.found) {
+        true -> BindingsOpResult { status: SAB_ERR_OCCUPIED, state: state },
+        false -> {
+            transition (state.row_len >= rows.length || state.live_count >= 18446744073709551615u64) {
+                true -> BindingsOpResult { status: SAB_ERR_CAPACITY, state: state },
+                false -> {
+                    transition (payload_cells >= 18446744073709551615u64) {
+                        true -> BindingsOpResult { status: SAB_ERR_BUDGET, state: state },
+                        false -> {
+                            let needed: u64 = payload_cells + 1u64;
+                            let live_c: u64 = state.budget.live_cells;
+                            transition (needed > 18446744073709551615u64 - live_c || live_c + needed > state.budget.limit_cells) {
+                                true -> BindingsOpResult { status: SAB_ERR_BUDGET, state: state },
+                                false -> {
+                                    let next_live_cells: u64 = live_c + needed;
+                                    rows[state.row_len] = BindingRow {
+                                        place_id: place_id,
+                                        live: true,
+                                        backing_id: backing_id,
+                                        payload_cells: payload_cells
+                                    };
+                                    BindingsOpResult {
+                                        status: SAB_OK,
+                                        state: BindingsState {
+                                            row_len: state.row_len + 1u64,
+                                            live_count: state.live_count + 1u64,
+                                            budget: CellBudget {
+                                                live_cells: next_live_cells,
+                                                peak_cells: max_u64(state.budget.peak_cells, next_live_cells),
+                                                limit_cells: state.budget.limit_cells
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarArrayBindings::remove`: marks retired without copying or
+// charging additional cells.
+public machine bindings_remove(
+    rows: @mutable [BindingRow],
+    state: BindingsState,
+    place_id: u64
+) -> BindingsState
+    requires state.row_len <= rows.length
+    ensures result.row_len <= rows.length
+    terminates?
+{
+    let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
+    transition (!hit.found || hit.index >= state.row_len) {
+        true -> state,
+        false -> {
+            let row: BindingRow = rows[hit.index];
+            transition (!row.live || state.live_count == 0u64) {
+                true -> state,
+                false -> {
+                    rows[hit.index] = BindingRow {
+                        place_id: row.place_id,
+                        live: false,
+                        backing_id: row.backing_id,
+                        payload_cells: row.payload_cells
+                    };
+                    BindingsState {
+                        row_len: state.row_len,
+                        live_count: state.live_count - 1u64,
+                        budget: state.budget
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarArrayBindings::collect_retired` with O(1) `!has_retired` skip.
+// Retains live rows and any retired row matching `retained_place_id` (when `has_retained`).
+machine compact_retired_loop(
+    rows: @mutable [BindingRow],
+    old_len: u64,
+    read_idx: u64,
+    write_idx: u64,
+    has_retained: bool,
+    retained_place_id: u64,
+    freed_cells: u64
+) -> BindingsState
+    requires old_len <= rows.length && write_idx <= read_idx && read_idx <= old_len
+    ensures result.row_len <= rows.length
+    terminates?
+{
+    transition (read_idx >= old_len) {
+        true -> BindingsState {
+                row_len: write_idx,
+                live_count: 0u64,
+                budget: CellBudget { live_cells: freed_cells, peak_cells: 0u64, limit_cells: 0u64 }
+            },
+        false -> {
+            let row: BindingRow = rows[read_idx];
+            let keep: bool = row.live || (has_retained && row.place_id == retained_place_id);
+            transition (keep) {
+                true -> {
+                    rows[write_idx] = row;
+                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx + 1u64, has_retained, retained_place_id, freed_cells)
+                },
+                false -> {
+                    let row_cost: u64 = safe_inc_u64(row.payload_cells);
+                    let next_freed: u64 = safe_add_u64(freed_cells, row_cost);
+                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx, has_retained, retained_place_id, next_freed)
+                }
+            }
+        }
+    }
+}
+
+machine safe_inc_u64(
+    x: u64
+) -> u64 {
+    transition (x < 18446744073709551615u64) {
+        true -> {
+            x + 1u64
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
+machine safe_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= 18446744073709551615u64 - b) {
+        true -> {
+            a + b
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
+public machine bindings_collect_retired(
+    rows: @mutable [BindingRow],
+    state: BindingsState,
+    has_retained: bool,
+    retained_place_id: u64
+) -> BindingsState
+    requires state.row_len <= rows.length
+    ensures result.row_len <= rows.length
+    terminates?
+{
+    transition (!bindings_has_retired(state)) {
+        true -> state,
+        false -> {
+            let compacted: BindingsState = compact_retired_loop(rows, state.row_len, 0u64, 0u64, has_retained, retained_place_id, 0u64);
+            let freed: u64 = compacted.budget.live_cells;
+            let remaining_cells: u64 = sat_sub_u64(state.budget.live_cells, freed);
+            BindingsState {
+                row_len: compacted.row_len,
+                live_count: state.live_count,
+                budget: CellBudget {
+                    live_cells: remaining_cells,
+                    peak_cells: state.budget.peak_cells,
+                    limit_cells: state.budget.limit_cells
+                }
+            }
+        }
+    }
+}
+
+machine sat_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> {
+            a - b
+        },
+        false -> 0u64
+    }
+}

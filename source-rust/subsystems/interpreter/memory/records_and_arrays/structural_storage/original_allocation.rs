@@ -49,11 +49,22 @@ impl TerminalExecution<'_> {
         let mut selected: Option<OriginalAllocation> = None;
         let mut competing = false;
         for (depth, machine_id, values) in homes {
-            let machine = self.program.machine(machine_id)?;
+            if values.is_empty() {
+                continue;
+            }
+            let mut machine = None;
             for (place, allocation) in values {
                 if allocation.opaque_identity != identity || !path.starts_with(&allocation.path) {
                     continue;
                 }
+                let machine = match machine {
+                    Some(machine) => machine,
+                    None => {
+                        let resolved = self.program.machine(machine_id)?;
+                        machine = Some(resolved);
+                        resolved
+                    }
+                };
                 let owned = machine
                     .structural_parameter(*place)
                     .is_some_and(|parameter| {
