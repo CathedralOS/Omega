@@ -1,0 +1,274 @@
+use access_referent.omg as ar;
+
+public trait AccessReferentTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_access_view_referent_and_input_validation()
+    satisfies AccessReferentTests::run
+    crashes? Trap
+{
+    // Dense 1-based catalog:
+    // 1: Record { field(100) -> 2 (Array[4] of 3), field(101) -> 4 (erased) }
+    // 2: FixedArray { element: 3, len: 4 }
+    // 3: Reference { referent: 4 }
+    // 4: Scalar
+    let decls: [|ar|::StructuralTypeRow; 4] = [
+        |ar|::StructuralTypeRow {
+            id: 1u64,
+            identity: 10u64,
+            shape_kind: |ar|::SHAPE_RECORD,
+            fields_start: 0u64,
+            fields_len: 2u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 2u64,
+            identity: 20u64,
+            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 3u64,
+            array_len: 4u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 3u64,
+            identity: 30u64,
+            shape_kind: |ar|::SHAPE_REFERENCE,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 4u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 4u64,
+            identity: 40u64,
+            shape_kind: |ar|::SHAPE_SCALAR,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        }
+    ];
+    let fields: [|ar|::StructuralFieldRow; 2] = [
+        |ar|::StructuralFieldRow { identity: 100u64, is_erased: false, target_type: 2u64 },
+        |ar|::StructuralFieldRow { identity: 101u64, is_erased: true, target_type: 4u64 }
+    ];
+    let domains: [|ar|::DomainRow; 2] = [
+        |ar|::DomainRow { id: 7u64, carrier: 1u64 },
+        |ar|::DomainRow { id: 9u64, carrier: 2u64 }
+    ];
+    require_true(|ar|::structural_types_are_dense(@decls[..]));
+
+    // Valid path: Field(100) -> FixedIndex(3) -> Referent, canonical quals [7].
+    let valid_path: [|ar|::PathSegment; 3] = [
+        |ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 100u64 },
+        |ar|::PathSegment { kind: |ar|::SEG_FIXED_INDEX, value: 3u64 },
+        |ar|::PathSegment { kind: |ar|::SEG_REFERENT, value: 0u64 }
+    ];
+    let valid_quals: [u64; 1] = [7u64];
+    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @valid_quals[..]) == |ar|::ERR_OK);
+
+    // Non-canonical duplicate quals -> ERR_QUALIFICATIONS_NON_CANONICAL.
+    let dup_quals: [u64; 2] = [7u64, 7u64];
+    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @dup_quals[..]) == |ar|::ERR_QUALIFICATIONS_NON_CANONICAL);
+
+    // Out-of-bounds FixedIndex(4) -> ERR_RANGE_UNRESOLVED.
+    let oob_path: [|ar|::PathSegment; 2] = [
+        |ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 100u64 },
+        |ar|::PathSegment { kind: |ar|::SEG_FIXED_INDEX, value: 4u64 }
+    ];
+    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @oob_path[..], @valid_quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
+
+    // Erased field(101) -> ERR_RANGE_UNRESOLVED.
+    let erased_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 101u64 }];
+    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @erased_path[..], @valid_quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
+
+    // Qualification carrier mismatch (domain 9 has carrier 2 != 1) -> ERR_QUALIFICATION_CARRIER.
+    let wrong_carrier_quals: [u64; 2] = [7u64, 9u64];
+    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @wrong_carrier_quals[..]) == |ar|::ERR_QUALIFICATION_CARRIER);
+
+    // Sparse catalog with duplicate backing id -> ERR_BACKING_UNDECLARED.
+    let dup_decls: [|ar|::StructuralTypeRow; 2] = [
+        |ar|::StructuralTypeRow {
+            id: 5u64,
+            identity: 50u64,
+            shape_kind: |ar|::SHAPE_SCALAR,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 5u64,
+            identity: 51u64,
+            shape_kind: |ar|::SHAPE_SCALAR,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        }
+    ];
+    require_true(!|ar|::structural_types_are_dense(@dup_decls[..]));
+    require_true(|ar|::validate_access_view_referent(@dup_decls[..], @fields[..], @domains[..], 5u64, @erased_path[..], @valid_quals[..]) == |ar|::ERR_BACKING_UNDECLARED);
+
+    // Single-pass `validate_access_view_input_parameter` + exact error priority.
+    let params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 1u64, access: |ar|::ACCESS_MUTABLE_BORROW }];
+    let ok_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+        has_machine: true,
+        has_declaration: true,
+        decl_machine_identity: 11u64,
+        decl_state_identity: 22u64,
+        row_machine_identity: 11u64,
+        row_state_identity: 22u64,
+        row_carrier_identity: 10u64,
+        runtime_position: 0u64,
+        row_access: |ar|::ACCESS_MUTABLE_BORROW
+    };
+    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @params[..], ok_input) == |ar|::INPUT_OK);
+
+    // Carrier identity missing takes priority over state identity mismatch!
+    let prio_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+        has_machine: true,
+        has_declaration: true,
+        decl_machine_identity: 11u64,
+        decl_state_identity: 22u64,
+        row_machine_identity: 11u64,
+        row_state_identity: 99u64,
+        row_carrier_identity: 999u64,
+        runtime_position: 0u64,
+        row_access: |ar|::ACCESS_MUTABLE_BORROW
+    };
+    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @params[..], prio_input) == |ar|::INPUT_CARRIER_IDENTITY_MISSING);
+
+    // Owned access is refused even if parameter also says Owned.
+    let owned_params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 1u64, access: |ar|::ACCESS_OWNED }];
+    let owned_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+        has_machine: true,
+        has_declaration: true,
+        decl_machine_identity: 11u64,
+        decl_state_identity: 22u64,
+        row_machine_identity: 11u64,
+        row_state_identity: 22u64,
+        row_carrier_identity: 10u64,
+        runtime_position: 0u64,
+        row_access: |ar|::ACCESS_OWNED
+    };
+    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @owned_params[..], owned_input) == |ar|::INPUT_ACCESS_MISMATCH);
+}
+
+public machine test_ram_correspondence_and_resident_resolution()
+    satisfies AccessReferentTests::run
+    crashes? Trap
+{
+    // Borrow admission matrix.
+    require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
+    require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
+    require_true(|ar|::access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_SHARED_BORROW));
+    require_true(!|ar|::access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
+    require_true(!|ar|::access_reference_admits(|ar|::ACCESS_OWNED, |ar|::ACCESS_SHARED_BORROW));
+
+    // Scalar descriptor correspondence: 4-byte scalar at offset 8 (bit 64, 32 bits).
+    require_true(|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 64u64, 0u64, 32u64));
+    require_true(!|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 2u64, 8u64, 32u64, 64u64, 0u64, 32u64));
+    require_true(!|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 68u64, 0u64, 32u64));
+
+    // Resident resolution across nested FixedArrays:
+    // 1: Array[2] of 2, 2: Array[4] of 3, 3: Scalar, 4: Record, 5: Array[0] of 3, 6: Array[3] of 4.
+    let decls: [|ar|::StructuralTypeRow; 6] = [
+        |ar|::StructuralTypeRow {
+            id: 1u64,
+            identity: 1u64,
+            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 2u64,
+            array_len: 2u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 2u64,
+            identity: 2u64,
+            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 3u64,
+            array_len: 4u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 3u64,
+            identity: 3u64,
+            shape_kind: |ar|::SHAPE_SCALAR,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 4u64,
+            identity: 4u64,
+            shape_kind: |ar|::SHAPE_RECORD,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 0u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 5u64,
+            identity: 5u64,
+            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 3u64,
+            array_len: 0u64
+        },
+        |ar|::StructuralTypeRow {
+            id: 6u64,
+            identity: 6u64,
+            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            element_or_referent: 4u64,
+            array_len: 3u64
+        }
+    ];
+    let r_scalar: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls[..], 1u64, false);
+    require_true(r_scalar.kind == |ar|::RESIDENT_SCALAR);
+    require_true(r_scalar.leaf_type == 3u64);
+    require_true(r_scalar.depth == 2u64);
+
+    let r_stable_rec: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls[..], 6u64, true);
+    require_true(r_stable_rec.kind == |ar|::RESIDENT_STRUCTURAL);
+    require_true(r_stable_rec.leaf_type == 4u64);
+    require_true(r_stable_rec.depth == 1u64);
+
+    // Non-stable record resident is refused.
+    let r_unstable_rec: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls[..], 6u64, false);
+    require_true(r_unstable_rec.kind == |ar|::RESIDENT_INVALID);
+
+    // Zero-length FixedArray is refused.
+    let r_zero: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls[..], 5u64, true);
+    require_true(r_zero.kind == |ar|::RESIDENT_INVALID);
+}
