@@ -1,0 +1,185 @@
+// Pure Omega port of declaration-encoding access view tags, region permissions,
+// lifecycle storage validation, structural path encoding/decoding, and IEEE float tags.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/access/views.rs`
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/access/lifecycles.rs`
+//   - `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/structural_fields.rs`
+// AccessorKind tags: 0=Read, 1=Take, 2=Write, 3=Swap; 255=invalid.
+public machine decode_accessor_kind(
+    tag: u8
+) -> u8 {
+    match tag <= 3u8 {
+        true -> tag,
+        false -> 255u8
+    }
+}
+
+// RegionObservation tags: 0=Stable, 1=External; Atomic is refused (255=invalid).
+public machine decode_region_observation(
+    tag: u8
+) -> u8 {
+    match tag <= 1u8 {
+        true -> tag,
+        false -> 255u8
+    }
+}
+
+// FieldAccessKind tags: 0=Inaccessible, 1=Stable, 2=External, 3=Atomic, 5=Region; 255=invalid.
+public machine decode_field_access_tag(
+    tag: u8
+) -> u8 {
+    match tag <= 3u8 || tag == 5u8 {
+        true -> tag,
+        false -> 255u8
+    }
+}
+
+// Region permissions forbid any atomic operation bits.
+public machine validate_region_permissions(
+    atomic_bits: u16
+) -> bool {
+    atomic_bits == 0u16
+}
+
+// Access lifecycle operation: 0=Initialize, 1=MoveOut, 2=View, 3=Relocate.
+// View borrows content it does not own (vacant and resident must both be absent).
+// Non-View operations own content (vacant and resident must both be present).
+public machine validate_lifecycle_storage_domains(
+    operation: u8,
+    has_vacant: bool,
+    has_resident: bool
+) -> bool {
+    match operation > 3u8 {
+        true -> false,
+        false ->
+            match operation == 2u8 {
+                true -> !has_vacant && !has_resident,
+                false -> has_vacant && has_resident
+            }
+    }
+}
+
+// IEEE float format tags: 1=Binary32, 2=Binary64; 0=invalid.
+public machine decode_ieee_float_format(
+    tag: u8
+) -> u8 {
+    match tag == 1u8 || tag == 2u8 {
+        true -> tag,
+        false -> 0u8
+    }
+}
+
+// IEEE float comparison kind tags: 1..=6 valid; 0=invalid.
+public machine decode_ieee_float_comparison_kind(
+    tag: u8
+) -> u8 {
+    match tag >= 1u8 && tag <= 6u8 {
+        true -> tag,
+        false -> 0u8
+    }
+}
+
+public data StructuralPathSegment [copy] {
+    // tag: 1=Field(id), 2=FixedIndex(index), 3=Case(id), 4=Referent
+    tag: u8;
+    value: u64;
+}
+
+public data PathDecodeResult [copy] {
+    ok: bool;
+    segment_count: u64;
+    next_offset: u64;
+}
+
+data ReadU64Res [copy] {
+    ok: bool;
+    value: u64;
+    next_offset: u64;
+}
+
+// Decode a sequence of `count` canonical structural path segments from `bytes` starting at `offset`,
+// enforcing nonzero IDs for Field (1) and Case (3), u64 index for FixedIndex (2), and 0 payload for Referent (4).
+public machine decode_structural_path_segments(
+    bytes: @[u8],
+    offset: u64,
+    count: u64,
+    out: @mutable [StructuralPathSegment]
+) -> PathDecodeResult {
+    match count > out.length {
+        true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: offset },
+        false -> walk(bytes, offset, out, 0u64, count)
+    }
+
+    machine walk(
+        bytes: @[u8],
+        cur: u64,
+        out: @mutable [StructuralPathSegment],
+        written: u64,
+        remaining: u64
+    ) -> PathDecodeResult
+        requires written <= out.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> PathDecodeResult { ok: true, segment_count: written, next_offset: cur },
+            true ->
+                match cur >= bytes.length || written >= out.length {
+                    true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                    false -> {
+                        let tag: u8 = bytes[cur];
+                        let p1: u64 = cur + 1u64;
+                        match tag == 4u8 {
+                            true -> {
+                                out[written] = StructuralPathSegment { tag: 4u8, value: 0u64 };
+                                walk(bytes, p1, out, written + 1u64, remaining - 1u64)
+                            },
+                            false ->
+                                match tag == 1u8 || tag == 2u8 || tag == 3u8 {
+                                    false -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                                    true -> {
+                                        let u_res: ReadU64Res = read_u64_le(bytes, p1);
+                                        match !u_res.ok || ((tag == 1u8 || tag == 3u8) && u_res.value == 0u64) {
+                                            true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                                            false -> {
+                                                out[written] = StructuralPathSegment { tag: tag, value: u_res.value };
+                                                walk(bytes, u_res.next_offset, out, written + 1u64, remaining - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine read_u64_le(
+        bytes: @[u8],
+        offset: u64
+    ) -> ReadU64Res {
+        step(bytes, offset, 0u64, 0u64, 8u64)
+
+        machine step(
+            bytes: @[u8],
+            cur: u64,
+            shift: u64,
+            acc: u64,
+            remaining: u64
+        ) -> ReadU64Res
+            terminates by remaining
+        {
+            transition remaining > 0u64 {
+                false -> ReadU64Res { ok: true, value: acc, next_offset: cur },
+                true ->
+                    match cur < bytes.length && shift <= 56u64 {
+                        false -> ReadU64Res { ok: false, value: 0u64, next_offset: cur },
+                        true -> {
+                            let b: u64 = bytes[cur] as u64;
+                            let part: u64 = b << shift;
+                            step(bytes, cur + 1u64, shift + 8u64, acc | part, remaining - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}

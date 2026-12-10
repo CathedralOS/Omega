@@ -1,0 +1,120 @@
+use postorder_term_table.omg as ptt;
+use access_views_and_structural_paths.omg as avp;
+
+public trait TermTablesAndAccessTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_postorder_term_table_leaf_and_canonical_handles()
+    satisfies TermTablesAndAccessTests::run
+    crashes? Trap
+{
+    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // 1. Single-row leaf fast path (0 handles) -> ok
+    let leaf_rows: [|ptt|::EncodedTermRow; 1] = [|ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 }];
+    let empty_handles: [u32; 0] = [];
+    require_true(|ptt|::validate_single_root_term_table(@leaf_rows[..], @empty_handles[..], @mutable stack[..]) == 0u8);
+
+    // 2. Valid 3-row binary tree: row0=leaf, row1=leaf, row2=add(0, 1)
+    let tree_rows: [|ptt|::EncodedTermRow; 3] = [
+        |ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 },
+        |ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 },
+        |ptt|::EncodedTermRow { tag: 2u8, first_handle: 0u64, handle_count: 2u64 }
+    ];
+    let ok_handles: [u32; 2] = [0u32, 1u32];
+    let swapped_handles: [u32; 2] = [1u32, 0u32];
+    let forward_handles: [u32; 2] = [0u32, 2u32];
+    require_true(|ptt|::validate_single_root_term_table(@tree_rows[..], @ok_handles[..], @mutable stack[..]) == 0u8);
+    // Swapped handles -> non-canonical order (3)
+    require_true(|ptt|::validate_single_root_term_table(@tree_rows[..], @swapped_handles[..], @mutable stack[..]) == 3u8);
+    // Forward reference handle >= cur_row -> 2
+    require_true(|ptt|::validate_single_root_term_table(@tree_rows[..], @forward_handles[..], @mutable stack[..]) == 2u8);
+
+    // 3. Multi-root table (2 unconsumed leaves) -> non-canonical (1)
+    let two_roots: [|ptt|::EncodedTermRow; 2] = [
+        |ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 },
+        |ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 }
+    ];
+    require_true(|ptt|::validate_single_root_term_table(@two_roots[..], @empty_handles[..], @mutable stack[..]) == 1u8);
+}
+
+public machine test_access_views_lifecycles_and_structural_paths()
+    satisfies TermTablesAndAccessTests::run
+    crashes? Trap
+{
+    // 1. Access view tags & region permissions
+    require_true(|avp|::decode_accessor_kind(0u8) == 0u8);
+    require_true(|avp|::decode_accessor_kind(3u8) == 3u8);
+    require_true(|avp|::decode_accessor_kind(4u8) == 255u8);
+    require_true(|avp|::decode_region_observation(0u8) == 0u8);
+    require_true(|avp|::decode_region_observation(1u8) == 1u8);
+    require_true(|avp|::decode_region_observation(2u8) == 255u8);
+    require_true(|avp|::decode_field_access_tag(5u8) == 5u8);
+    require_true(|avp|::decode_field_access_tag(4u8) == 255u8);
+    require_true(|avp|::validate_region_permissions(0u16));
+    require_true(!|avp|::validate_region_permissions(1u16));
+
+    // 2. Lifecycle storage domain rules (View=2 forbids vacant/resident; Initialize=0 requires both)
+    require_true(|avp|::validate_lifecycle_storage_domains(2u8, false, false));
+    require_true(!|avp|::validate_lifecycle_storage_domains(2u8, true, false));
+    require_true(|avp|::validate_lifecycle_storage_domains(0u8, true, true));
+    require_true(!|avp|::validate_lifecycle_storage_domains(0u8, true, false));
+
+    // 3. IEEE float format and comparison tags
+    require_true(|avp|::decode_ieee_float_format(1u8) == 1u8);
+    require_true(|avp|::decode_ieee_float_format(2u8) == 2u8);
+    require_true(|avp|::decode_ieee_float_format(3u8) == 0u8);
+    require_true(|avp|::decode_ieee_float_comparison_kind(6u8) == 6u8);
+    require_true(|avp|::decode_ieee_float_comparison_kind(7u8) == 0u8);
+
+    // 4. Structural path decoding: [Referent(4), Field(id=5), FixedIndex(0)]
+    let path_wire: [u8; 19] = [
+        4u8,
+        1u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let z: |avp|::StructuralPathSegment = |avp|::StructuralPathSegment { tag: 0u8, value: 0u64 };
+    mutable segs: [|avp|::StructuralPathSegment; 4] = [z, z, z, z];
+    let dec_ok: |avp|::PathDecodeResult = |avp|::decode_structural_path_segments(@path_wire[..], 0u64, 3u64, @mutable segs[..]);
+    require_true(dec_ok.ok && dec_ok.segment_count == 3u64 && dec_ok.next_offset == 19u64);
+    require_true(segs[0u64].tag == 4u8);
+    require_true(segs[1u64].tag == 1u8 && segs[1u64].value == 5u64);
+    require_true(segs[2u64].tag == 2u8 && segs[2u64].value == 0u64);
+
+    // Zero Field ID (tag=1, value=0) must be rejected
+    let bad_zero_field: [u8; 9] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(!|avp|::decode_structural_path_segments(@bad_zero_field[..], 0u64, 1u64, @mutable segs[..]).ok);
+}

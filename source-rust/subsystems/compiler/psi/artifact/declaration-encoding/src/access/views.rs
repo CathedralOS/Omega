@@ -175,6 +175,7 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
         List::<FieldAccessKind>::write(writer, &snapshot.access)?;
         let services = snapshot.reach.services();
         writer.len("placement reach", services.len())?;
+        writer.reserve(services.len().saturating_mul(8));
         for service in services {
             writer.u64(service.normalized_identity());
         }
@@ -183,10 +184,14 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
     fn read(reader: &mut Reader<'_>) -> Result<ValidatedPlacement, CodecError> {
         let layout = Layout::read(reader)?;
         let access = List::<FieldAccessKind>::read(reader)?;
-        let services = decode_counted(reader, |reader| {
-            BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
-                .map_err(|error| CodecError::AccessPlan(error.to_string()))
-        })?;
+        let service_count = crate::wire::bounded_count(reader, 8)?;
+        let mut services = Vec::with_capacity(service_count);
+        for _ in 0..service_count {
+            services.push(
+                BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
+                    .map_err(|error| CodecError::AccessPlan(error.to_string()))?,
+            );
+        }
         PlacementSnapshot {
             layout,
             access,
