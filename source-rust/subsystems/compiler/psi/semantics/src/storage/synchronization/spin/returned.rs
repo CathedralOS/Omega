@@ -41,6 +41,22 @@ fn structural_type_may_contain_atomic(
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+    let Some(root_decl) = module.structural_type(root) else {
+        return true;
+    };
+    if root_decl.has_erased_lifetimes {
+        return true;
+    }
+    match &root_decl.shape {
+        StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
+            return false;
+        }
+        StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter => return true,
+        _ => {}
+    }
     let mut pending = vec![root];
     let mut visited = Facts::<semantic_vocabulary::StructuralTypeId, ()>::default();
     while let Some(current) = pending.pop() {
@@ -112,15 +128,10 @@ fn structural_type_may_contain_atomic(
     false
 }
 
-/// Returns `Some(param_indices)` when an external `boundary` has no callback
-/// binders, direct callbacks, synchronous entries, or atomic-bearing/opaque
-/// `attachment` or `result`, so any atomic observation can only reach storage
-/// passed through the returned `structural_parameters` indices whose types may
-/// contain atomic or opaque storage. Returns `None` (fail closed) otherwise.
-pub(in crate::storage::synchronization) fn pure_external_boundary_atomic_param_indices(
+fn pure_external_boundary_structural_params(
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
-) -> Option<Vec<usize>> {
+) -> Option<&[terminal_psi::StructuralParameterDeclaration]> {
     let row = module.boundary_machine(boundary)?;
     if row.declaration.as_ref().is_some_and(|decl| {
         matches!(
@@ -130,7 +141,7 @@ pub(in crate::storage::synchronization) fn pure_external_boundary_atomic_param_i
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
         )
     }) {
-        return Some(Vec::new());
+        return Some(&[]);
     }
     let abi = module.boundary_calling_abi(boundary).ok()?;
     let storage = abi.storage.as_ref().ok()?;
@@ -147,8 +158,21 @@ pub(in crate::storage::synchronization) fn pure_external_boundary_atomic_param_i
     {
         return None;
     }
+    Some(&row.structural_parameters)
+}
+
+/// Returns `Some(param_indices)` when an external `boundary` has no callback
+/// binders, direct callbacks, synchronous entries, or atomic-bearing/opaque
+/// `attachment` or `result`, so any atomic observation can only reach storage
+/// passed through the returned `structural_parameters` indices whose types may
+/// contain atomic or opaque storage. Returns `None` (fail closed) otherwise.
+pub(in crate::storage::synchronization) fn pure_external_boundary_atomic_param_indices(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<Vec<usize>> {
+    let params = pure_external_boundary_structural_params(module, boundary)?;
     Some(
-        row.structural_parameters
+        params
             .iter()
             .enumerate()
             .filter_map(|(idx, param)| {
@@ -166,8 +190,11 @@ pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
     module: &TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> bool {
-    pure_external_boundary_atomic_param_indices(module, boundary)
-        .is_some_and(|indices| indices.is_empty())
+    pure_external_boundary_structural_params(module, boundary).is_some_and(|params| {
+        !params
+            .iter()
+            .any(|param| structural_type_may_contain_atomic(module, param.structural_type))
+    })
 }
 
 /// Whole-module O(V + E) equivalent of
@@ -239,14 +266,19 @@ pub(super) fn may_any_machine_spin(
     if has_callback.iter().any(|&callback| callback) {
         return true;
     }
-    let mut by_id = Facts::default();
-    let mut dense = true;
-    for (slot, machine) in machines.iter().enumerate() {
-        if machine.id.get() != (slot as u64) + 1 {
-            dense = false;
-        }
-        by_id.insert(machine.id, slot);
-    }
+    let dense = machines
+        .iter()
+        .enumerate()
+        .all(|(slot, machine)| machine.id.get() == (slot as u64) + 1);
+    let by_id = if dense {
+        Facts::default()
+    } else {
+        machines
+            .iter()
+            .enumerate()
+            .map(|(slot, machine)| (machine.id, slot))
+            .collect()
+    };
     let slot_of = |id: semantic_vocabulary::MachineId| -> Option<usize> {
         if dense {
             let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
@@ -367,6 +399,10 @@ pub(super) fn may_any_machine_spin(
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
 /// state if a reachable scalar helper can actually observe an atomic word.
 pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable) -> bool {
+    if let TargetMachineCallable::Boundary(b_slot) = entry {
+        return !(is_inert_compiler_boundary(module, b_slot)
+            || is_non_atomic_external_boundary(module, b_slot));
+    }
     let mut pending = vec![entry];
     let mut seen = Facts::default();
     while let Some(call) = pending.pop() {

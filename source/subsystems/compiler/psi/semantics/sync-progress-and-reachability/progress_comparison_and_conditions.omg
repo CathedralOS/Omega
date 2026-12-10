@@ -1,0 +1,1021 @@
+// 1:1 port of synchronization progress comparison, branch condition
+// assumptions, scalar equality substitution, and SpinCondition::failure
+// (source-rust/.../storage/synchronization/progress/{comparison,condition,progress}.rs).
+
+public const ORDER_LESS: u64 = 0u64;
+public const ORDER_EQUAL: u64 = 1u64;
+public const ORDER_GREATER: u64 = 2u64;
+
+public const FACT_LITERAL: u64 = 0u64;
+public const FACT_ENTRY_INPUT: u64 = 1u64;
+public const FACT_BOUNDED_UNSIGNED: u64 = 2u64;
+public const FACT_OBSERVATION: u64 = 3u64;
+
+public const SCALAR_BOOL: u64 = 0u64;
+public const SCALAR_U64: u64 = 1u64;
+public const SCALAR_I64: u64 = 2u64;
+
+public const OPERAND_LITERAL: u64 = 0u64;
+public const OPERAND_PARAM: u64 = 1u64;
+
+public const DECISION_UNKNOWN: u64 = 0u64;
+public const DECISION_FALSE: u64 = 1u64;
+public const DECISION_TRUE: u64 = 2u64;
+
+public const PROP_EQUAL: u64 = 0u64;
+public const PROP_LESS_THAN: u64 = 1u64;
+public const PROP_LESS_OR_EQUAL: u64 = 2u64;
+public const PROP_OTHER: u64 = 3u64;
+
+public const OP_BOOLEAN_NOT: u64 = 0u64;
+public const OP_BOOLEAN_EQUAL: u64 = 1u64;
+public const OP_COMPARE: u64 = 2u64;
+public const OP_OTHER: u64 = 3u64;
+
+public const UPDATE_NONE: u64 = 0u64;
+public const UPDATE_OBSERVE: u64 = 1u64;
+public const UPDATE_REPLACE: u64 = 2u64;
+public const UPDATE_BITWISE_AND: u64 = 3u64;
+public const UPDATE_BITWISE_OR: u64 = 4u64;
+public const UPDATE_CAS: u64 = 5u64;
+
+public const PROGRESS_OK: u64 = 0u64;
+public const FAILURE_DEADLOCK: u64 = 1u64;
+public const FAILURE_UNPROVED: u64 = 2u64;
+
+public data ScalarFact [copy] {
+    kind: u64;
+    scalar_type: u64;
+    id_or_val: u64;
+    bound_min: u64;
+    bound_max: u64;
+    pending_provider: bool;
+}
+
+public data Assumption [copy] {
+    valid: bool;
+    left: ScalarFact;
+    right: ScalarFact;
+    order: u64;
+    positive: bool;
+}
+
+public data Selector [copy] {
+    left_kind: u64;
+    left_val: u64;
+    right_kind: u64;
+    right_val: u64;
+    order: u64;
+    positive: bool;
+}
+
+public data CanonicalSelector [copy] {
+    selector: Selector;
+    inverted: bool;
+}
+
+public data PropClause [copy] {
+    kind: u64;
+    lhs_kind: u64;
+    lhs_type: u64;
+    lhs_val: u64;
+    rhs_kind: u64;
+    rhs_type: u64;
+    rhs_val: u64;
+    negated: bool;
+}
+
+public data SpinConditionSpec [copy] {
+    pivot: ScalarFact;
+    order: u64;
+    positive: bool;
+    has_mask: bool;
+    has_sole_blocked: bool;
+    sole_blocked_val: u64;
+    excludes_every_word: bool;
+}
+
+public data CellUpdateSpec [copy] {
+    kind: u64;
+    operand: ScalarFact;
+    replacement: ScalarFact;
+}
+
+public machine empty_fact(
+) -> ScalarFact {
+    ScalarFact {
+        kind: FACT_OBSERVATION,
+        scalar_type: SCALAR_U64,
+        id_or_val: 0u64,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    }
+}
+
+public machine invalid_assumption(
+) -> Assumption {
+    let f: ScalarFact = empty_fact();
+    Assumption {
+        valid: false,
+        left: f,
+        right: f,
+        order: ORDER_EQUAL,
+        positive: true
+    }
+}
+
+public machine reverse_order(
+    order: u64
+) -> u64 {
+    transition (order == ORDER_LESS) {
+        true -> ORDER_GREATER,
+        false -> {
+            transition (order == ORDER_GREATER) {
+                true -> ORDER_LESS,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+public machine accepts_order(
+    actual: u64,
+    order: u64,
+    positive: bool
+) -> bool {
+    (actual == order) == positive
+}
+
+public machine decision_from_bool(
+    value: bool
+) -> u64 {
+    transition (value) {
+        true -> DECISION_TRUE,
+        false -> DECISION_FALSE
+    }
+}
+
+public machine scalar_fact_eq(
+    a: ScalarFact,
+    b: ScalarFact
+) -> bool {
+    a.kind == b.kind && a.scalar_type == b.scalar_type && a.id_or_val == b.id_or_val && a.bound_min == b.bound_min && a.bound_max == b.bound_max
+        && a.pending_provider == b.pending_provider
+}
+
+public machine fact_has_unsigned_bounds(
+    f: ScalarFact
+) -> bool {
+    f.kind == FACT_BOUNDED_UNSIGNED || (f.kind == FACT_LITERAL && f.scalar_type == SCALAR_U64)
+}
+
+public machine fact_bound_min(
+    f: ScalarFact
+) -> u64 {
+    transition (f.kind == FACT_BOUNDED_UNSIGNED) {
+        true -> f.bound_min,
+        false -> f.id_or_val
+    }
+}
+
+public machine fact_bound_max(
+    f: ScalarFact
+) -> u64 {
+    transition (f.kind == FACT_BOUNDED_UNSIGNED) {
+        true -> f.bound_max,
+        false -> f.id_or_val
+    }
+}
+
+public machine compare_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a < b) {
+        true -> ORDER_LESS,
+        false -> {
+            transition (a > b) {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+/// 1:1 port of `comparison::from_values`.
+public machine from_values(
+    left: ScalarFact,
+    right: ScalarFact,
+    order: u64,
+    positive: bool
+) -> u64 {
+    transition (left.scalar_type != right.scalar_type) {
+        true -> DECISION_UNKNOWN,
+        false -> {
+            transition (scalar_fact_eq(left, right)) {
+                true -> decision_from_bool(accepts_order(ORDER_EQUAL, order, positive)),
+                false -> {
+                    transition (left.kind == FACT_LITERAL && right.kind == FACT_LITERAL) {
+                        true -> {
+                            let actual: u64 = compare_u64(left.id_or_val, right.id_or_val);
+                            decision_from_bool(accepts_order(actual, order, positive))
+                        },
+                        false -> {
+                            transition (fact_has_unsigned_bounds(left) && fact_has_unsigned_bounds(right)) {
+                                false -> DECISION_UNKNOWN,
+                                true -> {
+                                    let lmin: u64 = fact_bound_min(left);
+                                    let lmax: u64 = fact_bound_max(left);
+                                    let rmin: u64 = fact_bound_min(right);
+                                    let rmax: u64 = fact_bound_max(right);
+                                    from_bounds(lmin, lmax, rmin, rmax, order, positive)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine from_bounds(
+    lmin: u64,
+    lmax: u64,
+    rmin: u64,
+    rmax: u64,
+    order: u64,
+    positive: bool
+) -> u64 {
+    transition (order == ORDER_LESS) {
+        true -> resolve_possible_certain(lmin < rmax, lmax < rmin, positive),
+        false -> {
+            transition (order == ORDER_GREATER) {
+                true -> resolve_possible_certain(lmax > rmin, lmin > rmax, positive),
+                false -> {
+                    let possible: bool = lmin <= rmax && rmin <= lmax;
+                    let certain: bool = lmin == lmax && lmax == rmin && rmin == rmax;
+                    resolve_possible_certain(possible, certain, positive)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_possible_certain(
+    possible: bool,
+    certain: bool,
+    positive: bool
+) -> u64 {
+    transition (certain || !possible) {
+        true -> decision_from_bool(certain == positive),
+        false -> DECISION_UNKNOWN
+    }
+}
+
+/// 1:1 port of `Assumption::permits`.
+public machine assumption_permits(
+    guard: Assumption,
+    left: ScalarFact,
+    right: ScalarFact,
+    candidate: u64
+) -> bool {
+    transition (!guard.valid) {
+        true -> true,
+        false -> {
+            transition (scalar_fact_eq(guard.left, left) && scalar_fact_eq(guard.right, right)) {
+                true -> accepts_order(candidate, guard.order, guard.positive),
+                false -> {
+                    transition (scalar_fact_eq(guard.left, right) && scalar_fact_eq(guard.right, left)) {
+                        true -> accepts_order(reverse_order(candidate), guard.order, guard.positive),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_guards_permit_loop(
+    guards: @[Assumption],
+    idx: u64,
+    left: ScalarFact,
+    right: ScalarFact,
+    candidate: u64
+) -> bool
+    requires idx <= guards.length
+    terminates by guards.length - idx
+{
+    transition (idx < guards.length) {
+        false -> true,
+        true -> {
+            let g: Assumption = guards[idx];
+            transition (assumption_permits(g, left, right, candidate)) {
+                false -> false,
+                true -> all_guards_permit_loop(guards, idx + 1u64, left, right, candidate)
+            }
+        }
+    }
+}
+
+machine fact_has_term(
+    f: ScalarFact
+) -> bool {
+    f.kind == FACT_LITERAL || f.kind == FACT_ENTRY_INPUT
+}
+
+machine fact_matches_term(
+    f: ScalarFact,
+    t_kind: u64,
+    t_type: u64,
+    t_val: u64
+) -> bool {
+    fact_has_term(f) && f.kind == t_kind && f.scalar_type == t_type && f.id_or_val == t_val
+}
+
+/// 1:1 port of `comparison::at_order` (including negated implication clauses).
+public machine at_order(
+    left: ScalarFact,
+    right: ScalarFact,
+    candidate: u64,
+    clause: PropClause
+) -> u64 {
+    transition (clause.kind == PROP_OTHER) {
+        true -> DECISION_UNKNOWN,
+        false -> {
+            let direct: bool = fact_matches_term(left, clause.lhs_kind, clause.lhs_type, clause.lhs_val) && fact_matches_term(
+                right,
+                clause.rhs_kind,
+                clause.rhs_type,
+                clause.rhs_val
+            );
+            let swapped: bool = fact_matches_term(right, clause.lhs_kind, clause.lhs_type, clause.lhs_val) && fact_matches_term(
+                left,
+                clause.rhs_kind,
+                clause.rhs_type,
+                clause.rhs_val
+            );
+            transition (!direct && !swapped) {
+                true -> DECISION_UNKNOWN,
+                false -> {
+                    let actual: u64 = actual_from_dir(direct, candidate);
+                    let raw: bool = eval_prop_order(clause.kind, actual);
+                    let effective: bool = apply_negation(raw, clause.negated);
+                    decision_from_bool(effective)
+                }
+            }
+        }
+    }
+}
+
+machine actual_from_dir(
+    direct: bool,
+    candidate: u64
+) -> u64 {
+    transition (direct) {
+        true -> candidate,
+        false -> reverse_order(candidate)
+    }
+}
+
+machine eval_prop_order(
+    kind: u64,
+    actual: u64
+) -> bool {
+    transition (kind == PROP_EQUAL) {
+        true -> {
+            actual == ORDER_EQUAL
+        },
+        false -> {
+            transition (kind == PROP_LESS_THAN) {
+                true -> {
+                    actual == ORDER_LESS
+                },
+                false -> {
+                    actual != ORDER_GREATER
+                }
+            }
+        }
+    }
+}
+
+machine apply_negation(
+    value: bool,
+    negated: bool
+) -> bool {
+    transition (negated) {
+        true -> {
+            !value
+        },
+        false -> value
+    }
+}
+
+machine any_obligation_excludes_loop(
+    obligations: @[PropClause],
+    idx: u64,
+    left: ScalarFact,
+    right: ScalarFact,
+    candidate: u64
+) -> bool
+    requires idx <= obligations.length
+    terminates by obligations.length - idx
+{
+    transition (idx < obligations.length) {
+        false -> false,
+        true -> {
+            let c: PropClause = obligations[idx];
+            transition (at_order(left, right, candidate, c) == DECISION_FALSE) {
+                true -> true,
+                false -> any_obligation_excludes_loop(obligations, idx + 1u64, left, right, candidate)
+            }
+        }
+    }
+}
+
+machine candidate_allowed(
+    left: ScalarFact,
+    right: ScalarFact,
+    candidate: u64,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause]
+) -> bool {
+    transition (!all_guards_permit_loop(common, 0u64, left, right, candidate)) {
+        true -> false,
+        false -> {
+            transition (!all_guards_permit_loop(witness, 0u64, left, right, candidate)) {
+                true -> false,
+                false -> {
+                    transition (obligations.length == 0u64 || !fact_has_term(left) || !fact_has_term(right)) {
+                        true -> true,
+                        false -> {
+                            !any_obligation_excludes_loop(obligations, 0u64, left, right, candidate)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_candidate_decision(
+    prior: u64,
+    candidate_ok: bool,
+    accepts_cand: bool
+) -> u64 {
+    transition (!candidate_ok) {
+        true -> prior,
+        false -> {
+            let cur: u64 = decision_from_bool(accepts_cand);
+            transition (prior == DECISION_UNKNOWN) {
+                true -> cur,
+                false -> {
+                    transition (prior == cur) {
+                        true -> prior,
+                        false -> 3u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `comparison::decided`.
+public machine decided(
+    left: ScalarFact,
+    right: ScalarFact,
+    order: u64,
+    positive: bool,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause]
+) -> u64 {
+    transition (left.scalar_type != right.scalar_type) {
+        true -> DECISION_UNKNOWN,
+        false -> {
+            let direct: u64 = from_values(left, right, order, positive);
+            transition (direct != DECISION_UNKNOWN) {
+                true -> direct,
+                false -> {
+                    // Fast path: when all evidence slices are empty, all 3 orderings
+                    // remain admissible and disagree on `accepts`.
+                    transition (common.length == 0u64 && witness.length == 0u64 && obligations.length == 0u64) {
+                        true -> DECISION_UNKNOWN,
+                        false -> {
+                            let ok_lt: bool = candidate_allowed(left, right, ORDER_LESS, common, witness, obligations);
+                            let d1: u64 = merge_candidate_decision(DECISION_UNKNOWN, ok_lt, accepts_order(ORDER_LESS, order, positive));
+                            let ok_eq: bool = candidate_allowed(left, right, ORDER_EQUAL, common, witness, obligations);
+                            let d2: u64 = merge_candidate_decision(d1, ok_eq, accepts_order(ORDER_EQUAL, order, positive));
+                            transition (d2 == 3u64) {
+                                true -> DECISION_UNKNOWN,
+                                false -> {
+                                    let ok_gt: bool = candidate_allowed(left, right, ORDER_GREATER, common, witness, obligations);
+                                    let d3: u64 = merge_candidate_decision(d2, ok_gt, accepts_order(ORDER_GREATER, order, positive));
+                                    transition (d3 == 3u64) {
+                                        true -> DECISION_UNKNOWN,
+                                        false -> d3
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Selector::canonical` in `progress/condition.rs`.
+public machine selector_canonical(
+    sel: Selector
+) -> CanonicalSelector {
+    let inverted: bool = !sel.positive;
+    let should_swap: bool = (sel.left_kind == OPERAND_LITERAL && sel.right_kind == OPERAND_PARAM) || (sel.left_kind == OPERAND_PARAM && sel.right_kind == OPERAND_PARAM
+        && sel.left_val > sel.right_val);
+    transition (should_swap) {
+        true ->
+            CanonicalSelector {
+                selector: Selector {
+                    left_kind: sel.right_kind,
+                    left_val: sel.right_val,
+                    right_kind: sel.left_kind,
+                    right_val: sel.left_val,
+                    order: reverse_order(sel.order),
+                    positive: true
+                },
+                inverted: inverted
+            },
+        false ->
+            CanonicalSelector {
+                selector: Selector {
+                    left_kind: sel.left_kind,
+                    left_val: sel.left_val,
+                    right_kind: sel.right_kind,
+                    right_val: sel.right_val,
+                    order: sel.order,
+                    positive: true
+                },
+                inverted: inverted
+            }
+    }
+}
+
+/// 1:1 port of `ScalarTest::selected`.
+public machine assumption_selected(
+    a: Assumption,
+    answer: bool
+) -> Assumption {
+    Assumption {
+        valid: a.valid,
+        left: a.left,
+        right: a.right,
+        order: a.order,
+        positive: a.positive == answer
+    }
+}
+
+public machine assumption_boolean(
+    value: ScalarFact
+) -> Assumption {
+    transition (value.scalar_type == SCALAR_BOOL) {
+        true ->
+            Assumption {
+                valid: true,
+                left: value,
+                right: ScalarFact {
+                    kind: FACT_LITERAL,
+                    scalar_type: SCALAR_BOOL,
+                    id_or_val: 1u64,
+                    bound_min: 0u64,
+                    bound_max: 0u64,
+                    pending_provider: false
+                },
+                order: ORDER_EQUAL,
+                positive: true
+            },
+        false -> invalid_assumption()
+    }
+}
+
+machine boolean_test_for(
+    has_pred: bool,
+    pred: Assumption,
+    val: ScalarFact
+) -> Assumption {
+    transition (has_pred && pred.valid) {
+        true -> pred,
+        false -> assumption_boolean(val)
+    }
+}
+
+/// 1:1 port of `Assumption::of_operation`.
+public machine assumption_of_operation(
+    op_kind: u64,
+    lhs_val: ScalarFact,
+    rhs_val: ScalarFact,
+    lhs_has_pred: bool,
+    lhs_pred: Assumption,
+    rhs_has_pred: bool,
+    rhs_pred: Assumption,
+    cmp_order: u64,
+    cmp_positive: bool
+) -> Assumption {
+    transition (op_kind == OP_BOOLEAN_NOT) {
+        true -> {
+            let base: Assumption = boolean_test_for(lhs_has_pred, lhs_pred, lhs_val);
+            transition (base.valid) {
+                true -> assumption_selected(base, false),
+                false -> invalid_assumption()
+            }
+        },
+        false -> {
+            transition (op_kind == OP_BOOLEAN_EQUAL) {
+                true -> assumption_of_boolean_equal(lhs_val, rhs_val, lhs_has_pred, lhs_pred, rhs_has_pred, rhs_pred),
+                false -> {
+                    transition (op_kind == OP_COMPARE) {
+                        true -> Assumption {
+                                valid: true,
+                                left: lhs_val,
+                                right: rhs_val,
+                                order: cmp_order,
+                                positive: cmp_positive
+                            },
+                        false -> invalid_assumption()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assumption_of_boolean_equal(
+    lhs_val: ScalarFact,
+    rhs_val: ScalarFact,
+    lhs_has_pred: bool,
+    lhs_pred: Assumption,
+    rhs_has_pred: bool,
+    rhs_pred: Assumption
+) -> Assumption {
+    transition (rhs_val.kind == FACT_LITERAL && rhs_val.scalar_type == SCALAR_BOOL) {
+        true -> {
+            let base: Assumption = boolean_test_for(lhs_has_pred, lhs_pred, lhs_val);
+            transition (base.valid) {
+                true -> assumption_selected(base, rhs_val.id_or_val != 0u64),
+                false -> assumption_of_boolean_equal_rhs(lhs_val, rhs_val, rhs_has_pred, rhs_pred)
+            }
+        },
+        false -> assumption_of_boolean_equal_rhs(lhs_val, rhs_val, rhs_has_pred, rhs_pred)
+    }
+}
+
+machine assumption_of_boolean_equal_rhs(
+    lhs_val: ScalarFact,
+    rhs_val: ScalarFact,
+    rhs_has_pred: bool,
+    rhs_pred: Assumption
+) -> Assumption {
+    transition (lhs_val.kind == FACT_LITERAL && lhs_val.scalar_type == SCALAR_BOOL) {
+        true -> {
+            let base: Assumption = boolean_test_for(rhs_has_pred, rhs_pred, rhs_val);
+            transition (base.valid) {
+                true -> assumption_selected(base, lhs_val.id_or_val != 0u64),
+                false -> Assumption {
+                        valid: true,
+                        left: lhs_val,
+                        right: rhs_val,
+                        order: ORDER_EQUAL,
+                        positive: true
+                    }
+            }
+        },
+        false -> Assumption {
+                valid: true,
+                left: lhs_val,
+                right: rhs_val,
+                order: ORDER_EQUAL,
+                positive: true
+            }
+    }
+}
+
+/// 1:1 port of `ScalarFact::under` / `scalar_equalities`.
+public machine scalar_fact_under(
+    fact: ScalarFact,
+    obligations: @[PropClause]
+) -> ScalarFact {
+    transition (fact.kind != FACT_ENTRY_INPUT || obligations.length == 0u64) {
+        true -> fact,
+        false -> scalar_under_loop(fact, fact, obligations, obligations.length)
+    }
+}
+
+machine scalar_under_loop(
+    formal: ScalarFact,
+    current: ScalarFact,
+    obligations: @[PropClause],
+    remaining: u64
+) -> ScalarFact
+    requires remaining <= obligations.length
+    terminates by remaining
+{
+    transition (remaining == 0u64) {
+        true -> current,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let c: PropClause = obligations[idx];
+            let next_val: ScalarFact = apply_equality_clause(formal, current, c);
+            scalar_under_loop(formal, next_val, obligations, idx)
+        }
+    }
+}
+
+machine apply_equality_clause(
+    formal: ScalarFact,
+    current: ScalarFact,
+    c: PropClause
+) -> ScalarFact {
+    transition (c.kind != PROP_EQUAL || c.negated) {
+        true -> current,
+        false -> {
+            let match_lr: bool = c.lhs_kind == FACT_ENTRY_INPUT && c.lhs_val == formal.id_or_val && c.lhs_type == formal.scalar_type && c.rhs_kind == FACT_LITERAL
+                && c.rhs_type == formal.scalar_type;
+            transition (match_lr) {
+                true ->
+                    ScalarFact {
+                        kind: FACT_LITERAL,
+                        scalar_type: formal.scalar_type,
+                        id_or_val: c.rhs_val,
+                        bound_min: 0u64,
+                        bound_max: 0u64,
+                        pending_provider: false
+                    },
+                false -> {
+                    let match_rl: bool = c.rhs_kind == FACT_ENTRY_INPUT && c.rhs_val == formal.id_or_val && c.rhs_type == formal.scalar_type && c.lhs_kind == FACT_LITERAL
+                        && c.lhs_type == formal.scalar_type;
+                    transition (match_rl) {
+                        true ->
+                            ScalarFact {
+                                kind: FACT_LITERAL,
+                                scalar_type: formal.scalar_type,
+                                id_or_val: c.lhs_val,
+                                bound_min: 0u64,
+                                bound_max: 0u64,
+                                pending_provider: false
+                            },
+                        false -> current
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cell_update_has_next(
+    upd: CellUpdateSpec,
+    prior: ScalarFact
+) -> bool {
+    transition (upd.kind == UPDATE_NONE) {
+        true -> false,
+        false -> {
+            transition (upd.kind == UPDATE_OBSERVE || upd.kind == UPDATE_REPLACE) {
+                true -> true,
+                false -> {
+                    transition (upd.kind == UPDATE_CAS) {
+                        true -> {
+                            scalar_fact_eq(prior, upd.operand) || scalar_fact_eq(upd.operand, upd.replacement) || scalar_fact_eq(prior, upd.replacement)
+                                || (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL)
+                        },
+                        false -> {
+                            scalar_fact_eq(upd.operand, prior) || (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cell_update_next(
+    upd: CellUpdateSpec,
+    prior: ScalarFact
+) -> ScalarFact {
+    transition (upd.kind == UPDATE_OBSERVE) {
+        true -> prior,
+        false -> {
+            transition (upd.kind == UPDATE_REPLACE) {
+                true -> upd.operand,
+                false -> {
+                    transition (upd.kind == UPDATE_CAS) {
+                        true -> {
+                            transition (scalar_fact_eq(prior, upd.operand)) {
+                                true -> upd.replacement,
+                                false -> prior
+                            }
+                        },
+                        false -> {
+                            transition (scalar_fact_eq(upd.operand, prior)) {
+                                true -> prior,
+                                false -> {
+                                    transition (upd.kind == UPDATE_BITWISE_AND) {
+                                        true ->
+                                            ScalarFact {
+                                                kind: FACT_LITERAL,
+                                                scalar_type: prior.scalar_type,
+                                                id_or_val: prior.id_or_val & upd.operand.id_or_val,
+                                                bound_min: 0u64,
+                                                bound_max: 0u64,
+                                                pending_provider: false
+                                            },
+                                        false ->
+                                            ScalarFact {
+                                                kind: FACT_LITERAL,
+                                                scalar_type: prior.scalar_type,
+                                                id_or_val: prior.id_or_val | upd.operand.id_or_val,
+                                                bound_min: 0u64,
+                                                bound_max: 0u64,
+                                                pending_provider: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine spin_blocks_value(
+    cond: SpinConditionSpec,
+    resolved_pivot: ScalarFact,
+    has_resolved_pivot: bool,
+    value: ScalarFact,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause]
+) -> u64 {
+    transition (cond.has_mask || !has_resolved_pivot) {
+        true -> DECISION_UNKNOWN,
+        false -> decided(value, resolved_pivot, cond.order, cond.positive, common, witness, obligations)
+    }
+}
+
+/// 1:1 port of `SpinCondition::failure` in `progress/progress.rs`.
+public machine spin_condition_failure(
+    cond: SpinConditionSpec,
+    has_initial: bool,
+    initial: ScalarFact,
+    has_pivot_input: bool,
+    pivot_input: ScalarFact,
+    upd: CellUpdateSpec,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause],
+    input_enabled_by_contract: bool
+) -> u64 {
+    let eff_pivot: ScalarFact = resolve_pivot(cond.pivot, has_pivot_input, pivot_input, obligations);
+    let eff_has_pivot: bool = cond.pivot.kind == FACT_LITERAL || has_pivot_input;
+    let eff_initial: ScalarFact = scalar_fact_under(initial, obligations);
+
+    transition (has_initial) {
+        true -> {
+            let first: u64 = spin_blocks_value(cond, eff_pivot, eff_has_pivot, eff_initial, common, witness, obligations);
+            transition (first == DECISION_FALSE) {
+                true -> PROGRESS_OK,
+                false -> {
+                    transition (first == DECISION_TRUE && cell_update_has_next(upd, eff_initial)) {
+                        true -> {
+                            let next_val: ScalarFact = cell_update_next(upd, eff_initial);
+                            let retries: u64 = spin_blocks_value(cond, eff_pivot, eff_has_pivot, next_val, common, witness, obligations);
+                            transition (retries == DECISION_TRUE) {
+                                true -> FAILURE_DEADLOCK,
+                                false -> {
+                                    transition (retries == DECISION_FALSE) {
+                                        true -> PROGRESS_OK,
+                                        false ->
+                                            spin_failure_fallback(
+                                                cond,
+                                                eff_pivot,
+                                                eff_has_pivot,
+                                                has_initial,
+                                                eff_initial,
+                                                upd,
+                                                common,
+                                                witness,
+                                                obligations,
+                                                input_enabled_by_contract
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            spin_failure_fallback(
+                                cond,
+                                eff_pivot,
+                                eff_has_pivot,
+                                has_initial,
+                                eff_initial,
+                                upd,
+                                common,
+                                witness,
+                                obligations,
+                                input_enabled_by_contract
+                            )
+                    }
+                }
+            }
+        },
+        false -> spin_failure_fallback(cond, eff_pivot, eff_has_pivot, false, eff_initial, upd, common, witness, obligations, input_enabled_by_contract)
+    }
+}
+
+machine resolve_pivot(
+    cond_pivot: ScalarFact,
+    has_pivot_input: bool,
+    pivot_input: ScalarFact,
+    obligations: @[PropClause]
+) -> ScalarFact {
+    transition (has_pivot_input) {
+        true -> scalar_fact_under(pivot_input, obligations),
+        false -> cond_pivot
+    }
+}
+
+machine spin_failure_fallback(
+    cond: SpinConditionSpec,
+    eff_pivot: ScalarFact,
+    eff_has_pivot: bool,
+    has_initial: bool,
+    eff_initial: ScalarFact,
+    upd: CellUpdateSpec,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause],
+    input_enabled_by_contract: bool
+) -> u64 {
+    transition (cond.excludes_every_word) {
+        true -> PROGRESS_OK,
+        false -> {
+            let sole_exits: bool = sole_blocked_exits(cond, eff_pivot, eff_has_pivot, upd, common, witness, obligations);
+            transition (sole_exits) {
+                true -> PROGRESS_OK,
+                false -> {
+                    let replace_exits: bool = upd.kind == UPDATE_REPLACE && spin_blocks_value(
+                        cond,
+                        eff_pivot,
+                        eff_has_pivot,
+                        upd.operand,
+                        common,
+                        witness,
+                        obligations
+                    ) == DECISION_FALSE;
+                    transition (replace_exits) {
+                        true -> PROGRESS_OK,
+                        false -> {
+                            let contract_exits: bool = has_initial && eff_initial.kind == FACT_ENTRY_INPUT && input_enabled_by_contract;
+                            transition (contract_exits) {
+                                true -> PROGRESS_OK,
+                                false -> FAILURE_UNPROVED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sole_blocked_exits(
+    cond: SpinConditionSpec,
+    eff_pivot: ScalarFact,
+    eff_has_pivot: bool,
+    upd: CellUpdateSpec,
+    common: @[Assumption],
+    witness: @[Assumption],
+    obligations: @[PropClause]
+) -> bool {
+    transition (!cond.has_sole_blocked || upd.kind == UPDATE_NONE) {
+        true -> false,
+        false -> {
+            let prior: ScalarFact = ScalarFact {
+                kind: FACT_LITERAL,
+                scalar_type: eff_pivot.scalar_type,
+                id_or_val: cond.sole_blocked_val,
+                bound_min: 0u64,
+                bound_max: 0u64,
+                pending_provider: false
+            };
+            transition (cell_update_has_next(upd, prior)) {
+                false -> false,
+                true -> {
+                    let next_val: ScalarFact = cell_update_next(upd, prior);
+                    spin_blocks_value(cond, eff_pivot, eff_has_pivot, next_val, common, witness, obligations) == DECISION_FALSE
+                }
+            }
+        }
+    }
+}

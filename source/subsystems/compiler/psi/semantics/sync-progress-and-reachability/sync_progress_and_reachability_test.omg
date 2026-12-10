@@ -1,0 +1,394 @@
+use progress_comparison_and_conditions.omg as pcc;
+use spin_reachability_and_boundaries.omg as srb;
+
+public trait SyncProgressAndReachabilityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine lit_u64(
+    v: u64
+) -> |pcc|::ScalarFact {
+    |pcc|::ScalarFact {
+        kind: |pcc|::FACT_LITERAL,
+        scalar_type: |pcc|::SCALAR_U64,
+        id_or_val: v,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    }
+}
+
+machine entry_u64(
+    id: u64
+) -> |pcc|::ScalarFact {
+    |pcc|::ScalarFact {
+        kind: |pcc|::FACT_ENTRY_INPUT,
+        scalar_type: |pcc|::SCALAR_U64,
+        id_or_val: id,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    }
+}
+
+machine bounded_u64(
+    id: u64,
+    lo: u64,
+    hi: u64
+) -> |pcc|::ScalarFact {
+    |pcc|::ScalarFact {
+        kind: |pcc|::FACT_BOUNDED_UNSIGNED,
+        scalar_type: |pcc|::SCALAR_U64,
+        id_or_val: id,
+        bound_min: lo,
+        bound_max: hi,
+        pending_provider: false
+    }
+}
+
+public machine test_comparison_and_conditions()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+    terminates?
+{
+    let a0: |pcc|::ScalarFact = entry_u64(1u64);
+    let b0: |pcc|::ScalarFact = entry_u64(2u64);
+    let l5: |pcc|::ScalarFact = lit_u64(5u64);
+    let l10: |pcc|::ScalarFact = lit_u64(10u64);
+    let r_low: |pcc|::ScalarFact = bounded_u64(10u64, 1u64, 4u64);
+    let r_high: |pcc|::ScalarFact = bounded_u64(11u64, 6u64, 9u64);
+    let r_overlap: |pcc|::ScalarFact = bounded_u64(12u64, 3u64, 7u64);
+
+    // from_values: reflexivity, literals, disjoint & overlapping unsigned bounds.
+    assert_true(|pcc|::from_values(a0, a0, |pcc|::ORDER_EQUAL, true) == |pcc|::DECISION_TRUE);
+    assert_true(|pcc|::from_values(a0, a0, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_FALSE);
+    assert_true(|pcc|::from_values(l5, l10, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_TRUE);
+    assert_true(|pcc|::from_values(r_low, r_high, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_TRUE);
+    assert_true(|pcc|::from_values(r_low, r_high, |pcc|::ORDER_EQUAL, true) == |pcc|::DECISION_FALSE);
+    assert_true(|pcc|::from_values(r_low, r_overlap, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_UNKNOWN);
+
+    // decided with empty evidence returns UNKNOWN fast path.
+    mutable empty_guards: [|pcc|::Assumption; 0];
+    mutable empty_props: [|pcc|::PropClause; 0];
+    assert_true(|pcc|::decided(a0, b0, |pcc|::ORDER_EQUAL, true, @empty_guards[..], @empty_guards[..], @empty_props[..]) == |pcc|::DECISION_UNKNOWN);
+
+    // Guard `a0 < b0` decides `a0 == b0` is false and `b0 > a0` is true.
+    mutable guards: [|pcc|::Assumption; 1];
+    guards[0u64] = |pcc|::Assumption {
+        valid: true,
+        left: a0,
+        right: b0,
+        order: |pcc|::ORDER_LESS,
+        positive: true
+    };
+    assert_true(|pcc|::decided(a0, b0, |pcc|::ORDER_EQUAL, true, @guards[..], @empty_guards[..], @empty_props[..]) == |pcc|::DECISION_FALSE);
+    assert_true(|pcc|::decided(b0, a0, |pcc|::ORDER_GREATER, true, @guards[..], @empty_guards[..], @empty_props[..]) == |pcc|::DECISION_TRUE);
+
+    // Obligation `a0 <= b0` + negated `a0 == b0` (i.e. `a0 != b0`) decides `a0 < b0` is true!
+    mutable props: [|pcc|::PropClause; 2];
+    props[0u64] = |pcc|::PropClause {
+        kind: |pcc|::PROP_LESS_OR_EQUAL,
+        lhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        lhs_type: |pcc|::SCALAR_U64,
+        lhs_val: 1u64,
+        rhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        rhs_type: |pcc|::SCALAR_U64,
+        rhs_val: 2u64,
+        negated: false
+    };
+    props[1u64] = |pcc|::PropClause {
+        kind: |pcc|::PROP_EQUAL,
+        lhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        lhs_type: |pcc|::SCALAR_U64,
+        lhs_val: 1u64,
+        rhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        rhs_type: |pcc|::SCALAR_U64,
+        rhs_val: 2u64,
+        negated: true
+    };
+    assert_true(|pcc|::decided(a0, b0, |pcc|::ORDER_LESS, true, @empty_guards[..], @empty_guards[..], @props[..]) == |pcc|::DECISION_TRUE);
+
+    // Selector::canonical swaps (Literal, Param) -> (Param, Literal) with reversed order and normalizes positive.
+    let raw_sel: |pcc|::Selector = |pcc|::Selector {
+        left_kind: |pcc|::OPERAND_LITERAL,
+        left_val: 7u64,
+        right_kind: |pcc|::OPERAND_PARAM,
+        right_val: 0u64,
+        order: |pcc|::ORDER_LESS,
+        positive: false
+    };
+    let can: |pcc|::CanonicalSelector = |pcc|::selector_canonical(raw_sel);
+    assert_true(can.inverted);
+    assert_true(can.selector.positive);
+    assert_true(can.selector.left_kind == |pcc|::OPERAND_PARAM);
+    assert_true(can.selector.right_kind == |pcc|::OPERAND_LITERAL);
+    assert_true(can.selector.order == |pcc|::ORDER_GREATER);
+
+    // Assumption::of_operation: BooleanEqual(pred, false) flips predicate polarity.
+    let bool_false: |pcc|::ScalarFact = |pcc|::ScalarFact {
+        kind: |pcc|::FACT_LITERAL,
+        scalar_type: |pcc|::SCALAR_BOOL,
+        id_or_val: 0u64,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    };
+    let cmp_pred: |pcc|::Assumption = guards[0u64];
+    let inv_pred: |pcc|::Assumption = |pcc|::assumption_of_operation(
+        |pcc|::OP_BOOLEAN_EQUAL,
+        a0,
+        bool_false,
+        true,
+        cmp_pred,
+        false,
+        |pcc|::invalid_assumption(),
+        |pcc|::ORDER_EQUAL,
+        true
+    );
+    assert_true(inv_pred.valid && !inv_pred.positive && inv_pred.order == |pcc|::ORDER_LESS);
+}
+
+public machine test_spin_condition_failure_and_equalities()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+    terminates?
+{
+    let a0: |pcc|::ScalarFact = entry_u64(1u64);
+    let l0: |pcc|::ScalarFact = lit_u64(0u64);
+    let l1: |pcc|::ScalarFact = lit_u64(1u64);
+    mutable empty_guards: [|pcc|::Assumption; 0];
+    mutable empty_props: [|pcc|::PropClause; 0];
+
+    // Spin while cell == 0, initial is 0, Observe update => Deadlock.
+    let spin_eq_0: |pcc|::SpinConditionSpec = |pcc|::SpinConditionSpec {
+        pivot: l0,
+        order: |pcc|::ORDER_EQUAL,
+        positive: true,
+        has_mask: false,
+        has_sole_blocked: true,
+        sole_blocked_val: 0u64,
+        excludes_every_word: false
+    };
+    let upd_obs: |pcc|::CellUpdateSpec = |pcc|::CellUpdateSpec { kind: |pcc|::UPDATE_OBSERVE, operand: l0, replacement: l0 };
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, l0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @empty_props[..], false) == |pcc|::FAILURE_DEADLOCK);
+
+    // Same spin, but CAS(0 -> 1) transitions 0 -> 1 which stops blocking => PROGRESS_OK (even if initial unknown!).
+    let upd_cas: |pcc|::CellUpdateSpec = |pcc|::CellUpdateSpec { kind: |pcc|::UPDATE_CAS, operand: l0, replacement: l1 };
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, false, l0, false, l0, upd_cas, @empty_guards[..], @empty_guards[..], @empty_props[..], false) == |pcc|::PROGRESS_OK);
+
+    // Initial is EntryInput(1) with Observe: without obligation => UNPROVED;
+    // with obligation `EntryInput(1) == 1` => substituted to 1, does not block => PROGRESS_OK;
+    // with obligation `EntryInput(1) == 0` => substituted to 0, Observe retries => DEADLOCK!
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, a0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @empty_props[..], false) == |pcc|::FAILURE_UNPROVED);
+
+    mutable eq_one: [|pcc|::PropClause; 1];
+    eq_one[0u64] = |pcc|::PropClause {
+        kind: |pcc|::PROP_EQUAL,
+        lhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        lhs_type: |pcc|::SCALAR_U64,
+        lhs_val: 1u64,
+        rhs_kind: |pcc|::FACT_LITERAL,
+        rhs_type: |pcc|::SCALAR_U64,
+        rhs_val: 1u64,
+        negated: false
+    };
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, a0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @eq_one[..], false) == |pcc|::PROGRESS_OK);
+
+    mutable eq_zero: [|pcc|::PropClause; 1];
+    eq_zero[0u64] = |pcc|::PropClause {
+        kind: |pcc|::PROP_EQUAL,
+        lhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        lhs_type: |pcc|::SCALAR_U64,
+        lhs_val: 1u64,
+        rhs_kind: |pcc|::FACT_LITERAL,
+        rhs_type: |pcc|::SCALAR_U64,
+        rhs_val: 0u64,
+        negated: false
+    };
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, a0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @eq_zero[..], false) == |pcc|::FAILURE_DEADLOCK);
+}
+
+public machine test_boundary_classification()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Types: 1=scalar, 2=atomic, 3=record(child=1), 4=record(child=2), 5=cyclic ref(5)
+    mutable types: [|srb|::TypeNode; 5];
+    types[0u64] = |srb|::TypeNode {
+        type_id: 1u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_SCALAR,
+        has_atomic_field: false,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    types[1u64] = |srb|::TypeNode {
+        type_id: 2u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_ATOMIC_CELL,
+        has_atomic_field: false,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    types[2u64] = |srb|::TypeNode {
+        type_id: 3u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_RECORD,
+        has_atomic_field: false,
+        child_a: 1u64,
+        child_b: 0u64
+    };
+    types[3u64] = |srb|::TypeNode {
+        type_id: 4u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_RECORD,
+        has_atomic_field: false,
+        child_a: 3u64,
+        child_b: 2u64
+    };
+    types[4u64] = |srb|::TypeNode {
+        type_id: 5u64,
+        has_erased_lifetimes: false,
+        shape: |srb|::SHAPE_REFERENCE,
+        has_atomic_field: false,
+        child_a: 5u64,
+        child_b: 0u64
+    };
+
+    assert_true(!|srb|::structural_type_may_contain_atomic(@types[..], 1u64));
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..], 2u64));
+    assert_true(!|srb|::structural_type_may_contain_atomic(@types[..], 3u64));
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..], 4u64));
+    assert_true(!|srb|::structural_type_may_contain_atomic(@types[..], 5u64));
+    // Missing type fails closed (true).
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..], 99u64));
+
+    mutable boundaries: [|srb|::BoundaryDecl; 4];
+    boundaries[0u64] = |srb|::BoundaryDecl {
+        boundary_id: 1u64,
+        exec_kind: |srb|::EXEC_HOSTED_OR_NUMERIC,
+        has_abi: false,
+        has_callbacks_or_sync: false,
+        attachment_type: 0u64,
+        result_type: 0u64,
+        param_count: 1u64,
+        param_0_type: 2u64,
+        param_1_type: 0u64,
+        param_2_type: 0u64
+    };
+    boundaries[1u64] = |srb|::BoundaryDecl {
+        boundary_id: 2u64,
+        exec_kind: |srb|::EXEC_NORMAL,
+        has_abi: true,
+        has_callbacks_or_sync: false,
+        attachment_type: 0u64,
+        result_type: 1u64,
+        param_count: 2u64,
+        param_0_type: 3u64,
+        param_1_type: 4u64,
+        param_2_type: 0u64
+    };
+    boundaries[2u64] = |srb|::BoundaryDecl {
+        boundary_id: 3u64,
+        exec_kind: |srb|::EXEC_NORMAL,
+        has_abi: true,
+        has_callbacks_or_sync: false,
+        attachment_type: 0u64,
+        result_type: 1u64,
+        param_count: 1u64,
+        param_0_type: 3u64,
+        param_1_type: 0u64,
+        param_2_type: 0u64
+    };
+    boundaries[3u64] = |srb|::BoundaryDecl {
+        boundary_id: 4u64,
+        exec_kind: |srb|::EXEC_STATIC_INTERRUPT,
+        has_abi: false,
+        has_callbacks_or_sync: true,
+        attachment_type: 0u64,
+        result_type: 0u64,
+        param_count: 0u64,
+        param_0_type: 0u64,
+        param_1_type: 0u64,
+        param_2_type: 0u64
+    };
+
+    assert_true(|srb|::is_non_atomic_external_boundary(@types[..], @boundaries[..], 1u64));
+    assert_true(!|srb|::is_non_atomic_external_boundary(@types[..], @boundaries[..], 2u64));
+    assert_true(|srb|::pure_external_boundary_atomic_param_mask(@types[..], @boundaries[..], 2u64) == 2u64);
+    assert_true(|srb|::is_non_atomic_external_boundary(@types[..], @boundaries[..], 3u64));
+    assert_true(|srb|::is_inert_compiler_boundary(@boundaries[..], 4u64));
+}
+
+public machine test_spin_reachability()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Whole-module spin reachability:
+    // Case A: DAG m0 -> m1 (direct_atomic), neither has backedge => no spin!
+    mutable m_dag: [|srb|::MachineNode; 2];
+    m_dag[0u64] = |srb|::MachineNode {
+        machine_id: 1u64,
+        has_backedge: false,
+        direct_atomic: false,
+        has_callback: false,
+        calls_non_local_atomic_boundary: false,
+        terminates: true
+    };
+    m_dag[1u64] = |srb|::MachineNode {
+        machine_id: 2u64,
+        has_backedge: false,
+        direct_atomic: true,
+        has_callback: false,
+        calls_non_local_atomic_boundary: false,
+        terminates: true
+    };
+    mutable e_dag: [|srb|::CallEdge; 1];
+    e_dag[0u64] = |srb|::CallEdge { caller_slot: 0u64, callee_slot: 1u64 };
+    assert_true(!|srb|::may_any_machine_spin(@m_dag[..], @e_dag[..]));
+    assert_true(|srb|::may_observe_from(@m_dag[..], @e_dag[..], 0u64));
+
+    // Case B: Recursive cycle m0 -> m1 -> m0 where m1 observes atomic => spins!
+    mutable e_cycle: [|srb|::CallEdge; 2];
+    e_cycle[0u64] = |srb|::CallEdge { caller_slot: 0u64, callee_slot: 1u64 };
+    e_cycle[1u64] = |srb|::CallEdge { caller_slot: 1u64, callee_slot: 0u64 };
+    assert_true(|srb|::may_any_machine_spin(@m_dag[..], @e_cycle[..]));
+
+    // Case C: Forward edge from atomic observer m1 -> non-Terminates backedge m2 => spins!
+    mutable m_fwd: [|srb|::MachineNode; 2];
+    m_fwd[0u64] = |srb|::MachineNode {
+        machine_id: 1u64,
+        has_backedge: false,
+        direct_atomic: true,
+        has_callback: false,
+        calls_non_local_atomic_boundary: false,
+        terminates: true
+    };
+    m_fwd[1u64] = |srb|::MachineNode {
+        machine_id: 2u64,
+        has_backedge: true,
+        direct_atomic: false,
+        has_callback: false,
+        calls_non_local_atomic_boundary: false,
+        terminates: false
+    };
+    assert_true(|srb|::may_any_machine_spin(@m_fwd[..], @e_dag[..]));
+}

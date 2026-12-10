@@ -209,27 +209,49 @@ impl ScalarFact {
     }
 }
 
+fn visit_scalar_equality(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    visit: &mut impl FnMut(semantic_vocabulary::ValueId, ScalarFact),
+) {
+    for (subject, expression) in [(left, right), (right, left)] {
+        let ScalarTerm::Value { id, scalar_type } = subject else {
+            continue;
+        };
+        if let Some((ty, value)) =
+            crate::inhabitation::known_scalar_value_with(expression, |_| None)
+            && ty == *scalar_type
+            && let Some(literal) = ScalarFact::from_integer(ty, value)
+        {
+            visit(*id, literal);
+        }
+    }
+}
+
 pub(super) fn scalar_equalities(
     requires: &[Proposition],
     mut visit: impl FnMut(semantic_vocabulary::ValueId, ScalarFact),
 ) {
-    let mut pending: Vec<_> = requires.iter().collect();
-    while let Some(clause) = pending.pop() {
+    if requires.is_empty() {
+        return;
+    }
+    let mut pending: Vec<&Proposition> = Vec::new();
+    for clause in requires.iter().rev() {
         match clause {
-            Proposition::Conjunction(clauses) => pending.extend(clauses),
-            Proposition::Equal(left, right) => {
-                for (subject, expression) in [(left, right), (right, left)] {
-                    let ScalarTerm::Value { id, scalar_type } = subject else {
-                        continue;
-                    };
-                    if let Some((ty, value)) =
-                        crate::inhabitation::known_scalar_value_with(expression, |_| None)
-                        && ty == *scalar_type
-                        && let Some(literal) = ScalarFact::from_integer(ty, value)
-                    {
-                        visit(*id, literal);
+            Proposition::Conjunction(clauses) => {
+                pending.extend(clauses);
+                while let Some(nested) = pending.pop() {
+                    match nested {
+                        Proposition::Conjunction(inner) => pending.extend(inner),
+                        Proposition::Equal(left, right) => {
+                            visit_scalar_equality(left, right, &mut visit);
+                        }
+                        _ => {}
                     }
                 }
+            }
+            Proposition::Equal(left, right) => {
+                visit_scalar_equality(left, right, &mut visit);
             }
             _ => {}
         }
@@ -357,10 +379,11 @@ impl SpinCondition {
         }
         // A unique blocked word allows the first retry to determine the next
         // observation even when the resident at entry is unknown.
-        let only_blocked = self.sole_blocked_value().map(ScalarFact::Literal);
         if self.excludes_every_word()
-            || only_blocked.is_some_and(|prior| {
-                update.and_then(|u| u.next(prior)).and_then(blocks) == Some(false)
+            || update.is_some_and(|u| {
+                self.sole_blocked_value()
+                    .map(ScalarFact::Literal)
+                    .is_some_and(|prior| u.next(prior).and_then(blocks) == Some(false))
             })
             || matches!(update, Some(CellUpdate::Replace(value)) if blocks(value) == Some(false))
             || matches!(initial, Some(ScalarFact::EntryInput(input)) if self.input_enabled(input, requires))
