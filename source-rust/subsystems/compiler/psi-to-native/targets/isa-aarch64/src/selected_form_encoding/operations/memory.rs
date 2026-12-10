@@ -1,11 +1,11 @@
-use super::super::selected_forms::{request_registers, resolve_registers};
+use super::super::selected_forms::{request_registers, resolve_gpr64};
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
 };
 use crate::immediate_offset::{
-    ADD_IMMEDIATE, address_word_count, address_words, aligned_frame_address_bytes,
-    aligned_frame_address_words, append_address_bytes, append_page_step_bytes, append_page_steps,
+    ADD_IMMEDIATE, address_word_count, aligned_frame_address_bytes, append_address_bytes,
+    append_page_step_bytes,
 };
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
@@ -14,6 +14,23 @@ use selected_instructions::{
     MachineEncodedStackEffect, MachineEncodedTrapBehavior as Trap, PackedByteWidth,
     SelectedInstructionKind as Kind,
 };
+
+fn resolve_exact_gprs<const N: usize>(
+    physical: &ValidatedPhysicalRegisterModel,
+    operands: &[RegisterViewId],
+) -> Result<[u8; N], Error> {
+    let mut out = [0u8; N];
+    for (index, &id) in operands.iter().enumerate() {
+        let reg = resolve_gpr64(physical, id)?;
+        if index < N {
+            out[index] = reg;
+        }
+    }
+    if operands.len() != N {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(out)
+}
 
 fn mem_footprint(
     operands: &[RegisterViewId],
@@ -148,9 +165,7 @@ pub fn encode_aarch64_selected_frame_form(
             if alternative != (MachineAlternativeKey { family, variant: 0 }) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let [dst]: [u8; 1] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::EncodedFormMismatch)?;
+            let [dst] = resolve_exact_gprs::<1>(physical, operands)?;
             let bytes = encode_frame_ldst_bytes(
                 scaled_op,
                 unscaled_op,
@@ -197,10 +212,7 @@ pub fn encode_aarch64_selected_frame_form(
             if alternative != (MachineAlternativeKey { family, variant: 0 }) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let regs = resolve_registers(physical, operands)?;
-            let [val, scratch] = regs.as_slice() else {
-                return Err(Error::EncodedFormMismatch);
-            };
+            let [val, scratch] = resolve_exact_gprs::<2>(physical, operands)?;
             if val == scratch {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -208,8 +220,8 @@ pub fn encode_aarch64_selected_frame_form(
                 scaled_op,
                 unscaled_op,
                 scale,
-                *val,
-                *scratch,
+                val,
+                scratch,
                 displacement,
                 alignment_bytes,
                 byte_offset,
@@ -250,9 +262,7 @@ pub fn encode_aarch64_selected_frame_form(
                 return Err(Error::EncodedFormMismatch);
             };
             let fp_reg = resolve_float64_reg(physical, fp_id)?;
-            let [scratch]: [u8; 1] = resolve_registers(physical, &[scratch_id])?
-                .try_into()
-                .map_err(|_| Error::EncodedFormMismatch)?;
+            let scratch = resolve_gpr64(physical, scratch_id)?;
             let bytes = encode_frame_ldst_bytes(
                 scaled_op,
                 unscaled_op,
@@ -315,9 +325,7 @@ pub fn encode_aarch64_selected_frame_form(
                 return Err(Error::EncodedFormMismatch);
             };
             let vec_reg = resolve_vec_reg(physical, vec_id)?;
-            let [scratch]: [u8; 1] = resolve_registers(physical, &[scratch_id])?
-                .try_into()
-                .map_err(|_| Error::EncodedFormMismatch)?;
+            let scratch = resolve_gpr64(physical, scratch_id)?;
             let bytes = encode_frame_ldst_bytes(
                 scaled_op,
                 unscaled_op,
@@ -384,9 +392,7 @@ pub fn encode_aarch64_selected_frame_form(
             if is_load && vec0 == vec1 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let [scratch]: [u8; 1] = resolve_registers(physical, &[scratch_id])?
-                .try_into()
-                .map_err(|_| Error::EncodedFormMismatch)?;
+            let scratch = resolve_gpr64(physical, scratch_id)?;
             let pair_word = |rn: u8, off: u32| -> u32 {
                 let imm7 = (off / 16) & 0x7f;
                 pair_op
@@ -395,22 +401,25 @@ pub fn encode_aarch64_selected_frame_form(
                     | (u32::from(rn) << 5)
                     | u32::from(vec0)
             };
-            let words = if alignment_bytes != 1 {
-                let mut w = aligned_frame_address_words(
+            let bytes = if alignment_bytes != 1 {
+                let mut out = aligned_frame_address_bytes(
                     scratch,
                     displacement,
                     alignment_bytes,
                     byte_offset,
                 )
                 .ok_or(Error::EncodedFormMismatch)?;
-                w.push(pair_word(scratch, 0));
-                w
+                out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
+                out
             } else if displacement.is_multiple_of(16) && displacement <= 1008 {
-                vec![pair_word(31, displacement)]
+                pair_word(31, displacement).to_le_bytes().to_vec()
             } else {
-                let mut w = address_words(scratch, 31, u64::from(displacement));
-                w.push(pair_word(scratch, 0));
-                w
+                let mut out = Vec::with_capacity(
+                    (address_word_count(u64::from(displacement)) as usize + 1) * 4,
+                );
+                append_address_bytes(&mut out, scratch, 31, u64::from(displacement));
+                out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
+                out
             };
             let sp = physical.model().view_named("sp").expect("canonical sp");
             let (reads, writes, mem) = if is_load {
@@ -433,7 +442,7 @@ pub fn encode_aarch64_selected_frame_form(
                 )
             };
             return Ok(Encoded {
-                bytes: enc::to_bytes(&words),
+                bytes,
                 footprint: mem_footprint(
                     operands,
                     reads,
@@ -471,13 +480,17 @@ pub fn encode_aarch64_selected_frame_form(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let regs = resolve_registers(physical, operands)?;
-    let (reg, scratch) = match regs.as_slice() {
-        [v, s] if store && v != s => (*v, Some(*s)),
-        [r] if !store => (*r, None),
-        _ => return Err(Error::EncodedFormMismatch),
+    let (reg, scratch) = if store {
+        let [v, s] = resolve_exact_gprs::<2>(physical, operands)?;
+        if v == s {
+            return Err(Error::EncodedFormMismatch);
+        }
+        (v, Some(s))
+    } else {
+        let [r] = resolve_exact_gprs::<1>(physical, operands)?;
+        (r, None)
     };
-    let words = if alignment_bytes != 1 {
+    let bytes = if alignment_bytes != 1 {
         let (Kind::FrameAddress { byte_offset, .. } | Kind::Store64 { byte_offset, .. }) = kind
         else {
             return Err(Error::EncodedFormMismatch);
@@ -486,31 +499,33 @@ pub fn encode_aarch64_selected_frame_form(
             return Err(Error::EncodedFormMismatch);
         }
         let addr = scratch.unwrap_or(reg);
-        let mut w = aligned_frame_address_words(addr, displacement, alignment_bytes, byte_offset)
+        let mut out = aligned_frame_address_bytes(addr, displacement, alignment_bytes, byte_offset)
             .ok_or(Error::EncodedFormMismatch)?;
         if scratch.is_some() {
-            w.push(enc::ldst_imm(0xf900_0000, reg, addr, 0));
+            out.extend_from_slice(&enc::ldst_imm(0xf900_0000, reg, addr, 0).to_le_bytes());
         }
-        w
+        out
     } else if let Some(scratch) = scratch {
         if displacement <= 4095 * 8 {
             // Unsigned scaled-offset `str xReg, [sp, #displacement]` covers
             // 0..=32,760 bytes directly without a scratch address add.
-            vec![enc::ldst_imm(0xf900_0000, reg, 31, displacement / 8)]
+            enc::ldst_imm(0xf900_0000, reg, 31, displacement / 8)
+                .to_le_bytes()
+                .to_vec()
         } else {
             let pages = u64::from(displacement >> 12);
-            let mut w = Vec::new();
-            append_page_steps(&mut w, ADD_IMMEDIATE, scratch, 31, pages);
-            w.push(enc::ldst_imm(
-                0xf900_0000,
-                reg,
-                scratch,
-                (displacement & 4095) / 8,
-            ));
-            w
+            let page_steps = pages.div_ceil(4095) as usize;
+            let mut out = Vec::with_capacity((page_steps + 1) * 4);
+            append_page_step_bytes(&mut out, ADD_IMMEDIATE, scratch, 31, pages);
+            out.extend_from_slice(
+                &enc::ldst_imm(0xf900_0000, reg, scratch, (displacement & 4095) / 8).to_le_bytes(),
+            );
+            out
         }
     } else {
-        address_words(reg, 31, u64::from(displacement))
+        let mut out = Vec::with_capacity(address_word_count(u64::from(displacement)) as usize * 4);
+        append_address_bytes(&mut out, reg, 31, u64::from(displacement));
+        out
     };
     let sp = physical.model().view_named("sp").expect("canonical sp");
     let (reads, writes, mem, trap) = if store {
@@ -527,7 +542,7 @@ pub fn encode_aarch64_selected_frame_form(
         (vec![], vec![0], MemEff::NoneV1, Trap::NeverV1)
     };
     Ok(Encoded {
-        bytes: enc::to_bytes(&words),
+        bytes,
         footprint: mem_footprint(operands, reads, writes, sp.units.clone(), mem, trap),
     })
 }
@@ -878,9 +893,7 @@ pub fn encode_aarch64_selected_memory_form(
             {
                 return Err(Error::EncodedFormMismatch);
             }
-            let [base, dst]: [u8; 2] = resolve_registers(physical, operands)?
-                .try_into()
-                .map_err(|_| Error::EncodedFormMismatch)?;
+            let [base, dst] = resolve_exact_gprs::<2>(physical, operands)?;
             Ok(Encoded {
                 bytes: enc::ldst_imm(opcode, dst, base, disp / width)
                     .to_le_bytes()

@@ -476,7 +476,23 @@ machine assemble_plan_loop(
                                                                                         _ ->
                                                                                             match st.kind == STEP_B {
                                                                                                 true -> push_word_le(out, pos, word_b(disp)),
-                                                                                                _ -> |io|::AppendBytesResult { ok: false, next_len: pos }
+                                                                                                _ ->
+                                                                                                    match st.kind == STEP_TBNZ7 {
+                                                                                                        true -> {
+                                                                                                            let imm14: u32 = match disp >= 0i64 {
+                                                                                                                true -> (disp as u32) & 16383u32,
+                                                                                                                _ ->
+                                                                                                                    ((16384u64 - ((0i64 - disp) as u64)) as u32) & 16383u32
+                                                                                                            };
+                                                                                                            push_word_le(
+                                                                                                                out,
+                                                                                                                pos,
+                                                                                                                926416896u32 | (imm14 << 5u32) | (st.r0 as u32)
+                                                                                                            )
+                                                                                                        },
+                                                                                                        _ ->
+                                                                                                            |io|::AppendBytesResult { ok: false, next_len: pos }
+                                                                                                    }
                                                                                             }
                                                                                     }
                                                                             };

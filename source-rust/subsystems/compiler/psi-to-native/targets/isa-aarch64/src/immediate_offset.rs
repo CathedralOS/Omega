@@ -151,41 +151,6 @@ pub(crate) fn aligned_frame_address_bytes(
     Some(bytes)
 }
 
-pub(crate) fn aligned_frame_address_words(
-    destination: u8,
-    frame_offset: u32,
-    alignment: u16,
-    member_offset: u32,
-) -> Option<Vec<u32>> {
-    if alignment <= 16 || !alignment.is_power_of_two() || !frame_offset.is_multiple_of(16) {
-        return None;
-    }
-    let shift = alignment.trailing_zeros();
-    let rounded = u64::from(frame_offset) + u64::from(alignment - 1);
-    let total_words =
-        address_word_count(rounded) + 1 + offset_step_word_count(u64::from(member_offset));
-    let mut words = Vec::with_capacity(total_words as usize);
-    append_offset_steps(&mut words, ADD_IMMEDIATE, destination, 31, rounded);
-    if words.is_empty() {
-        words.push(step(ADD_IMMEDIATE, false, 0, destination, 31));
-    }
-    words.push(
-        0x9240_0000
-            | ((64 - shift) << 16)
-            | ((63 - shift) << 10)
-            | (u32::from(destination) << 5)
-            | u32::from(destination),
-    );
-    append_offset_steps(
-        &mut words,
-        ADD_IMMEDIATE,
-        destination,
-        destination,
-        u64::from(member_offset),
-    );
-    Some(words)
-}
-
 pub(crate) use target_aarch64::form_effects::address_word_count;
 
 #[cfg(test)]
