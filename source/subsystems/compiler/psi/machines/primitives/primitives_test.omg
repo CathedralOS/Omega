@@ -1,0 +1,187 @@
+// Functional tests for PSI machine primitives (atomic, register access, float policy, trapping integer).
+
+use atomic.omg as at;
+use register_access.omg as ra;
+use float_result_policy.omg as fp;
+use trapping_integer.omg as ti;
+
+public data TestBufs {
+    dummy: u64;
+}
+
+public trait PrimitivesTests {
+    machine run(
+        bufs: @mutable TestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: TestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Atomic ordering legality matrix, resident access flags, replacement, and operand mapping.
+public machine atomic_primitives_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 1u64;
+
+    mutable load_ok: |at|::AtomicAccessEvent;
+    load_ok.kind = |at|::ATOMIC_LOAD;
+    load_ok.ordering = |at|::ORDER_RECEIVE;
+    require_true(|at|::atomic_ordering_is_legal(load_ok));
+    require_true(|at|::atomic_observes_resident(load_ok) && !|at|::atomic_modifies_resident(load_ok));
+    require_true(|at|::atomic_operands(load_ok).len == 0u64);
+    require_true(!|at|::atomic_replacement(load_ok).present);
+
+    mutable load_bad: |at|::AtomicAccessEvent = load_ok;
+    load_bad.ordering = |at|::ORDER_PUBLISH;
+    require_true(!|at|::atomic_ordering_is_legal(load_bad));
+
+    mutable store_bad: |at|::AtomicAccessEvent;
+    store_bad.kind = |at|::ATOMIC_STORE;
+    store_bad.ordering = |at|::ORDER_RECEIVE_PUBLISH;
+    store_bad.op0 = 1u64;
+    require_true(!|at|::atomic_ordering_is_legal(store_bad));
+
+    mutable store_ok: |at|::AtomicAccessEvent = store_bad;
+    store_ok.ordering = |at|::ORDER_GLOBAL_ORDER;
+    store_ok.op0 = 4u64;
+    require_true(|at|::atomic_ordering_is_legal(store_ok));
+    require_true(!|at|::atomic_observes_resident(store_ok) && |at|::atomic_modifies_resident(store_ok));
+    let store_repl: |at|::OptionalValue = |at|::atomic_replacement(store_ok);
+    require_true(store_repl.present && store_repl.value == 4u64);
+
+    mutable fetch: |at|::AtomicAccessEvent;
+    fetch.kind = |at|::ATOMIC_RMW;
+    fetch.rmw_op = |at|::RMW_FETCH_XOR;
+    fetch.ordering = |at|::ORDER_NO_ORDERING;
+    fetch.op0 = 3u64;
+    require_true(|at|::atomic_access_operation(fetch) == |at|::ACCESS_OP_FETCH_XOR);
+    require_true(|at|::atomic_observes_resident(fetch) && |at|::atomic_modifies_resident(fetch));
+    let f_ops: |at|::OperandList2 = |at|::atomic_operands(fetch);
+    require_true(f_ops.len == 1u64 && f_ops.v0 == 3u64);
+
+    mutable cmpxchg_ok: |at|::AtomicAccessEvent;
+    cmpxchg_ok.kind = |at|::ATOMIC_CMPXCHG;
+    cmpxchg_ok.ordering = |at|::ORDER_RECEIVE_PUBLISH;
+    cmpxchg_ok.failure_ordering = |at|::ORDER_RECEIVE;
+    cmpxchg_ok.op0 = 5u64;
+    cmpxchg_ok.op1 = 6u64;
+    require_true(|at|::atomic_ordering_is_legal(cmpxchg_ok));
+    |at|::atomic_map_operands_add(@mutable cmpxchg_ok, 10u64);
+    let c_ops: |at|::OperandList2 = |at|::atomic_operands(cmpxchg_ok);
+    require_true(c_ops.len == 2u64 && c_ops.v0 == 15u64 && c_ops.v1 == 16u64);
+    let c_repl: |at|::OptionalValue = |at|::atomic_replacement(cmpxchg_ok);
+    require_true(c_repl.present && c_repl.value == 16u64);
+
+    mutable cmpxchg_bad: |at|::AtomicAccessEvent = cmpxchg_ok;
+    cmpxchg_bad.ordering = |at|::ORDER_RECEIVE;
+    cmpxchg_bad.failure_ordering = |at|::ORDER_GLOBAL_ORDER;
+    require_true(!|at|::atomic_ordering_is_legal(cmpxchg_bad));
+}
+
+// Test 2: Register access event arities, operations, and operand mapping.
+public machine register_access_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 2u64;
+
+    mutable halt: |ra|::RegisterAccessEvent;
+    halt.kind = |ra|::REG_PROCESSOR_HALT;
+    require_true(|ra|::register_inputs(halt).len == 0u64);
+
+    mutable msr_entry: |ra|::RegisterAccessEvent;
+    msr_entry.kind = |ra|::REG_MSR_ENTRY_WRITE;
+    msr_entry.op0 = 12u64;
+    msr_entry.imm = 77u32;
+    let me_in: |ra|::RegInputs2 = |ra|::register_inputs(msr_entry);
+    require_true(me_in.len == 1u64 && me_in.v0 == 12u64);
+    |ra|::register_map_operands_add(@mutable msr_entry, 5u64);
+    require_true(|ra|::register_inputs(msr_entry).v0 == 17u64);
+
+    mutable port_w32: |ra|::RegisterAccessEvent;
+    port_w32.kind = |ra|::REG_PORT_WRITE32;
+    port_w32.op0 = 30u64;
+    port_w32.op1 = 40u64;
+    require_true(|ra|::register_operation_kind(port_w32) == |ra|::REG_PORT_WRITE32);
+    |ra|::register_map_operands_add(@mutable port_w32, 3u64);
+    let pw_in: |ra|::RegInputs2 = |ra|::register_inputs(port_w32);
+    require_true(pw_in.len == 2u64 && pw_in.v0 == 33u64 && pw_in.v1 == 43u64);
+}
+
+// Test 3: FloatResultPolicy and TrappingIntegerOperation shapes, types, and mapping.
+public machine float_and_trapping_int_test(
+    bufs: @mutable TestBufs
+)
+    satisfies PrimitivesTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.dummy = 3u64;
+
+    mutable trap_f: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
+        kind: |fp|::FLOAT_POLICY_TRAPPING,
+        raw_result: 10u64,
+        eligible: 0u64
+    };
+    require_true(|fp|::float_policy_can_trap(trap_f));
+    require_true(|fp|::float_policy_raw_result(trap_f) == 10u64);
+    require_true(|fp|::float_policy_operands(trap_f).len == 1u64);
+    require_true(|fp|::float_policy_accepts_operand_types(trap_f, |fp|::SCALAR_F64, |fp|::SCALAR_F64, 0u8));
+    require_true(!|fp|::float_policy_accepts_operand_types(trap_f, |fp|::SCALAR_F64, |fp|::SCALAR_F32, 0u8));
+
+    mutable sat_f: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
+        kind: |fp|::FLOAT_POLICY_SATURATING,
+        raw_result: 20u64,
+        eligible: 21u64
+    };
+    require_true(!|fp|::float_policy_can_trap(sat_f));
+    require_true(|fp|::float_policy_accepts_operand_types(sat_f, |fp|::SCALAR_F32, |fp|::SCALAR_F32, |fp|::SCALAR_BOOLEAN));
+    require_true(!|fp|::float_policy_accepts_operand_types(sat_f, |fp|::SCALAR_F32, |fp|::SCALAR_F32, |fp|::SCALAR_F32));
+    |fp|::float_policy_map_operands_add(@mutable sat_f, 7u64);
+    let sf_ops: |fp|::FloatOperands2 = |fp|::float_policy_operands(sat_f);
+    require_true(sf_ops.len == 2u64 && sf_ops.v0 == 28u64 && sf_ops.v1 == 27u64);
+
+    mutable add_op: |ti|::TrappingIntegerOperation = |ti|::TrappingIntegerOperation { kind: |ti|::TRAP_INT_ADD, op0: 100u64, op1: 200u64 };
+    require_true(|ti|::trapping_int_primitive(add_op) == |ti|::TRAP_INT_ADD);
+    require_true(|ti|::trapping_int_is_arith_set(add_op));
+    |ti|::trapping_int_map_operands_add(@mutable add_op, 5u64);
+    let a_ops: |ti|::IntOperands2 = |ti|::trapping_int_operands(add_op);
+    require_true(a_ops.len == 2u64 && a_ops.v0 == 105u64 && a_ops.v1 == 205u64);
+
+    mutable cvt_op: |ti|::TrappingIntegerOperation = |ti|::TrappingIntegerOperation { kind: |ti|::TRAP_INT_CONVERT, op0: 50u64, op1: 0u64 };
+    require_true(!|ti|::trapping_int_is_arith_set(cvt_op));
+    |ti|::trapping_int_map_operands_add(@mutable cvt_op, 9u64);
+    let cv_ops: |ti|::IntOperands2 = |ti|::trapping_int_operands(cvt_op);
+    require_true(cv_ops.len == 1u64 && cv_ops.v0 == 59u64);
+}

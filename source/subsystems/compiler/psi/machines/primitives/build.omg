@@ -1,0 +1,8 @@
+use primitives_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_machine_primitives" };
+    _ = builder.tests.group::<|test|::PrimitivesTests::run, |test|::with_bufs>();
+}

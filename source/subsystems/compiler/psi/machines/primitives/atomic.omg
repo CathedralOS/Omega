@@ -1,0 +1,234 @@
+// Atomic access events, memory ordering legality matrix, and operand shapes.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/primitives/atomic.rs.
+
+public const ORDER_NO_ORDERING: u8 = 0u8;
+public const ORDER_RECEIVE: u8 = 1u8;
+public const ORDER_PUBLISH: u8 = 2u8;
+public const ORDER_RECEIVE_PUBLISH: u8 = 3u8;
+public const ORDER_GLOBAL_ORDER: u8 = 4u8;
+
+public const RMW_FETCH_ADD: u8 = 0u8;
+public const RMW_FETCH_SUB: u8 = 1u8;
+public const RMW_FETCH_AND: u8 = 2u8;
+public const RMW_FETCH_OR: u8 = 3u8;
+public const RMW_FETCH_XOR: u8 = 4u8;
+
+public const ATOMIC_LOAD: u8 = 0u8;
+public const ATOMIC_STORE: u8 = 1u8;
+public const ATOMIC_RMW: u8 = 2u8;
+public const ATOMIC_SWAP: u8 = 3u8;
+public const ATOMIC_CMPXCHG: u8 = 4u8;
+public const ATOMIC_CMPXCHG_ONCE: u8 = 5u8;
+
+public const ACCESS_OP_LOAD: u8 = 0u8;
+public const ACCESS_OP_STORE: u8 = 1u8;
+public const ACCESS_OP_FETCH_ADD: u8 = 2u8;
+public const ACCESS_OP_FETCH_SUB: u8 = 3u8;
+public const ACCESS_OP_FETCH_AND: u8 = 4u8;
+public const ACCESS_OP_FETCH_OR: u8 = 5u8;
+public const ACCESS_OP_FETCH_XOR: u8 = 6u8;
+public const ACCESS_OP_SWAP: u8 = 7u8;
+public const ACCESS_OP_CMPXCHG: u8 = 8u8;
+public const ACCESS_OP_CMPXCHG_ONCE: u8 = 9u8;
+
+public data AtomicAccessEvent [copy] {
+    kind: u8;
+    rmw_op: u8;
+    ordering: u8;
+    failure_ordering: u8;
+    custody_observation: u8;
+    has_custody: bool;
+    op0: u64;
+    op1: u64;
+}
+
+public data OperandList2 [copy] {
+    len: u64;
+    v0: u64;
+    v1: u64;
+}
+
+public data OptionalValue [copy] {
+    present: bool;
+    value: u64;
+}
+
+public machine ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    ordering == ORDER_NO_ORDERING || ordering == ORDER_RECEIVE || ordering == ORDER_GLOBAL_ORDER
+}
+
+public machine ordering_valid_for_store(
+    ordering: u8
+) -> bool {
+    ordering == ORDER_NO_ORDERING || ordering == ORDER_PUBLISH || ordering == ORDER_GLOBAL_ORDER
+}
+
+public machine ordering_valid_cmpxchg_failure(
+    failure: u8,
+    success: u8
+) -> bool {
+    transition success == ORDER_NO_ORDERING || success == ORDER_PUBLISH {
+        true -> {
+            failure == ORDER_NO_ORDERING
+        },
+        false -> {
+            transition success == ORDER_RECEIVE || success == ORDER_RECEIVE_PUBLISH {
+                true -> {
+                    failure == ORDER_NO_ORDERING || failure == ORDER_RECEIVE
+                },
+                false -> {
+                    transition success == ORDER_GLOBAL_ORDER {
+                        true -> {
+                            failure == ORDER_NO_ORDERING || failure == ORDER_RECEIVE || failure == ORDER_GLOBAL_ORDER
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_ordering_is_legal(
+    ev: AtomicAccessEvent
+) -> bool {
+    transition ev.kind == ATOMIC_LOAD {
+        true -> ordering_valid_for_load(ev.ordering),
+        false -> {
+            transition ev.kind == ATOMIC_STORE {
+                true -> ordering_valid_for_store(ev.ordering),
+                false -> {
+                    transition ev.kind == ATOMIC_RMW || ev.kind == ATOMIC_SWAP {
+                        true -> true,
+                        false -> {
+                            transition ev.kind == ATOMIC_CMPXCHG || ev.kind == ATOMIC_CMPXCHG_ONCE {
+                                true -> ordering_valid_cmpxchg_failure(ev.failure_ordering, ev.ordering),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_access_operation(
+    ev: AtomicAccessEvent
+) -> u8 {
+    transition ev.kind == ATOMIC_LOAD {
+        true -> ACCESS_OP_LOAD,
+        false -> {
+            transition ev.kind == ATOMIC_STORE {
+                true -> ACCESS_OP_STORE,
+                false -> {
+                    transition ev.kind == ATOMIC_RMW {
+                        true -> rmw_access_op(ev.rmw_op),
+                        false -> {
+                            transition ev.kind == ATOMIC_SWAP {
+                                true -> ACCESS_OP_SWAP,
+                                false -> {
+                                    transition ev.kind == ATOMIC_CMPXCHG {
+                                        true -> ACCESS_OP_CMPXCHG,
+                                        false -> ACCESS_OP_CMPXCHG_ONCE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rmw_access_op(
+    op: u8
+) -> u8 {
+    transition op == RMW_FETCH_ADD {
+        true -> ACCESS_OP_FETCH_ADD,
+        false -> {
+            transition op == RMW_FETCH_SUB {
+                true -> ACCESS_OP_FETCH_SUB,
+                false -> {
+                    transition op == RMW_FETCH_AND {
+                        true -> ACCESS_OP_FETCH_AND,
+                        false -> {
+                            transition op == RMW_FETCH_OR {
+                                true -> ACCESS_OP_FETCH_OR,
+                                false -> ACCESS_OP_FETCH_XOR
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine atomic_observes_resident(
+    ev: AtomicAccessEvent
+) -> bool {
+    ev.kind != ATOMIC_STORE
+}
+
+public machine atomic_modifies_resident(
+    ev: AtomicAccessEvent
+) -> bool {
+    ev.kind != ATOMIC_LOAD
+}
+
+public machine atomic_replacement(
+    ev: AtomicAccessEvent
+) -> OptionalValue {
+    transition ev.kind == ATOMIC_STORE || ev.kind == ATOMIC_SWAP {
+        true -> OptionalValue { present: true, value: ev.op0 },
+        false -> {
+            transition ev.kind == ATOMIC_CMPXCHG || ev.kind == ATOMIC_CMPXCHG_ONCE {
+                true -> OptionalValue { present: true, value: ev.op1 },
+                false -> OptionalValue { present: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+public machine atomic_operands(
+    ev: AtomicAccessEvent
+) -> OperandList2 {
+    transition ev.kind == ATOMIC_LOAD {
+        true -> OperandList2 { len: 0u64, v0: 0u64, v1: 0u64 },
+        false -> {
+            transition ev.kind == ATOMIC_STORE || ev.kind == ATOMIC_SWAP || ev.kind == ATOMIC_RMW {
+                true -> OperandList2 { len: 1u64, v0: ev.op0, v1: 0u64 },
+                false -> OperandList2 { len: 2u64, v0: ev.op0, v1: ev.op1 }
+            }
+        }
+    }
+}
+
+public machine atomic_map_operands_add(
+    ev: @mutable AtomicAccessEvent,
+    delta: u64
+)
+    requires delta <= 1000000u64
+    requires ev.op0 <= 1000000u64
+    requires ev.op1 <= 1000000u64
+{
+    transition ev.kind == ATOMIC_LOAD {
+        true -> {
+        },
+        false -> {
+            transition ev.kind == ATOMIC_STORE || ev.kind == ATOMIC_SWAP || ev.kind == ATOMIC_RMW {
+                true -> {
+                    ev.op0 = ev.op0 + delta;
+                },
+                false -> {
+                    ev.op0 = ev.op0 + delta;
+                    ev.op1 = ev.op1 + delta;
+                }
+            }
+        }
+    }
+}

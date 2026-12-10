@@ -1,0 +1,95 @@
+// Privileged register/port/MSR access events and operand shapes.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/primitives/register_access.rs.
+
+public const REG_PROCESSOR_HALT: u8 = 0u8;
+public const REG_SWAP_GS_BASE: u8 = 1u8;
+public const REG_SOFTWARE_INTERRUPT: u8 = 2u8;
+public const REG_MEMORY_FENCE: u8 = 3u8;
+public const REG_INTERRUPT_CONTROL: u8 = 4u8;
+public const REG_SYSTEM_READ: u8 = 5u8;
+public const REG_SYSTEM_WRITE: u8 = 6u8;
+public const REG_PORT_READ: u8 = 7u8;
+public const REG_PORT_WRITE: u8 = 8u8;
+public const REG_PORT_READ16: u8 = 9u8;
+public const REG_PORT_WRITE16: u8 = 10u8;
+public const REG_PORT_READ32: u8 = 11u8;
+public const REG_PORT_WRITE32: u8 = 12u8;
+public const REG_MSR_READ: u8 = 13u8;
+public const REG_MSR_WRITE: u8 = 14u8;
+public const REG_MSR_ENTRY_WRITE: u8 = 15u8;
+public const REG_TSC_READ: u8 = 16u8;
+
+public data RegisterAccessEvent [copy] {
+    kind: u8;
+    imm: u32;
+    op0: u64;
+    op1: u64;
+}
+
+public data RegInputs2 [copy] {
+    len: u64;
+    v0: u64;
+    v1: u64;
+}
+
+public machine register_operation_kind(
+    ev: RegisterAccessEvent
+) -> u8 {
+    ev.kind
+}
+
+public machine register_input_count(
+    kind: u8
+) -> u64 {
+    transition kind == REG_PORT_WRITE || kind == REG_PORT_WRITE16 || kind == REG_PORT_WRITE32 || kind == REG_MSR_WRITE {
+        true -> 2u64,
+        false -> {
+            transition kind == REG_SYSTEM_WRITE || kind == REG_PORT_READ || kind == REG_PORT_READ16 || kind == REG_PORT_READ32 || kind == REG_MSR_READ
+                    || kind == REG_MSR_ENTRY_WRITE {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine register_inputs(
+    ev: RegisterAccessEvent
+) -> RegInputs2 {
+    let n: u64 = register_input_count(ev.kind);
+    transition n == 0u64 {
+        true -> RegInputs2 { len: 0u64, v0: 0u64, v1: 0u64 },
+        false -> {
+            transition n == 1u64 {
+                true -> RegInputs2 { len: 1u64, v0: ev.op0, v1: 0u64 },
+                false -> RegInputs2 { len: 2u64, v0: ev.op0, v1: ev.op1 }
+            }
+        }
+    }
+}
+
+public machine register_map_operands_add(
+    ev: @mutable RegisterAccessEvent,
+    delta: u64
+)
+    requires delta <= 1000000u64
+    requires ev.op0 <= 1000000u64
+    requires ev.op1 <= 1000000u64
+{
+    let n: u64 = register_input_count(ev.kind);
+    transition n == 0u64 {
+        true -> {
+        },
+        false -> {
+            transition n == 1u64 {
+                true -> {
+                    ev.op0 = ev.op0 + delta;
+                },
+                false -> {
+                    ev.op0 = ev.op0 + delta;
+                    ev.op1 = ev.op1 + delta;
+                }
+            }
+        }
+    }
+}

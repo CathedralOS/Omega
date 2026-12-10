@@ -1,0 +1,63 @@
+// Trapping integer arithmetic, shift, and conversion primitives.
+// 1:1 port of source-rust/subsystems/compiler/psi/machines/primitives/trapping_integer.rs.
+
+public const TRAP_INT_ADD: u8 = 0u8;
+public const TRAP_INT_SUBTRACT: u8 = 1u8;
+public const TRAP_INT_MULTIPLY: u8 = 2u8;
+public const TRAP_INT_DIVIDE: u8 = 3u8;
+public const TRAP_INT_REMAINDER: u8 = 4u8;
+public const TRAP_INT_SHIFT_LEFT: u8 = 5u8;
+public const TRAP_INT_SHIFT_RIGHT: u8 = 6u8;
+public const TRAP_INT_CONVERT: u8 = 7u8;
+
+public data TrappingIntegerOperation [copy] {
+    kind: u8;
+    op0: u64;
+    op1: u64;
+}
+
+public data IntOperands2 [copy] {
+    len: u64;
+    v0: u64;
+    v1: u64;
+}
+
+public machine trapping_int_primitive(
+    op: TrappingIntegerOperation
+) -> u8 {
+    op.kind
+}
+
+public machine trapping_int_is_arith_set(
+    op: TrappingIntegerOperation
+) -> bool {
+    op.kind == TRAP_INT_ADD || op.kind == TRAP_INT_SUBTRACT || op.kind == TRAP_INT_MULTIPLY || op.kind == TRAP_INT_DIVIDE || op.kind == TRAP_INT_REMAINDER
+}
+
+public machine trapping_int_operands(
+    op: TrappingIntegerOperation
+) -> IntOperands2 {
+    transition op.kind == TRAP_INT_CONVERT {
+        true -> IntOperands2 { len: 1u64, v0: op.op0, v1: 0u64 },
+        false -> IntOperands2 { len: 2u64, v0: op.op0, v1: op.op1 }
+    }
+}
+
+public machine trapping_int_map_operands_add(
+    op: @mutable TrappingIntegerOperation,
+    delta: u64
+)
+    requires delta <= 1000000u64
+    requires op.op0 <= 1000000u64
+    requires op.op1 <= 1000000u64
+{
+    transition op.kind == TRAP_INT_CONVERT {
+        true -> {
+            op.op0 = op.op0 + delta;
+        },
+        false -> {
+            op.op0 = op.op0 + delta;
+            op.op1 = op.op1 + delta;
+        }
+    }
+}
