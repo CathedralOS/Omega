@@ -20,11 +20,11 @@ pub use snapshot::{SourceSnapshotEntry, SourceSnapshotError, SourceSnapshotMetad
 mod inventory;
 pub use inventory::{BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory};
 
-use diagnostics::Diagnostic;
 use crate::filesystem_authority::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRowKind,
     canonical_filesystem_metadata_path_is_canonical,
 };
+use diagnostics::Diagnostic;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -129,11 +129,22 @@ impl<'a> CapturedSourceFile<'a> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Eq, record_storage::Record)]
 pub struct CapturedBuildSourceInput {
     canonical_source_metadata: Arc<CanonicalFilesystemMetadataIndex>,
     entries: Arc<BTreeMap<Vec<u8>, CapturedSourceEntry>>,
     file_bytes: u64,
+}
+
+impl PartialEq for CapturedBuildSourceInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.file_bytes == other.file_bytes
+            && (Arc::ptr_eq(
+                &self.canonical_source_metadata,
+                &other.canonical_source_metadata,
+            ) || self.canonical_source_metadata == other.canonical_source_metadata)
+            && (Arc::ptr_eq(&self.entries, &other.entries) || self.entries == other.entries)
+    }
 }
 
 impl CapturedBuildSourceInput {
@@ -142,10 +153,6 @@ impl CapturedBuildSourceInput {
         canonical_source_metadata: CanonicalFilesystemMetadataIndex,
         entries: impl IntoIterator<Item = (Vec<u8>, CapturedSourceEntry)>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let rows = canonical_source_metadata
-            .rows()
-            .map(|row| (row.relative_path().to_vec(), row.kind()))
-            .collect::<BTreeMap<_, _>>();
         let mut retained = BTreeMap::<Vec<u8>, CapturedSourceEntry>::new();
         let mut file_bytes = 0u64;
         for (relative_path, entry) in entries {
@@ -156,13 +163,13 @@ impl CapturedBuildSourceInput {
                     "captured build input contains a noncanonical relative path: {relative_path:?}"
                 )));
             }
-            let Some(row_kind) = rows.get(&relative_path) else {
+            let Some(row_kind) = canonical_source_metadata.row(&relative_path) else {
                 return Err(diagnostics(format!(
                     "captured build input entry `{}` is absent from its canonical source metadata index",
                     String::from_utf8_lossy(&relative_path)
                 )));
             };
-            if !entry.matches_row_kind(*row_kind) {
+            if !entry.matches_row_kind(row_kind) {
                 return Err(diagnostics(format!(
                     "captured build input entry `{}` disagrees with its canonical source metadata kind or extent",
                     String::from_utf8_lossy(&relative_path)
@@ -173,23 +180,31 @@ impl CapturedBuildSourceInput {
                     .checked_add(bytes.len() as u64)
                     .ok_or_else(|| diagnostics("captured build input file bytes exceed u64"))?;
             }
-            if retained.insert(relative_path.clone(), entry).is_some() {
+            if retained.contains_key(&relative_path) {
                 return Err(diagnostics(format!(
                     "captured build input duplicates relative path: {relative_path:?}"
                 )));
             }
+            retained.insert(relative_path, entry);
         }
-        for (relative_path, kind) in rows.iter().filter(|(path, _)| !path.is_empty()) {
-            if !retained.contains_key(relative_path) {
-                let kind_name = match kind {
-                    CanonicalFilesystemMetadataRowKind::Directory => "directory",
-                    CanonicalFilesystemMetadataRowKind::File { .. } => "file",
-                    CanonicalFilesystemMetadataRowKind::Symlink { .. } => "symlink",
-                };
-                return Err(diagnostics(format!(
-                    "captured build input omits canonical source {kind_name} `{}`",
-                    String::from_utf8_lossy(relative_path)
-                )));
+        let expected_non_empty = canonical_source_metadata
+            .rows()
+            .len()
+            .saturating_sub(usize::from(canonical_source_metadata.row(b"").is_some()));
+        if retained.len() != expected_non_empty {
+            for row in canonical_source_metadata.rows() {
+                let relative_path = row.relative_path();
+                if !relative_path.is_empty() && !retained.contains_key(relative_path) {
+                    let kind_name = match row.kind() {
+                        CanonicalFilesystemMetadataRowKind::Directory => "directory",
+                        CanonicalFilesystemMetadataRowKind::File { .. } => "file",
+                        CanonicalFilesystemMetadataRowKind::Symlink { .. } => "symlink",
+                    };
+                    return Err(diagnostics(format!(
+                        "captured build input omits canonical source {kind_name} `{}`",
+                        String::from_utf8_lossy(relative_path)
+                    )));
+                }
             }
         }
         Ok(Self {
@@ -201,11 +216,9 @@ impl CapturedBuildSourceInput {
 
     /// Validate the selected view after narrowing the package inventory.
     pub fn validate_snapshot_paths(&self) -> Result<(), Vec<Diagnostic>> {
-        if let Some(path) = self
-            .entries
-            .keys()
-            .find(|path| !crate::filesystem_authority::source_snapshot_path_is_canonical(path, false))
-        {
+        if let Some(path) = self.entries.keys().find(|path| {
+            !crate::filesystem_authority::source_snapshot_path_is_canonical(path, false)
+        }) {
             return Err(diagnostics(format!(
                 "captured Build input contains an invalid snapshot path: {}",
                 path.escape_ascii()
@@ -227,6 +240,12 @@ impl CapturedBuildSourceInput {
     }
 
     pub fn is_subset_of(&self, complete: &Self) -> bool {
+        if Arc::ptr_eq(&self.entries, &complete.entries) {
+            return true;
+        }
+        if self.entries.len() > complete.entries.len() {
+            return false;
+        }
         self.entries
             .iter()
             .all(|(path, entry)| complete.entries.get(path) == Some(entry))

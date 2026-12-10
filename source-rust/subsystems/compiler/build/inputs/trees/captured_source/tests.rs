@@ -184,3 +184,93 @@ fn snapshot_reads_retained_bytes_and_leaves_links_inert() {
         )]
     );
 }
+
+#[test]
+fn list_handles_sibling_prefixes_around_slash_byte() {
+    use super::SourceSnapshotEntry;
+
+    let input = CapturedBuildSourceInput::from_capture_rows(
+        index(&[
+            (b"", CanonicalFilesystemMetadataRowKind::Directory),
+            (b"dir", CanonicalFilesystemMetadataRowKind::Directory),
+            (
+                b"dir-a",
+                CanonicalFilesystemMetadataRowKind::File {
+                    executable: false,
+                    logical_byte_length: 1,
+                },
+            ),
+            (
+                b"dir.b",
+                CanonicalFilesystemMetadataRowKind::File {
+                    executable: false,
+                    logical_byte_length: 1,
+                },
+            ),
+            (b"dir/sub", CanonicalFilesystemMetadataRowKind::Directory),
+            (
+                b"dir/sub/deep",
+                CanonicalFilesystemMetadataRowKind::File {
+                    executable: false,
+                    logical_byte_length: 4,
+                },
+            ),
+            (
+                b"dir/top",
+                CanonicalFilesystemMetadataRowKind::File {
+                    executable: false,
+                    logical_byte_length: 3,
+                },
+            ),
+            (
+                b"dir0",
+                CanonicalFilesystemMetadataRowKind::File {
+                    executable: false,
+                    logical_byte_length: 1,
+                },
+            ),
+        ]),
+        [
+            (b"dir".to_vec(), CapturedSourceEntry::Directory),
+            (
+                b"dir-a".to_vec(),
+                CapturedSourceEntry::file(b"a".to_vec(), false),
+            ),
+            (
+                b"dir.b".to_vec(),
+                CapturedSourceEntry::file(b"b".to_vec(), false),
+            ),
+            (b"dir/sub".to_vec(), CapturedSourceEntry::Directory),
+            (
+                b"dir/sub/deep".to_vec(),
+                CapturedSourceEntry::file(b"deep".to_vec(), false),
+            ),
+            (
+                b"dir/top".to_vec(),
+                CapturedSourceEntry::file(b"top".to_vec(), false),
+            ),
+            (
+                b"dir0".to_vec(),
+                CapturedSourceEntry::file(b"0".to_vec(), false),
+            ),
+        ],
+    )
+    .expect("construct input with sibling prefixes");
+
+    assert_eq!(
+        input.list(b"dir").unwrap(),
+        vec![
+            (&b"sub"[..], SourceSnapshotEntry::Directory),
+            (&b"top"[..], SourceSnapshotEntry::File(b"top")),
+        ]
+    );
+    assert_eq!(
+        input.list(b"").unwrap(),
+        vec![
+            (&b"dir"[..], SourceSnapshotEntry::Directory),
+            (&b"dir-a"[..], SourceSnapshotEntry::File(b"a")),
+            (&b"dir.b"[..], SourceSnapshotEntry::File(b"b")),
+            (&b"dir0"[..], SourceSnapshotEntry::File(b"0")),
+        ]
+    );
+}

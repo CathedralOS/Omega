@@ -20,7 +20,6 @@ use crate::build_output::materialization::{
 };
 use diagnostics::Diagnostic;
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -514,8 +513,7 @@ pub(crate) fn commitment_for_retained_entries(
     let mut digest = crate::build_output::digest_encoder::DomainDigestEncoder::new(
         STAGED_OUTPUT_TREE_COMMITMENT_DOMAIN,
     );
-    let mut distinct_content = BTreeSet::new();
-    let mut file_bytes = 0u64;
+    let mut distinct_content: Vec<([u8; 32], u64)> = Vec::new();
     digest.u32(STAGED_OUTPUT_TREE_SCHEMA_VERSION);
     digest.byte(STAGED_OUTPUT_ROOT_TAG);
     digest.u64(entry_count);
@@ -530,11 +528,7 @@ pub(crate) fn commitment_for_retained_entries(
                 let content_digest: [u8; 32] =
                     crate::build_output::digest_encoder::content_identity(bytes);
                 let content_length = u64::try_from(bytes.len()).ok()?;
-                if distinct_content.insert((content_digest, content_length)) {
-                    file_bytes = file_bytes
-                        .checked_add(content_length)
-                        .filter(|total| *total <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES)?;
-                }
+                distinct_content.push((content_digest, content_length));
                 digest.byte(1);
                 digest.u32(if *executable {
                     EXECUTABLE_FILE_MODE
@@ -551,6 +545,21 @@ pub(crate) fn commitment_for_retained_entries(
             }
         }
     }
+    let file_bytes = match distinct_content.as_slice() {
+        [] => 0u64,
+        [(_, length)] => (*length <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES).then_some(*length)?,
+        _ => {
+            distinct_content.sort_unstable();
+            distinct_content.dedup();
+            let mut total = 0u64;
+            for (_, length) in distinct_content {
+                total = total
+                    .checked_add(length)
+                    .filter(|sum| *sum <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES)?;
+            }
+            total
+        }
+    };
     Some(BuildStagedOutputTreeCommitment {
         digest: digest.finish(),
         entry_count,

@@ -1,0 +1,623 @@
+// Immutable captured build-source snapshot inventory, non-following lookup,
+// bounded reads, O(log N + subtree) directory listing, and exact-byte subset
+// verification.
+// Mirrors `source-rust/subsystems/compiler/build/inputs/trees/captured_source/{mod.rs, inventory.rs, snapshot.rs}` 1:1.
+
+use portable_paths.omg as pp;
+use staged_output_tree.omg as sot;
+
+// SourceSnapshotError codes.
+public const SNAP_OK: u8 = 0u8;
+public const SNAP_ERR_INVALID_PATH: u8 = 1u8;
+public const SNAP_ERR_NOT_FOUND: u8 = 2u8;
+public const SNAP_ERR_NOT_DIRECTORY: u8 = 3u8;
+public const SNAP_ERR_SYMLINK_TRAVERSAL: u8 = 4u8;
+public const SNAP_ERR_NOT_FILE: u8 = 5u8;
+public const SNAP_ERR_NOT_SYMLINK: u8 = 6u8;
+public const SNAP_ERR_INVALID_RANGE: u8 = 7u8;
+public const SNAP_ERR_BUFFER_TOO_SMALL: u8 = 8u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data BuildCanonicalSourceMetadataIdentity [copy] {
+    policy_version: u32;
+    source_content_commitment: [u8; 32];
+}
+
+public data BuildCapturedSourceInventory [copy] {
+    entry_count: u64;
+    file_bytes: u64;
+    source_metadata_identity: BuildCanonicalSourceMetadataIdentity;
+}
+
+public data SnapshotLookupResult [copy] {
+    status: u8;
+    is_root: bool;
+    index: u64;
+    kind: u8;
+    payload_start: u64;
+    payload_len: u64;
+    executable: bool;
+}
+
+public data SnapshotMetadataResult [copy] {
+    status: u8;
+    kind: u8;
+    byte_length: u64;
+}
+
+public data SnapshotReadResult [copy] {
+    status: u8;
+    start: u64;
+    len: u64;
+}
+
+public data SnapshotListResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// Validate canonical relative snapshot path (empty allowed only when `allow_empty`).
+public machine snapshot_path_is_canonical(
+    path: @[u8],
+    allow_empty: bool
+) -> bool
+    terminates?
+{
+    transition path.length == 0u64 {
+        true -> allow_empty,
+        _ -> |pp|::validate_canonical_relative_path(path) == |pp|::PATH_OK
+    }
+}
+
+machine empty_lookup(
+    status: u8
+) -> SnapshotLookupResult {
+    SnapshotLookupResult {
+        status: status,
+        is_root: false,
+        index: 0u64,
+        kind: 0u8,
+        payload_start: 0u64,
+        payload_len: 0u64,
+        executable: false
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::lookup` (non-following parent prefix check + exact lookup).
+public machine captured_source_lookup(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8]
+) -> SnapshotLookupResult
+    terminates?
+{
+    transition !snapshot_path_is_canonical(path, true) {
+        true -> empty_lookup(SNAP_ERR_INVALID_PATH),
+        _ -> {
+            let parent_status: u8 = check_parents(entries, paths, path, 0u64);
+            transition parent_status != SNAP_OK {
+                true -> empty_lookup(parent_status),
+                _ -> {
+                    transition path.length == 0u64 {
+                        true ->
+                            SnapshotLookupResult {
+                                status: SNAP_OK,
+                                is_root: true,
+                                index: 0u64,
+                                kind: |sot|::ENTRY_DIRECTORY,
+                                payload_start: 0u64,
+                                payload_len: 0u64,
+                                executable: false
+                            },
+                        _ -> {
+                            let lk: |sot|::LookupResult = |sot|::lookup_entry(entries, paths, path);
+                            transition lk.found && lk.index < entries.length {
+                                true -> {
+                                    let e: |sot|::TreeEntryRef = entries[lk.index];
+                                    SnapshotLookupResult {
+                                        status: SNAP_OK,
+                                        is_root: false,
+                                        index: lk.index,
+                                        kind: e.kind,
+                                        payload_start: e.payload_start,
+                                        payload_len: e.payload_len,
+                                        executable: e.executable
+                                    }
+                                },
+                                _ -> empty_lookup(SNAP_ERR_NOT_FOUND)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_parents(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        q: @[u8],
+        i: u64
+    ) -> u8
+        requires i <= q.length
+        terminates?
+    {
+        transition i < q.length {
+            true -> {
+                transition q[i] == 47u8 {
+                    true -> {
+                        let prefix: @[u8] = q[0u64..i];
+                        let lk: |sot|::LookupResult = |sot|::lookup_entry(ents, pbuf, prefix);
+                        transition lk.found && lk.index < ents.length {
+                            true -> {
+                                let kind: u8 = ents[lk.index].kind;
+                                transition kind == |sot|::ENTRY_DIRECTORY {
+                                    true -> check_parents(ents, pbuf, q, i + 1u64),
+                                    _ -> {
+                                        transition kind == |sot|::ENTRY_SYMLINK {
+                                            true -> SNAP_ERR_SYMLINK_TRAVERSAL,
+                                            _ -> SNAP_ERR_NOT_DIRECTORY
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> SNAP_ERR_NOT_FOUND
+                        }
+                    },
+                    _ -> check_parents(ents, pbuf, q, i + 1u64)
+                }
+            },
+            _ -> SNAP_OK
+        }
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::metadata`.
+public machine captured_source_metadata(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8]
+) -> SnapshotMetadataResult
+    terminates?
+{
+    let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
+    transition lk.status != SNAP_OK {
+        true -> SnapshotMetadataResult { status: lk.status, kind: 0u8, byte_length: 0u64 },
+        _ -> SnapshotMetadataResult { status: SNAP_OK, kind: lk.kind, byte_length: lk.payload_len }
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::read` (overflow-checked offset + count, clamped to file length).
+public machine captured_source_read(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8],
+    offset: u64,
+    count: u64
+) -> SnapshotReadResult
+    terminates?
+{
+    let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
+    transition lk.status != SNAP_OK {
+        true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
+        _ -> {
+            transition lk.kind == |sot|::ENTRY_DIRECTORY {
+                true -> SnapshotReadResult { status: SNAP_ERR_NOT_FILE, start: 0u64, len: 0u64 },
+                _ -> {
+                    transition lk.kind == |sot|::ENTRY_SYMLINK {
+                        true -> SnapshotReadResult { status: SNAP_ERR_SYMLINK_TRAVERSAL, start: 0u64, len: 0u64 },
+                        _ -> {
+                            transition count > U64_MAX - offset || offset > lk.payload_len {
+                                true -> SnapshotReadResult { status: SNAP_ERR_INVALID_RANGE, start: 0u64, len: 0u64 },
+                                _ -> {
+                                    let avail: u64 = lk.payload_len - offset;
+                                    let take: u64 = match count < avail {
+                                        true -> count,
+                                        _ -> avail
+                                    };
+                                    transition offset <= U64_MAX - lk.payload_start {
+                                        true -> SnapshotReadResult { status: SNAP_OK, start: lk.payload_start + offset, len: take },
+                                        _ -> SnapshotReadResult { status: SNAP_ERR_INVALID_RANGE, start: 0u64, len: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::read_link`.
+public machine captured_source_read_link(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8]
+) -> SnapshotReadResult
+    terminates?
+{
+    let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
+    transition lk.status != SNAP_OK {
+        true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
+        _ -> {
+            transition lk.kind == |sot|::ENTRY_SYMLINK {
+                true -> SnapshotReadResult {
+                        status: SNAP_OK,
+                        start: lk.payload_start,
+                        len: lk.payload_len
+                    },
+                _ -> SnapshotReadResult { status: SNAP_ERR_NOT_SYMLINK, start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}
+
+machine slice_contains_slash(
+    buf: @[u8],
+    i: u64
+) -> bool
+    requires i <= buf.length
+    terminates?
+{
+    transition i < buf.length {
+        true -> {
+            transition buf[i] == 47u8 {
+                true -> true,
+                _ -> slice_contains_slash(buf, i + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine slice_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool
+    terminates?
+{
+    transition haystack.length < prefix.length {
+        true -> false,
+        _ -> scan_eq(haystack, prefix, 0u64)
+    }
+
+    machine scan_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires b.length <= a.length
+        requires i <= b.length
+        terminates?
+    {
+        transition i < b.length {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> scan_eq(a, b, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Binary search for the first entry strictly greater than `target` in canonical byte order.
+machine upper_bound_entry(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    target: @[u8]
+) -> u64
+    terminates?
+{
+    bsearch(entries, paths, target, 0u64, entries.length)
+
+    machine bsearch(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        q: @[u8],
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= ents.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let e: |sot|::TreeEntryRef = ents[mid];
+                let ps: u64 = e.path_start;
+                let pl: u64 = e.path_len;
+                transition ps <= pbuf.length {
+                    true -> {
+                        transition pl <= pbuf.length - ps {
+                            true -> {
+                                let mp: @[u8] = pbuf[ps..ps + pl];
+                                let cmp: i8 = |sot|::cmp_bytes(mp, q);
+                                // cmp: -1 = less, 0 = equal, 1 = greater
+                                transition cmp > 0i8 {
+                                    true -> bsearch(ents, pbuf, q, lo, mid),
+                                    _ -> bsearch(ents, pbuf, q, mid + 1u64, hi)
+                                }
+                            },
+                            _ -> hi
+                        }
+                    },
+                    _ -> hi
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::list` using O(log N) binary-search seek into `path`
+// and early exit once past `path/` (skipping sibling prefixes with bytes < '/').
+// Writes matching child entry indices into `out_indices`.
+public machine captured_source_list(
+    entries: @[|sot|::TreeEntryRef],
+    paths: @[u8],
+    path: @[u8],
+    out_indices: @mutable [u64]
+) -> SnapshotListResult
+    terminates?
+{
+    let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
+    transition lk.status != SNAP_OK {
+        true -> SnapshotListResult { status: lk.status, count: 0u64 },
+        _ -> {
+            transition lk.kind != |sot|::ENTRY_DIRECTORY {
+                true -> SnapshotListResult { status: SNAP_ERR_NOT_DIRECTORY, count: 0u64 },
+                _ -> {
+                    transition path.length == 0u64 {
+                        true -> scan_root(entries, paths, out_indices, 0u64, 0u64),
+                        _ -> {
+                            let start: u64 = upper_bound_entry(entries, paths, path);
+                            scan_subtree(entries, paths, path, out_indices, start, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_root(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        out: @mutable [u64],
+        i: u64,
+        written: u64
+    ) -> SnapshotListResult
+        terminates?
+    {
+        transition i < ents.length {
+            true -> {
+                let e: |sot|::TreeEntryRef = ents[i];
+                let ps: u64 = e.path_start;
+                let pl: u64 = e.path_len;
+                transition ps <= pbuf.length {
+                    true -> {
+                        transition pl <= pbuf.length - ps {
+                            true -> {
+                                let mp: @[u8] = pbuf[ps..ps + pl];
+                                transition mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
+                                    true -> {
+                                        transition written < out.length {
+                                            true -> {
+                                                out[written] = i;
+                                                scan_root(ents, pbuf, out, i + 1u64, written + 1u64)
+                                            },
+                                            _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
+                                        }
+                                    },
+                                    _ -> scan_root(ents, pbuf, out, i + 1u64, written)
+                                }
+                            },
+                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                        }
+                    },
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                }
+            },
+            _ -> SnapshotListResult { status: SNAP_OK, count: written }
+        }
+    }
+
+    machine scan_subtree(
+        ents: @[|sot|::TreeEntryRef],
+        pbuf: @[u8],
+        prefix: @[u8],
+        out: @mutable [u64],
+        i: u64,
+        written: u64
+    ) -> SnapshotListResult
+        terminates?
+    {
+        transition i < ents.length {
+            true -> {
+                let e: |sot|::TreeEntryRef = ents[i];
+                let ps: u64 = e.path_start;
+                let pl: u64 = e.path_len;
+                transition ps <= pbuf.length {
+                    true -> {
+                        transition pl <= pbuf.length - ps {
+                            true -> {
+                                let mp: @[u8] = pbuf[ps..ps + pl];
+                                transition !slice_starts_with(mp, prefix) {
+                                    true -> SnapshotListResult { status: SNAP_OK, count: written },
+                                    _ -> {
+                                        transition mp.length > prefix.length {
+                                            true -> {
+                                                let sep: u8 = mp[prefix.length];
+                                                transition sep == 47u8 {
+                                                    true -> {
+                                                        let suffix_start: u64 = prefix.length + 1u64;
+                                                        let suffix: @[u8] = mp[suffix_start..mp.length];
+                                                        transition suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
+                                                            true -> {
+                                                                transition written < out.length {
+                                                                    true -> {
+                                                                        out[written] = i;
+                                                                        scan_subtree(ents, pbuf, prefix, out, i + 1u64, written + 1u64)
+                                                                    },
+                                                                    _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
+                                                                }
+                                                            },
+                                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        transition sep > 47u8 {
+                                                            true -> SnapshotListResult { status: SNAP_OK, count: written },
+                                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                        }
+                    },
+                    _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
+                }
+            },
+            _ -> SnapshotListResult { status: SNAP_OK, count: written }
+        }
+    }
+}
+
+// Mirrors `CapturedBuildSourceInput::is_subset_of` using an O(N + M) sorted two-pointer merge,
+// verifying exact entry kind, executable flag, and byte-for-byte payload equality.
+public machine captured_source_is_subset_of(
+    sub_entries: @[|sot|::TreeEntryRef],
+    sub_paths: @[u8],
+    sub_payloads: @[u8],
+    full_entries: @[|sot|::TreeEntryRef],
+    full_paths: @[u8],
+    full_payloads: @[u8]
+) -> bool
+    terminates?
+{
+    transition sub_entries.length > full_entries.length {
+        true -> false,
+        _ -> merge_check(sub_entries, sub_paths, sub_payloads, full_entries, full_paths, full_payloads, 0u64, 0u64)
+    }
+
+    machine payload_matches(
+        a: @[u8],
+        a_start: u64,
+        a_len: u64,
+        b: @[u8],
+        b_start: u64,
+        b_len: u64
+    ) -> bool
+        terminates?
+    {
+        transition a_len != b_len {
+            true -> false,
+            _ -> {
+                transition a_start <= a.length {
+                    true -> {
+                        transition a_len <= a.length - a_start {
+                            true -> {
+                                transition b_start <= b.length {
+                                    true -> {
+                                        transition b_len <= b.length - b_start {
+                                            true -> |sot|::cmp_bytes(a[a_start..a_start + a_len], b[b_start..b_start + b_len]) == 0i8,
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine merge_check(
+        se: @[|sot|::TreeEntryRef],
+        sp: @[u8],
+        sb: @[u8],
+        fe: @[|sot|::TreeEntryRef],
+        fp: @[u8],
+        fb: @[u8],
+        si: u64,
+        fi: u64
+    ) -> bool
+        terminates?
+    {
+        transition si < se.length {
+            true -> {
+                transition fi < fe.length {
+                    true -> {
+                        let a: |sot|::TreeEntryRef = se[si];
+                        let b: |sot|::TreeEntryRef = fe[fi];
+                        let aps: u64 = a.path_start;
+                        let apl: u64 = a.path_len;
+                        let bps: u64 = b.path_start;
+                        let bpl: u64 = b.path_len;
+                        transition aps <= sp.length {
+                            true -> {
+                                transition apl <= sp.length - aps {
+                                    true -> {
+                                        transition bps <= fp.length {
+                                            true -> {
+                                                transition bpl <= fp.length - bps {
+                                                    true -> {
+                                                        let cmp: i8 = |sot|::cmp_bytes(sp[aps..aps + apl], fp[bps..bps + bpl]);
+                                                        transition cmp == 0i8 {
+                                                            true -> {
+                                                                let kind_ok: bool = a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE || a.executable == b.executable);
+                                                                let bytes_ok: bool = a.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
+                                                                    sb,
+                                                                    a.payload_start,
+                                                                    a.payload_len,
+                                                                    fb,
+                                                                    b.payload_start,
+                                                                    b.payload_len
+                                                                );
+                                                                transition kind_ok && bytes_ok {
+                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, si + 1u64, fi + 1u64),
+                                                                    _ -> false
+                                                                }
+                                                            },
+                                                            _ -> {
+                                                                // cmp > 0i8 means sub path > full path: advance fi.
+                                                                transition cmp > 0i8 {
+                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, si, fi + 1u64),
+                                                                    _ -> false
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> false
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
