@@ -510,10 +510,9 @@ public machine analyze_branch_weights(
         if_nonzero_clear0(count, @mutable directly_cold);
         copy_u8_arr(@directly_cold, @mutable is_cold, count, 0u64);
 
-        // Cold conditional-only call detour detection:
-        // non-entry block with call, no return, >= 1 pred, where every pred is a
-        // conditional branch whose sibling arm is non-call and non-cold.
-        mark_cold_call_detours(cfg, count, 1u64, @succ_cnt, @succ0, @succ1, @cond_has, @cond_taken, @cond_fall, @directly_cold, @mutable is_cold);
+        // Restrict static coldness to direct trap/crash/abort/cleanup blocks.
+        // Ordinary returning conditional call blocks stay warm unless an empirical
+        // PgoEdgeTable reports zero or low execution counts for them.
 
         // Backward fixed-point: non-entry block whose every successor is cold is cold.
         propagate_cold_fixpoint(count, 0u64, @succ_cnt, @succ0, @succ1, @mutable is_cold);
@@ -715,127 +714,6 @@ public machine analyze_branch_weights(
     {
         let sc: u8 = succ_cnt[u];
         (sc >= 1u8 && succ0[u] == v) || (sc >= 2u8 && succ1[u] == v)
-    }
-
-    machine mark_cold_call_detours(
-        cfg: @CfgFunction,
-        count: u64,
-        blk: u64,
-        succ_cnt: @[u8; 64],
-        succ0: @[u64; 64],
-        succ1: @[u64; 64],
-        cond_has: @[u8; 64],
-        cond_taken: @[u64; 64],
-        cond_fall: @[u64; 64],
-        directly_cold: @[u8; 64],
-        is_cold: @mutable [u8; 64]
-    )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
-    {
-        transition blk < count {
-            true -> {
-                let b: CfgBlock = cfg.blocks[blk];
-                let elig: bool = is_cold[blk] == 0u8 && b.has_call != 0u8 && b.has_return == 0u8 && b.term_kind != TERM_RETURN;
-                check_detour(cfg, count, blk, elig, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold, is_cold);
-                mark_cold_call_detours(cfg, count, blk + 1u64, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold, is_cold)
-            },
-            _ -> {
-            }
-        }
-    }
-
-    machine check_detour(
-        cfg: @CfgFunction,
-        count: u64,
-        blk: u64,
-        elig: bool,
-        succ_cnt: @[u8; 64],
-        succ0: @[u64; 64],
-        succ1: @[u64; 64],
-        cond_has: @[u8; 64],
-        cond_taken: @[u64; 64],
-        cond_fall: @[u64; 64],
-        directly_cold: @[u8; 64],
-        is_cold: @mutable [u8; 64]
-    )
-        requires count <= MAX_LAYOUT_BLOCKS, blk < count
-        terminates?
-    {
-        transition elig {
-            true -> {
-                let ok: bool = all_preds_cold_call(cfg, count, blk, 0u64, false, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold);
-                transition ok {
-                    true -> {
-                        is_cold[blk] = 1u8;
-                    },
-                    _ -> {
-                    }
-                }
-            },
-            _ -> {
-            }
-        }
-    }
-
-    machine all_preds_cold_call(
-        cfg: @CfgFunction,
-        count: u64,
-        blk: u64,
-        p: u64,
-        saw_pred: bool,
-        succ_cnt: @[u8; 64],
-        succ0: @[u64; 64],
-        succ1: @[u64; 64],
-        cond_has: @[u8; 64],
-        cond_taken: @[u64; 64],
-        cond_fall: @[u64; 64],
-        directly_cold: @[u8; 64]
-    ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS, blk < count
-        terminates?
-    {
-        transition p < count {
-            true -> {
-                let is_pred: bool = has_edge(succ_cnt, succ0, succ1, p, blk);
-                transition is_pred {
-                    true -> check_pred_sibling(cfg, count, blk, p, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold),
-                    _ -> all_preds_cold_call(cfg, count, blk, p + 1u64, saw_pred, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold)
-                }
-            },
-            _ -> saw_pred
-        }
-    }
-
-    machine check_pred_sibling(
-        cfg: @CfgFunction,
-        count: u64,
-        blk: u64,
-        p: u64,
-        succ_cnt: @[u8; 64],
-        succ0: @[u64; 64],
-        succ1: @[u64; 64],
-        cond_has: @[u8; 64],
-        cond_taken: @[u64; 64],
-        cond_fall: @[u64; 64],
-        directly_cold: @[u8; 64]
-    ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS, blk < count, p < count
-        terminates?
-    {
-        transition cond_has[p] != 0u8 {
-            true -> {
-                let sib: u64 = match cond_taken[p] == blk {
-                    true -> cond_fall[p],
-                    _ -> cond_taken[p]
-                };
-                transition sib < count && sib != blk && cfg.blocks[sib].has_call == 0u8 && directly_cold[sib] == 0u8 {
-                    true -> all_preds_cold_call(cfg, count, blk, p + 1u64, true, succ_cnt, succ0, succ1, cond_has, cond_taken, cond_fall, directly_cold),
-                    _ -> false
-                }
-            },
-            _ -> false
-        }
     }
 
     machine propagate_cold_fixpoint(

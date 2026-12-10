@@ -1,15 +1,16 @@
 use super::branch_flip::{invert_control_alternatives, invert_predicate};
-use super::{FunctionBranchWeights, PgoProfile, reorder_function_fragment, replay_reordered_source};
+use super::{
+    FunctionBranchWeights, PgoProfile, reorder_function_fragment, replay_reordered_source,
+};
 use crate::frame_application::patch_branches;
 use crate::relative_branches::validate_branch_row;
 use machine_code::{
     BranchDisplacementField, EncodedBranchAlternative, EncodedControlAlternatives,
-    EncodedControlIndex, FunctionAppliedFrameEpilogue, FunctionFragment,
-    FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
-    FunctionFragmentConditionalBranchEvidence, FunctionFragmentConditionalBranchPredicate,
-    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, ResolvedJumpEvidence,
-    SelectedFormDecodedFootprint, SelectedFormEncodingRow, SelectedFormEncodingState,
-    SelectedFormMachineDisposition,
+    EncodedControlIndex, FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBlockSpan,
+    FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
+    FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
+    FunctionFragmentInstructionSpan, ResolvedJumpEvidence, SelectedFormDecodedFootprint,
+    SelectedFormEncodingRow, SelectedFormEncodingState, SelectedFormMachineDisposition,
 };
 use selected_instructions::{
     MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedEffects, SelectedBlockId,
@@ -102,9 +103,7 @@ fn aarch64_trap_row(id: u32, offset: u64) -> FunctionFragmentInstructionSpan {
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
         provenance: empty_provenance(),
-        control: FunctionFragmentControlProvenance::OperationTrap {
-            operation: op(1),
-        },
+        control: FunctionFragmentControlProvenance::OperationTrap { operation: op(1) },
     }
 }
 
@@ -429,7 +428,10 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
 
     // B1's branch was flipped from BranchIfZeroI64V1 (cbz) to BranchIfNonZeroI64V1 (cbnz)
     // so B3 is the 0-cycle fallthrough and B2 is the taken cold target.
-    let b1_branch = fragment.blocks[1].instructions[0].branch.as_deref().unwrap();
+    let b1_branch = fragment.blocks[1].instructions[0]
+        .branch
+        .as_deref()
+        .unwrap();
     let FunctionFragmentBranchEvidence::Conditional(cond) = b1_branch else {
         panic!("expected conditional branch in B1");
     };
@@ -471,9 +473,10 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
 }
 
 #[test]
-fn static_priors_sink_cold_conditional_call_block_on_x86_64() {
-    // Classic codec pattern: `if nb < 16 { refill(); }` where B1 is a cold conditional call
-    // and B2 is the fast non-call continuation.
+fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile_on_x86_64() {
+    // Ordinary returning conditional call blocks (such as AV1 hot AC-coefficient
+    // helpers) must NOT be statically sunk to the tail; they sink only when an
+    // empirical PGO profile reports they are cold.
     let m = machine(2);
     let b0 = SelectedBlockId(0);
     let b1_refill = SelectedBlockId(1);
@@ -571,6 +574,55 @@ fn static_priors_sink_cold_conditional_call_block_on_x86_64() {
         },
     };
 
+    let controls = make_control_index(vec![
+        (SelectedInstructionId(10), x86_jz_alternatives()),
+        (SelectedInstructionId(12), x86_jump_alternatives()),
+    ]);
+
+    // 1. Static priors (empty profile): ordinary conditional call block stays warm/inline.
+    let mut static_fragment = build_fragment(
+        m,
+        vec![
+            (b0, vec![jz_b0.clone()]),
+            (
+                b1_refill,
+                vec![call_refill.clone(), jmp_refill_to_fast.clone()],
+            ),
+            (b2_fast, vec![ret_fast.clone()]),
+        ],
+    );
+    let weights = FunctionBranchWeights::analyze(&static_fragment, &PgoProfile::empty());
+    assert!(!weights.is_cold[1]);
+    let mut static_epilogues: Vec<FunctionAppliedFrameEpilogue> = Vec::new();
+    let static_resolved = reorder_function_fragment(
+        &mut static_fragment,
+        &mut static_epilogues,
+        Architecture::X86_64,
+        &controls,
+        &PgoProfile::empty(),
+    )
+    .unwrap();
+    patch_branches(
+        &mut static_fragment,
+        &mut static_epilogues,
+        Architecture::X86_64,
+        &static_resolved,
+    )
+    .unwrap();
+    let static_order: Vec<SelectedBlockId> =
+        static_fragment.blocks.iter().map(|b| b.block).collect();
+    assert_eq!(static_order, vec![b0, b1_refill, b2_fast]);
+    assert_eq!(
+        static_fragment.blocks[0].instructions[0].bytes[0..2],
+        [0x0f, 0x84]
+    ); // jz kept
+
+    // 2. Empirical profile marking b0->b1_refill cold (0) and b0->b2_fast hot (1000):
+    // fast path falls straight through after B0, cold refill call sinks to tail, and its
+    // previously-elided jump back to B2 is cleanly un-elided and patched.
+    let mut profile = PgoProfile::empty();
+    profile.record_edge(m, b0, b2_fast, 1000);
+    profile.record_edge(m, b0, b1_refill, 0);
     let mut fragment = build_fragment(
         m,
         vec![
@@ -579,18 +631,13 @@ fn static_priors_sink_cold_conditional_call_block_on_x86_64() {
             (b2_fast, vec![ret_fast]),
         ],
     );
-    let controls = make_control_index(vec![
-        (SelectedInstructionId(10), x86_jz_alternatives()),
-        (SelectedInstructionId(12), x86_jump_alternatives()),
-    ]);
-
     let mut epilogues: Vec<FunctionAppliedFrameEpilogue> = Vec::new();
     let resolved_controls = reorder_function_fragment(
         &mut fragment,
         &mut epilogues,
         Architecture::X86_64,
         &controls,
-        &PgoProfile::empty(),
+        &profile,
     )
     .unwrap();
     patch_branches(
@@ -601,8 +648,6 @@ fn static_priors_sink_cold_conditional_call_block_on_x86_64() {
     )
     .unwrap();
 
-    // Fast path falls straight through after B0; cold refill call sinks to tail
-    // and its previously-elided jump back to B2 is cleanly un-elided and patched!
     let order: Vec<SelectedBlockId> = fragment.blocks.iter().map(|b| b.block).collect();
     assert_eq!(order, vec![b0, b2_fast, b1_refill]);
     assert_eq!(fragment.blocks[0].instructions[0].bytes[0..2], [0x0f, 0x85]); // jnz
@@ -656,7 +701,10 @@ fn empirical_pgo_profile_overrides_static_priors_and_inverts_placement() {
             ],
         )
     };
-    let controls = make_control_index(vec![(SelectedInstructionId(20), aarch64_cbz_alternatives())]);
+    let controls = make_control_index(vec![(
+        SelectedInstructionId(20),
+        aarch64_cbz_alternatives(),
+    )]);
 
     // Profile A: B0 -> B1 is hot (10_000), B0 -> B2 is cold (1) -> keep [B0, B1, B2].
     let profile_a = PgoProfile::parse("5 0 1 10000\n5 0 2 1\n").unwrap();
@@ -798,7 +846,10 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
     assert_eq!(fragment.blocks[0].block, b0);
     assert_eq!(fragment.blocks[0].offset, 0);
     // Back-edge jump in B1 still targets B0 at offset 0.
-    let jmp = fragment.blocks[1].instructions[1].branch.as_deref().unwrap();
+    let jmp = fragment.blocks[1].instructions[1]
+        .branch
+        .as_deref()
+        .unwrap();
     let FunctionFragmentBranchEvidence::Jump(j) = jmp else {
         panic!("expected back-edge jump in B1");
     };
