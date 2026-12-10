@@ -10169,6 +10169,44 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             SelectedInstructionKind::AddShiftedLeftI64 { shift: 3 }
         );
 
+        for (producer, direction) in [
+            (
+                SelectedInstructionKind::ShiftRightU64Immediate { shift: 63 },
+                ShiftDirection::RightUnsigned,
+            ),
+            (
+                SelectedInstructionKind::ShiftRightI64Immediate { shift: 63 },
+                ShiftDirection::RightSigned,
+            ),
+        ] {
+            for shifted_lhs in [false, true] {
+                let mut pair = build_pair(
+                    producer,
+                    SelectedInstructionKind::WrappingAddI64,
+                    keys.add_i64,
+                    shifted_lhs,
+                    false,
+                );
+                assert_eq!(
+                    super::strength_reduce::fuse_shifted_alu_and_adds(
+                        &mut pair, &env, &keys, gpr_class
+                    ),
+                    is_aarch64
+                );
+                if is_aarch64 {
+                    assert_eq!(pair.blocks[0].instructions.len(), 1);
+                    assert_eq!(
+                        pair.blocks[0].instructions[0].kind,
+                        SelectedInstructionKind::ShiftedAluI64 {
+                            op: ShiftedAluOp::Add,
+                            shift_kind: direction,
+                            shift: 63
+                        }
+                    );
+                }
+            }
+        }
+
         // lsl #4 + ExactAddI64 -> AddShiftedLeftI64(4) on AArch64 only (exceeds x86-64 lea scale 8).
         let mut add4 = build_pair(
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4 },
@@ -10244,6 +10282,386 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             ),
             "{target:?}: non-commutative subtract must not fuse LHS shift"
         );
+
+        for (shift, shifted_lhs, multi_use) in [
+            (0, false, false),
+            (31, false, false),
+            (32, false, false),
+            (63, false, false),
+            (64, false, false),
+            (7, true, false),
+            (7, false, true),
+        ] {
+            let mut pair = build_pair(
+                SelectedInstructionKind::ShiftRightI64Immediate { shift },
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                shifted_lhs,
+                multi_use,
+            );
+            let inputs = if shifted_lhs {
+                [VirtualRegisterId(2), VirtualRegisterId(1)]
+            } else {
+                [VirtualRegisterId(1), VirtualRegisterId(2)]
+            };
+            let compare = mk_inst(
+                1,
+                SelectedInstructionKind::CompareI64,
+                keys.compare_i64,
+                env.constraint(keys.compare_i64).unwrap(),
+                &inputs,
+            );
+            let flags = compare.implicit_defs.clone();
+            pair.blocks[0].instructions[1] = compare;
+            let fused = super::strength_reduce::fuse_shifted_alu_and_adds(
+                &mut pair, &env, &keys, gpr_class,
+            );
+            assert_eq!(
+                fused,
+                is_aarch64 && shift < 64 && !shifted_lhs && !multi_use
+            );
+            if fused {
+                let [cmp] = pair.blocks[0].instructions.as_slice() else {
+                    panic!("expected only a compare")
+                };
+                assert_eq!(
+                    cmp.kind,
+                    SelectedInstructionKind::CompareShiftedI64 {
+                        shift_kind: ShiftDirection::RightSigned,
+                        shift
+                    }
+                );
+                assert_eq!(cmp.operands[0].virtual_register, VirtualRegisterId(1));
+                assert_eq!(cmp.operands[1].virtual_register, VirtualRegisterId(0));
+                assert_eq!(cmp.implicit_defs, flags);
+            }
+        }
+
+        if is_aarch64 {
+            for (reader, expect_tst) in [
+                (SelectedInstructionKind::MaterializeBooleanEqual, true),
+                (
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    false,
+                ),
+            ] {
+                let mut pair = build_pair(
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift: 31 },
+                    SelectedInstructionKind::BitwiseAndI64,
+                    keys.add_i64,
+                    false,
+                    false,
+                );
+                let block = &mut pair.blocks[0];
+                block.instructions.push(mk_inst(
+                    2,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    env.constraint(keys.compare_i64_zero).unwrap(),
+                    &[VirtualRegisterId(3)],
+                ));
+                block.instructions.push(mk_inst(
+                    3,
+                    reader,
+                    keys.materialize_boolean,
+                    env.constraint(keys.materialize_boolean).unwrap(),
+                    &[VirtualRegisterId(1)],
+                ));
+                if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
+                    instruction.operands[0].virtual_register = VirtualRegisterId(1);
+                }
+                for immediate in [
+                    semantic_vocabulary::IntegerValue::Signed(0),
+                    semantic_vocabulary::IntegerValue::Unsigned(0),
+                    semantic_vocabulary::IntegerValue::Unsigned(1),
+                ] {
+                    let mut modified = pair.clone();
+                    modified.blocks[0].instructions[2] = mk_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Immediate { immediate },
+                        keys.compare_i64_immediate,
+                        env.constraint(keys.compare_i64_immediate).unwrap(),
+                        &[VirtualRegisterId(3)],
+                    );
+                    super::strength_reduce::fuse_shifted_alu_and_adds(
+                        &mut modified,
+                        &env,
+                        &keys,
+                        gpr_class,
+                    );
+                    assert_eq!(
+                        modified.blocks[0].instructions.iter().any(|i| matches!(
+                            i.kind,
+                            SelectedInstructionKind::TestShiftedI64 { .. }
+                        )),
+                        expect_tst && immediate != semantic_vocabulary::IntegerValue::Unsigned(1)
+                    );
+                }
+                let mut cross_block = pair.clone();
+                let predecessor = &mut cross_block.blocks[0];
+                let reader = predecessor.instructions.pop().unwrap();
+                let return_term = std::mem::replace(
+                    &mut predecessor.terminator,
+                    SelectedTerminator::Jump {
+                        instruction: mk_inst(
+                            5,
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            env.constraint(keys.jump).unwrap(),
+                            &[],
+                        ),
+                        successor: selected_instructions::SelectedSuccessor {
+                            role: selected_instructions::SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(EdgeId::new(2).unwrap()),
+                            block: SelectedBlockId(1),
+                            source_target: BlockId::new(2).unwrap(),
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            structural_case: None,
+                            work: vec![],
+                        },
+                    },
+                );
+                cross_block.blocks.push(SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![reader],
+                    terminator: return_term,
+                });
+                assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+                    &mut cross_block,
+                    &env,
+                    &keys,
+                    gpr_class
+                ));
+                assert_eq!(
+                    cross_block.blocks[0]
+                        .instructions
+                        .iter()
+                        .any(|i| matches!(i.kind, SelectedInstructionKind::TestShiftedI64 { .. })),
+                    expect_tst
+                );
+                assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+                    &mut pair, &env, &keys, gpr_class
+                ));
+                let insts = &pair.blocks[0].instructions;
+                assert_eq!(
+                    insts.iter().any(|i| i.kind
+                        == SelectedInstructionKind::TestShiftedI64 {
+                            shift_kind: ShiftDirection::Left,
+                            shift: 31
+                        }),
+                    expect_tst
+                );
+                assert_eq!(insts.len(), if expect_tst { 2 } else { 3 });
+            }
+        }
+
+        if is_aarch64 {
+            use SelectedInstructionKind as K;
+            let ext = |id, kind, from, to| {
+                mk_inst(
+                    id,
+                    kind,
+                    keys.extend_integer_word,
+                    shift_row,
+                    &[VirtualRegisterId(from), VirtualRegisterId(to)],
+                )
+            };
+            let compare_row = env.constraint(keys.compare_i64).unwrap();
+            for (producer, dir, norm) in [
+                (
+                    K::ShiftLeftI64Immediate { shift: 31 },
+                    ShiftDirection::Left,
+                    K::ZeroExtendU32,
+                ),
+                (
+                    K::ShiftRightU64Immediate { shift: 31 },
+                    ShiftDirection::RightUnsigned,
+                    K::ZeroExtendU32,
+                ),
+                (
+                    K::ShiftRightI64Immediate { shift: 31 },
+                    ShiftDirection::RightSigned,
+                    K::SignExtendI32,
+                ),
+            ] {
+                for (alu, op) in [
+                    (K::WrappingAddI64, ShiftedAluOp::Add),
+                    (K::WrappingSubtractI64, ShiftedAluOp::Subtract),
+                    (K::BitwiseAndI64, ShiftedAluOp::BitwiseAnd),
+                    (K::BitwiseOrI64, ShiftedAluOp::BitwiseOr),
+                    (K::BitwiseXorI64, ShiftedAluOp::BitwiseXor),
+                ] {
+                    let mut pair = build_pair(producer, alu, keys.add_i64, false, false);
+                    for id in 4..=8 {
+                        std::sync::Arc::make_mut(&mut pair.contracts)
+                            .virtual_registers
+                            .push(mk_vreg(
+                                id,
+                                VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(id),
+                                    operand: 1,
+                                },
+                            ));
+                    }
+                    let block = &mut pair.blocks[0];
+                    block.instructions = vec![
+                        ext(10, norm, 1, 4),
+                        ext(11, norm, 0, 5),
+                        ext(12, producer, 5, 2),
+                        ext(13, norm, 2, 6),
+                        mk_inst(
+                            14,
+                            alu,
+                            keys.add_i64,
+                            add_row,
+                            &[
+                                VirtualRegisterId(4),
+                                VirtualRegisterId(6),
+                                VirtualRegisterId(3),
+                            ],
+                        ),
+                        ext(15, K::ZeroExtendU32, 3, 7),
+                    ];
+                    if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
+                        instruction.operands[0].virtual_register = VirtualRegisterId(7);
+                    }
+                    if op == ShiftedAluOp::Subtract {
+                        for negative in 0..3 {
+                            let mut checked = pair.clone();
+                            let b = &mut checked.blocks[0];
+                            match negative {
+                                0 => b.instructions.insert(5, ext(18, K::CopyI64, 6, 8)),
+                                1 => {
+                                    b.instructions[4].operands[0].virtual_register =
+                                        VirtualRegisterId(6);
+                                    b.instructions[4].operands[1].virtual_register =
+                                        VirtualRegisterId(4);
+                                }
+                                _ if dir != ShiftDirection::Left => {
+                                    b.instructions[1].kind = K::CopyI64
+                                }
+                                _ => continue,
+                            }
+                            super::strength_reduce::fuse_shifted_alu_and_adds(
+                                &mut checked,
+                                &env,
+                                &keys,
+                                gpr_class,
+                            );
+                            assert!(
+                                !checked.blocks[0]
+                                    .instructions
+                                    .iter()
+                                    .any(|i| matches!(i.kind, K::ShiftedAluI32 { .. }))
+                            );
+                        }
+                    }
+                    let mut cmp = pair.clone();
+                    let mut test = pair.clone();
+                    assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+                        &mut pair, &env, &keys, gpr_class
+                    ));
+                    let insts = &pair.blocks[0].instructions;
+                    assert_eq!(insts.len(), 3);
+                    assert_eq!(
+                        insts[2].kind,
+                        K::ShiftedAluI32 {
+                            op,
+                            shift_kind: dir,
+                            shift: 31
+                        }
+                    );
+                    assert_eq!(
+                        insts[2]
+                            .operands
+                            .iter()
+                            .map(|op| op.virtual_register.0)
+                            .collect::<Vec<_>>(),
+                        [4, 5, 7]
+                    );
+                    if op == ShiftedAluOp::BitwiseAnd {
+                        let b = &mut test.blocks[0];
+                        b.instructions.push(mk_inst(
+                            16,
+                            K::CompareI64Zero,
+                            keys.compare_i64_zero,
+                            env.constraint(keys.compare_i64_zero).unwrap(),
+                            &[VirtualRegisterId(7)],
+                        ));
+                        b.instructions.push(mk_inst(
+                            17,
+                            K::MaterializeBooleanEqual,
+                            keys.materialize_boolean,
+                            env.constraint(keys.materialize_boolean).unwrap(),
+                            &[VirtualRegisterId(8)],
+                        ));
+                        if let SelectedTerminator::Return { instruction, .. } = &mut b.terminator {
+                            instruction.operands[0].virtual_register = VirtualRegisterId(8);
+                        }
+                        assert!(super::strength_reduce::fuse_shifted_alu_and_adds(
+                            &mut test, &env, &keys, gpr_class
+                        ));
+                        assert_eq!(
+                            test.blocks[0].instructions[2].kind,
+                            K::TestShiftedI32 {
+                                shift_kind: dir,
+                                shift: 31
+                            }
+                        );
+                    }
+                    if op == ShiftedAluOp::Subtract {
+                        let b = &mut cmp.blocks[0];
+                        b.instructions.truncate(4);
+                        b.instructions.push(mk_inst(
+                            14,
+                            K::CompareI64,
+                            keys.compare_i64,
+                            compare_row,
+                            &[VirtualRegisterId(4), VirtualRegisterId(6)],
+                        ));
+                        b.instructions.push(mk_inst(
+                            15,
+                            K::MaterializeBooleanEqual,
+                            keys.materialize_boolean,
+                            env.constraint(keys.materialize_boolean).unwrap(),
+                            &[VirtualRegisterId(7)],
+                        ));
+                        for (replacement, reader, fuses) in [
+                            (producer, K::MaterializeBooleanEqual, true),
+                            (
+                                K::ShiftLeftI64Immediate { shift: 32 },
+                                K::MaterializeBooleanEqual,
+                                false,
+                            ),
+                            (
+                                producer,
+                                K::MaterializeBooleanI64LessThan,
+                                norm == K::SignExtendI32,
+                            ),
+                        ] {
+                            let mut checked = cmp.clone();
+                            checked.blocks[0].instructions[2].kind = replacement;
+                            checked.blocks[0].instructions[5].kind = reader;
+                            super::strength_reduce::fuse_shifted_alu_and_adds(
+                                &mut checked,
+                                &env,
+                                &keys,
+                                gpr_class,
+                            );
+                            assert_eq!(
+                                checked.blocks[0]
+                                    .instructions
+                                    .iter()
+                                    .any(|i| matches!(i.kind, K::CompareShiftedI32 { .. })),
+                                fuses
+                            );
+                        }
+                    }
+                }
+            }
+        }
 
         // Multi-use shift stays unfused.
         let mut multi_use = build_pair(

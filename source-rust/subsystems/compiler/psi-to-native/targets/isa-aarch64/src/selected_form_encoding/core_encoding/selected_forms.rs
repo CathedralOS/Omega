@@ -105,7 +105,7 @@ enum SimpleForm {
     RmRd(u32),
     Cmp0,
     CmpImm(IntegerValue),
-    CmpReg,
+    CmpReg(u32),
     CcmpReg(u8, u8),
     CcmpImm(u8, u8, u8),
     Rri12(u32, IntegerValue),
@@ -125,7 +125,7 @@ impl SimpleForm {
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
-            | Self::CmpReg
+            | Self::CmpReg(_)
             | Self::CcmpReg(_, _)
             | Self::Rri12(_, _) => 2,
             Self::Rrr(_) | Self::Rem(_) | Self::Csel(..) => 3,
@@ -146,7 +146,7 @@ impl SimpleForm {
             | Self::RmRd(_)
             | Self::Rri12(_, _) => (vec![0], vec![1], false, false),
             Self::Cmp0 | Self::CmpImm(_) => (vec![0], vec![], true, false),
-            Self::CmpReg => (vec![0, 1], vec![], true, false),
+            Self::CmpReg(_) => (vec![0, 1], vec![], true, false),
             Self::CcmpImm(_, _, _) => (vec![0], vec![], true, true),
             Self::CcmpReg(_, _) => (vec![0, 1], vec![], true, true),
             Self::Rrr(_) | Self::Rem(_) => (vec![0, 1], vec![2], false, false),
@@ -188,7 +188,7 @@ impl SimpleForm {
             Self::RmRd(op) => w.push(op | (u32::from(r[0]) << 16) | u32::from(r[1])),
             Self::Cmp0 => w.push(enc::cmp_imm(true, r[0], 0)),
             Self::CmpImm(imm) => w.push(enc::cmp_imm(true, r[0], u12(imm)?)),
-            Self::CmpReg => w.push(enc::cmp_reg(r[0], r[1])),
+            Self::CmpReg(bits) => w.push(enc::rrr(bits, 31, r[0], r[1])),
             Self::CcmpReg(cond, nzcv) => {
                 if nzcv > 15 {
                     return Err(Error::EncodedFormMismatch);
@@ -233,6 +233,16 @@ impl SimpleForm {
         }
         Ok(())
     }
+}
+
+fn shifted_register_bits(direction: selected_instructions::ShiftDirection, shift: u8) -> u32 {
+    use selected_instructions::ShiftDirection::*;
+    let kind = match direction {
+        Left => 0,
+        RightUnsigned => 1,
+        RightSigned => 2,
+    };
+    (kind << 22) | (u32::from(shift) << 10)
 }
 
 const fn aarch64_select_cond(condition: selected_instructions::SelectI64Condition) -> u8 {
@@ -305,7 +315,11 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::SwapBytesU32 => (Fam::SwapBytesU32, S::Rr(0x5ac0_0800)),
         Kind::CompareI64Zero => (Fam::CompareI64Zero, S::Cmp0),
         Kind::CompareI64Immediate { immediate } => (Fam::CompareI64Immediate, S::CmpImm(immediate)),
-        Kind::CompareI64 => (Fam::CompareI64, S::CmpReg),
+        Kind::CompareI64 => (Fam::CompareI64, S::CmpReg(0xeb00_0000)),
+        Kind::CompareShiftedI64 { shift_kind, shift } if shift < 64 => (Fam::CompareShiftedI64, S::CmpReg(0xeb00_0000 | shifted_register_bits(shift_kind, shift))),
+        Kind::CompareShiftedI32 { shift_kind, shift } if shift < 32 => (Fam::CompareShiftedI32, S::CmpReg(0x6b00_0000 | shifted_register_bits(shift_kind, shift))),
+        Kind::TestShiftedI64 { shift_kind, shift } if shift < 64 => (Fam::TestShiftedI64, S::CmpReg(0xea00_0000 | shifted_register_bits(shift_kind, shift))),
+        Kind::TestShiftedI32 { shift_kind, shift } if shift < 32 => (Fam::TestShiftedI32, S::CmpReg(0x6a00_0000 | shifted_register_bits(shift_kind, shift))),
         Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate)),
         Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
         Kind::WrappingSubtractI64Immediate { immediate } => (Fam::WrappingSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
@@ -358,11 +372,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(&shift) => {
             (Fam::AddShiftedLeftI64, S::Rrr(0x8b00_0000 | (u32::from(shift) << 10)))
         }
-        Kind::ShiftedAluI64 {
-            op,
-            shift_kind,
-            shift,
-        } if (1..=63).contains(&shift) => {
+        Kind::ShiftedAluI64 { op, shift_kind, shift } | Kind::ShiftedAluI32 { op, shift_kind, shift } => {
+            let narrow = matches!(kind, Kind::ShiftedAluI32 { .. });
+            if shift >= if narrow { 32 } else { 64 } { return None; }
             let base = match op {
                 selected_instructions::ShiftedAluOp::Add => 0x8b00_0000,
                 selected_instructions::ShiftedAluOp::Subtract => 0xcb00_0000,
@@ -370,14 +382,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
                 selected_instructions::ShiftedAluOp::BitwiseOr => 0xaa00_0000,
                 selected_instructions::ShiftedAluOp::BitwiseXor => 0xca00_0000,
             };
-            let shift_bits = match shift_kind {
-                selected_instructions::ShiftDirection::Left => 0u32,
-                selected_instructions::ShiftDirection::RightUnsigned => 1u32,
-                selected_instructions::ShiftDirection::RightSigned => 2u32,
-            };
             (
-                Fam::ShiftedAluI64,
-                S::Rrr(base | (shift_bits << 22) | (u32::from(shift) << 10)),
+                if narrow { Fam::ShiftedAluI32 } else { Fam::ShiftedAluI64 },
+                S::Rrr((if narrow {base & 0x7fff_ffff} else {base}) | shifted_register_bits(shift_kind, shift)),
             )
         }
         Kind::WrappingAddI64 => (Fam::WrappingAddI64, S::Rrr(0x8b00_0000)),

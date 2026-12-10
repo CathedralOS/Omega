@@ -54,13 +54,13 @@ fn alu_kind(kind: SelectedInstructionKind) -> Option<(ShiftedAluOp, bool)> {
 
 fn shift_kind(kind: SelectedInstructionKind) -> Option<(ShiftDirection, u8)> {
     match kind {
-        SelectedInstructionKind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftLeftI64Immediate { shift } if shift < 64 => {
             Some((ShiftDirection::Left, shift))
         }
-        SelectedInstructionKind::ShiftRightU64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftRightU64Immediate { shift } if shift < 64 => {
             Some((ShiftDirection::RightUnsigned, shift))
         }
-        SelectedInstructionKind::ShiftRightI64Immediate { shift } if (1..=63).contains(&shift) => {
+        SelectedInstructionKind::ShiftRightI64Immediate { shift } if shift < 64 => {
             Some((ShiftDirection::RightSigned, shift))
         }
         _ => None,

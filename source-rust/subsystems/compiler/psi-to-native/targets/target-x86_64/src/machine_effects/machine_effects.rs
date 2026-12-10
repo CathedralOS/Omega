@@ -935,6 +935,11 @@ fn encoded_effects(
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::CompareShiftedI64
+        | Semantic::CompareShiftedI32
+        | Semantic::TestShiftedI64
+        | Semantic::TestShiftedI32
+        | Semantic::ShiftedAluI32
         | Semantic::ShiftedAluI64
         | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64
@@ -1320,6 +1325,11 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::CompareShiftedI64
+        | Semantic::CompareShiftedI32
+        | Semantic::TestShiftedI64
+        | Semantic::TestShiftedI32
+        | Semantic::ShiftedAluI32
         | Semantic::ShiftedAluI64
         | Semantic::ExtractBitsU64
         | Semantic::ConditionalCompareI64

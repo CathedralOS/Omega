@@ -190,6 +190,11 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         }
         Kind::ReturnUnit => (Family::ReturnUnit, 0, 0),
         Kind::MultiplyAddI64
+        | Kind::CompareShiftedI64 { .. }
+        | Kind::CompareShiftedI32 { .. }
+        | Kind::TestShiftedI64 { .. }
+        | Kind::TestShiftedI32 { .. }
+        | Kind::ShiftedAluI32 { .. }
         | Kind::ShiftedAluI64 { .. }
         | Kind::ExtractBitsU64 { .. }
         | Kind::ConditionalCompareI64 { .. }

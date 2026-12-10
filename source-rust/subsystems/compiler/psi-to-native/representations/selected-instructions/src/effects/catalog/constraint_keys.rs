@@ -676,7 +676,16 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::LoadFloat64Frame => return self.rows.load_float64_frame,
             MachineSemanticKind::StoreFloat64Frame => return self.rows.store_float64_frame,
             MachineSemanticKind::MultiplyAddI64 => return self.rows.multiply_add_i64,
-            MachineSemanticKind::ShiftedAluI64 => {
+            MachineSemanticKind::CompareShiftedI64
+            | MachineSemanticKind::TestShiftedI64
+            | MachineSemanticKind::CompareShiftedI32
+            | MachineSemanticKind::TestShiftedI32 => {
+                return match self.rows.multiply_add_i64 {
+                    Some(_) => Some(self.rows.compare_i64),
+                    None => None,
+                };
+            }
+            MachineSemanticKind::ShiftedAluI32 | MachineSemanticKind::ShiftedAluI64 => {
                 return match self.rows.multiply_add_i64 {
                     Some(_) => Some(self.rows.add_i64),
                     None => None,

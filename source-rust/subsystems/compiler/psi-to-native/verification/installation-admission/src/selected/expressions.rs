@@ -49,6 +49,7 @@ pub enum Binary {
     Xor,
     Left,
     Right,
+    RightSigned,
     Equal,
     Less,
     AtMost,
@@ -81,6 +82,34 @@ impl Expr {
     pub fn word(&self) -> &Word {
         &self.0
     }
+    fn shifted(input: Self, direction: selected_instructions::ShiftDirection, shift: u8) -> Self {
+        use selected_instructions::ShiftDirection;
+        let op = match direction {
+            ShiftDirection::Left => Binary::Left,
+            ShiftDirection::RightUnsigned => Binary::Right,
+            ShiftDirection::RightSigned => Binary::RightSigned,
+        };
+        Self::binary(op, input, Self::constant(u64::from(shift)))
+    }
+    fn low_word(self) -> Self {
+        Self::binary(Binary::And, self, Self::constant(u64::from(u32::MAX)))
+    }
+    fn shifted_word(
+        input: Self,
+        direction: selected_instructions::ShiftDirection,
+        shift: u8,
+    ) -> Self {
+        let input = if direction == selected_instructions::ShiftDirection::RightSigned {
+            Self::binary(
+                Binary::RightSigned,
+                Self::binary(Binary::Left, input, Self::constant(32)),
+                Self::constant(32),
+            )
+        } else {
+            input.low_word()
+        };
+        Self::shifted(input, direction, shift).low_word()
+    }
     pub fn constant(value: u64) -> Self {
         Self::new(Word::Constant(value))
     }
@@ -95,6 +124,7 @@ impl Expr {
                 Binary::Xor => a ^ b,
                 Binary::Left => a.wrapping_shl(*b as u32),
                 Binary::Right => a.wrapping_shr(*b as u32),
+                Binary::RightSigned => (*a as i64).wrapping_shr(*b as u32) as u64,
                 Binary::Equal => u64::from(a == b),
                 Binary::Less => u64::from(a < b),
                 Binary::AtMost => u64::from(a <= b),
@@ -415,17 +445,23 @@ impl<'a> Expressions<'a> {
                 self.input(row, 2)?,
                 Expr::binary(Binary::Multiply, self.input(row, 0)?, self.input(row, 1)?),
             ),
-            Kind::ShiftedAluI64 {
+            Kind::ShiftedAluI32 {
                 op,
                 shift_kind,
                 shift,
-            } if (1..=63).contains(shift)
-                && matches!(
-                    shift_kind,
-                    selected_instructions::ShiftDirection::Left
-                        | selected_instructions::ShiftDirection::RightUnsigned
-                ) =>
+            }
+            | Kind::ShiftedAluI64 {
+                op,
+                shift_kind,
+                shift,
+            } if *shift
+                < (if matches!(row.kind, Kind::ShiftedAluI32 { .. }) {
+                    32
+                } else {
+                    64
+                }) =>
             {
+                let narrow = matches!(row.kind, Kind::ShiftedAluI32 { .. });
                 let alu = match op {
                     selected_instructions::ShiftedAluOp::Add => Binary::Add,
                     selected_instructions::ShiftedAluOp::Subtract => Binary::Subtract,
@@ -433,20 +469,13 @@ impl<'a> Expressions<'a> {
                     selected_instructions::ShiftedAluOp::BitwiseOr => Binary::Or,
                     selected_instructions::ShiftedAluOp::BitwiseXor => Binary::Xor,
                 };
-                let shift_op = match shift_kind {
-                    selected_instructions::ShiftDirection::Left => Binary::Left,
-                    selected_instructions::ShiftDirection::RightUnsigned => Binary::Right,
-                    selected_instructions::ShiftDirection::RightSigned => unreachable!(),
-                };
-                Expr::binary(
-                    alu,
-                    self.input(row, 0)?,
-                    Expr::binary(
-                        shift_op,
-                        self.input(row, 1)?,
-                        Expr::constant(u64::from(*shift)),
-                    ),
-                )
+                let rhs = self.input(row, 1)?;
+                let lhs = self.input(row, 0)?;
+                if narrow {
+                    Expr::binary(alu, lhs, Expr::shifted_word(rhs, *shift_kind, *shift)).low_word()
+                } else {
+                    Expr::binary(alu, lhs, Expr::shifted(rhs, *shift_kind, *shift))
+                }
             }
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,
             Kind::BitwiseAndI64Mask { width } if (1..=63).contains(width) => Expr::binary(
@@ -538,6 +567,42 @@ impl<'a> Expressions<'a> {
                     _ => Binary::AtMost,
                 };
                 match &compare.kind {
+                    Kind::TestShiftedI32 { shift_kind, shift }
+                        if *shift < 32 && kind == Binary::Equal =>
+                    {
+                        Expr::binary(
+                            Binary::Equal,
+                            Expr::binary(
+                                Binary::And,
+                                self.input(compare, 0)?.low_word(),
+                                Expr::shifted_word(self.input(compare, 1)?, *shift_kind, *shift),
+                            ),
+                            Expr::constant(0),
+                        )
+                    }
+                    Kind::CompareShiftedI32 { shift_kind, shift } if *shift < 32 => Expr::binary(
+                        kind,
+                        self.input(compare, 0)?.low_word(),
+                        Expr::shifted_word(self.input(compare, 1)?, *shift_kind, *shift),
+                    ),
+                    Kind::TestShiftedI64 { shift_kind, shift }
+                        if *shift < 64 && kind == Binary::Equal =>
+                    {
+                        Expr::binary(
+                            Binary::Equal,
+                            Expr::binary(
+                                Binary::And,
+                                self.input(compare, 0)?,
+                                Expr::shifted(self.input(compare, 1)?, *shift_kind, *shift),
+                            ),
+                            Expr::constant(0),
+                        )
+                    }
+                    Kind::CompareShiftedI64 { shift_kind, shift } if *shift < 64 => Expr::binary(
+                        kind,
+                        self.input(compare, 0)?,
+                        Expr::shifted(self.input(compare, 1)?, *shift_kind, *shift),
+                    ),
                     Kind::CompareI64 => self.binary(compare, kind)?,
                     Kind::CompareI64Zero => {
                         Expr::binary(kind, self.input(compare, 0)?, Expr::constant(0))

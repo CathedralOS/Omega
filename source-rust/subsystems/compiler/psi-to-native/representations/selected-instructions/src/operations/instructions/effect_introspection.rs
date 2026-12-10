@@ -521,6 +521,10 @@ impl SelectedInstructionKind {
             Self::ScalarFloatCompareFlags { .. }
             | Self::CompareI64Zero
             | Self::CompareI64
+            | Self::CompareShiftedI64 { .. }
+            | Self::CompareShiftedI32 { .. }
+            | Self::TestShiftedI64 { .. }
+            | Self::TestShiftedI32 { .. }
             | Self::CompareI64Immediate { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -752,7 +756,8 @@ impl SelectedInstructionKind {
                     rematerialization: RematerializationClass::None,
                 }
             }
-            Self::ShiftedAluI64 { .. }
+            Self::ShiftedAluI32 { .. }
+            | Self::ShiftedAluI64 { .. }
             | Self::WrappingAddI64
             | Self::WrappingSubtractI64
             | Self::WrappingMultiplyI64
@@ -1444,6 +1449,7 @@ impl SelectedInstructionKind {
             | Self::ByteViewAddress
             | Self::AddShiftedLeftI64 { .. }
             | Self::MultiplyAddI64
+            | Self::ShiftedAluI32 { .. }
             | Self::ShiftedAluI64 { .. }
             | Self::Load8Indexed
             | Self::Load16Indexed
@@ -1473,6 +1479,10 @@ impl SelectedInstructionKind {
             | Self::CallUnit { .. }
             | Self::CompareI64Zero
             | Self::CompareI64
+            | Self::CompareShiftedI64 { .. }
+            | Self::CompareShiftedI32 { .. }
+            | Self::TestShiftedI64 { .. }
+            | Self::TestShiftedI32 { .. }
             | Self::CompareI64Immediate { .. }
             | Self::ConditionalCompareI64 { .. }
             | Self::ConditionalCompareI64Immediate { .. }

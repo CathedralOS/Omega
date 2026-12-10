@@ -3955,7 +3955,33 @@ fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
             (Dir::RightUnsigned, 1u32),
             (Dir::RightSigned, 2u32),
         ] {
-            for shift in [1u8, 17, 63] {
+            for shift in [0, 1, 31, 32, 63, 64] {
+                let result = crate::encode_aarch64_selected_form(
+                    physical,
+                    Kind::ShiftedAluI32 {
+                        op,
+                        shift_kind: dir,
+                        shift,
+                    },
+                    MachineAlternativeKey {
+                        family: Fam::ShiftedAluI32,
+                        variant: 0,
+                    },
+                    &ops,
+                );
+                if shift < 32 {
+                    let expected = (base & 0x7fff_ffff)
+                        | (bits << 22)
+                        | (2 << 16)
+                        | (u32::from(shift) << 10)
+                        | (1 << 5)
+                        | 3;
+                    assert_eq!(result.unwrap().bytes, expected.to_le_bytes());
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+            for shift in [0u8, 1, 17, 63] {
                 let encoded = crate::encode_aarch64_selected_form(
                     physical,
                     Kind::ShiftedAluI64 {
@@ -3974,7 +4000,7 @@ fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
         }
     }
 
-    for bad_shift in [0u8, 64] {
+    for bad_shift in [64u8, 255] {
         assert!(
             crate::encode_aarch64_selected_form(
                 physical,
@@ -3988,6 +4014,63 @@ fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
             )
             .is_err()
         );
+    }
+}
+
+#[test]
+fn shifted_compare_and_test_encode_both_widths_and_preserve_operand_order() {
+    use selected_instructions::ShiftDirection as Dir;
+    let physical = phys();
+    let inputs = vs(physical, &["x1", "x2"]);
+    for (family, base, width) in [
+        (Fam::CompareShiftedI32, 0x6b02_003fu32, 32),
+        (Fam::TestShiftedI32, 0x6a02_003f, 32),
+        (Fam::CompareShiftedI64, 0xeb02_003f, 64),
+        (Fam::TestShiftedI64, 0xea02_003f, 64),
+    ] {
+        for (dir, bits) in [
+            (Dir::Left, 0),
+            (Dir::RightUnsigned, 1),
+            (Dir::RightSigned, 2),
+        ] {
+            for shift in [0u8, 1, 31, 32, 63, 64, 255] {
+                let kind = if family == Fam::CompareShiftedI32 {
+                    Kind::CompareShiftedI32 {
+                        shift_kind: dir,
+                        shift,
+                    }
+                } else if family == Fam::TestShiftedI32 {
+                    Kind::TestShiftedI32 {
+                        shift_kind: dir,
+                        shift,
+                    }
+                } else if family == Fam::CompareShiftedI64 {
+                    Kind::CompareShiftedI64 {
+                        shift_kind: dir,
+                        shift,
+                    }
+                } else {
+                    Kind::TestShiftedI64 {
+                        shift_kind: dir,
+                        shift,
+                    }
+                };
+                let result = crate::encode_aarch64_selected_form(
+                    physical,
+                    kind,
+                    MachineAlternativeKey { family, variant: 0 },
+                    &inputs,
+                );
+                if shift < width {
+                    assert_eq!(
+                        result.unwrap().bytes,
+                        (base | (bits << 22) | (u32::from(shift) << 10)).to_le_bytes()
+                    );
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+        }
     }
 }
 

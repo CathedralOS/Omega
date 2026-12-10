@@ -1024,8 +1024,21 @@ fn encoded_effects(
             effects.implicit_unit_uses = units("sp")?;
             effects
         }
-        S::CompareI64Zero | S::CompareI64Immediate | S::CompareI64 => {
-            let reads = if semantic == S::CompareI64 {
+        S::CompareI64Zero
+        | S::CompareI64Immediate
+        | S::CompareI64
+        | S::CompareShiftedI64
+        | S::TestShiftedI64
+        | S::CompareShiftedI32
+        | S::TestShiftedI32 => {
+            let reads = if matches!(
+                semantic,
+                S::CompareI64
+                    | S::CompareShiftedI64
+                    | S::TestShiftedI64
+                    | S::CompareShiftedI32
+                    | S::TestShiftedI32
+            ) {
                 vec![0, 1]
             } else {
                 vec![0]
@@ -1115,6 +1128,7 @@ fn encoded_effects(
         | S::ExactRemainderI64
         | S::ByteViewAddress
         | S::AddShiftedLeftI64
+        | S::ShiftedAluI32
         | S::ShiftedAluI64
         | S::BitwiseAndI64
         | S::BitwiseOrI64

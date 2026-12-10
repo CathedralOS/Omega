@@ -60,7 +60,7 @@ pub enum ShiftedAluOp {
     BitwiseXor,
 }
 
-/// Shift direction for AArch64 shifted-register ALU operands (`1..=63`).
+/// Shift direction for AArch64 shifted-register ALU operands (`0..=63`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShiftDirection {
     Left,
@@ -886,13 +886,15 @@ pub enum SelectedInstructionKind {
     /// `madd Xd, Xn, Xm, Xa`.
     MultiplyAddI64,
     /// AArch64 64-bit ALU operation with a shifted second register operand:
-    /// `destination = op(lhs, shift(rhs, shift))` for `1 <= shift <= 63`.
+    /// `destination = op(lhs, shift(rhs, shift))` for `0 <= shift <= 63`.
     /// Operands are `[lhs, rhs, destination]`.
     ShiftedAluI64 {
         op: ShiftedAluOp,
         shift_kind: ShiftDirection,
         shift: u8,
     },
+    /// The low 32 bits of the ALU result, zero-extended into the GPR carrier.
+    ShiftedAluI32 { op: ShiftedAluOp, shift_kind: ShiftDirection, shift: u8 },
     Load8Indexed,
     Load16Indexed,
     Load32Indexed,
@@ -1006,6 +1008,10 @@ pub enum SelectedInstructionKind {
     },
     CompareI64Zero,
     CompareI64,
+    CompareShiftedI64 { shift_kind: ShiftDirection, shift: u8 },
+    CompareShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
+    TestShiftedI64 { shift_kind: ShiftDirection, shift: u8 },
+    TestShiftedI32 { shift_kind: ShiftDirection, shift: u8 },
     CompareI64Immediate {
         immediate: IntegerValue,
     },
