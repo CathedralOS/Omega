@@ -23,6 +23,25 @@ pub fn x86_64_selected_abi(target: NativeTarget) -> Option<X86_64SelectedAbi> {
 
 pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedConstraintKeys> {
     let abi = x86_64_selected_abi(target)?;
+    let is_elf = target.object_format == ObjectFormat::Elf;
+    let is_hosted = crate::hosted_syscall_target(target);
+    let slot = (usize::from(abi == X86_64SelectedAbi::Microsoft) << 2)
+        | (usize::from(is_elf) << 1)
+        | usize::from(is_hosted);
+    static CACHE: [std::sync::OnceLock<SelectedConstraintKeys>; 8] =
+        [const { std::sync::OnceLock::new() }; 8];
+    Some(
+        CACHE[slot]
+            .get_or_init(|| build_x86_64_selected_constraint_keys(abi, is_elf, is_hosted))
+            .clone(),
+    )
+}
+
+fn build_x86_64_selected_constraint_keys(
+    abi: X86_64SelectedAbi,
+    is_elf: bool,
+    is_hosted: bool,
+) -> SelectedConstraintKeys {
     let microsoft = abi == X86_64SelectedAbi::Microsoft;
     let return_i64 = match abi {
         X86_64SelectedAbi::SystemV => X86_64_SYSTEM_V_RETURN,
@@ -32,7 +51,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
         X86_64SelectedAbi::SystemV => X86_64_SYSTEM_V_RETURN_UNIT,
         X86_64SelectedAbi::Microsoft => X86_64_MICROSOFT_RETURN_UNIT,
     };
-    Some({
+    {
         let rows = TargetRegisterEnvironmentConstraintKeys {
             port_write: Some(crate::X86_64_PORT_WRITE),
             system_register_read: Some(crate::X86_64_FLAGS_SNAPSHOT),
@@ -113,12 +132,9 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
                     crate::register_model::x86_64_microsoft_aggregate_return_keys()
                 }
             },
-            hosted_read_byte: crate::hosted_syscall_target(target)
-                .then_some(crate::X86_64_HOSTED_READ_BYTE),
-            hosted_exit_process_i32: crate::hosted_syscall_target(target)
-                .then_some(crate::X86_64_HOSTED_EXIT_PROCESS_I32),
-            hosted_write_byte_i32: crate::hosted_syscall_target(target)
-                .then_some(crate::X86_64_HOSTED_WRITE_BYTE_I32),
+            hosted_read_byte: is_hosted.then_some(crate::X86_64_HOSTED_READ_BYTE),
+            hosted_exit_process_i32: is_hosted.then_some(crate::X86_64_HOSTED_EXIT_PROCESS_I32),
+            hosted_write_byte_i32: is_hosted.then_some(crate::X86_64_HOSTED_WRITE_BYTE_I32),
             load64: Some(crate::X86_64_LOAD64),
             load8: Some(crate::X86_64_LOAD8),
             load16: Some(crate::X86_64_LOAD16),
@@ -541,7 +557,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             })
             .into_iter()
             .chain(
-                (target.object_format == ObjectFormat::Elf)
+                is_elf
                     .then(crate::x86_64_linux_system_call_keys)
                     .into_iter()
                     .flatten(),
@@ -602,5 +618,5 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
         };
         completed.invoke_no_normal = completed.ordinary_call_constraints();
         completed
-    })
+    }
 }

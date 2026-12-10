@@ -14,28 +14,23 @@ pub fn x86_64_microsoft_mixed_unit_call_keys() -> Vec<RegisterConstraintKey> {
 
 fn append_row(
     constraints: &mut Vec<RegisterInstructionConstraint>,
-    model: &ValidatedPhysicalRegisterModel,
     base: &RegisterInstructionConstraint,
     key: RegisterConstraintKey,
-    names: impl Iterator<Item = String>,
+    views: &[&register_model::RegisterView],
 ) {
     let mut row = base.clone();
     row.key = key;
-    let Some(operands) = names
+    row.operands = views
+        .iter()
         .enumerate()
-        .map(|(operand, name)| {
-            let view = model.model().view_named(&name)?;
-            Some(register_model::RegisterOperandConstraint::fixed(
+        .map(|(operand, view)| {
+            register_model::RegisterOperandConstraint::fixed(
                 operand as u16,
                 RegisterOperandAccess::Use,
                 view,
-            ))
+            )
         })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return;
-    };
-    row.operands = operands;
+        .collect();
     constraints.push(row);
 }
 
@@ -43,6 +38,7 @@ pub(super) fn append_constraints(
     constraints: &mut Vec<RegisterInstructionConstraint>,
     model: &ValidatedPhysicalRegisterModel,
 ) {
+    let physical = model.model();
     let Some(system_v) = constraints
         .iter()
         .find(|row| row.key == x86_64_system_v_register_unit_call_keys()[0])
@@ -50,21 +46,31 @@ pub(super) fn append_constraints(
     else {
         return;
     };
+    let mut sysv_gpr = Vec::with_capacity(6);
+    for name in ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] {
+        let Some(view) = physical.view_named(name) else {
+            return;
+        };
+        sysv_gpr.push(view);
+    }
+    let mut xmm_views = Vec::with_capacity(8);
+    for name in [
+        "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+    ] {
+        let Some(view) = physical.view_named(name) else {
+            return;
+        };
+        xmm_views.push(view);
+    }
+    let mut selected_views = Vec::with_capacity(14);
     let mut keys = x86_64_system_v_mixed_unit_call_keys().into_iter();
     for general_count in 0..=6 {
         for float_count in 1..=8 {
             let Some(key) = keys.next() else { return };
-            append_row(
-                constraints,
-                model,
-                &system_v,
-                key,
-                ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
-                    .into_iter()
-                    .take(general_count)
-                    .map(str::to_owned)
-                    .chain((0..float_count).map(|position| format!("xmm{position}"))),
-            );
+            selected_views.clear();
+            selected_views.extend_from_slice(&sysv_gpr[..general_count]);
+            selected_views.extend_from_slice(&xmm_views[..float_count]);
+            append_row(constraints, &system_v, key, &selected_views);
         }
     }
     let Some(microsoft) = constraints
@@ -74,27 +80,23 @@ pub(super) fn append_constraints(
     else {
         return;
     };
+    let ms_gpr = [sysv_gpr[3], sysv_gpr[2], sysv_gpr[4], sysv_gpr[5]];
     let mut keys = x86_64_microsoft_mixed_unit_call_keys().into_iter();
     for arity in 1..=4 {
         for float_mask in 1..(1_u16 << arity) {
             let Some(key) = keys.next() else { return };
-            append_row(
-                constraints,
-                model,
-                &microsoft,
-                key,
-                ["rcx", "rdx", "r8", "r9"]
-                    .into_iter()
-                    .take(arity)
-                    .enumerate()
-                    .filter(|(position, _)| float_mask & (1 << position) == 0)
-                    .map(|(_, name)| name.to_owned())
-                    .chain(
-                        (0..arity)
-                            .filter(|position| float_mask & (1 << position) != 0)
-                            .map(|position| format!("xmm{position}")),
-                    ),
-            );
+            selected_views.clear();
+            for (position, &view) in ms_gpr.iter().take(arity).enumerate() {
+                if float_mask & (1 << position) == 0 {
+                    selected_views.push(view);
+                }
+            }
+            for (position, &view) in xmm_views.iter().take(arity).enumerate() {
+                if float_mask & (1 << position) != 0 {
+                    selected_views.push(view);
+                }
+            }
+            append_row(constraints, &microsoft, key, &selected_views);
         }
     }
 }
