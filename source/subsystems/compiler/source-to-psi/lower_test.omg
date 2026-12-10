@@ -1698,6 +1698,47 @@ machine lower_borrowed_field_contract_carrier(
     ));
 }
 
+machine lower_reborrowed_field_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: [u8; 216] = "data Counter [copy] { value: u64; } machine set_value(slot: @mutable u64) ensures $slot == 7 { $slot = 7; } machine forward(counter: @mutable Counter) ensures counter.value == 7 { set_value(@mutable counter.value); }";
+    let invalid: [u8; 216] = "data Counter [copy] { value: u64; } machine set_value(slot: @mutable u64) ensures $slot == 7 { $slot = 7; } machine forward(counter: @mutable Counter) ensures counter.value == 8 { set_value(@mutable counter.value); }";
+    mutable cs: |cst|::CheckState;
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && lower_plain(@invalid[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(
+        prog,
+        ir,
+        @mutable cs
+    ));
+}
+
+machine lower_case_contract_carrier_identity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: [u8; 150] = "data First [copy] { case No; case Yes; } data Second [copy] { case No; case Yes; } machine inspect(x: First) -> bool requires x in First::Yes { true }";
+    let invalid: [u8; 151] = "data First [copy] { case No; case Yes; } data Second [copy] { case No; case Yes; } machine inspect(x: First) -> bool requires x in Second::Yes { true }";
+    require_true(|index|::scan_file(@valid[..], ts, prog) && lower_plain(@valid[..], prog, mono, 3, ts, ir) && ir.ok);
+    require_true(|index|::scan_file(@invalid[..], ts, prog) && !lower_plain(@invalid[..], prog, mono, 3, ts, ir) && !ir.ok);
+}
+
 machine lower_mutable_sum_argument_case_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

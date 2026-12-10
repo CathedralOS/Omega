@@ -1698,11 +1698,10 @@ machine lower_contract_cmp(
             },
             _ -> 0
         };
-        let eff_did: u64 = match p_did > 0 && p_did < |arena|::MAX_DECLS && (p_did == did || prog.decls[p_did].mono_origin_decl == did) {
-            true -> p_did,
-            _ -> did
-        };
-        do_sum_tag_at(src, prog, ts, var_tok, pos, base, pid, eff_did, ir)
+        transition p_did > 0 && p_did < |arena|::MAX_DECLS && (p_did == did || prog.decls[p_did].mono_origin_decl == did) {
+            true -> do_sum_tag_at(src, prog, ts, var_tok, pos, base, pid, p_did, ir),
+            _ -> |lcor|::err_expr_d(ir, 115, pos)
+        }
         // GET_TAG observes a place. Snapshot a copyable argument in erased storage
         // so a later store to its source cannot change the call's evidence.
         machine case_value_place(
