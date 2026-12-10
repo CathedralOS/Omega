@@ -1,0 +1,217 @@
+// Compiler build-input identity rules and Cargo output filtering ported from
+// `source-rust/subsystems/compiler/foundation/compiler-identity/{identity.rs,build.rs,cargo_outputs.rs}`.
+//
+// Models the 32-byte compiler identity digest, relative-path normalization,
+// input-tree classification (`Rust` / `IntegrationTests` / `Other`), and
+// unmarked Cargo target-directory filtering.
+
+public const COMPILER_IDENTITY_BYTES: u64 = 32u64;
+public const MAX_PATH_BYTES: u64 = 128u64;
+
+public const INPUT_TREE_RUST: u8 = 0u8;
+public const INPUT_TREE_INTEGRATION_TESTS: u8 = 1u8;
+public const INPUT_TREE_OTHER: u8 = 2u8;
+
+public const ENTRY_KIND_FILE: u8 = 0u8;
+public const ENTRY_KIND_DIR: u8 = 1u8;
+public const ENTRY_KIND_SYMLINK: u8 = 2u8;
+
+public const ENTRY_ACTION_INCLUDE: u8 = 0u8;
+public const ENTRY_ACTION_DESCEND_RUST: u8 = 1u8;
+public const ENTRY_ACTION_DESCEND_INTEGRATION_TESTS: u8 = 2u8;
+public const ENTRY_ACTION_DESCEND_OTHER: u8 = 3u8;
+public const ENTRY_ACTION_SKIP: u8 = 4u8;
+public const ENTRY_ACTION_REJECT_SYMLINK: u8 = 5u8;
+
+public data CompilerIdentity [copy] {
+    bytes: [u8; 32];
+}
+
+public data PathBytes [copy] {
+    len: u64;
+    bytes: [u8; 128];
+}
+
+public data CargoOutputProbe [copy] {
+    matches_dedicated: bool;
+    matches_profile: bool;
+    under_target_root: bool;
+    relative_depth: u64;
+    is_rustc_info_json: bool;
+    has_cargo_lock_file: bool;
+    has_build_dir: bool;
+}
+
+public data InputEntryProbe [copy] {
+    tree: u8;
+    parent_is_cargo_package: bool;
+    kind: u8;
+    is_git_name: bool;
+    is_recycling_name: bool;
+    is_tests_name: bool;
+    is_rs_extension: bool;
+    in_cargo_outputs: bool;
+}
+
+public machine compiler_identity_equals(
+    a: @CompilerIdentity,
+    b: @CompilerIdentity
+) -> bool
+    terminates?
+{
+    cmp_bytes(@a.bytes, @b.bytes, 0u64)
+
+    machine cmp_bytes(
+        x: @[u8; 32],
+        y: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= COMPILER_IDENTITY_BYTES
+        terminates?
+    {
+        transition i < COMPILER_IDENTITY_BYTES {
+            true -> {
+                transition x[i] != y[i] {
+                    true -> false,
+                    _ -> cmp_bytes(x, y, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine compiler_identity_is_zero(
+    id: @CompilerIdentity
+) -> bool
+    terminates?
+{
+    all_zero(@id.bytes, 0u64)
+
+    machine all_zero(
+        x: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= COMPILER_IDENTITY_BYTES
+        terminates?
+    {
+        transition i < COMPILER_IDENTITY_BYTES {
+            true -> {
+                transition x[i] != 0u8 {
+                    true -> false,
+                    _ -> all_zero(x, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Normalizes Windows path separators (`\`) to POSIX (`/`) in place so relative
+// compiler input paths hash identically across host platforms.
+public machine normalize_relative_path_separators(
+    path: @mutable PathBytes
+)
+    terminates?
+{
+    let n: u64 = match path.len <= MAX_PATH_BYTES {
+        true -> path.len,
+        _ -> MAX_PATH_BYTES
+    };
+    replace_slashes(@mutable path.bytes, 0u64, n);
+
+    machine replace_slashes(
+        buf: @mutable [u8; 128],
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= MAX_PATH_BYTES
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                match buf[i] == 92u8 {
+                    true -> {
+                        buf[i] = 47u8;
+                    },
+                    _ -> {
+                    }
+                };
+                replace_slashes(buf, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `CargoOutputs::contains` in `cargo_outputs.rs`.
+// Excludes dedicated target dirs, active profile dir, `.rustc_info.json`, and
+// 1- or 2-component sibling locked profiles (`<profile>` or `<target>/<profile>`)
+// while keeping neighboring authored source files in the fingerprint.
+public machine cargo_outputs_contains(
+    probe: CargoOutputProbe
+) -> bool {
+    match probe.matches_dedicated || probe.matches_profile {
+        true -> true,
+        _ ->
+            match probe.under_target_root {
+                false -> false,
+                _ ->
+                    match probe.is_rustc_info_json {
+                        true -> true,
+                        _ -> (probe.relative_depth == 1u64 || probe.relative_depth == 2u64) && probe.has_cargo_lock_file && probe.has_build_dir
+                    }
+            }
+    }
+}
+
+// Mirrors `collect_inputs` classification rules in `build.rs`.
+public machine classify_compiler_input_entry(
+    probe: InputEntryProbe
+) -> u8 {
+    let skip_recycling: bool = probe.tree != INPUT_TREE_OTHER && probe.kind == ENTRY_KIND_DIR && probe.is_recycling_name;
+    match probe.is_git_name || skip_recycling || probe.in_cargo_outputs {
+        true -> ENTRY_ACTION_SKIP,
+        _ ->
+            match probe.kind == ENTRY_KIND_SYMLINK {
+                true -> ENTRY_ACTION_REJECT_SYMLINK,
+                _ ->
+                    match probe.kind == ENTRY_KIND_DIR {
+                        true -> {
+                            let child_tree: u8 = match probe.parent_is_cargo_package && probe.is_tests_name {
+                                true -> INPUT_TREE_INTEGRATION_TESTS,
+                                _ -> probe.tree
+                            };
+                            match child_tree == INPUT_TREE_RUST {
+                                true -> ENTRY_ACTION_DESCEND_RUST,
+                                _ ->
+                                    match child_tree == INPUT_TREE_INTEGRATION_TESTS {
+                                        true -> ENTRY_ACTION_DESCEND_INTEGRATION_TESTS,
+                                        _ -> ENTRY_ACTION_DESCEND_OTHER
+                                    }
+                            }
+                        },
+                        _ ->
+                            match probe.tree == INPUT_TREE_INTEGRATION_TESTS && probe.is_rs_extension {
+                                true -> ENTRY_ACTION_SKIP,
+                                _ -> ENTRY_ACTION_INCLUDE
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `build.rs` environment variable selection for Cargo cfg/feature flags.
+public machine is_tracked_cargo_env_prefix(
+    name: @PathBytes
+) -> bool {
+    let len: u64 = name.len;
+    let is_cfg: bool = len >= 10u64 && name.bytes[0u64] == 67u8 && name.bytes[1u64] == 65u8 && name.bytes[2u64] == 82u8 && name.bytes[3u64] == 71u8
+        && name.bytes[4u64] == 79u8 && name.bytes[5u64] == 95u8 && name.bytes[6u64] == 67u8 && name.bytes[7u64] == 70u8 && name.bytes[8u64] == 71u8
+        && name.bytes[9u64] == 95u8;
+    let is_feature: bool = len >= 14u64 && name.bytes[0u64] == 67u8 && name.bytes[1u64] == 65u8 && name.bytes[2u64] == 82u8 && name.bytes[3u64] == 71u8
+        && name.bytes[4u64] == 79u8 && name.bytes[5u64] == 95u8 && name.bytes[6u64] == 70u8 && name.bytes[7u64] == 69u8 && name.bytes[8u64] == 65u8
+        && name.bytes[9u64] == 84u8 && name.bytes[10u64] == 85u8 && name.bytes[11u64] == 82u8 && name.bytes[12u64] == 69u8 && name.bytes[13u64] == 95u8;
+    is_cfg || is_feature
+}

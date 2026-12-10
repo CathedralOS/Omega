@@ -1,0 +1,234 @@
+// Unit & parity tests for `compiler_identity.omg`.
+
+use compiler_identity.omg as ci;
+
+public data CompilerIdentityTestBufs {
+    id_a: |ci|::CompilerIdentity;
+    id_b: |ci|::CompilerIdentity;
+    path: |ci|::PathBytes;
+}
+
+public trait CompilerIdentityTests {
+    machine run(
+        bufs: @mutable CompilerIdentityTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CompilerIdentityTestFn = machine(bufs: @mutable CompilerIdentityTestBufs) crashes? Trap terminates?;
+
+public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CompilerIdentityTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_cargo_outputs_and_input_classification(
+    bufs: @mutable CompilerIdentityTestBufs
+)
+    satisfies CompilerIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    // 32-byte identity comparison and zero check
+    require_true(|ci|::compiler_identity_is_zero(@bufs.id_a));
+    require_true(|ci|::compiler_identity_equals(@bufs.id_a, @bufs.id_b));
+    bufs.id_b.bytes[31u64] = 1u8;
+    require_true(!|ci|::compiler_identity_is_zero(@bufs.id_b));
+    require_true(!|ci|::compiler_identity_equals(@bufs.id_a, @bufs.id_b));
+
+    // Path separator normalization: "a\\b\\c.rs" -> "a/b/c.rs"
+    bufs.path.len = 8u64;
+    bufs.path.bytes[0u64] = 97u8;
+    bufs.path.bytes[1u64] = 92u8;
+    bufs.path.bytes[2u64] = 98u8;
+    bufs.path.bytes[3u64] = 92u8;
+    bufs.path.bytes[4u64] = 99u8;
+    bufs.path.bytes[5u64] = 46u8;
+    bufs.path.bytes[6u64] = 114u8;
+    bufs.path.bytes[7u64] = 115u8;
+    |ci|::normalize_relative_path_separators(@mutable bufs.path);
+    require_true(bufs.path.bytes[1u64] == 47u8 && bufs.path.bytes[3u64] == 47u8 && bufs.path.bytes[0u64] == 97u8);
+
+    // CargoOutputs containment rules matching `tests/unmarked_target.rs`
+    // 1. Active profile or dedicated target excluded
+    require_true(|ci|::cargo_outputs_contains(|ci|::CargoOutputProbe {
+        matches_dedicated: false,
+        matches_profile: true,
+        under_target_root: true,
+        relative_depth: 2u64,
+        is_rustc_info_json: false,
+        has_cargo_lock_file: true,
+        has_build_dir: true
+    }));
+    // 2. Sibling host profile at depth 1 with `.cargo-lock` and `build/` excluded
+    require_true(|ci|::cargo_outputs_contains(|ci|::CargoOutputProbe {
+        matches_dedicated: false,
+        matches_profile: false,
+        under_target_root: true,
+        relative_depth: 1u64,
+        is_rustc_info_json: false,
+        has_cargo_lock_file: true,
+        has_build_dir: true
+    }));
+    // 3. `.rustc_info.json` under target root excluded
+    require_true(|ci|::cargo_outputs_contains(|ci|::CargoOutputProbe {
+        matches_dedicated: false,
+        matches_profile: false,
+        under_target_root: true,
+        relative_depth: 1u64,
+        is_rustc_info_json: true,
+        has_cargo_lock_file: false,
+        has_build_dir: false
+    }));
+    // 4. Neighboring source file or depth-3 directory kept
+    require_true(!|ci|::cargo_outputs_contains(|ci|::CargoOutputProbe {
+        matches_dedicated: false,
+        matches_profile: false,
+        under_target_root: true,
+        relative_depth: 1u64,
+        is_rustc_info_json: false,
+        has_cargo_lock_file: false,
+        has_build_dir: false
+    }));
+    require_true(!|ci|::cargo_outputs_contains(|ci|::CargoOutputProbe {
+        matches_dedicated: false,
+        matches_profile: false,
+        under_target_root: true,
+        relative_depth: 3u64,
+        is_rustc_info_json: false,
+        has_cargo_lock_file: true,
+        has_build_dir: true
+    }));
+
+    // Input-tree classification rules matching `build.rs::collect_inputs`
+    // Symlinks fail closed
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_RUST,
+        parent_is_cargo_package: true,
+        kind: |ci|::ENTRY_KIND_SYMLINK,
+        is_git_name: false,
+        is_recycling_name: false,
+        is_tests_name: false,
+        is_rs_extension: false,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_REJECT_SYMLINK);
+
+    // `tests/` beside Cargo.toml descends as IntegrationTests; `.rs` inside is skipped, raw assets kept
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_RUST,
+        parent_is_cargo_package: true,
+        kind: |ci|::ENTRY_KIND_DIR,
+        is_git_name: false,
+        is_recycling_name: false,
+        is_tests_name: true,
+        is_rs_extension: false,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_DESCEND_INTEGRATION_TESTS);
+
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_INTEGRATION_TESTS,
+        parent_is_cargo_package: false,
+        kind: |ci|::ENTRY_KIND_FILE,
+        is_git_name: false,
+        is_recycling_name: false,
+        is_tests_name: false,
+        is_rs_extension: true,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_SKIP);
+
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_INTEGRATION_TESTS,
+        parent_is_cargo_package: false,
+        kind: |ci|::ENTRY_KIND_FILE,
+        is_git_name: false,
+        is_recycling_name: false,
+        is_tests_name: false,
+        is_rs_extension: false,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_INCLUDE);
+
+    // `_recycling/` skipped under Rust tree, kept under Other tree
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_RUST,
+        parent_is_cargo_package: false,
+        kind: |ci|::ENTRY_KIND_DIR,
+        is_git_name: false,
+        is_recycling_name: true,
+        is_tests_name: false,
+        is_rs_extension: false,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_SKIP);
+
+    require_true(|ci|::classify_compiler_input_entry(|ci|::InputEntryProbe {
+        tree: |ci|::INPUT_TREE_OTHER,
+        parent_is_cargo_package: false,
+        kind: |ci|::ENTRY_KIND_DIR,
+        is_git_name: false,
+        is_recycling_name: true,
+        is_tests_name: false,
+        is_rs_extension: false,
+        in_cargo_outputs: false
+    }) == |ci|::ENTRY_ACTION_DESCEND_OTHER);
+}
+
+public machine test_cargo_env_prefix_matching(
+    bufs: @mutable CompilerIdentityTestBufs
+)
+    satisfies CompilerIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    // "CARGO_CFG_X" (11 bytes)
+    bufs.path.len = 11u64;
+    bufs.path.bytes[0u64] = 67u8;
+    bufs.path.bytes[1u64] = 65u8;
+    bufs.path.bytes[2u64] = 82u8;
+    bufs.path.bytes[3u64] = 71u8;
+    bufs.path.bytes[4u64] = 79u8;
+    bufs.path.bytes[5u64] = 95u8;
+    bufs.path.bytes[6u64] = 67u8;
+    bufs.path.bytes[7u64] = 70u8;
+    bufs.path.bytes[8u64] = 71u8;
+    bufs.path.bytes[9u64] = 95u8;
+    bufs.path.bytes[10u64] = 88u8;
+    require_true(|ci|::is_tracked_cargo_env_prefix(@bufs.path));
+
+    // "CARGO_PKG" (9 bytes) -> false
+    bufs.path.len = 9u64;
+    require_true(!|ci|::is_tracked_cargo_env_prefix(@bufs.path));
+
+    // "CARGO_FEATURE_A" (15 bytes) -> true
+    bufs.path.len = 15u64;
+    bufs.path.bytes[6u64] = 70u8;
+    bufs.path.bytes[7u64] = 69u8;
+    bufs.path.bytes[8u64] = 65u8;
+    bufs.path.bytes[9u64] = 84u8;
+    bufs.path.bytes[10u64] = 85u8;
+    bufs.path.bytes[11u64] = 82u8;
+    bufs.path.bytes[12u64] = 69u8;
+    bufs.path.bytes[13u64] = 95u8;
+    bufs.path.bytes[14u64] = 65u8;
+    require_true(|ci|::is_tracked_cargo_env_prefix(@bufs.path));
+}

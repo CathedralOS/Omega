@@ -58,8 +58,13 @@ impl<'a> CargoOutputs<'a> {
         // An unmarked target may share a directory with authored inputs. Omit
         // Cargo's own runtime metadata and other locked profiles, keeping
         // source files beside them in the fingerprint.
+        let mut components = relative.components();
+        let depth_is_one_or_two = components.next().is_some() && {
+            let _ = components.next();
+            components.next().is_none()
+        };
         relative == Path::new(".rustc_info.json")
-            || matches!(relative.components().count(), 1 | 2)
+            || depth_is_one_or_two
                 && path.join(".cargo-lock").is_file()
                 && path.join("build").is_dir()
     }

@@ -1,0 +1,8 @@
+use compiler_identity_test.omg as citest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_identity" };
+    _ = builder.tests.group::<|citest|::CompilerIdentityTests::run, |citest|::with_compiler_identity_bufs>();
+}
