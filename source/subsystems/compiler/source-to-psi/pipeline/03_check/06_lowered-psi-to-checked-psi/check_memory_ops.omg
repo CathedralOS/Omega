@@ -2997,12 +2997,13 @@ public machine check_fcvt_inst(
     {
         let ok: bool = (src_ty == |fir|::TY_U32 && dst_ty == |fir|::TY_F32) || (src_ty == |fir|::TY_U64 && dst_ty == |fir|::TY_F64);
         transition ok {
-            true -> ok_fb(dst, a0, cs),
+            true -> ok_fb(dst, a0, dst_ty == |fir|::TY_F64, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_FLOAT_TYPE_MISMATCH, idx, pos)
         }
         machine ok_fb(
             dst: u64,
             a0: u64,
+            is_f64: bool,
             cs: @mutable |cst|::CheckState
         ) -> bool
             requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS
@@ -3017,7 +3018,7 @@ public machine check_fcvt_inst(
             cs.val_lo_neg[dst] = 0;
             cs.val_hi_neg[dst] = 0;
             cs.val_flt_flags[dst] = match exact {
-                true -> |cst|::FLT_KNOWN_CONST,
+                true -> classify_float_bits_flags(cs.val_lo[a0], is_f64),
                 _ -> 0
             };
             cs.val_known[dst] = 1;

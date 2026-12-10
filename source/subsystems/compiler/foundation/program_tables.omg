@@ -1056,6 +1056,7 @@ public const DECL_BUCKET_MASK: u64 = DECL_BUCKET_CAP - 1;
 
 public const CRASH_GUARD_EQ: u8 = 1;
 public const CRASH_GUARD_NE: u8 = 2;
+public const CRASH_GUARD_NEVER: u8 = 3; // Closed predicate proved false by indexing.
 public const CRASH_GUARD_FLOAT_ZERO: u64 = 0;
 public const CRASH_GUARD_FLOAT_SELF: u64 = 1;
 
