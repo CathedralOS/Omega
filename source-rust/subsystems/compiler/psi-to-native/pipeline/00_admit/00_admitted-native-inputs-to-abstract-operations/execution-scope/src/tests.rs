@@ -867,3 +867,15 @@ fn an_additional_entry_cannot_acquire_a_private_calling_convention() {
         [machine_id(3)]
     );
 }
+
+#[test]
+fn address_use_overrides_a_direct_call_even_after_visiting_the_callee() {
+    let mut module = graph();
+    module.machines[0].blocks[0].operations[0].kind = call(2);
+    module.machines[1].blocks[0].operations[0].kind = call(3);
+    module.machines[2].blocks[0].operations[0].kind = OperationKind::MachineAddress {
+        machine: machine_id(2),
+    };
+    let reached = scope(module, "linux_arm64").unwrap();
+    assert_eq!(reached.direct_only, [machine_id(3)]);
+}

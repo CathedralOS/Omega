@@ -1355,6 +1355,41 @@ mod tests {
     }
 
     #[test]
+    fn private_argument_setup_writes_only_the_extra_inputs_in_use() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let inputs: Vec<_> = (0..13).map(VirtualRegisterId).collect();
+        let inst = make_inst(
+            0,
+            &env,
+            env.selected_keys().call_unit[13],
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+            },
+            &inputs,
+        );
+        let mut written = UnitBitSet::default();
+        extended_argument_writes(&mut written, &inst, env.physical());
+        for (name, expected) in [
+            ("x8", false),
+            ("x9", true),
+            ("x10", true),
+            ("x11", true),
+            ("x12", true),
+            ("x13", true),
+            ("x14", false),
+            ("x15", false),
+        ] {
+            let view = env.physical().model().view_named(name).unwrap();
+            assert!(
+                view.units
+                    .iter()
+                    .all(|unit| written.contains(*unit) == expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn aarch64_ipra_always_keeps_x16_x17_clobbered() {
         let env = baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
         let leaf_id = MachineId::new(2).unwrap();

@@ -15,18 +15,36 @@ fn every_register_call_arity_retains_exact_target_abi() {
     for case in scalar_abi_cases() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let selected_keys = environment.selected_keys();
-        let (keys, floating_keys) = selected_keys.call_scalar.split_at(case.arguments.len() + 1);
+        let mut integer_arguments = case.arguments.to_vec();
+        let darwin = case.target.object_format != target::ObjectFormat::Elf;
+        let mut mixed = selected_keys.call_unit_mixed.as_slice();
+        if case.target.architecture == Architecture::Aarch64 {
+            integer_arguments.extend(["x9", "x10", "x11", "x12", "x13", "x14", "x15"]);
+            let vector = target_aarch64::aarch64_vector128_unit_call_keys(darwin);
+            mixed = mixed
+                .strip_suffix(vector.as_slice())
+                .expect("vector unit rows");
+        }
+        let (keys, scalar_results) = selected_keys
+            .call_scalar
+            .split_at(integer_arguments.len() + 1);
         let expected_floating_keys = match case.target.architecture {
             Architecture::X86_64 => target_x86_64::x86_64_float_scalar_call_keys(
                 case.target == NativeTarget::windows_x64(),
             ),
-            Architecture::Aarch64 => target_aarch64::aarch64_float_scalar_call_keys(
-                case.target == NativeTarget::macos_arm64(),
-            ),
+            Architecture::Aarch64 => target_aarch64::aarch64_float_scalar_call_keys(darwin),
             Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
+        let (floating_keys, vector_keys) = scalar_results.split_at(expected_floating_keys.len());
         assert_eq!(floating_keys, expected_floating_keys);
-        assert_eq!(keys.len(), case.arguments.len() + 1);
+        if case.target.architecture == Architecture::Aarch64 {
+            assert_eq!(
+                vector_keys,
+                target_aarch64::aarch64_vector128_scalar_call_keys(darwin)
+            );
+        } else {
+            assert!(vector_keys.is_empty());
+        }
         let generic = environment.constraint(case.call).unwrap();
         for (arity, key) in keys.iter().copied().enumerate() {
             let row = environment.constraint(key).unwrap();
@@ -45,7 +63,12 @@ fn every_register_call_arity_retains_exact_target_abi() {
             for (ordinal, (operand, name)) in row
                 .operands
                 .iter()
-                .zip(case.arguments[..arity].iter().copied().chain([case.result]))
+                .zip(
+                    integer_arguments[..arity]
+                        .iter()
+                        .copied()
+                        .chain([case.result]),
+                )
                 .enumerate()
             {
                 assert_eq!(operand.operand, ordinal as u16);
@@ -71,16 +94,11 @@ fn every_register_call_arity_retains_exact_target_abi() {
         let expected_inputs = selected_keys
             .call_unit
             .iter()
-            .chain(&selected_keys.call_unit_mixed)
+            .take(case.arguments.len() + 1)
+            .chain(mixed)
             .copied()
             .map(|key| (key, float_name))
-            .chain(
-                selected_keys
-                    .call_unit_mixed
-                    .iter()
-                    .copied()
-                    .map(|key| (key, case.result)),
-            )
+            .chain(mixed.iter().copied().map(|key| (key, case.result)))
             .collect::<Vec<_>>();
         assert_eq!(floating_keys.len(), expected_inputs.len());
         for (key, (input_key, result_name)) in floating_keys.iter().copied().zip(expected_inputs) {

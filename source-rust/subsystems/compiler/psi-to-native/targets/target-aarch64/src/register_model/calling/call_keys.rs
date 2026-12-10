@@ -59,12 +59,12 @@ pub fn aarch64_aapcs64_register_call_keys() -> Vec<RegisterConstraintKey> {
         .collect()
 }
 
+/// Ordinary integer inputs used to derive mixed-bank and aggregate rows.
 pub fn aarch64_register_unit_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
-    if darwin {
-        aarch64_darwin_register_unit_call_keys()
-    } else {
-        aarch64_aapcs64_register_unit_call_keys()
-    }
+    let first = if darwin { 720 } else { 700 };
+    (first..first + 9)
+        .map(RegisterConstraintKey::call)
+        .collect()
 }
 
 pub fn aarch64_aapcs64_normalized_foreign_call_keys() -> Vec<RegisterConstraintKey> {
