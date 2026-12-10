@@ -1,7 +1,6 @@
 //! Compose the checked call frames for this activation and retain unresolved
 //! sites in the projection that checks the proposed fixed stack.
 use super::{TaskPlanDiagnostic, validate_alignment};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::TerminalTaskUnresolvedCallKind;
 use wire::fnv1a::Fnv1a;
 
@@ -157,8 +156,8 @@ pub(super) struct ComposedTaskStackDemand {
     pub(super) bytes: u64,
     pub(super) alignment: u64,
     pub(super) report: ActivationDemandReport,
-    frame_validations: BTreeSet<u64>,
-    unresolved_calls: BTreeSet<UnresolvedCallSite>,
+    frame_validations: Vec<u64>,
+    unresolved_calls: Vec<UnresolvedCallSite>,
 }
 
 pub(super) struct StackProjection<'a> {
@@ -201,38 +200,45 @@ pub(super) fn project_wcsu_stack_plan(
     }
 }
 
+fn find_frame_index(frames: &[(u64, ValidatedTaskStackFrameSummary)], frame: u64) -> Option<usize> {
+    frames.binary_search_by_key(&frame, |(id, _)| *id).ok()
+}
+
 pub(super) fn compose_task_stack_demand(
     root: u64,
     storage: terminal_psi::TerminalActivationStorage,
     control_header: (u64, u64),
     summaries: impl IntoIterator<Item = ValidatedTaskStackFrameSummary>,
 ) -> Result<ComposedTaskStackDemand, TaskPlanDiagnostic> {
-    let mut frames = BTreeMap::new();
+    let mut frames: Vec<(u64, ValidatedTaskStackFrameSummary)> = Vec::new();
     for summary in summaries {
         let frame = summary.summary().frame;
-        if frames.insert(frame, summary).is_some() {
-            return Err(TaskPlanDiagnostic(format!(
-                "task WCSU graph duplicates frame 0x{:016x}",
-                frame
-            )));
+        match frames.binary_search_by_key(&frame, |(id, _)| *id) {
+            Ok(_) => {
+                return Err(TaskPlanDiagnostic(format!(
+                    "task WCSU graph duplicates frame 0x{:016x}",
+                    frame
+                )));
+            }
+            Err(pos) => frames.insert(pos, (frame, summary)),
         }
     }
-    if !frames.contains_key(&root) {
+    let Some(root_idx) = find_frame_index(&frames, root) else {
         return Err(TaskPlanDiagnostic(format!(
             "task WCSU graph has no root frame 0x{:016x}",
             root
         )));
-    }
-    for summary in frames.values() {
-        for call in &summary.summary().calls {
-            let Some(callee) = frames.get(call) else {
+    };
+    for (_, summary) in &frames {
+        for &call in &summary.summary().calls {
+            let Some(callee_idx) = find_frame_index(&frames, call) else {
                 return Err(TaskPlanDiagnostic(format!(
                     "task stack frame 0x{:016x} calls missing checked frame 0x{:016x}",
                     summary.summary().frame,
                     call
                 )));
             };
-            if !summary.summary().may_suspend && callee.summary().may_suspend {
+            if !summary.summary().may_suspend && frames[callee_idx].1.summary().may_suspend {
                 return Err(TaskPlanDiagnostic(format!(
                     "non-suspending task stack frame 0x{:016x} cannot call suspending frame 0x{:016x}",
                     summary.summary().frame,
@@ -242,22 +248,23 @@ pub(super) fn compose_task_stack_demand(
         }
     }
 
-    let mut reachable = BTreeSet::new();
-    let mut visiting = BTreeSet::new();
-    collect_reachable(root, &frames, &mut visiting, &mut reachable)?;
-    if reachable.len() != frames.len() {
-        let unreachable = frames
-            .keys()
-            .find(|frame| !reachable.contains(frame))
-            .expect("different frame counts imply one unreachable frame");
+    let mut reachable = vec![false; frames.len()];
+    let mut visiting = vec![false; frames.len()];
+    collect_reachable(root_idx, &frames, &mut visiting, &mut reachable)?;
+    if let Some((unreachable, _)) = frames
+        .iter()
+        .enumerate()
+        .find(|(idx, _)| !reachable[*idx])
+        .map(|(_, entry)| entry)
+    {
         return Err(TaskPlanDiagnostic(format!(
             "task WCSU graph contains unreachable frame 0x{:016x}",
             unreachable
         )));
     }
 
-    let mut memo = BTreeMap::new();
-    let (bytes, alignment) = compose_frame(root, &frames, &mut memo)?;
+    let mut memo = vec![None; frames.len()];
+    let (bytes, alignment) = compose_frame(root_idx, &frames, &mut memo)?;
     let report = match storage {
         terminal_psi::TerminalActivationStorage::Fixed => ActivationDemandReport {
             storage,
@@ -268,9 +275,9 @@ pub(super) fn compose_task_stack_demand(
             conservative_whole_frame_retained: false,
         },
         terminal_psi::TerminalActivationStorage::Split => {
-            let (retained_bytes, retained_alignment) = if frames[&root].summary().may_suspend {
-                let mut retained_totals = BTreeMap::new();
-                compose_retained_frame(root, &frames, &mut retained_totals)?
+            let (retained_bytes, retained_alignment) = if frames[root_idx].1.summary().may_suspend {
+                let mut retained_totals = vec![None; frames.len()];
+                compose_retained_frame(root_idx, &frames, &mut retained_totals)?
             } else {
                 (
                     align_up(control_header.0, control_header.1)?,
@@ -279,15 +286,17 @@ pub(super) fn compose_task_stack_demand(
             };
             let mut execution_bytes = 0u64;
             let mut execution_alignment = 1u64;
-            if !frames[&root].summary().may_suspend {
+            if !frames[root_idx].1.summary().may_suspend {
                 execution_bytes = bytes;
                 execution_alignment = alignment;
             } else {
-                for summary in frames.values().filter(|s| s.summary().may_suspend) {
+                for (_, summary) in frames.iter().filter(|(_, s)| s.summary().may_suspend) {
                     for &callee in &summary.summary().calls {
-                        if !frames[&callee].summary().may_suspend {
+                        let callee_idx = find_frame_index(&frames, callee)
+                            .expect("checked endpoint validation ran above");
+                        if !frames[callee_idx].1.summary().may_suspend {
                             let (child_bytes, child_alignment) =
-                                compose_frame(callee, &frames, &mut memo)?;
+                                compose_frame(callee_idx, &frames, &mut memo)?;
                             execution_bytes = execution_bytes.max(child_bytes);
                             execution_alignment = execution_alignment.max(child_alignment);
                         }
@@ -304,14 +313,18 @@ pub(super) fn compose_task_stack_demand(
             }
         }
     };
-    let frame_validations = frames
-        .values()
-        .map(|summary| summary.summary().validation)
+    let mut frame_validations: Vec<u64> = frames
+        .iter()
+        .map(|(_, summary)| summary.summary().validation)
         .collect();
-    let unresolved_calls = frames
-        .values()
-        .flat_map(|summary| summary.summary().unresolved_calls.iter().cloned())
+    frame_validations.sort_unstable();
+    frame_validations.dedup();
+    let mut unresolved_calls: Vec<UnresolvedCallSite> = frames
+        .iter()
+        .flat_map(|(_, summary)| summary.summary().unresolved_calls.iter().cloned())
         .collect();
+    unresolved_calls.sort_unstable();
+    unresolved_calls.dedup();
     let identity = composition_report_fingerprint(root, &frames, bytes, alignment);
     Ok(ComposedTaskStackDemand {
         identity,
@@ -325,25 +338,24 @@ pub(super) fn compose_task_stack_demand(
 }
 
 fn compose_retained_frame(
-    frame: u64,
-    frames: &BTreeMap<u64, ValidatedTaskStackFrameSummary>,
-    totals: &mut BTreeMap<u64, (u64, u64)>,
+    frame_idx: usize,
+    frames: &[(u64, ValidatedTaskStackFrameSummary)],
+    totals: &mut [Option<(u64, u64)>],
 ) -> Result<(u64, u64), TaskPlanDiagnostic> {
-    if let Some(result) = totals.get(&frame) {
-        return Ok(*result);
+    if let Some(result) = totals[frame_idx] {
+        return Ok(result);
     }
-    let summary = frames
-        .get(&frame)
-        .expect("checked endpoint validation ran above")
-        .summary();
+    let summary = frames[frame_idx].1.summary();
     let local = summary.local_bytes;
     let mut peak = local;
     let mut alignment = summary.alignment;
     for &call in &summary.calls {
-        if !frames[&call].summary().may_suspend {
+        let callee_idx =
+            find_frame_index(frames, call).expect("checked endpoint validation ran above");
+        if !frames[callee_idx].1.summary().may_suspend {
             continue;
         }
-        let (child_bytes, child_alignment) = compose_retained_frame(call, frames, totals)?;
+        let (child_bytes, child_alignment) = compose_retained_frame(callee_idx, frames, totals)?;
         let child_base = align_up(local, child_alignment)?;
         let child_peak = child_base.checked_add(child_bytes).ok_or_else(|| {
             TaskPlanDiagnostic("task retained WCSU composition addition overflowed".into())
@@ -352,55 +364,52 @@ fn compose_retained_frame(
         alignment = alignment.max(child_alignment);
     }
     let result = (peak, alignment);
-    totals.insert(frame, result);
+    totals[frame_idx] = Some(result);
     Ok(result)
 }
 
 fn collect_reachable(
-    frame: u64,
-    frames: &BTreeMap<u64, ValidatedTaskStackFrameSummary>,
-    visiting: &mut BTreeSet<u64>,
-    reachable: &mut BTreeSet<u64>,
+    frame_idx: usize,
+    frames: &[(u64, ValidatedTaskStackFrameSummary)],
+    visiting: &mut [bool],
+    reachable: &mut [bool],
 ) -> Result<(), TaskPlanDiagnostic> {
-    if reachable.contains(&frame) {
+    if reachable[frame_idx] {
         return Ok(());
     }
-    if !visiting.insert(frame) {
+    if visiting[frame_idx] {
         return Err(TaskPlanDiagnostic(format!(
             "task WCSU graph contains a non-lowered call cycle through frame 0x{:016x}",
-            frame
+            frames[frame_idx].0
         )));
     }
-    for call in &frames
-        .get(&frame)
-        .expect("checked endpoint validation ran above")
-        .summary()
-        .calls
-    {
-        collect_reachable(*call, frames, visiting, reachable)?;
+    visiting[frame_idx] = true;
+    for &call in &frames[frame_idx].1.summary().calls {
+        let callee_idx =
+            find_frame_index(frames, call).expect("checked endpoint validation ran above");
+        collect_reachable(callee_idx, frames, visiting, reachable)?;
     }
-    visiting.remove(&frame);
-    reachable.insert(frame);
+    visiting[frame_idx] = false;
+    reachable[frame_idx] = true;
     Ok(())
 }
 
 fn compose_frame(
-    frame: u64,
-    frames: &BTreeMap<u64, ValidatedTaskStackFrameSummary>,
-    memo: &mut BTreeMap<u64, (u64, u64)>,
+    frame_idx: usize,
+    frames: &[(u64, ValidatedTaskStackFrameSummary)],
+    memo: &mut [Option<(u64, u64)>],
 ) -> Result<(u64, u64), TaskPlanDiagnostic> {
-    if let Some(result) = memo.get(&frame) {
-        return Ok(*result);
+    if let Some(result) = memo[frame_idx] {
+        return Ok(result);
     }
-    let summary = frames
-        .get(&frame)
-        .expect("checked endpoint validation ran above")
-        .summary();
+    let summary = frames[frame_idx].1.summary();
     let local = summary.local_bytes;
     let mut peak = local;
     let mut alignment = summary.alignment;
-    for call in &summary.calls {
-        let (child_bytes, child_alignment) = compose_frame(*call, frames, memo)?;
+    for &call in &summary.calls {
+        let callee_idx =
+            find_frame_index(frames, call).expect("checked endpoint validation ran above");
+        let (child_bytes, child_alignment) = compose_frame(callee_idx, frames, memo)?;
         let child_base = align_up(local, child_alignment)?;
         let child_peak = child_base.checked_add(child_bytes).ok_or_else(|| {
             TaskPlanDiagnostic("task WCSU composition addition overflowed".into())
@@ -409,7 +418,7 @@ fn compose_frame(
         alignment = alignment.max(child_alignment);
     }
     let result = (peak, alignment);
-    memo.insert(frame, result);
+    memo[frame_idx] = Some(result);
     Ok(result)
 }
 
@@ -422,14 +431,14 @@ fn align_up(value: u64, alignment: u64) -> Result<u64, TaskPlanDiagnostic> {
 
 fn composition_report_fingerprint(
     root: u64,
-    frames: &BTreeMap<u64, ValidatedTaskStackFrameSummary>,
+    frames: &[(u64, ValidatedTaskStackFrameSummary)],
     bytes: u64,
     alignment: u64,
 ) -> u64 {
     let mut hash = Fnv1a::new();
     hash.u64(root);
     hash.u64(frames.len() as u64);
-    for summary in frames.values() {
+    for (_, summary) in frames {
         let summary = summary.summary();
         hash.u64(summary.frame);
         hash.u64(summary.local_bytes);

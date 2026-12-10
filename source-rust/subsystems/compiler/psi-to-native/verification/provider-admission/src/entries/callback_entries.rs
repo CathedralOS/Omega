@@ -17,7 +17,6 @@ use calling_conventions::{BoundaryCallingApplication, BoundaryNativeParameterOri
 use diagnostics::Diagnostic;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
-use std::collections::BTreeMap;
 use terminal_psi::{TerminalCallbackApplication, TerminalMachine};
 
 pub fn project_native_callback_arguments(
@@ -26,12 +25,15 @@ pub fn project_native_callback_arguments(
     occurrences: &[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal],
 ) -> Result<Option<Vec<crate::NativeCallbackArgumentProposal>>, Vec<Diagnostic>> {
     let mut admitted = Vec::with_capacity(occurrences.len());
-    let mut admitted_placements = std::collections::BTreeSet::new();
+    let mut admitted_placements = vec![false; placements.len()];
     for occurrence in occurrences {
-        if !admitted_placements.insert(occurrence.placement_index()) {
-            return Err(callback_error(
-                "two callback occurrences share one retained placement",
-            ));
+        if let Some(seen) = admitted_placements.get_mut(occurrence.placement_index()) {
+            if *seen {
+                return Err(callback_error(
+                    "two callback occurrences share one retained placement",
+                ));
+            }
+            *seen = true;
         }
         let placement = placements
             .get(occurrence.placement_index())
@@ -114,10 +116,10 @@ pub(crate) struct PreparedEntries<'a> {
     request: &'a ProviderAdmissionRequest<'a, 'a>,
     pub(crate) bodies: IdTable<MachineId, Option<&'a TerminalMachine>>,
     occurrences: Vec<(usize, &'a TerminalCallbackOccurrenceProposal)>,
-    calling: BTreeMap<
+    calling: Vec<(
         (&'a semantic_vocabulary::CallingAbiIdentity, Option<&'a str>),
         &'a BoundaryCallingApplication,
-    >,
+    )>,
 }
 
 impl<'a> PreparedEntries<'a> {
@@ -160,7 +162,7 @@ impl<'a> PreparedEntries<'a> {
                 request,
                 bodies,
                 occurrences: Vec::new(),
-                calling: BTreeMap::new(),
+                calling: Vec::new(),
             });
         }
         let mut occurrences: Vec<_> = request
@@ -180,14 +182,14 @@ impl<'a> PreparedEntries<'a> {
         if applications.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("retained callback application is duplicated".into());
         }
-        let mut calling = BTreeMap::new();
-        for row in request.installed_calling {
-            if calling
-                .insert((&row.abi, row.calling_owner_application.as_deref()), row)
-                .is_some()
-            {
-                return Err("selected Calling application is duplicated".into());
-            }
+        let mut calling: Vec<_> = request
+            .installed_calling
+            .iter()
+            .map(|row| ((&row.abi, row.calling_owner_application.as_deref()), row))
+            .collect();
+        calling.sort_unstable_by_key(|(key, _)| *key);
+        if calling.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("selected Calling application is duplicated".into());
         }
         Ok(Self {
             input,
@@ -215,9 +217,11 @@ impl<'a> PreparedEntries<'a> {
         owner: &str,
     ) -> Result<&'a BoundaryCallingApplication, String> {
         let abi = self.input.selected_calling_abi_identity(boundary)?;
-        let row = *self
+        let row = self
             .calling
-            .get(&(&abi, Some(owner)))
+            .binary_search_by(|(key, _)| key.cmp(&(&abi, Some(owner))))
+            .ok()
+            .map(|index| self.calling[index].1)
             .ok_or("entry has no independently selected Calling application")?;
         if row.target != self.request.target() || row.recomputed_commitment()? != row.commitment {
             return Err(
