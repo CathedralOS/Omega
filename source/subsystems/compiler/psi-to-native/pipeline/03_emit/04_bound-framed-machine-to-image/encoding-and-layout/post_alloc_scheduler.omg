@@ -1,0 +1,512 @@
+// Local basic-block post-allocation latency list scheduler with zero-allocation
+// 64-bit successor bitmask DAG and conservative memory-aliasing analysis.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/post_alloc_opt/{scheduler.rs,aarch64_ldpstp.rs}` 1:1.
+
+public const MAX_SCHED_REGION: u64 = 64u64;
+
+public const MEM_NONE: u8 = 0u8;
+public const MEM_LOAD: u8 = 1u8;
+public const MEM_STORE: u8 = 2u8;
+
+public const LOC_UNKNOWN: u8 = 0u8;
+public const LOC_BASE_OFFSET: u8 = 1u8;
+
+public data MemLoc [copy] {
+    kind: u8;
+    base: u8;
+    offset: i64;
+    size: u8;
+}
+
+public data DecodedInsn [copy] {
+    reads_lo: u64;
+    reads_flags: bool;
+    writes_lo: u64;
+    writes_flags: bool;
+    mem_kind: u8;
+    mem_loc: MemLoc;
+    latency: u16;
+    is_barrier: bool;
+}
+
+public data SchedulerWorkspace {
+    succ_mask: [u64; 64];
+    edge_lat: [u16; 4096];
+    in_degree: [u8; 64];
+    height: [u32; 64];
+    earliest: [u32; 64];
+    ready: [u8; 64];
+    order: [u8; 64];
+}
+
+public data ScheduleResult [copy] {
+    ok: bool;
+    changed: bool;
+    count: u64;
+}
+
+public machine gpr_or_sp_mask(
+    reg: u8
+) -> u64
+    reaches none
+{
+    match reg < 31u8 {
+        true -> 1u64 << (reg as u64),
+        false -> 1u64 << 31u64
+    }
+}
+
+// Conservative alias check between two memory locations when the base register
+// has not been modified between them (`aarch64_ldpstp.rs::may_alias_loc`).
+public machine may_alias_loc(
+    a: MemLoc,
+    b: MemLoc
+) -> bool
+    reaches none
+{
+    match a.kind == LOC_BASE_OFFSET && b.kind == LOC_BASE_OFFSET && a.base == b.base {
+        false -> true,
+        true -> {
+            let sa: i64 = a.size as i64;
+            let sb: i64 = b.size as i64;
+            match a.offset <= 9223372036854775807i64 - sa && b.offset <= 9223372036854775807i64 - sb {
+                false -> true,
+                true -> {
+                    let a_end: i64 = a.offset + sa;
+                    let b_end: i64 = b.offset + sb;
+                    !(a_end <= b.offset || b_end <= a.offset)
+                }
+            }
+        }
+    }
+}
+
+public machine mem_may_alias_across(
+    a: MemLoc,
+    b: MemLoc,
+    modified_lo: u64
+) -> bool
+    reaches none
+{
+    match a.kind == LOC_BASE_OFFSET && b.kind == LOC_BASE_OFFSET && a.base == b.base {
+        false -> true,
+        true ->
+            match (modified_lo & gpr_or_sp_mask(a.base)) != 0u64 {
+                true -> true,
+                false -> may_alias_loc(a, b)
+            }
+    }
+}
+
+// Schedules a straight-line pure region of up to 64 decoded instructions into
+// `ws.order[0..insns.length]` using stack-only 64-bit successor bitmasks,
+// critical-path height, and earliest-ready cycle selection.
+public machine schedule_region(
+    insns: @[DecodedInsn],
+    ws: @mutable SchedulerWorkspace
+) -> ScheduleResult
+    ensures result.count <= 64u64
+    reaches none
+{
+    let n: u64 = insns.length;
+    match n > MAX_SCHED_REGION {
+        true -> ScheduleResult { ok: false, changed: false, count: 0u64 },
+        false ->
+            match n < 3u64 {
+                true -> {
+                    let _id: u64 = write_identity(ws, 0u64, n);
+                    ScheduleResult { ok: true, changed: false, count: n }
+                },
+                false -> {
+                    let _clr: u64 = clear_nodes(ws, 0u64, n);
+                    let _dag: u64 = build_dag_outer(insns, ws, 0u64, n);
+                    let _ht: u64 = compute_heights(insns, ws, n, n);
+                    let ready_len: u64 = init_ready(ws, 0u64, n, 0u64);
+                    let emitted: u64 = list_schedule(ws, n, ready_len, 0u64, 0u32);
+                    let diff: bool = is_non_identity(ws, 0u64, n);
+                    ScheduleResult { ok: emitted == n, changed: diff, count: n }
+                }
+            }
+    }
+
+    machine write_identity(
+        w: @mutable SchedulerWorkspace,
+        idx: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64 && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> idx,
+            true -> {
+                w.order[idx] = idx as u8;
+                write_identity(w, idx + 1u64, n)
+            }
+        }
+    }
+
+    machine clear_nodes(
+        w: @mutable SchedulerWorkspace,
+        idx: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64 && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> idx,
+            true -> {
+                w.succ_mask[idx] = 0u64;
+                w.in_degree[idx] = 0u8;
+                w.height[idx] = 0u32;
+                w.earliest[idx] = 0u32;
+                clear_nodes(w, idx + 1u64, n)
+            }
+        }
+    }
+
+    machine max_u16(
+        a: u16,
+        b: u16
+    ) -> u16
+        reaches none
+    {
+        match a >= b {
+            true -> a,
+            false -> b
+        }
+    }
+
+    machine max_u32(
+        a: u32,
+        b: u32
+    ) -> u32
+        reaches none
+    {
+        match a >= b {
+            true -> a,
+            false -> b
+        }
+    }
+
+    machine build_dag_inner(
+        insns: @[DecodedInsn],
+        w: @mutable SchedulerWorkspace,
+        i: u64,
+        j: u64,
+        n: u64,
+        mod_lo: u64
+    ) -> u64
+        requires n <= 64u64 && insns.length == n && i < n && j <= n
+        reaches none
+        terminates by n - j
+    {
+        transition j < n {
+            false -> j,
+            true -> {
+                let a: DecodedInsn = insns[i];
+                let b: DecodedInsn = insns[j];
+                let raw_hit: bool = ((a.writes_lo & b.reads_lo) != 0u64) || (a.writes_flags && b.reads_flags);
+                let waw_hit: bool = ((a.writes_lo & b.writes_lo) != 0u64) || (a.writes_flags && b.writes_flags);
+                let war_hit: bool = ((a.reads_lo & b.writes_lo) != 0u64) || (a.reads_flags && b.writes_flags);
+                let mem_sl: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_LOAD && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let mem_ls: bool = a.mem_kind == MEM_LOAD && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let mem_ss: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let has_dep: bool = raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
+                match !has_dep {
+                    true -> build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo),
+                    false -> {
+                        let lat0: u16 = match raw_hit {
+                            true -> a.latency,
+                            false -> 0u16
+                        };
+                        let lat1: u16 = match waw_hit {
+                            true -> max_u16(lat0, 1u16),
+                            false -> lat0
+                        };
+                        let lat2: u16 = match mem_sl {
+                            true -> max_u16(lat1, 4u16),
+                            false -> lat1
+                        };
+                        let lat3: u16 = match mem_ss {
+                            true -> max_u16(lat2, 1u16),
+                            false -> lat2
+                        };
+                        w.succ_mask[i] = w.succ_mask[i] | (1u64 << j);
+                        let cell: u64 = i * 64u64 + j;
+                        w.edge_lat[cell] = lat3;
+                        let deg: u8 = w.in_degree[j];
+                        match deg < 255u8 {
+                            true -> {
+                                w.in_degree[j] = deg + 1u8;
+                                build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo)
+                            },
+                            false -> build_dag_inner(insns, w, i, j + 1u64, n, mod_lo | b.writes_lo)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_dag_outer(
+        insns: @[DecodedInsn],
+        w: @mutable SchedulerWorkspace,
+        i: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64 && insns.length == n && i <= n
+        reaches none
+        terminates by n - i
+    {
+        transition i < n {
+            false -> i,
+            true -> {
+                let _inner: u64 = build_dag_inner(insns, w, i, i + 1u64, n, 0u64);
+                build_dag_outer(insns, w, i + 1u64, n)
+            }
+        }
+    }
+
+    machine height_succs(
+        w: @mutable SchedulerWorkspace,
+        i: u64,
+        j: u64,
+        n: u64,
+        mask: u64,
+        best_h: u32
+    ) -> u32
+        requires n <= 64u64 && i < n && j <= n
+        reaches none
+        terminates by n - j
+    {
+        transition j < n {
+            false -> best_h,
+            true ->
+                match (mask & (1u64 << j)) == 0u64 {
+                    true -> height_succs(w, i, j + 1u64, n, mask, best_h),
+                    false -> {
+                        let edge_w: u32 = w.edge_lat[i * 64u64 + j] as u32;
+                        let succ_h: u32 = w.height[j];
+                        let cand: u32 = match edge_w <= 4294967295u32 - succ_h {
+                            true -> edge_w + succ_h,
+                            false -> 4294967295u32
+                        };
+                        height_succs(w, i, j + 1u64, n, mask, max_u32(best_h, cand))
+                    }
+                }
+        }
+    }
+
+    machine compute_heights(
+        insns: @[DecodedInsn],
+        w: @mutable SchedulerWorkspace,
+        rem: u64,
+        n: u64
+    ) -> u64
+        requires n <= 64u64 && insns.length == n && rem <= n
+        reaches none
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> 0u64,
+            true -> {
+                let i: u64 = rem - 1u64;
+                let base_h: u32 = insns[i].latency as u32;
+                let mask: u64 = w.succ_mask[i];
+                w.height[i] = height_succs(w, i, i + 1u64, n, mask, base_h);
+                compute_heights(insns, w, i, n)
+            }
+        }
+    }
+
+    machine init_ready(
+        w: @mutable SchedulerWorkspace,
+        idx: u64,
+        n: u64,
+        rlen: u64
+    ) -> u64
+        requires n <= 64u64 && idx <= n && rlen <= idx
+        ensures result <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> rlen,
+            true ->
+                match w.in_degree[idx] == 0u8 {
+                    false -> init_ready(w, idx + 1u64, n, rlen),
+                    true -> {
+                        w.ready[rlen] = idx as u8;
+                        init_ready(w, idx + 1u64, n, rlen + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine stall_of(
+        earliest_cyc: u32,
+        cur_cyc: u32
+    ) -> u32
+        reaches none
+    {
+        match earliest_cyc > cur_cyc {
+            true -> earliest_cyc - cur_cyc,
+            false -> 0u32
+        }
+    }
+
+    machine better_node(
+        w: @mutable SchedulerWorkspace,
+        cand: u64,
+        best: u64,
+        cyc: u32
+    ) -> bool
+        requires cand < 64u64 && best < 64u64
+        reaches none
+    {
+        let cs: u32 = stall_of(w.earliest[cand], cyc);
+        let bs: u32 = stall_of(w.earliest[best], cyc);
+        match cs != bs {
+            true -> cs < bs,
+            false -> {
+                let ch: u32 = w.height[cand];
+                let bh: u32 = w.height[best];
+                match ch != bh {
+                    true -> ch > bh,
+                    false -> cand < best
+                }
+            }
+        }
+    }
+
+    machine pick_best_ready(
+        w: @mutable SchedulerWorkspace,
+        rlen: u64,
+        pos: u64,
+        best_pos: u64,
+        cyc: u32
+    ) -> u64
+        requires rlen > 0u64 && rlen <= 64u64 && pos <= rlen && best_pos < rlen
+        ensures result < rlen
+        reaches none
+        terminates by rlen - pos
+    {
+        transition pos < rlen {
+            false -> best_pos,
+            true -> {
+                let cnode: u64 = w.ready[pos] as u64;
+                let bnode: u64 = w.ready[best_pos] as u64;
+                match cnode < 64u64 && bnode < 64u64 && better_node(w, cnode, bnode, cyc) {
+                    true -> pick_best_ready(w, rlen, pos + 1u64, pos, cyc),
+                    false -> pick_best_ready(w, rlen, pos + 1u64, best_pos, cyc)
+                }
+            }
+        }
+    }
+
+    machine release_succs(
+        w: @mutable SchedulerWorkspace,
+        chosen: u64,
+        j: u64,
+        n: u64,
+        mask: u64,
+        issue_cyc: u32,
+        rlen: u64
+    ) -> u64
+        requires n <= 64u64 && chosen < n && j <= n && rlen <= 64u64
+        ensures result <= 64u64
+        reaches none
+        terminates by n - j
+    {
+        transition j < n {
+            false -> rlen,
+            true ->
+                match (mask & (1u64 << j)) == 0u64 {
+                    true -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen),
+                    false -> {
+                        let lat: u32 = w.edge_lat[chosen * 64u64 + j] as u32;
+                        let avail: u32 = match issue_cyc <= 4294967295u32 - lat {
+                            true -> issue_cyc + lat,
+                            false -> 4294967295u32
+                        };
+                        w.earliest[j] = max_u32(w.earliest[j], avail);
+                        let deg: u8 = w.in_degree[j];
+                        match deg > 0u8 {
+                            false -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen),
+                            true -> {
+                                let ndeg: u8 = deg - 1u8;
+                                w.in_degree[j] = ndeg;
+                                match ndeg == 0u8 && rlen < 64u64 {
+                                    true -> {
+                                        w.ready[rlen] = j as u8;
+                                        release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen + 1u64)
+                                    },
+                                    false -> release_succs(w, chosen, j + 1u64, n, mask, issue_cyc, rlen)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine list_schedule(
+        w: @mutable SchedulerWorkspace,
+        n: u64,
+        rlen: u64,
+        emitted: u64,
+        cyc: u32
+    ) -> u64
+        requires n <= 64u64 && rlen <= 64u64 && emitted <= n
+        ensures result <= n
+        reaches none
+        terminates by n - emitted
+    {
+        transition emitted < n && rlen > 0u64 {
+            false -> emitted,
+            true -> {
+                let best_pos: u64 = pick_best_ready(w, rlen, 1u64, 0u64, cyc);
+                let chosen: u64 = w.ready[best_pos] as u64;
+                let last_pos: u64 = rlen - 1u64;
+                w.ready[best_pos] = w.ready[last_pos];
+                match chosen < n {
+                    false -> emitted,
+                    true -> {
+                        let issue_cyc: u32 = max_u32(cyc, w.earliest[chosen]);
+                        w.order[emitted] = chosen as u8;
+                        let next_cyc: u32 = match issue_cyc < 4294967295u32 {
+                            true -> issue_cyc + 1u32,
+                            false -> 4294967295u32
+                        };
+                        let mask: u64 = w.succ_mask[chosen];
+                        let next_rlen: u64 = release_succs(w, chosen, chosen + 1u64, n, mask, issue_cyc, last_pos);
+                        list_schedule(w, n, next_rlen, emitted + 1u64, next_cyc)
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_non_identity(
+        w: @SchedulerWorkspace,
+        idx: u64,
+        n: u64
+    ) -> bool
+        requires n <= 64u64 && idx <= n
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true ->
+                match (w.order[idx] as u64) != idx {
+                    true -> true,
+                    false -> is_non_identity(w, idx + 1u64, n)
+                }
+        }
+    }
+}

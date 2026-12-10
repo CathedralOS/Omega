@@ -5,6 +5,7 @@ use jump_threading.omg as jt;
 use branch_patching.omg as bp;
 use ordinary_order.omg as oo;
 use text_placement.omg as tplace;
+use post_alloc_scheduler.omg as pas;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -571,4 +572,120 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
     require_true(|tplace|::classify_relocation_requirements(false, false, false) == |tplace|::REQ_PROVEN_NONE);
     require_true(|tplace|::classify_relocation_requirements(true, false, false) == |tplace|::REQ_FOREIGN_IMPORTS);
     require_true(|tplace|::classify_relocation_requirements(true, true, false) == |tplace|::REQ_OBJECT_SYMBOLS);
+}
+
+public machine test_post_alloc_latency_scheduler_and_aliasing()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ws: |pas|::SchedulerWorkspace;
+
+    // 1. Memory aliasing checks: same-base disjoint vs overlapping vs modified base vs unknown.
+    let loc_a: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 0i64,
+        size: 8u8
+    };
+    let loc_b: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 8i64,
+        size: 8u8
+    };
+    let loc_ov: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 4i64,
+        size: 8u8
+    };
+    let loc_unk: |pas|::MemLoc = |pas|::MemLoc { kind: |pas|::LOC_UNKNOWN, base: 0u8, offset: 0i64, size: 0u8 };
+    require_true(!|pas|::may_alias_loc(loc_a, loc_b));
+    require_true(|pas|::may_alias_loc(loc_a, loc_ov));
+    require_true(|pas|::may_alias_loc(loc_a, loc_unk));
+    require_true(!|pas|::mem_may_alias_across(loc_a, loc_b, 0u64));
+    require_true(|pas|::mem_may_alias_across(loc_a, loc_b, |pas|::gpr_or_sp_mask(1u8)));
+
+    // 2. Load-use stall hiding:
+    //   0: ldr x0, [x1, #0]   (latency 4, writes x0)
+    //   1: add x2, x0, #1     (latency 1, reads x0, writes x2) -> depends on 0 (4 cyc)
+    //   2: add x3, x4, #5     (latency 1, reads x4, writes x3) -> independent!
+    // Expected order: [0, 2, 1] so instruction 2 fills a stall cycle!
+    let insns_stall: [|pas|::DecodedInsn; 3] = [
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(0u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_LOAD,
+            mem_loc: loc_a,
+            latency: 4u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(0u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(2u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(4u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(3u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        }
+    ];
+    let r1: |pas|::ScheduleResult = |pas|::schedule_region(@insns_stall[..], @mutable ws);
+    require_true(r1.ok && r1.changed && r1.count == 3u64);
+    require_true(ws.order[0u64] == 0u8 && ws.order[1u64] == 2u8 && ws.order[2u64] == 1u8);
+
+    // 3. Already-optimal order stays unchanged (`changed == false`).
+    let insns_opt: [|pas|::DecodedInsn; 3] = [insns_stall[0u64], insns_stall[2u64], insns_stall[1u64]];
+    let r2: |pas|::ScheduleResult = |pas|::schedule_region(@insns_opt[..], @mutable ws);
+    require_true(r2.ok && !r2.changed && r2.count == 3u64);
+
+    // 4. Aliasing store-to-load serializes (no reordering past aliasing store).
+    let insns_alias: [|pas|::DecodedInsn; 3] = [
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8) | |pas|::gpr_or_sp_mask(5u8),
+            reads_flags: false,
+            writes_lo: 0u64,
+            writes_flags: false,
+            mem_kind: |pas|::MEM_STORE,
+            mem_loc: loc_a,
+            latency: 1u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(0u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_LOAD,
+            mem_loc: loc_ov,
+            latency: 4u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(0u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(2u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        }
+    ];
+    let r3: |pas|::ScheduleResult = |pas|::schedule_region(@insns_alias[..], @mutable ws);
+    require_true(r3.ok && !r3.changed);
 }
