@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+mod bitmask_index;
 mod compact;
 mod literals {
     mod numbers;
@@ -12,8 +13,19 @@ mod literals {
 
 #[allow(unsafe_code)]
 mod simd;
+mod simd_compact;
 
+pub use bitmask_index::{
+    BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
+    index_unit_bitmask_reusing, index_units_bitmask_parallel,
+    index_units_bitmask_parallel_reusing,
+};
 pub use compact::{CompactTokenKind, CompactTokenScratch, CompactTokenStream, DecodedLiteralEntry};
+pub use simd_compact::{
+    ParallelSimdCompactOffsetsScratch, SimdCompactOffsets, SimdCompactOffsetsScratch,
+    lex_unit_simd_compact_offsets_reusing, lex_units_simd_compact_offsets_parallel,
+    lex_units_simd_compact_offsets_parallel_reusing,
+};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -349,7 +361,7 @@ pub fn lex_units_parallel<'source>(
         .collect())
 }
 
-fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
+pub(crate) fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
     let base = if requested == 0 {
         std::thread::available_parallelism()
             .map(|n| n.get())
@@ -361,7 +373,7 @@ fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
 }
 
 /// Direct byte -> `TokenKind` table for the zero-branch Stage 2 fast path.
-const FAST_TOKEN_KIND: [TokenKind; 256] = {
+pub(crate) const FAST_TOKEN_KIND: [TokenKind; 256] = {
     let mut table = [TokenKind::Whitespace; 256];
     table[b' ' as usize] = TokenKind::Whitespace;
     table[b'\t' as usize] = TokenKind::Whitespace;
@@ -440,12 +452,12 @@ const FAST_TOKEN_KIND_U8: [u8; 256] = {
 /// Compact 16-byte aligned slot for the 128-entry perfect hash table (2 KiB total).
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
-struct KeywordSlot {
-    word: u64,
-    kind: TokenKind,
-    len: u8,
-    shift: u8,
-    compact_kind: u8,
+pub(crate) struct KeywordSlot {
+    pub(crate) word: u64,
+    pub(crate) kind: TokenKind,
+    pub(crate) len: u8,
+    pub(crate) shift: u8,
+    pub(crate) compact_kind: u8,
     _pad: u8,
 }
 
@@ -459,7 +471,7 @@ const EMPTY_KW_SLOT: KeywordSlot = KeywordSlot {
 };
 
 #[inline(always)]
-const fn fast_multi_slot(w16: u16, len: usize) -> usize {
+pub(crate) const fn fast_multi_slot(w16: u16, len: usize) -> usize {
     (((w16 as usize) ^ (len << 8)).wrapping_mul(46189) >> 11) & 127
 }
 
@@ -519,7 +531,7 @@ const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
     (b"<=", TokenKind::Punctuation(PunctuationKind::LessEqual)),
 ];
 
-const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
+pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
     let mut table = [EMPTY_KW_SLOT; 128];
     let mut i = 0;
     while i < FAST_MULTI_ENTRIES.len() {
@@ -571,14 +583,19 @@ const KEYWORD_BYTES_TABLE: [&[u8]; 128] = {
 
 /// Source loading has already admitted UTF-8. Syntax delimiters are ASCII, so
 /// the scanner can skip comment and literal contents using byte offsets.
-struct ByteScanner<'source> {
-    source: &'source str,
-    offset: usize,
+pub(crate) struct ByteScanner<'source> {
+    pub(crate) source: &'source str,
+    pub(crate) offset: usize,
 }
 
 impl<'source> ByteScanner<'source> {
     fn new(source: &'source str) -> Self {
         Self { source, offset: 0 }
+    }
+
+    #[inline(always)]
+    pub(crate) fn at(source: &'source str, offset: usize) -> Self {
+        Self { source, offset }
     }
 
     #[inline(always)]
@@ -1268,7 +1285,7 @@ impl<'source> ByteScanner<'source> {
         }
     }
 
-    fn scan_token(&mut self, start: usize, first: u8) -> Result<TokenKind, LexError> {
+    pub(crate) fn scan_token(&mut self, start: usize, first: u8) -> Result<TokenKind, LexError> {
         let kind = match first {
             b' ' | b'\t' | b'\r' | b'\n' => {
                 while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
@@ -1348,7 +1365,7 @@ impl<'source> ByteScanner<'source> {
         ))
     }
 
-    fn raw_quote_end(&self) -> Option<usize> {
+    pub(crate) fn raw_quote_end(&self) -> Option<usize> {
         let mut end = self.offset;
         while self.bytes().get(end) == Some(&b'#') {
             end += 1;
@@ -1512,12 +1529,12 @@ fn verify_long_keyword(window: &[u8; 72], b: usize, tok_len: usize) -> bool {
 }
 
 #[inline(always)]
-fn all_ascii_digits(bytes: &[u8]) -> bool {
+pub(crate) fn all_ascii_digits(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| b.is_ascii_digit())
 }
 
 #[inline(always)]
-fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usize) {
+pub(crate) fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usize) {
     let next = slice.get(1).copied();
     match first {
         b':' => match next {
@@ -1589,7 +1606,7 @@ fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usize) {
 
 /// O(1) perfect-hash keyword classification matching `KeywordKind::from_lexeme`.
 #[inline(always)]
-fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
+pub(crate) fn classify_ident_or_keyword(bytes: &[u8]) -> TokenKind {
     let len = bytes.len();
     if len < 2 {
         return TokenKind::Identifier;
@@ -1620,7 +1637,7 @@ fn is_identifier_start(byte: u8) -> bool {
 }
 
 #[inline(always)]
-fn is_identifier_continue(byte: u8) -> bool {
+pub(crate) fn is_identifier_continue(byte: u8) -> bool {
     is_identifier_start(byte) | byte.is_ascii_digit()
 }
 
@@ -1688,6 +1705,31 @@ mod tests {
                 "mismatch for byte range {base}..{}",
                 base as usize + 64
             );
+            assert_eq!(
+                simd::classify_chunk64_sol(&chunk),
+                simd::scalar_impl::classify_chunk64_sol(&chunk),
+                "sol mismatch for byte range {base}..{}",
+                base as usize + 64
+            );
+        }
+    }
+
+    #[test]
+    fn simd_compact_mask64_matches_bit_enumeration_on_all_byte_patterns() {
+        let mut out = Vec::new();
+        for pattern in 0u64..256 {
+            let mask = pattern
+                | (pattern << 8)
+                | (pattern.wrapping_mul(3) << 16)
+                | ((pattern ^ 0xAA) << 32)
+                | ((pattern ^ 0x55) << 56);
+            out.clear();
+            simd::compact_mask64_into(mask, 1024, &mut out);
+            let expected: Vec<u32> = (0u32..64)
+                .filter(|&bit| ((mask >> bit) & 1) != 0)
+                .map(|bit| 1024 + bit)
+                .collect();
+            assert_eq!(out, expected, "compact_mask64_into mismatch for mask={mask:#018x}");
         }
     }
 

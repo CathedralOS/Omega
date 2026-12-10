@@ -45,6 +45,42 @@ impl ByteScanner<'_> {
             Span::new(start, self.offset),
         ))
     }
+
+    /// Validates a quoted-byte literal and advances `self.offset` past its closing `"`
+    /// without allocating or copying decoded bytes (used by Stage-1-only bitmask indexing).
+    pub(crate) fn scan_quoted_validate(&mut self, start: usize) -> Result<Span, LexError> {
+        let bytes = self.source.as_bytes();
+        while self.offset < bytes.len() {
+            let rest = &bytes[self.offset..];
+            let next = crate::find_byte4(b'"', b'\\', b'\n', b'\r', rest).unwrap_or(rest.len());
+            self.offset += next;
+            let Some(&delim) = bytes.get(self.offset) else {
+                break;
+            };
+            match delim {
+                b'"' => {
+                    self.offset += 1;
+                    return Ok(Span::new(start, self.offset));
+                }
+                b'\n' | b'\r' => {
+                    return Err(LexError::outside_lexical_profile(Span::new(
+                        self.offset,
+                        self.offset + 1,
+                    )));
+                }
+                b'\\' => {
+                    let (_decoded, after) = read_escape(self.source, self.offset, start)?;
+                    self.offset = after;
+                }
+                _ => unreachable!(),
+            }
+        }
+        Err(LexError::new(
+            LexRefusalKind::UnterminatedStringLiteral,
+            "unterminated string literal",
+            Span::new(start, self.offset),
+        ))
+    }
 }
 
 /// Returns the decoded byte and the offset of the next source byte.

@@ -5,9 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use source_lexer::{
-    CompactTokenScratch, CompactTokenStream, ParallelCompactScratch, lex_unit_compact_reusing,
-    lex_unit_reusing, lex_unit_scalar_oracle, lex_units_compact_parallel,
-    lex_units_compact_parallel_reusing, lex_units_parallel,
+    BitmaskTokenIndex, BitmaskTokenScratch, CompactTokenScratch, CompactTokenStream,
+    ParallelBitmaskScratch, ParallelCompactScratch, ParallelSimdCompactOffsetsScratch,
+    SimdCompactOffsets, SimdCompactOffsetsScratch, index_unit_bitmask_reusing,
+    index_units_bitmask_parallel, index_units_bitmask_parallel_reusing, lex_unit_compact_reusing,
+    lex_unit_reusing, lex_unit_scalar_oracle, lex_unit_simd_compact_offsets_reusing,
+    lex_units_compact_parallel, lex_units_compact_parallel_reusing, lex_units_parallel,
+    lex_units_simd_compact_offsets_parallel, lex_units_simd_compact_offsets_parallel_reusing,
 };
 use tokens::{TokenScratch, TokenStream};
 
@@ -90,6 +94,117 @@ fn fingerprint_compact_stream(stream: &CompactTokenStream<'_>) -> u64 {
     hasher.finish()
 }
 
+fn fingerprint_bitmask_index(index: &BitmaskTokenIndex<'_>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    index.len().hash(&mut hasher);
+    let mut cursor = index.cursor();
+    let mut decoded = Vec::new();
+    while let Some((kind, span)) = cursor.next_token() {
+        format!("{kind:?}").hash(&mut hasher);
+        span.start.hash(&mut hasher);
+        span.end.hash(&mut hasher);
+        if cursor.decode_literal_bytes(span, &mut decoded).is_some() {
+            decoded.as_slice().hash(&mut hasher);
+        } else {
+            index.source().as_bytes()[span.start..span.end].hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn fingerprint_simd_compact_offsets(stream: &SimdCompactOffsets<'_>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    stream.len().hash(&mut hasher);
+    let mut decoded = Vec::new();
+    for i in 0..stream.len() {
+        let kind = stream.kind(i);
+        let span = stream.span(i);
+        format!("{kind:?}").hash(&mut hasher);
+        span.start.hash(&mut hasher);
+        span.end.hash(&mut hasher);
+        if stream.decode_literal_bytes(i, &mut decoded).is_some() {
+            decoded.as_slice().hash(&mut hasher);
+        } else {
+            stream.spelling(i).as_bytes().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn assert_bitmask_matches_scalar(
+    index: &BitmaskTokenIndex<'_>,
+    scalar: &TokenStream<'_>,
+    context: &str,
+) {
+    assert_eq!(
+        index.len(),
+        scalar.len(),
+        "bitmask vs scalar token count mismatch on {context}"
+    );
+    let mut cursor = index.cursor();
+    let mut decoded = Vec::new();
+    for (i, token) in scalar.iter().enumerate() {
+        let (kind, span) = cursor
+            .next_token()
+            .unwrap_or_else(|| panic!("bitmask cursor ended early at token {i} on {context}"));
+        assert_eq!(
+            kind, token.kind,
+            "bitmask vs scalar kind mismatch at token {i} on {context}"
+        );
+        assert_eq!(
+            span, token.span,
+            "bitmask vs scalar span mismatch at token {i} on {context}"
+        );
+        let expected_bytes = scalar.literal_bytes(token);
+        let actual_bytes = cursor
+            .decode_literal_bytes(span, &mut decoded)
+            .map(|()| decoded.as_slice());
+        assert_eq!(
+            actual_bytes,
+            expected_bytes.as_deref(),
+            "bitmask vs scalar literal_bytes mismatch at token {i} on {context}"
+        );
+    }
+    assert!(
+        cursor.next_token().is_none(),
+        "bitmask cursor yielded extra token on {context}"
+    );
+}
+
+fn assert_simd_compact_matches_scalar(
+    offsets: &SimdCompactOffsets<'_>,
+    scalar: &TokenStream<'_>,
+    context: &str,
+) {
+    assert_eq!(
+        offsets.len(),
+        scalar.len(),
+        "simd_compact vs scalar token count mismatch on {context}"
+    );
+    let mut decoded = Vec::new();
+    for (i, token) in scalar.iter().enumerate() {
+        assert_eq!(
+            offsets.span(i),
+            token.span,
+            "simd_compact vs scalar span mismatch at token {i} on {context}"
+        );
+        assert_eq!(
+            offsets.kind(i),
+            token.kind,
+            "simd_compact vs scalar kind mismatch at token {i} on {context}"
+        );
+        let expected_bytes = scalar.literal_bytes(token);
+        let actual_bytes = offsets
+            .decode_literal_bytes(i, &mut decoded)
+            .map(|()| decoded.as_slice());
+        assert_eq!(
+            actual_bytes,
+            expected_bytes.as_deref(),
+            "simd_compact vs scalar literal_bytes mismatch at token {i} on {context}"
+        );
+    }
+}
+
 fn assert_compact_matches_scalar(
     compact: &CompactTokenStream<'_>,
     scalar: &TokenStream<'_>,
@@ -154,9 +269,60 @@ fn parallel_compact_and_standard_lexers_match_scalar_oracle_on_real_omega_source
     let bad_batch = ["let ok = 1;", "let bad1 = `x`;", "let bad2 = \0;"];
     let err_compact = lex_units_compact_parallel(&bad_batch, 4).unwrap_err();
     let err_std = lex_units_parallel(&bad_batch, 4).unwrap_err();
+    let err_bitmask = index_units_bitmask_parallel(&bad_batch, 4).unwrap_err();
+    let err_offsets = lex_units_simd_compact_offsets_parallel(&bad_batch, 4).unwrap_err();
     let expected = lex_unit_scalar_oracle(bad_batch[1], &mut scratch_scalar).unwrap_err();
     assert_eq!(err_compact, (1, expected.clone()));
-    assert_eq!(err_std, (1, expected));
+    assert_eq!(err_std, (1, expected.clone()));
+    assert_eq!(err_bitmask, (1, expected.clone()));
+    assert_eq!(err_offsets, (1, expected));
+}
+
+#[test]
+fn wave4_bitmask_and_simd_compact_match_scalar_oracle_on_real_omega_sources() {
+    let (_corpus, files) = load_real_omega_corpus_files();
+    assert!(!files.is_empty(), "expected .omg files under source/");
+    let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+
+    let bitmask_par =
+        index_units_bitmask_parallel(&refs, 0).expect("parallel bitmask index must succeed");
+    let offsets_par = lex_units_simd_compact_offsets_parallel(&refs, 0)
+        .expect("parallel simd compact offsets must succeed");
+    assert_eq!(bitmask_par.len(), refs.len());
+    assert_eq!(offsets_par.len(), refs.len());
+
+    let mut scratch_bitmask = BitmaskTokenScratch::default();
+    let mut scratch_offsets = SimdCompactOffsetsScratch::default();
+    let mut scratch_scalar = TokenScratch::default();
+    let mut checked_tokens = 0usize;
+
+    for (idx, ((&src, bm_par), off_par)) in refs
+        .iter()
+        .zip(bitmask_par.iter())
+        .zip(offsets_par.iter())
+        .enumerate()
+    {
+        let scalar = lex_unit_scalar_oracle(src, &mut scratch_scalar)
+            .expect("valid corpus file must lex with scalar oracle");
+        let bm_1t = index_unit_bitmask_reusing(src, &mut scratch_bitmask)
+            .expect("1T bitmask index must succeed");
+        let off_1t = lex_unit_simd_compact_offsets_reusing(src, &mut scratch_offsets)
+            .expect("1T simd compact offsets must succeed");
+
+        assert_eq!(bm_1t, *bm_par, "1T vs parallel bitmask mismatch on file {idx}");
+        assert_eq!(
+            off_1t, *off_par,
+            "1T vs parallel simd_compact mismatch on file {idx}"
+        );
+        assert_bitmask_matches_scalar(&bm_1t, &scalar, &format!("corpus file {idx}"));
+        assert_simd_compact_matches_scalar(&off_1t, &scalar, &format!("corpus file {idx}"));
+
+        checked_tokens += scalar.len();
+        bm_1t.recycle(&mut scratch_bitmask);
+        off_1t.recycle(&mut scratch_offsets);
+        scalar.recycle(&mut scratch_scalar);
+    }
+    assert!(checked_tokens > 0);
 }
 
 #[test]
@@ -243,6 +409,8 @@ fn simd_and_scalar_lexers_agree_on_real_omega_sources() {
 fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes() {
     let mut scratch_simd = TokenScratch::default();
     let mut scratch_compact = CompactTokenScratch::default();
+    let mut scratch_bitmask = BitmaskTokenScratch::default();
+    let mut scratch_offsets = SimdCompactOffsetsScratch::default();
     let mut scratch_scalar = TokenScratch::default();
 
     let tricky_cases = [
@@ -285,6 +453,8 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
             let input = format!("{prefix}{case} tail_ident 99");
             let simd_res = lex_unit_reusing(&input, &mut scratch_simd);
             let compact_res = lex_unit_compact_reusing(&input, &mut scratch_compact);
+            let bitmask_res = index_unit_bitmask_reusing(&input, &mut scratch_bitmask);
+            let offsets_res = lex_unit_simd_compact_offsets_reusing(&input, &mut scratch_offsets);
             let scalar_res = lex_unit_scalar_oracle(&input, &mut scratch_scalar);
             assert_eq!(
                 simd_res, scalar_res,
@@ -306,11 +476,49 @@ fn simd_and_scalar_lexers_agree_on_tricky_boundaries_utf8_comments_and_escapes()
                 }
                 _ => panic!("compact vs scalar Ok/Err mismatch at pad={pad}, case={case:?}"),
             }
+            match (&bitmask_res, &scalar_res) {
+                (Ok(bm), Ok(scalar)) => {
+                    assert_bitmask_matches_scalar(
+                        bm,
+                        scalar,
+                        &format!("pad={pad}, case={case:?}"),
+                    );
+                }
+                (Err(b_err), Err(s_err)) => {
+                    assert_eq!(
+                        b_err, s_err,
+                        "bitmask vs scalar error mismatch at pad={pad}, case={case:?}"
+                    );
+                }
+                _ => panic!("bitmask vs scalar Ok/Err mismatch at pad={pad}, case={case:?}"),
+            }
+            match (&offsets_res, &scalar_res) {
+                (Ok(off), Ok(scalar)) => {
+                    assert_simd_compact_matches_scalar(
+                        off,
+                        scalar,
+                        &format!("pad={pad}, case={case:?}"),
+                    );
+                }
+                (Err(o_err), Err(s_err)) => {
+                    assert_eq!(
+                        o_err, s_err,
+                        "simd_compact vs scalar error mismatch at pad={pad}, case={case:?}"
+                    );
+                }
+                _ => panic!("simd_compact vs scalar Ok/Err mismatch at pad={pad}, case={case:?}"),
+            }
             if let Ok(s) = simd_res {
                 s.recycle(&mut scratch_simd);
             }
             if let Ok(c) = compact_res {
                 c.recycle(&mut scratch_compact);
+            }
+            if let Ok(b) = bitmask_res {
+                b.recycle(&mut scratch_bitmask);
+            }
+            if let Ok(o) = offsets_res {
+                o.recycle(&mut scratch_offsets);
             }
             if let Ok(s) = scalar_res {
                 s.recycle(&mut scratch_scalar);
@@ -528,4 +736,147 @@ fn bench_lexer_throughput() {
     report_mt("COMPACT MT (reuse)", par_reusing_ns);
     report_mt("COMPACT MT (fresh)", par_fresh_ns);
     report_mt("VEC<TOK> MT (fresh)", par_vec_ns);
+
+    // =========================================================================
+    // Wave 4 Mode B (SIMD-Compacted Offsets) & Mode A (BitmaskTokenIndex Stage 1)
+    // =========================================================================
+    let mut off_scratch = SimdCompactOffsetsScratch::default();
+    let off_init = lex_unit_simd_compact_offsets_reusing(&corpus, &mut off_scratch)
+        .expect("simd compact offsets corpus must lex");
+    assert_eq!(off_init.len(), token_count);
+    assert_eq!(
+        fingerprint_simd_compact_offsets(&off_init),
+        fp,
+        "Mode B fingerprint must match Vec<Token>"
+    );
+    off_init.recycle(&mut off_scratch);
+
+    let mut bm_scratch = BitmaskTokenScratch::default();
+    let bm_init =
+        index_unit_bitmask_reusing(&corpus, &mut bm_scratch).expect("bitmask corpus must index");
+    assert_eq!(bm_init.len(), token_count);
+    let bm_bytes = bm_init.bitmask_bytes();
+    assert_eq!(
+        fingerprint_bitmask_index(&bm_init),
+        fp,
+        "Mode A fingerprint must match Vec<Token>"
+    );
+    bm_init.recycle(&mut bm_scratch);
+
+    // Warmup Mode B & Mode A (1T)
+    for _ in 0..5 {
+        let off = lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch)
+            .unwrap();
+        black_box(off.starts());
+        off.recycle(&mut off_scratch);
+
+        let bm = index_unit_bitmask_reusing(black_box(&corpus), &mut bm_scratch).unwrap();
+        black_box(bm.starts_masks());
+        bm.recycle(&mut bm_scratch);
+    }
+
+    let mut off_1t_ns = Vec::with_capacity(reps);
+    let mut bm_1t_ns = Vec::with_capacity(reps);
+    for _ in 0..reps {
+        let t0 = Instant::now();
+        let off = lex_unit_simd_compact_offsets_reusing(black_box(&corpus), &mut off_scratch)
+            .unwrap();
+        let len = black_box(off.len());
+        let dt = t0.elapsed().as_nanos() as u64;
+        assert_eq!(len, token_count);
+        off.recycle(&mut off_scratch);
+        off_1t_ns.push(dt);
+
+        let t1 = Instant::now();
+        let bm = index_unit_bitmask_reusing(black_box(&corpus), &mut bm_scratch).unwrap();
+        let blen = black_box(bm.len());
+        let bdt = t1.elapsed().as_nanos() as u64;
+        assert_eq!(blen, token_count);
+        bm.recycle(&mut bm_scratch);
+        bm_1t_ns.push(bdt);
+    }
+
+    let report_1t = |label: &str, mut times: Vec<u64>| {
+        times.sort_unstable();
+        let mn = times[0] as f64;
+        let mx = times[times.len() - 1] as f64;
+        let av = times.iter().map(|&n| n as f64).sum::<f64>() / (times.len() as f64);
+        eprintln!(
+            "{label} (1T, {reps} reps): min={:.1} MiB/s ({:.3} GiB/s) | avg={:.1} MiB/s ({:.3} GiB/s) | max={:.1} MiB/s ({:.3} GiB/s) | min_ms={:.2} avg_ms={:.2} ns/tok={:.3}",
+            to_mibs(mx),
+            to_gibs(mx),
+            to_mibs(av),
+            to_gibs(av),
+            to_mibs(mn),
+            to_gibs(mn),
+            mn / 1e6,
+            av / 1e6,
+            av / (token_count as f64),
+        );
+    };
+
+    report_1t("WAVE4 MODE B OFFSETS", off_1t_ns);
+    report_1t("WAVE4 MODE A BITMASK", bm_1t_ns);
+    eprintln!(
+        "WAVE4 MODE A MEMORY: {:.2} MiB bitmask ({:.2} bits/byte) for {:.2} MiB corpus",
+        bm_bytes as f64 / (1024.0 * 1024.0),
+        (bm_bytes * 8) as f64 / bytes,
+        bytes / (1024.0 * 1024.0),
+    );
+
+    // Multi-core Mode B & Mode A (reusing scratch)
+    let mut par_off_scratch = ParallelSimdCompactOffsetsScratch::default();
+    let mut par_bm_scratch = ParallelBitmaskScratch::default();
+    for _ in 0..3 {
+        let offs = lex_units_simd_compact_offsets_parallel_reusing(
+            black_box(&file_refs),
+            threads,
+            &mut par_off_scratch,
+        )
+        .unwrap();
+        black_box(offs.len());
+        par_off_scratch.recycle(offs);
+
+        let bms = index_units_bitmask_parallel_reusing(
+            black_box(&file_refs),
+            threads,
+            &mut par_bm_scratch,
+        )
+        .unwrap();
+        black_box(bms.len());
+        par_bm_scratch.recycle(bms);
+    }
+
+    let mut par_off_ns = Vec::with_capacity(reps);
+    let mut par_bm_ns = Vec::with_capacity(reps);
+    for _ in 0..reps {
+        let t0 = Instant::now();
+        let offs = lex_units_simd_compact_offsets_parallel_reusing(
+            black_box(&file_refs),
+            threads,
+            &mut par_off_scratch,
+        )
+        .unwrap();
+        let sum: usize = black_box(offs.iter().map(SimdCompactOffsets::len).sum());
+        let dt = t0.elapsed().as_nanos() as u64;
+        assert_eq!(sum, file_tokens);
+        par_off_scratch.recycle(offs);
+        par_off_ns.push(dt);
+
+        let t1 = Instant::now();
+        let bms = index_units_bitmask_parallel_reusing(
+            black_box(&file_refs),
+            threads,
+            &mut par_bm_scratch,
+        )
+        .unwrap();
+        let bsum: usize = black_box(bms.iter().map(BitmaskTokenIndex::len).sum());
+        let bdt = t1.elapsed().as_nanos() as u64;
+        assert_eq!(bsum, file_tokens);
+        par_bm_scratch.recycle(bms);
+        par_bm_ns.push(bdt);
+    }
+
+    report_mt("WAVE4 MODE B MT    ", par_off_ns);
+    report_mt("WAVE4 MODE A MT    ", par_bm_ns);
 }

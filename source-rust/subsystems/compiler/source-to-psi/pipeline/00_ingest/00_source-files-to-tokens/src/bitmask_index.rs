@@ -1,0 +1,1125 @@
+//! Stage-1-only 1-bit/byte structural bitmask token index (`BitmaskTokenIndex`) and
+//! zero-allocation streaming cursor (`BitmaskTokenCursor`).
+//!
+//! Instead of materializing 32-byte `Token` structs (`205 MiB`) or 5-byte SoA entries (`32 MiB`),
+//! Stage 1 classifies strictly aligned 64-byte chunks in SIMD registers and emits **one `u64` per
+//! 64 source bytes** (`1 bit/byte`, `~2.3 MiB` for the entire `18.2 MiB` 704-file Omega corpus,
+//! 100% L2-resident). Bit `i` of `starts_masks[chunk_idx]` is `1` if and only if byte offset
+//! `chunk_idx * 64 + i` is the exact start of a token in `source`.
+//!
+//! All lexical errors (invalid bytes, unterminated strings/block comments, raw strings, invalid
+//! escapes, raw newlines in strings) are validated during Stage 1 with the exact same `LexError`
+//! spans and messages as [`crate::lex_unit_scalar_oracle`].
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use source_text::Span;
+use tokens::{
+    CommentKind, IntegerLiteralKind, NumericBase, NumericLiteralKind, PunctuationKind, TokenKind,
+};
+
+use crate::{
+    ByteScanner, FAST_TOKEN_KIND, KEYWORD_HASH_TABLE, LexError, all_ascii_digits,
+    classify_ident_or_keyword, fast_multi_slot, is_identifier_continue, resolve_thread_count,
+    scan_multi_punct, simd,
+};
+
+/// Reusable scratch buffer for [`index_unit_bitmask_reusing`].
+#[derive(Default)]
+pub struct BitmaskTokenScratch {
+    starts_masks: Vec<u64>,
+}
+
+/// Stage-1-only 1-bit/byte structural token index over a single Omega source unit.
+///
+/// Every set bit in [`Self::starts_masks`] marks the exact byte start offset of a token in
+/// `source`. Since Omega's token stream partitions `source` contiguously, any token's span is
+/// `start_i .. start_{i + 1}` (with the last token ending at `source.len()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BitmaskTokenIndex<'source> {
+    source: &'source str,
+    starts_masks: Vec<u64>,
+    token_count: usize,
+}
+
+impl<'source> BitmaskTokenIndex<'source> {
+    /// Returns the indexed source slice.
+    #[inline(always)]
+    pub fn source(&self) -> &'source str {
+        self.source
+    }
+
+    /// Returns the exact number of tokens in the indexed source.
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.token_count
+    }
+
+    /// Returns `true` when the source has zero tokens.
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.token_count == 0
+    }
+
+    /// Returns the raw 64-byte-chunk token-start bitmasks (`1 bit/byte`).
+    #[inline(always)]
+    pub fn starts_masks(&self) -> &[u64] {
+        &self.starts_masks
+    }
+
+    /// Returns the memory footprint of the bitmask stream in bytes (`starts_masks.len() * 8`).
+    #[inline(always)]
+    pub fn bitmask_bytes(&self) -> usize {
+        self.starts_masks.len() * std::mem::size_of::<u64>()
+    }
+
+    /// Returns a zero-allocation streaming cursor yielding `(TokenKind, Span)` on demand.
+    #[inline(always)]
+    pub fn cursor(&self) -> BitmaskTokenCursor<'_, 'source> {
+        BitmaskTokenCursor::new(self.source, &self.starts_masks)
+    }
+
+    /// Returns the backing `Vec<u64>` allocation to `scratch` for reuse across calls.
+    #[inline(always)]
+    pub fn recycle(mut self, scratch: &mut BitmaskTokenScratch) {
+        self.starts_masks.clear();
+        scratch.starts_masks = self.starts_masks;
+    }
+}
+
+/// Zero-allocation streaming cursor over `(source, &BitmaskTokenIndex)`.
+///
+/// Advances straight through `starts_masks` via `trailing_zeros()` + `blsr` and resolves each
+/// token's [`TokenKind`] on demand from `&source[start..end]`.
+pub struct BitmaskTokenCursor<'idx, 'source> {
+    source: &'source str,
+    masks: &'idx [u64],
+    chunk_idx: usize,
+    current_mask: u64,
+    next_start: usize,
+    has_next: bool,
+}
+
+impl<'idx, 'source> BitmaskTokenCursor<'idx, 'source> {
+    #[inline]
+    fn new(source: &'source str, masks: &'idx [u64]) -> Self {
+        let mut cursor = Self {
+            source,
+            masks,
+            chunk_idx: 0,
+            current_mask: 0,
+            next_start: 0,
+            has_next: false,
+        };
+        if let Some(first) = cursor.pop_next_bit() {
+            cursor.next_start = first;
+            cursor.has_next = true;
+        }
+        cursor
+    }
+
+    #[inline(always)]
+    fn pop_next_bit(&mut self) -> Option<usize> {
+        let mut m = self.current_mask;
+        if m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            self.current_mask = m & (m - 1);
+            return Some((self.chunk_idx - 1) * 64 + bit);
+        }
+        let len = self.masks.len();
+        let mut idx = self.chunk_idx;
+        while idx < len {
+            m = self.masks[idx];
+            idx += 1;
+            if m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                self.chunk_idx = idx;
+                self.current_mask = m & (m - 1);
+                return Some((idx - 1) * 64 + bit);
+            }
+        }
+        self.chunk_idx = idx;
+        None
+    }
+
+    /// Reads the next `(TokenKind, Span)` from the index without allocating.
+    #[inline(always)]
+    pub fn next_token(&mut self) -> Option<(TokenKind, Span)> {
+        if !self.has_next {
+            return None;
+        }
+        let start = self.next_start;
+        let end = match self.pop_next_bit() {
+            Some(next) => {
+                self.next_start = next;
+                next
+            }
+            None => {
+                self.has_next = false;
+                self.source.len()
+            }
+        };
+        let span = Span::new(start, end);
+        let kind = classify_token_span(self.source, span);
+        Some((kind, span))
+    }
+
+    /// Decodes the cooked bytes of a `TokenKind::StringLiteral` span into `out` on demand.
+    /// Returns `Some(())` for string literals and `None` for all other tokens.
+    #[inline]
+    pub fn decode_literal_bytes(&self, span: Span, out: &mut Vec<u8>) -> Option<()> {
+        decode_quoted_span(self.source, span, out)
+    }
+}
+
+impl Iterator for BitmaskTokenCursor<'_, '_> {
+    type Item = (TokenKind, Span);
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_token()
+    }
+}
+
+/// Reusable scratch pool for repeated multi-core bitmask indexing of a file corpus.
+#[derive(Default)]
+pub struct ParallelBitmaskScratch {
+    slots: Vec<BitmaskTokenScratch>,
+}
+
+impl ParallelBitmaskScratch {
+    /// Returns the number of retained per-file scratch buffers.
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Returns `true` if no scratch buffers are retained.
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// Recycles a vector of [`BitmaskTokenIndex`]es back into this scratch pool.
+    pub fn recycle(&mut self, indices: Vec<BitmaskTokenIndex<'_>>) {
+        self.slots
+            .resize_with(indices.len(), BitmaskTokenScratch::default);
+        for (index, slot) in indices.into_iter().zip(self.slots.iter_mut()) {
+            index.recycle(slot);
+        }
+    }
+}
+
+/// Builds a Stage-1-only 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
+pub fn index_unit_bitmask_reusing<'source>(
+    source: &'source str,
+    scratch: &mut BitmaskTokenScratch,
+) -> Result<BitmaskTokenIndex<'source>, LexError> {
+    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
+    let num_chunks = source.len().div_ceil(64);
+    starts_masks.clear();
+    starts_masks.reserve(num_chunks);
+
+    match scan_bitmask_chunks(source, |chunk_idx, mask| {
+        simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
+    }) {
+        Ok(token_count) => {
+            simd::set_len_u64(&mut starts_masks, num_chunks);
+            Ok(BitmaskTokenIndex {
+                source,
+                starts_masks,
+                token_count,
+            })
+        }
+        Err(err) => {
+            starts_masks.clear();
+            scratch.starts_masks = starts_masks;
+            Err(err)
+        }
+    }
+}
+
+/// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel using
+/// `std::thread::scope` (zero external dependencies), preserving exact input order and
+/// deterministic lowest-index error reporting.
+///
+/// Pass `threads == 0` to use `std::thread::available_parallelism()`.
+pub fn index_units_bitmask_parallel<'source>(
+    sources: &[&'source str],
+    threads: usize,
+) -> Result<Vec<BitmaskTokenIndex<'source>>, (usize, LexError)> {
+    let mut scratch = ParallelBitmaskScratch::default();
+    index_units_bitmask_parallel_reusing(sources, threads, &mut scratch)
+}
+
+/// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel, reusing
+/// pre-allocated scratch buffers with zero mutexes and byte-balanced static partitioning.
+///
+/// Pass `threads == 0` to use `std::thread::available_parallelism()`.
+pub fn index_units_bitmask_parallel_reusing<'source>(
+    sources: &[&'source str],
+    threads: usize,
+    scratch: &mut ParallelBitmaskScratch,
+) -> Result<Vec<BitmaskTokenIndex<'source>>, (usize, LexError)> {
+    let count = sources.len();
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+
+    let worker_count = resolve_thread_count(threads, count);
+    if scratch.slots.len() < count {
+        scratch
+            .slots
+            .resize_with(count, BitmaskTokenScratch::default);
+    }
+
+    if worker_count <= 1 {
+        let mut out = Vec::with_capacity(count);
+        for (idx, &source) in sources.iter().enumerate() {
+            match index_unit_bitmask_reusing(source, &mut scratch.slots[idx]) {
+                Ok(index) => out.push(index),
+                Err(err) => {
+                    scratch.recycle(out);
+                    return Err((idx, err));
+                }
+            }
+        }
+        return Ok(out);
+    }
+
+    let ranges = byte_balanced_ranges(sources, worker_count);
+    let min_err_idx = AtomicUsize::new(usize::MAX);
+
+    let per_worker: Vec<Result<Vec<BitmaskTokenIndex<'source>>, (usize, LexError)>> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(ranges.len());
+            let mut remaining_slots = &mut scratch.slots[..count];
+            for &(start, end) in &ranges {
+                let len = end - start;
+                let (worker_slots, rest) = remaining_slots.split_at_mut(len);
+                remaining_slots = rest;
+                let worker_sources = &sources[start..end];
+                let min_err_idx = &min_err_idx;
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::with_capacity(len);
+                    for (offset, (&src, slot)) in
+                        worker_sources.iter().zip(worker_slots.iter_mut()).enumerate()
+                    {
+                        let global_idx = start + offset;
+                        if global_idx >= min_err_idx.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        match index_unit_bitmask_reusing(src, slot) {
+                            Ok(index) => local.push(index),
+                            Err(err) => {
+                                min_err_idx.fetch_min(global_idx, Ordering::Relaxed);
+                                for (idx_out, slot_back) in
+                                    local.into_iter().zip(worker_slots.iter_mut())
+                                {
+                                    idx_out.recycle(slot_back);
+                                }
+                                return Err((global_idx, err));
+                            }
+                        }
+                    }
+                    Ok(local)
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("bitmask indexer worker panicked"))
+                .collect()
+        });
+
+    let mut first_err: Option<(usize, LexError)> = None;
+    for res in &per_worker {
+        if let Err((idx, err)) = res
+            && first_err.as_ref().is_none_or(|(prev, _)| idx < prev)
+        {
+            first_err = Some((*idx, err.clone()));
+        }
+    }
+    if let Some(err) = first_err {
+        for (res, &(start, _end)) in per_worker.into_iter().zip(&ranges) {
+            if let Ok(batch) = res {
+                for (offset, index) in batch.into_iter().enumerate() {
+                    index.recycle(&mut scratch.slots[start + offset]);
+                }
+            }
+        }
+        return Err(err);
+    }
+
+    let mut out = Vec::with_capacity(count);
+    for res in per_worker {
+        out.extend(res.expect("checked no worker errors"));
+    }
+    Ok(out)
+}
+
+/// Splits `0..sources.len()` into up to `worker_count` non-empty contiguous ranges with balanced
+/// total byte volume, avoiding mutexes and scatter/gather on multi-core runs.
+pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec<(usize, usize)> {
+    let n = sources.len();
+    let workers = worker_count.max(1).min(n);
+    let total_bytes: usize = sources.iter().map(|s| s.len().max(1)).sum();
+    let mut ranges = Vec::with_capacity(workers);
+    let mut start = 0usize;
+    let mut remaining_bytes = total_bytes;
+
+    for w in 0..workers {
+        let remaining_workers = workers - w;
+        if remaining_workers == 1 {
+            ranges.push((start, n));
+            break;
+        }
+        let target = remaining_bytes / remaining_workers;
+        let max_end = n - (remaining_workers - 1);
+        let mut end = start;
+        let mut acc = 0usize;
+        while end < max_end {
+            let sz = sources[end].len().max(1);
+            if end > start && acc + sz > target && (acc + sz - target) > target.saturating_sub(acc)
+            {
+                break;
+            }
+            acc += sz;
+            end += 1;
+            if acc >= target {
+                break;
+            }
+        }
+        ranges.push((start, end));
+        remaining_bytes = remaining_bytes.saturating_sub(acc);
+        start = end;
+    }
+    ranges
+}
+
+/// Core aligned 64-byte Stage-1-only scanner shared by Mode A (`BitmaskTokenIndex`) and
+/// Mode B (`SimdCompactOffsets`). Runs pure 4/cycle `vqtbl1q_u8` classification with branchless
+/// `::` resolution and zero `|:`/`u32:` false positives.
+#[inline(always)]
+pub(crate) fn scan_bitmask_chunks<F>(source: &str, mut emit_chunk: F) -> Result<usize, LexError>
+where
+    F: FnMut(usize, u64),
+{
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return Ok(0);
+    }
+
+    let full_chunks = len / 64;
+    let mut token_count = 0usize;
+    let mut prev_ws: u64 = 0;
+    let mut prev_ident: u64 = 0;
+    let mut prev_mm: u64 = 0;
+    let mut prev_colon: u64 = 0;
+    let mut pending_end: usize = 0;
+
+    let mut chunk_idx = 0usize;
+    while chunk_idx < full_chunks {
+        let chunk_start = chunk_idx * 64;
+        let chunk_end = chunk_start + 64;
+
+        // Entire 64-byte chunk lies inside an active comment or string literal: zero SIMD work.
+        if pending_end >= chunk_end {
+            emit_chunk(chunk_idx, 0);
+            prev_ws = 0;
+            prev_ident = 0;
+            prev_mm = 0;
+            prev_colon = 0;
+            chunk_idx += 1;
+            continue;
+        }
+
+        let chunk: &[u8; 64] = bytes[chunk_start..chunk_end]
+            .try_into()
+            .expect("aligned 64-byte chunk");
+        let m = simd::classify_chunk64_sol(chunk);
+
+        let boundary_mm = (prev_mm & ((m.maybe_multi | m.ident_cont) & 1)) != 0
+            && (is_maybe_multi_non_colon(bytes[chunk_start])
+                || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
+        let boundary_float = (prev_ident & (m.maybe_multi & 1)) != 0
+            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
+
+        if pending_end <= chunk_start && !m.has_complex && !boundary_mm && !boundary_float {
+            let ws_starts = m.ws & !((m.ws << 1) | prev_ws);
+            let id_starts = m.ident_cont & !((m.ident_cont << 1) | prev_ident);
+            let mut starts = ws_starts | id_starts | !(m.ws | m.ident_cont);
+
+            // Branchless `::` resolution (including across the 64-byte chunk boundary!).
+            // `prev_colon` is 1 iff byte 63 of the previous chunk was a standalone `:`.
+            let col_merged_0 = prev_colon & (m.colon & 1);
+            starts &= !col_merged_0;
+            let eff_colon = m.colon & !col_merged_0;
+            let cc = eff_colon & (eff_colon >> 1);
+            if (cc & (cc >> 1)) == 0 {
+                starts &= !(cc << 1);
+            } else {
+                fixup_colon_runs(eff_colon, &mut starts);
+            }
+
+            let mm_pair = m.maybe_multi & (m.maybe_multi >> 1);
+            if mm_pair != 0 {
+                fixup_mm_pairs(bytes, chunk_start, mm_pair, &mut starts, &mut pending_end);
+            }
+
+            if m.has_digit && (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
+                fixup_floats_in_chunk(
+                    source,
+                    chunk_start,
+                    m.ident_cont,
+                    m.maybe_multi,
+                    &mut starts,
+                    &mut pending_end,
+                );
+            }
+
+            if pending_end > chunk_end {
+                prev_ws = 0;
+                prev_ident = 0;
+                prev_mm = 0;
+                prev_colon = 0;
+            } else {
+                prev_ws = m.ws >> 63;
+                prev_ident = m.ident_cont >> 63;
+                prev_mm = (m.maybe_multi & starts) >> 63;
+                prev_colon = (m.colon & starts) >> 63;
+            }
+
+            token_count += starts.count_ones() as usize;
+            emit_chunk(chunk_idx, starts);
+            chunk_idx += 1;
+            continue;
+        }
+
+        // SIMD-masked path for chunks containing comments, strings, `/`, `#`, boundary tokens,
+        // or resuming mid-chunk: masks out interior comment/string bytes and reuses `m` directly.
+        let (starts, n_ws, n_id, n_mm, n_col) = process_masked_chunk(
+            source,
+            chunk_start,
+            chunk,
+            m,
+            prev_ws,
+            prev_ident,
+            prev_colon,
+            boundary_mm,
+            boundary_float,
+            &mut pending_end,
+        )?;
+        prev_ws = n_ws;
+        prev_ident = n_id;
+        prev_mm = n_mm;
+        prev_colon = n_col;
+        token_count += starts.count_ones() as usize;
+        emit_chunk(chunk_idx, starts);
+        chunk_idx += 1;
+    }
+
+    // Final partial chunk (`len % 64` bytes, 1..64 bytes).
+    let tail_start = full_chunks * 64;
+    if tail_start < len {
+        let (starts, _, _, _) = scan_tail_chunk(
+            source,
+            tail_start,
+            len,
+            prev_ws,
+            prev_ident,
+            prev_mm | prev_colon,
+            &mut pending_end,
+        )?;
+        token_count += starts.count_ones() as usize;
+        emit_chunk(full_chunks, starts);
+    }
+
+    Ok(token_count)
+}
+
+#[cold]
+#[inline(never)]
+fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
+    while col != 0 {
+        let p = col.trailing_zeros() as usize;
+        if p + 1 < 64 && ((col >> (p + 1)) & 1) != 0 {
+            *starts &= !(1u64 << (p + 1));
+            col &= !(3u64 << p);
+        } else {
+            col &= col - 1;
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn process_masked_chunk(
+    source: &str,
+    chunk_start: usize,
+    chunk: &[u8; 64],
+    m: simd::SolChunkMasks,
+    prev_ws: u64,
+    prev_ident: u64,
+    prev_colon: u64,
+    boundary_mm: bool,
+    boundary_float: bool,
+    pending_end: &mut usize,
+) -> Result<(u64, u64, u64, u64, u64), LexError> {
+    let bytes = source.as_bytes();
+    let chunk_end = chunk_start + 64;
+
+    // Step 1: Resolve any token crossing in from `chunk_start - 1`.
+    let resume_bit = if *pending_end > chunk_start {
+        *pending_end - chunk_start
+    } else if boundary_mm {
+        let prev_pos = chunk_start - 1;
+        let mut sc = ByteScanner::at(source, prev_pos + 1);
+        let _ = sc.scan_token(prev_pos, bytes[prev_pos])?;
+        if sc.offset >= chunk_end {
+            *pending_end = sc.offset;
+            return Ok((0, 0, 0, 0, 0));
+        }
+        sc.offset.saturating_sub(chunk_start)
+    } else if boundary_float {
+        let mut tok_start = chunk_start - 1;
+        while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
+            tok_start -= 1;
+        }
+        if bytes[tok_start].is_ascii_digit() {
+            let mut sc = ByteScanner::at(source, tok_start + 1);
+            sc.scan_number(bytes[tok_start]);
+            if sc.offset >= chunk_end {
+                *pending_end = sc.offset;
+                return Ok((0, 0, 0, 0, 0));
+            }
+            sc.offset.saturating_sub(chunk_start)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    // Step 2: Mask out `< resume_bit` and any complex spans (`//`, `/*...*/`, `"..."`, `/`, `#`).
+    let mut mask_out = if resume_bit == 0 {
+        0u64
+    } else {
+        (1u64 << resume_bit) - 1
+    };
+    let mut complex_starts = 0u64;
+
+    if m.has_complex {
+        let mut rem = simd::complex_mask64(chunk) & !mask_out;
+        while rem != 0 {
+            let p = rem.trailing_zeros() as usize;
+            let abs = chunk_start + p;
+            let b = bytes[abs];
+            match b {
+                b'/' => {
+                    complex_starts |= 1u64 << p;
+                    match bytes.get(abs + 1).copied() {
+                        Some(b'/') => {
+                            let rest = &bytes[abs + 2..];
+                            let end = abs + 2 + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+                            let hi = end.min(chunk_end) - chunk_start;
+                            mask_out |= bit_range(p, hi);
+                            if end >= chunk_end {
+                                *pending_end = end;
+                                break;
+                            }
+                            rem &= u64::MAX << hi;
+                        }
+                        Some(b'*') => {
+                            let mut sc = ByteScanner::at(source, abs + 2);
+                            sc.scan_block_comment(abs)?;
+                            let end = sc.offset;
+                            let hi = end.min(chunk_end) - chunk_start;
+                            mask_out |= bit_range(p, hi);
+                            if end >= chunk_end {
+                                *pending_end = end;
+                                break;
+                            }
+                            rem &= u64::MAX << hi;
+                        }
+                        Some(b'%' | b'|' | b'!' | b'=') => {
+                            let end = abs + 2;
+                            let hi = end.min(chunk_end) - chunk_start;
+                            mask_out |= bit_range(p, hi);
+                            if end >= chunk_end {
+                                *pending_end = end;
+                                break;
+                            }
+                            rem &= u64::MAX << hi;
+                        }
+                        _ => {
+                            mask_out |= 1u64 << p;
+                            rem &= rem - 1;
+                        }
+                    }
+                }
+                b'"' => {
+                    // Reject `r"` or `r###"` raw strings with the exact `r..quote+1` span.
+                    if abs > 0 && matches!(bytes[abs - 1], b'r' | b'#') {
+                        let mut q = abs;
+                        while q > 0 && bytes[q - 1] == b'#' {
+                            q -= 1;
+                        }
+                        if q > 0
+                            && bytes[q - 1] == b'r'
+                            && (q == 1 || !is_identifier_continue(bytes[q - 2]))
+                        {
+                            return Err(LexError::outside_lexical_profile(Span::new(
+                                q - 1,
+                                abs + 1,
+                            )));
+                        }
+                    }
+                    complex_starts |= 1u64 << p;
+                    let mut sc = ByteScanner::at(source, abs + 1);
+                    sc.scan_quoted_validate(abs)?;
+                    let end = sc.offset;
+                    let hi = end.min(chunk_end) - chunk_start;
+                    mask_out |= bit_range(p, hi);
+                    if end >= chunk_end {
+                        *pending_end = end;
+                        break;
+                    }
+                    rem &= u64::MAX << hi;
+                }
+                b'#' => {
+                    if abs > 0
+                        && bytes[abs - 1] == b'r'
+                        && (abs == 1 || !is_identifier_continue(bytes[abs - 2]))
+                    {
+                        let sc = ByteScanner::at(source, abs);
+                        if let Some(raw_end) = sc.raw_quote_end() {
+                            return Err(LexError::outside_lexical_profile(Span::new(
+                                abs - 1, raw_end,
+                            )));
+                        }
+                    }
+                    complex_starts |= 1u64 << p;
+                    mask_out |= 1u64 << p;
+                    rem &= rem - 1;
+                }
+                _ => {
+                    let character = source[abs..].chars().next().unwrap();
+                    return Err(LexError::outside_lexical_profile(Span::new(
+                        abs,
+                        abs + character.len_utf8(),
+                    )));
+                }
+            }
+        }
+    }
+
+    // Step 3: Run the exact same SIMD start formula on all active (unmasked) bytes.
+    let active = !mask_out;
+    let ws = m.ws & active;
+    let id = m.ident_cont & active;
+    let mm = m.maybe_multi & active;
+    let col = m.colon & active;
+
+    let p_ws = if (active & 1) != 0 { prev_ws } else { 0 };
+    let p_id = if (active & 1) != 0 { prev_ident } else { 0 };
+    let p_col = if (active & 1) != 0 { prev_colon } else { 0 };
+    let ws_starts = ws & !((ws << 1) | p_ws);
+    let id_starts = id & !((id << 1) | p_id);
+    let mut starts = ((ws_starts | id_starts | !(ws | id)) & active) | complex_starts;
+
+    let col_merged_0 = p_col & (col & 1);
+    starts &= !col_merged_0;
+    let eff_colon = col & !col_merged_0;
+    let cc = eff_colon & (eff_colon >> 1);
+    if (cc & (cc >> 1)) == 0 {
+        starts &= !(cc << 1);
+    } else {
+        fixup_colon_runs(eff_colon, &mut starts);
+    }
+
+    let mm_pair = mm & (mm >> 1);
+    if mm_pair != 0 {
+        fixup_mm_pairs(bytes, chunk_start, mm_pair, &mut starts, pending_end);
+    }
+
+    if m.has_digit && (mm & ((id >> 1) | (id << 1))) != 0 {
+        fixup_floats_in_chunk(source, chunk_start, id, mm, &mut starts, pending_end);
+    }
+
+    if *pending_end > chunk_end {
+        Ok((starts, 0, 0, 0, 0))
+    } else {
+        Ok((
+            starts,
+            ws >> 63,
+            id >> 63,
+            (mm & starts) >> 63,
+            (col & starts) >> 63,
+        ))
+    }
+}
+
+#[inline(always)]
+fn bit_range(lo: usize, hi: usize) -> u64 {
+    debug_assert!(lo <= hi && hi <= 64);
+    let len = hi - lo;
+    if len == 0 {
+        0
+    } else if len >= 64 {
+        u64::MAX
+    } else {
+        ((1u64 << len) - 1) << lo
+    }
+}
+
+#[inline(always)]
+fn fixup_mm_pairs(
+    bytes: &[u8],
+    chunk_start: usize,
+    mut pm: u64,
+    starts: &mut u64,
+    pending_end: &mut usize,
+) {
+    while pm != 0 {
+        let p = pm.trailing_zeros() as usize;
+        let abs = chunk_start + p;
+        let w16 = u16::from_le_bytes([bytes[abs], bytes[abs + 1]]);
+        let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
+        let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
+        if is_op2 {
+            *starts &= !(1u64 << (p + 1));
+            pm &= !(1u64 << (p + 1));
+        } else if w16 == u16::from_le_bytes(*b"..") {
+            *starts &= !(1u64 << (p + 1));
+            pm &= !(1u64 << (p + 1));
+            if bytes.get(abs + 2) == Some(&b'=') {
+                if p + 2 < 64 {
+                    *starts &= !(1u64 << (p + 2));
+                    pm &= !(1u64 << (p + 2));
+                } else {
+                    *pending_end = abs + 3;
+                }
+            }
+        } else if w16 == u16::from_le_bytes(*b"<<") {
+            *starts &= !(1u64 << (p + 1));
+            pm &= !(1u64 << (p + 1));
+            if matches!(bytes.get(abs + 2), Some(b'%' | b'|' | b'!')) {
+                if p + 2 < 64 {
+                    *starts &= !(1u64 << (p + 2));
+                    pm &= !(1u64 << (p + 2));
+                } else {
+                    *pending_end = abs + 3;
+                }
+            }
+        }
+        pm &= pm - 1;
+    }
+}
+
+#[inline(always)]
+fn is_maybe_multi_non_colon(b: u8) -> bool {
+    matches!(
+        b,
+        b'&' | b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<' | b'.'
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn fixup_floats_in_chunk(
+    source: &str,
+    chunk_start: usize,
+    ident_cont: u64,
+    float_punct: u64,
+    starts: &mut u64,
+    pending_end: &mut usize,
+) {
+    let bytes = source.as_bytes();
+    let chunk_end = chunk_start + 64;
+    let mut candidates = float_punct & ((ident_cont >> 1) | (ident_cont << 1));
+
+    while candidates != 0 {
+        let p = candidates.trailing_zeros() as usize;
+        candidates &= candidates - 1;
+        let abs = chunk_start + p;
+        let b = bytes[abs];
+        if b != b'.' && b != b'+' && b != b'-' {
+            continue;
+        }
+        if ((*starts >> p) & 1) == 0 {
+            continue;
+        }
+        if b == b'.' {
+            let mut tok_start = abs;
+            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
+                tok_start -= 1;
+            }
+            if tok_start < abs && bytes[tok_start].is_ascii_digit() {
+                let mut sc = ByteScanner::at(source, tok_start + 1);
+                sc.scan_number(bytes[tok_start]);
+                if sc.offset > abs {
+                    clear_range_in_chunk(chunk_start, chunk_end, abs, sc.offset, starts, pending_end);
+                    continue;
+                }
+            }
+            if bytes.get(abs + 1).is_some_and(u8::is_ascii_digit) {
+                let mut sc = ByteScanner::at(source, abs + 1);
+                sc.scan_number(b'.');
+                if sc.offset > abs + 1 {
+                    clear_range_in_chunk(
+                        chunk_start,
+                        chunk_end,
+                        abs + 1,
+                        sc.offset,
+                        starts,
+                        pending_end,
+                    );
+                }
+            }
+        } else if abs > 0 && matches!(bytes[abs - 1], b'e' | b'E') {
+            let mut tok_start = abs - 1;
+            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
+                tok_start -= 1;
+            }
+            if bytes[tok_start].is_ascii_digit() {
+                let mut sc = ByteScanner::at(source, tok_start + 1);
+                sc.scan_number(bytes[tok_start]);
+                if sc.offset > abs {
+                    clear_range_in_chunk(chunk_start, chunk_end, abs, sc.offset, starts, pending_end);
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn clear_range_in_chunk(
+    chunk_start: usize,
+    chunk_end: usize,
+    clear_from: usize,
+    clear_to: usize,
+    starts: &mut u64,
+    pending_end: &mut usize,
+) {
+    let lo = clear_from.max(chunk_start) - chunk_start;
+    let hi = clear_to.min(chunk_end) - chunk_start;
+    if lo < hi {
+        *starts &= !bit_range(lo, hi);
+    }
+    if clear_to > chunk_end && clear_to > *pending_end {
+        *pending_end = clear_to;
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn scan_tail_chunk(
+    source: &str,
+    chunk_start: usize,
+    chunk_end: usize,
+    prev_ws: u64,
+    prev_ident: u64,
+    prev_mm: u64,
+    pending_end: &mut usize,
+) -> Result<(u64, u64, u64, u64), LexError> {
+    let bytes = source.as_bytes();
+
+    // Step 1: Determine exact `pos` where the first new token in `[chunk_start..chunk_end)` begins,
+    // handling any token that started before `chunk_start` and extends into this chunk.
+    let mut pos = if *pending_end > chunk_start {
+        if *pending_end >= chunk_end {
+            return Ok((0, 0, 0, 0));
+        }
+        *pending_end
+    } else if prev_mm == 1 {
+        let prev_pos = chunk_start - 1;
+        let mut sc = ByteScanner::at(source, prev_pos + 1);
+        let _ = sc.scan_token(prev_pos, bytes[prev_pos])?;
+        if sc.offset >= chunk_end {
+            *pending_end = sc.offset;
+            return Ok((0, 0, 0, 0));
+        }
+        sc.offset.max(chunk_start)
+    } else if prev_ws == 1 && matches!(bytes[chunk_start], b' ' | b'\t' | b'\r' | b'\n') {
+        let mut p = chunk_start + 1;
+        while p < chunk_end && matches!(bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
+            p += 1;
+        }
+        if p >= chunk_end {
+            return Ok((0, 1, 0, 0));
+        }
+        p
+    } else if prev_ident == 1 {
+        // Check cross-chunk raw-string refusal (`r` at chunk_start - 1 followed by `"` or `#..."`).
+        if matches!(bytes[chunk_start], b'"' | b'#') {
+            let mut tok_start = chunk_start - 1;
+            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
+                tok_start -= 1;
+            }
+            if tok_start == chunk_start - 1 && bytes[tok_start] == b'r' {
+                let sc = ByteScanner::at(source, chunk_start);
+                if let Some(raw_end) = sc.raw_quote_end() {
+                    return Err(LexError::outside_lexical_profile(Span::new(
+                        tok_start, raw_end,
+                    )));
+                }
+            }
+        }
+        if is_identifier_continue(bytes[chunk_start])
+            || matches!(bytes[chunk_start], b'.' | b'+' | b'-')
+        {
+            let mut tok_start = chunk_start - 1;
+            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
+                tok_start -= 1;
+            }
+            if bytes[tok_start].is_ascii_digit() {
+                let mut sc = ByteScanner::at(source, tok_start + 1);
+                sc.scan_number(bytes[tok_start]);
+                if sc.offset >= chunk_end {
+                    *pending_end = sc.offset;
+                    return Ok((0, 0, 0, 0));
+                }
+                sc.offset.max(chunk_start)
+            } else if is_identifier_continue(bytes[chunk_start]) {
+                let mut p = chunk_start + 1;
+                while p < chunk_end && is_identifier_continue(bytes[p]) {
+                    p += 1;
+                }
+                if p >= chunk_end {
+                    return Ok((0, 0, 1, 0));
+                }
+                p
+            } else {
+                chunk_start
+            }
+        } else {
+            chunk_start
+        }
+    } else {
+        chunk_start
+    };
+
+    // Step 2: Scan tokens starting in `[pos..chunk_end)` with `ByteScanner`.
+    let mut starts = 0u64;
+    let mut last_tok_start = chunk_end;
+    let mut last_kind = TokenKind::Whitespace;
+    let mut sc = ByteScanner::at(source, pos);
+
+    while pos < chunk_end {
+        starts |= 1u64 << (pos - chunk_start);
+        last_tok_start = pos;
+        let first = bytes[pos];
+        sc.offset = pos + 1;
+        last_kind = if first == b'"' {
+            sc.scan_quoted_validate(pos)?;
+            TokenKind::StringLiteral
+        } else {
+            sc.scan_token(pos, first)?
+        };
+        pos = sc.offset;
+    }
+
+    if pos > chunk_end {
+        *pending_end = pos;
+        return Ok((starts, 0, 0, 0));
+    }
+
+    // `pos == chunk_end`: compute carry flags from the last token that ended exactly at `chunk_end`.
+    let mut new_ws = 0u64;
+    let mut new_ident = 0u64;
+    let mut new_mm = 0u64;
+    if last_tok_start < chunk_end {
+        let last_byte = bytes[chunk_end - 1];
+        match last_kind {
+            TokenKind::Whitespace => new_ws = 1,
+            TokenKind::Identifier | TokenKind::Keyword(_) | TokenKind::NumericLiteral(_) => {
+                if is_identifier_continue(last_byte) {
+                    new_ident = 1;
+                }
+            }
+            TokenKind::Punctuation(_) => {
+                if last_tok_start + 1 == chunk_end && is_maybe_multi_byte(last_byte) {
+                    new_mm = 1;
+                }
+            }
+            TokenKind::StringLiteral | TokenKind::Comment(_) => {}
+        }
+    }
+    Ok((starts, new_ws, new_ident, new_mm))
+}
+
+#[inline(always)]
+fn is_maybe_multi_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b':' | b'&' | b'=' | b'!' | b'>' | b'|' | b'+' | b'-' | b'*' | b'%' | b'<' | b'.'
+    )
+}
+
+/// On-demand O(1) classification of any valid token span produced by Stage 1.
+#[inline(always)]
+pub(crate) fn classify_token_span(source: &str, span: Span) -> TokenKind {
+    let bytes = source.as_bytes();
+    let lexeme = &bytes[span.start..span.end];
+    let first = lexeme[0];
+    let len = lexeme.len();
+
+    if len == 1 {
+        return FAST_TOKEN_KIND[first as usize];
+    }
+
+    match first {
+        b' ' | b'\t' | b'\r' | b'\n' => TokenKind::Whitespace,
+        b'a'..=b'z' | b'A'..=b'Z' | b'_' => classify_ident_or_keyword(lexeme),
+        b'0'..=b'9' => {
+            if all_ascii_digits(lexeme) {
+                TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
+                    base: NumericBase::Decimal,
+                    empty_digits: false,
+                    has_suffix: false,
+                }))
+            } else {
+                let mut sc = ByteScanner::at(source, span.start + 1);
+                sc.scan_number(first)
+            }
+        }
+        b'"' => TokenKind::StringLiteral,
+        b'/' => match lexeme[1] {
+            b'/' => TokenKind::Comment(CommentKind::Line),
+            b'*' => TokenKind::Comment(CommentKind::Block),
+            b'%' => TokenKind::Punctuation(PunctuationKind::SlashWrapping),
+            b'|' => TokenKind::Punctuation(PunctuationKind::SlashSaturating),
+            b'!' => TokenKind::Punctuation(PunctuationKind::SlashTrapping),
+            b'=' => TokenKind::Punctuation(PunctuationKind::SlashEqual),
+            _ => TokenKind::Punctuation(PunctuationKind::Slash),
+        },
+        b'.' => match lexeme[1] {
+            b'0'..=b'9' => {
+                let mut sc = ByteScanner::at(source, span.start + 1);
+                sc.scan_number(b'.')
+            }
+            b'.' if len == 3 => TokenKind::Punctuation(PunctuationKind::DotDotEqual),
+            b'.' => TokenKind::Punctuation(PunctuationKind::DotDot),
+            _ => TokenKind::Punctuation(PunctuationKind::Dot),
+        },
+        _ => {
+            let (punct, _width) = scan_multi_punct(first, lexeme);
+            TokenKind::Punctuation(punct)
+        }
+    }
+}
+
+/// On-demand string literal byte decoding for a valid token span.
+#[inline]
+pub(crate) fn decode_quoted_span(source: &str, span: Span, out: &mut Vec<u8>) -> Option<()> {
+    let bytes = source.as_bytes();
+    if bytes.get(span.start) != Some(&b'"') {
+        return None;
+    }
+    out.clear();
+    let mut sc = ByteScanner::at(source, span.start + 1);
+    sc.scan_quoted(span.start, out)
+        .expect("bitmask index already validated string literal");
+    Some(())
+}
