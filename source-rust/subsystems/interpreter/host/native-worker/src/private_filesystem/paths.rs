@@ -12,16 +12,17 @@ impl PrivateLinuxFilesystem {
         }
         let mut depth = 0usize;
         let mut current = ROOT;
-        let mut resolved = Vec::new();
-        self.resolve_canonical(path, &mut current, &mut resolved, &mut depth)?;
-        let mut canonical = Vec::new();
-        if resolved.is_empty() {
+        let mut canonical = Vec::with_capacity(path.len().max(1));
+        let mut component_starts = Vec::new();
+        self.resolve_canonical(
+            path,
+            &mut current,
+            &mut canonical,
+            &mut component_starts,
+            &mut depth,
+        )?;
+        if canonical.is_empty() {
             canonical.push(b'/');
-        } else {
-            for part in &resolved {
-                canonical.push(b'/');
-                canonical.extend_from_slice(part);
-            }
         }
         if canonical.len() >= PATH_MAX {
             return Err(ENAMETOOLONG);
@@ -33,7 +34,8 @@ impl PrivateLinuxFilesystem {
         &self,
         path: &[u8],
         current: &mut NodeId,
-        resolved: &mut Vec<Vec<u8>>,
+        canonical: &mut Vec<u8>,
+        component_starts: &mut Vec<usize>,
         depth: &mut usize,
     ) -> Result<(), i64> {
         if path.is_empty() {
@@ -44,7 +46,8 @@ impl PrivateLinuxFilesystem {
         }
         if path[0] == b'/' {
             *current = ROOT;
-            resolved.clear();
+            canonical.clear();
+            component_starts.clear();
         }
         let trailing_slash = path.ends_with(b"/");
         for component in path.split(|byte| *byte == b'/').filter(|p| !p.is_empty()) {
@@ -62,7 +65,9 @@ impl PrivateLinuxFilesystem {
                 b".." => {
                     if let Contents::Directory { parent, .. } = &self.node(*current)?.contents {
                         *current = *parent;
-                        resolved.pop();
+                        if let Some(start) = component_starts.pop() {
+                            canonical.truncate(start);
+                        }
                     } else {
                         return Err(ENOTDIR);
                     }
@@ -74,10 +79,18 @@ impl PrivateLinuxFilesystem {
                         if *depth > SYMLINK_DEPTH {
                             return Err(ELOOP);
                         }
-                        self.resolve_canonical(target, current, resolved, depth)?;
+                        self.resolve_canonical(
+                            target,
+                            current,
+                            canonical,
+                            component_starts,
+                            depth,
+                        )?;
                     } else {
                         *current = found;
-                        resolved.push(name.to_vec());
+                        component_starts.push(canonical.len());
+                        canonical.push(b'/');
+                        canonical.extend_from_slice(name);
                     }
                 }
             }
@@ -195,11 +208,11 @@ impl PrivateLinuxFilesystem {
             start
         };
         let trailing_slash = path.last() == Some(&b'/');
-        let components: Vec<&[u8]> = path
+        let mut components = path
             .split(|byte| *byte == b'/')
             .filter(|component| !component.is_empty())
-            .collect();
-        if components.is_empty() {
+            .peekable();
+        if components.peek().is_none() {
             return Ok(Lookup {
                 parent: directory,
                 name: Vec::new(),
@@ -207,7 +220,7 @@ impl PrivateLinuxFilesystem {
                 trailing_slash,
             });
         }
-        for (index, component) in components.iter().enumerate() {
+        while let Some(component) = components.next() {
             if component.len() > NAME_MAX {
                 return Err(ENAMETOOLONG);
             }
@@ -217,8 +230,8 @@ impl PrivateLinuxFilesystem {
             if !self.permits(directory, 1) {
                 return Err(EACCES);
             }
-            let last = index + 1 == components.len();
-            let next = match *component {
+            let last = components.peek().is_none();
+            let next = match component {
                 b"." => Some(directory),
                 b".." => match &self.node(directory)?.contents {
                     Contents::Directory { parent, .. } => Some(*parent),
@@ -226,7 +239,7 @@ impl PrivateLinuxFilesystem {
                 },
                 name => self.entry(directory, name),
             };
-            let dotted = matches!(*component, b"." | b"..");
+            let dotted = matches!(component, b"." | b"..");
             if last {
                 let mut node = next;
                 if let Some(found) = node

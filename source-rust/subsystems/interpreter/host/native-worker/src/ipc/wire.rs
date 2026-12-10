@@ -29,17 +29,26 @@ pub(crate) fn receive(stream: &mut dyn Read) -> io::Result<Vec<u8>> {
 /// Exchange one bounded frame on a channel the caller already owns.
 pub fn exchange(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<Vec<u8>> {
     send(stream, bytes)?;
-    let response = receive(stream)?;
-    let mut cursor = Cursor::new(&response);
-    match cursor.byte()? {
-        0 => {
-            let result = cursor.bytes()?.to_vec();
-            cursor.finish()?;
-            Ok(result)
+    let mut response = receive(stream)?;
+    let (is_ok, payload_len) = {
+        let mut cursor = Cursor::new(&response);
+        match cursor.byte()? {
+            0 => {
+                let len = cursor.bytes()?.len();
+                cursor.finish()?;
+                (true, len)
+            }
+            1 => return Err(io::Error::other(cursor.text()?.to_owned())),
+            _ => return Err(invalid("native worker response is malformed")),
         }
-        1 => Err(io::Error::other(cursor.text()?.to_owned())),
-        _ => Err(invalid("native worker response is malformed")),
+    };
+    debug_assert!(is_ok);
+    if payload_len == 0 {
+        return Ok(Vec::new());
     }
+    response.copy_within(9..9 + payload_len, 0);
+    response.truncate(payload_len);
+    Ok(response)
 }
 
 pub(crate) fn invalid(reason: &'static str) -> io::Error {
@@ -50,6 +59,11 @@ pub struct Packet(pub(crate) Vec<u8>);
 impl Packet {
     pub fn new(tag: u8) -> Self {
         Self(vec![tag])
+    }
+    pub fn with_capacity(tag: u8, payload_capacity: usize) -> Self {
+        let mut bytes = Vec::with_capacity(payload_capacity.saturating_add(1));
+        bytes.push(tag);
+        Self(bytes)
     }
     pub(crate) fn byte(&mut self, value: u8) {
         self.0.push(value);

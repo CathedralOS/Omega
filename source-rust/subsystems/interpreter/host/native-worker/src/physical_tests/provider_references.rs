@@ -47,6 +47,9 @@ impl Fixture {
             ObjectFormat::Elf => "so",
             ObjectFormat::MachO => "dylib",
             ObjectFormat::Coff => "dll",
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("physical native worker tests target hosted native platforms")
+            }
         };
         let library = self.directory.join(format!("{name}.{extension}"));
         let script = self.directory.join("provider.map");
@@ -109,6 +112,9 @@ impl Fixture {
                     .to_vec(),
                 export: symbol.as_bytes().to_vec(),
             },
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("physical native worker tests target hosted native platforms")
+            }
         };
         let foreign = evaluate_ordinary_boundary_entry_plan(
             CallingPolicy::native_for_target(target),

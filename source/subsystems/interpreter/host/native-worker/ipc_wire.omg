@@ -1,0 +1,486 @@
+// Bounded private-worker IPC framing (`Packet`, `Cursor`, `Geometry`).
+// Mirrors `source-rust/subsystems/interpreter/host/native-worker/src/ipc/wire.rs` 1:1.
+
+use {wire}/codec_bytes.omg as cb;
+
+public const MAXIMUM_PACKET_BYTES: u64 = 16777216u64;
+
+// Wire framing result codes.
+public const WIRE_OK: u8 = 0u8;
+public const WIRE_ERR_BUDGET: u8 = 1u8;
+public const WIRE_ERR_TRUNCATED: u8 = 2u8;
+public const WIRE_ERR_TRAILING: u8 = 3u8;
+public const WIRE_ERR_OVERFLOW: u8 = 4u8;
+public const WIRE_ERR_UNKNOWN_TAG: u8 = 5u8;
+public const WIRE_ERR_GEOMETRY_BUDGET: u8 = 6u8;
+public const WIRE_ERR_BORROW_GEOMETRY: u8 = 7u8;
+public const WIRE_ERR_BYTE_VIEW_GEOMETRY: u8 = 8u8;
+public const WIRE_ERR_REMOTE: u8 = 9u8;
+
+// BorrowGeometry referent tags (matching `wire.rs::Geometry::write/read`).
+public const BORROW_NONE: u8 = 0u8;
+public const BORROW_FIXED: u8 = 1u8;
+public const BORROW_BYTE_VIEW: u8 = 2u8;
+
+// Response frame status tags (matching `wire.rs::exchange`).
+public const RESPONSE_OK: u8 = 0u8;
+public const RESPONSE_ERROR: u8 = 1u8;
+
+public data Geometry [copy] {
+    extent: u64;
+    alignment: u64;
+    referent_kind: u8;
+    referent_extent: u64;
+    referent_alignment: u64;
+}
+
+public data PacketWriter [copy] {
+    len: u64;
+    err: u8;
+}
+
+public data PacketCursor [copy] {
+    offset: u64;
+    len: u64;
+}
+
+public data ByteReadResult [copy] {
+    err: u8;
+    value: u8;
+    cursor: PacketCursor;
+}
+
+public data NumberReadResult [copy] {
+    err: u8;
+    value: u64;
+    cursor: PacketCursor;
+}
+
+public data BytesSpanResult [copy] {
+    err: u8;
+    start: u64;
+    len: u64;
+    cursor: PacketCursor;
+}
+
+public data GeometryReadResult [copy] {
+    err: u8;
+    geometry: Geometry;
+    cursor: PacketCursor;
+}
+
+public data ResponseFrameResult [copy] {
+    err: u8;
+    payload_start: u64;
+    payload_len: u64;
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    x != 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+machine copy_slice_loop(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    terminates?
+{
+    transition idx < src.length && idx < dst.length {
+        false -> {
+        },
+        true -> {
+            dst[idx] = src[idx];
+            copy_slice_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    _idx: u64
+)
+    terminates?
+{
+    transition src.length <= dst.length {
+        false -> {
+        },
+        true -> {
+            transition dst_off <= dst.length - src.length {
+                false -> {
+                },
+                true -> copy_slice_loop(@mutable dst[dst_off..dst_off + src.length], src, 0u64)
+            }
+        }
+    }
+}
+
+public machine packet_new(
+    buf: @mutable [u8],
+    tag: u8
+) -> PacketWriter {
+    transition buf.length == 0u64 {
+        true -> PacketWriter { len: 0u64, err: WIRE_ERR_BUDGET },
+        false -> {
+            buf[0u64] = tag;
+            PacketWriter { len: 1u64, err: WIRE_OK }
+        }
+    }
+}
+
+public machine packet_byte(
+    writer: PacketWriter,
+    buf: @mutable [u8],
+    value: u8
+) -> PacketWriter {
+    transition writer.err != WIRE_OK {
+        true -> writer,
+        false -> {
+            transition writer.len < buf.length && writer.len < MAXIMUM_PACKET_BYTES {
+                false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                true -> {
+                    buf[writer.len] = value;
+                    PacketWriter { len: writer.len + 1u64, err: WIRE_OK }
+                }
+            }
+        }
+    }
+}
+
+public machine packet_number(
+    writer: PacketWriter,
+    buf: @mutable [u8],
+    value: u64
+) -> PacketWriter
+    terminates?
+{
+    transition writer.err != WIRE_OK {
+        true -> writer,
+        false -> {
+            transition writer.len <= MAXIMUM_PACKET_BYTES && writer.len <= buf.length {
+                false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                true -> {
+                    transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buf.length - writer.len {
+                        false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                        true -> {
+                            let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
+                            copy_bytes_at(buf, writer.len, @le[..], 0u64);
+                            PacketWriter { len: writer.len + 8u64, err: WIRE_OK }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine packet_bytes(
+    writer: PacketWriter,
+    buf: @mutable [u8],
+    value: @[u8]
+) -> PacketWriter
+    terminates?
+{
+    transition writer.err != WIRE_OK {
+        true -> writer,
+        false -> {
+            transition value.length <= MAXIMUM_PACKET_BYTES && writer.len <= MAXIMUM_PACKET_BYTES {
+                false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                true -> {
+                    transition value.length <= MAXIMUM_PACKET_BYTES - writer.len {
+                        false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                        true -> {
+                            transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len - value.length {
+                                false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                                true -> {
+                                    let needed: u64 = 8u64 + value.length;
+                                    transition writer.len <= buf.length && needed <= buf.length - writer.len {
+                                        false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
+                                        true -> {
+                                            let w1: PacketWriter = packet_number(writer, buf, value.length);
+                                            transition w1.err != WIRE_OK || w1.len > MAXIMUM_PACKET_BYTES || value.length > MAXIMUM_PACKET_BYTES - w1.len {
+                                                true -> w1,
+                                                false -> {
+                                                    copy_bytes_at(buf, w1.len, value, 0u64);
+                                                    PacketWriter { len: w1.len + value.length, err: WIRE_OK }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cursor_new(
+    len: u64
+) -> PacketCursor {
+    PacketCursor { offset: 0u64, len: len }
+}
+
+public machine cursor_byte(
+    cursor: PacketCursor,
+    bytes: @[u8]
+) -> ByteReadResult {
+    transition cursor.offset < cursor.len && cursor.offset < bytes.length {
+        false -> ByteReadResult { err: WIRE_ERR_TRUNCATED, value: 0u8, cursor: cursor },
+        true -> ByteReadResult {
+                err: WIRE_OK,
+                value: bytes[cursor.offset],
+                cursor: PacketCursor { offset: cursor.offset + 1u64, len: cursor.len }
+            }
+    }
+}
+
+public machine cursor_number(
+    cursor: PacketCursor,
+    bytes: @[u8]
+) -> NumberReadResult {
+    transition cursor.len <= bytes.length && 8u64 <= cursor.len {
+        false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
+        true -> {
+            let o: u64 = cursor.offset;
+            transition o <= cursor.len - 8u64 {
+                false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
+                true -> {
+                    let s: @[u8] = @bytes[o..o + 8u64];
+                    let v: u64 = |cb|::u64_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64], s[4u64], s[5u64], s[6u64], s[7u64]);
+                    NumberReadResult {
+                        err: WIRE_OK,
+                        value: v,
+                        cursor: PacketCursor { offset: o + 8u64, len: cursor.len }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cursor_bytes(
+    cursor: PacketCursor,
+    bytes: @[u8]
+) -> BytesSpanResult {
+    let n_res: NumberReadResult = cursor_number(cursor, bytes);
+    transition n_res.err != WIRE_OK {
+        true -> BytesSpanResult { err: n_res.err, start: 0u64, len: 0u64, cursor: cursor },
+        false -> {
+            let count: u64 = n_res.value;
+            let c1: PacketCursor = n_res.cursor;
+            transition c1.len <= bytes.length && c1.offset <= c1.len && count <= c1.len - c1.offset {
+                false -> BytesSpanResult {
+                        err: WIRE_ERR_TRUNCATED,
+                        start: 0u64,
+                        len: 0u64,
+                        cursor: cursor
+                    },
+                true -> BytesSpanResult {
+                        err: WIRE_OK,
+                        start: c1.offset,
+                        len: count,
+                        cursor: PacketCursor { offset: c1.offset + count, len: c1.len }
+                    }
+            }
+        }
+    }
+}
+
+public machine cursor_finish(
+    cursor: PacketCursor
+) -> u8 {
+    match cursor.offset == cursor.len {
+        true -> WIRE_OK,
+        false -> WIRE_ERR_TRAILING
+    }
+}
+
+// Mirrors `wire.rs::Geometry::write`.
+public machine geometry_write(
+    writer: PacketWriter,
+    buf: @mutable [u8],
+    geom: Geometry
+) -> PacketWriter
+    terminates?
+{
+    let w1: PacketWriter = packet_number(writer, buf, geom.extent);
+    let w2: PacketWriter = packet_number(w1, buf, geom.alignment);
+    let w3: PacketWriter = packet_byte(w2, buf, geom.referent_kind);
+    transition geom.referent_kind == BORROW_FIXED {
+        true -> {
+            let w4: PacketWriter = packet_number(w3, buf, geom.referent_extent);
+            packet_number(w4, buf, geom.referent_alignment)
+        },
+        false -> w3
+    }
+}
+
+// Mirrors `wire.rs::Geometry::read` with all budget and borrow-geometry invariants.
+public machine geometry_read(
+    cursor: PacketCursor,
+    bytes: @[u8]
+) -> GeometryReadResult {
+    let empty_g: Geometry = Geometry {
+        extent: 0u64,
+        alignment: 0u64,
+        referent_kind: BORROW_NONE,
+        referent_extent: 0u64,
+        referent_alignment: 0u64
+    };
+    let r_ext: NumberReadResult = cursor_number(cursor, bytes);
+    transition r_ext.err != WIRE_OK {
+        true -> GeometryReadResult { err: r_ext.err, geometry: empty_g, cursor: cursor },
+        false -> {
+            let r_aln: NumberReadResult = cursor_number(r_ext.cursor, bytes);
+            transition r_aln.err != WIRE_OK {
+                true -> GeometryReadResult { err: r_aln.err, geometry: empty_g, cursor: cursor },
+                false -> {
+                    let r_tag: ByteReadResult = cursor_byte(r_aln.cursor, bytes);
+                    transition r_tag.err != WIRE_OK {
+                        true -> GeometryReadResult { err: r_tag.err, geometry: empty_g, cursor: cursor },
+                        false -> {
+                            let ext: u64 = r_ext.value;
+                            let aln: u64 = r_aln.value;
+                            let tag: u8 = r_tag.value;
+                            transition tag > BORROW_BYTE_VIEW {
+                                true -> GeometryReadResult { err: WIRE_ERR_UNKNOWN_TAG, geometry: empty_g, cursor: cursor },
+                                false -> {
+                                    mutable ref_ext: u64 = 0u64;
+                                    mutable ref_aln: u64 = 0u64;
+                                    mutable cur_after: PacketCursor = r_tag.cursor;
+                                    mutable sub_err: u8 = WIRE_OK;
+                                    match tag == BORROW_FIXED {
+                                        true -> {
+                                            let r_re: NumberReadResult = cursor_number(cur_after, bytes);
+                                            match r_re.err == WIRE_OK {
+                                                true -> {
+                                                    let r_ra: NumberReadResult = cursor_number(r_re.cursor, bytes);
+                                                    match r_ra.err == WIRE_OK {
+                                                        true -> {
+                                                            ref_ext = r_re.value;
+                                                            ref_aln = r_ra.value;
+                                                            cur_after = r_ra.cursor;
+                                                        },
+                                                        false -> {
+                                                            sub_err = r_ra.err;
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                    sub_err = r_re.err;
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    transition sub_err != WIRE_OK {
+                                        true -> GeometryReadResult { err: sub_err, geometry: empty_g, cursor: cursor },
+                                        false -> {
+                                            transition ext > MAXIMUM_PACKET_BYTES || !is_power_of_two_u64(aln) || aln > MAXIMUM_PACKET_BYTES {
+                                                true -> GeometryReadResult {
+                                                        err: WIRE_ERR_GEOMETRY_BUDGET,
+                                                        geometry: empty_g,
+                                                        cursor: cursor
+                                                    },
+                                                false -> {
+                                                    transition tag == BORROW_FIXED && (ext != 8u64 || aln != 8u64 || ref_ext > MAXIMUM_PACKET_BYTES
+                                                            || !is_power_of_two_u64(ref_aln) || ref_aln > MAXIMUM_PACKET_BYTES) {
+                                                        true -> GeometryReadResult {
+                                                                err: WIRE_ERR_BORROW_GEOMETRY,
+                                                                geometry: empty_g,
+                                                                cursor: cursor
+                                                            },
+                                                        false -> {
+                                                            transition tag == BORROW_BYTE_VIEW && (ext != 16u64 || aln != 8u64) {
+                                                                true ->
+                                                                    GeometryReadResult {
+                                                                        err: WIRE_ERR_BYTE_VIEW_GEOMETRY,
+                                                                        geometry: empty_g,
+                                                                        cursor: cursor
+                                                                    },
+                                                                false ->
+                                                                    GeometryReadResult {
+                                                                        err: WIRE_OK,
+                                                                        geometry: Geometry {
+                                                                            extent: ext,
+                                                                            alignment: aln,
+                                                                            referent_kind: tag,
+                                                                            referent_extent: ref_ext,
+                                                                            referent_alignment: ref_aln
+                                                                        },
+                                                                        cursor: cur_after
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates a response frame (`[0, len, payload...]` or `[1, len, msg...]`),
+// mirroring `wire.rs::exchange`.
+public machine validate_response_frame(
+    frame: @[u8]
+) -> ResponseFrameResult {
+    let c0: PacketCursor = cursor_new(frame.length);
+    let r_tag: ByteReadResult = cursor_byte(c0, frame);
+    transition r_tag.err != WIRE_OK {
+        true -> ResponseFrameResult { err: r_tag.err, payload_start: 0u64, payload_len: 0u64 },
+        false -> {
+            transition r_tag.value == RESPONSE_OK {
+                true -> {
+                    let r_bytes: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
+                    transition r_bytes.err != WIRE_OK {
+                        true -> ResponseFrameResult { err: r_bytes.err, payload_start: 0u64, payload_len: 0u64 },
+                        false -> {
+                            let fin: u8 = cursor_finish(r_bytes.cursor);
+                            ResponseFrameResult {
+                                err: fin,
+                                payload_start: r_bytes.start,
+                                payload_len: r_bytes.len
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition r_tag.value == RESPONSE_ERROR {
+                        true -> {
+                            let r_err: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
+                            transition r_err.err != WIRE_OK {
+                                true -> ResponseFrameResult { err: r_err.err, payload_start: 0u64, payload_len: 0u64 },
+                                false -> ResponseFrameResult {
+                                        err: WIRE_ERR_REMOTE,
+                                        payload_start: r_err.start,
+                                        payload_len: r_err.len
+                                    }
+                            }
+                        },
+                        false -> ResponseFrameResult {
+                                err: WIRE_ERR_UNKNOWN_TAG,
+                                payload_start: 0u64,
+                                payload_len: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
