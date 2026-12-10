@@ -70,17 +70,17 @@ impl RuntimeComponent {
             || authority.review().target() != application.target
             || authority.review().terminal_artifact_identity()
                 != *artifact.manifest().identity().as_bytes()
-            || application.recomputed_commitment().ok() != Some(application.commitment)
             || demand.psi() != selection.provider()
             || demand.entry() != selection.candidate()
             || demand.target() != application.target
+            || !stack_alignment.is_power_of_two()
+            || application.recomputed_commitment().ok() != Some(application.commitment)
             || *locator.slot_commitment()
                 != target::component_export_slot(
                     selection.provider().vocabulary_marker.get(),
                     selection.provider().program_fingerprint.as_bytes(),
                     &application.commitment,
                 )
-            || !stack_alignment.is_power_of_two()
         {
             return Err(
                 "component publication product lost its admitted artifact, entry, target or complete ABI application",
@@ -318,6 +318,9 @@ pub fn validate_component_roster<'a, A>(
 ) -> Result<(), &'static str> {
     let products: Vec<_> = components.collect();
     let root = component_indices(plan.identity(), plan.host(), products.iter().copied())?;
+    if products.is_empty() {
+        return Ok(());
+    }
     let mut pending: Vec<_> = root.into_iter().map(|index| (index, false)).collect();
     let mut checked = vec![false; products.len()];
     let mut active = vec![false; products.len()];
@@ -353,6 +356,10 @@ fn component_indices<'a>(
     host: &[TerminalRuntimeHostProvision],
     components: impl Iterator<Item = &'a RuntimeComponent> + Clone,
 ) -> Result<Vec<usize>, &'static str> {
+    if host.is_empty() {
+        return Ok(Vec::new());
+    }
+    let receiver_identity = terminal_codec::TerminalExecutionIdentity::portable(receiver);
     let mut selected = Vec::new();
     for provision in host {
         let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding) =
@@ -371,8 +378,7 @@ fn component_indices<'a>(
             continue;
         };
         let mut matches = components.clone().enumerate().filter(|(_, component)| {
-            component.selection().receiver()
-                == &terminal_codec::TerminalExecutionIdentity::portable(receiver)
+            component.selection().receiver() == &receiver_identity
                 && component.selection().receiving_boundary() == provision.boundary
                 && component.selection().provider() == *provider
                 && component.selection().candidate() == *candidate
