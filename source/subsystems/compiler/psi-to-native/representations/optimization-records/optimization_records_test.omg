@@ -1,0 +1,164 @@
+// Requirement-based tests for `source/subsystems/compiler/psi-to-native/representations/optimization-records/`.
+// Mirrors Rust tests in `budget.rs` and `identities.rs`.
+
+use budget.omg as bg;
+use identities.omg as id;
+
+public trait OptimizationRecordsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Mirrors `budgets_refuse_a_zero_axis` plus 40-byte LE encoding.
+machine test_budgets_refuse_zero_axis_and_encode()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b0: |bg|::BudgetResult = |bg|::budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
+    let b1: |bg|::BudgetResult = |bg|::budget_new(1u64, 0u64, 1u64, 1u64, 1u64);
+    let b2: |bg|::BudgetResult = |bg|::budget_new(1u64, 1u64, 0u64, 1u64, 1u64);
+    let b3: |bg|::BudgetResult = |bg|::budget_new(1u64, 1u64, 1u64, 0u64, 1u64);
+    let b4: |bg|::BudgetResult = |bg|::budget_new(1u64, 1u64, 1u64, 1u64, 0u64);
+    let ok: |bg|::BudgetResult = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 258u64);
+    let enc: [u8; 40] = |bg|::budget_encode(ok.budget);
+
+    require_true(!b0.valid && !b1.valid && !b2.valid && !b3.valid && !b4.valid && ok.valid && enc[0] == 1u8 && enc[8] == 2u8 && enc[16] == 3u8
+        && enc[24] == 4u8 && enc[32] == 2u8 && enc[33] == 1u8 && enc[34] == 0u8);
+}
+
+// Mirrors `extent_scaled_ceilings_grow_once_per_started_reference_extent`.
+machine test_extent_scaled_ceilings_grow_per_reference_extent()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ref_ext: u64 = |bg|::OPTIMIZATION_REFERENCE_EXTENT;
+    let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64).budget;
+    let b2: |bg|::OptimizationWorkBudget = |bg|::budget_new(20u64, 40u64, 60u64, 8u64, 10u64).budget;
+    let b3: |bg|::OptimizationWorkBudget = |bg|::budget_new(30u64, 60u64, 90u64, 12u64, 15u64).budget;
+
+    let s0: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, 0u64), b);
+    let s1: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext), b);
+    let s2: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext + 1u64), b2);
+    let s3: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, 3u64 * ref_ext), b3);
+
+    let linear: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 1u64, 2u64 * ref_ext, 1u64, 1u64).budget;
+    let e7: u64 = 7u64 * ref_ext + 5u64;
+    let lin_ok: bool = 2u64 * 1u64 <= |bg|::budget_for_extent(linear, 1u64).validation_steps && 2u64 * ref_ext <= |bg|::budget_for_extent(linear, ref_ext).validation_steps
+        && 2u64 * e7 <= |bg|::budget_for_extent(linear, e7).validation_steps;
+
+    let quad_ext: u64 = 64u64 * ref_ext;
+    let quad_exceeds: bool = quad_ext * quad_ext > |bg|::budget_for_extent(linear, quad_ext).validation_steps;
+
+    let u64_max: u64 = 18446744073709551615u64;
+    let wide: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 1u64, u64_max / 2u64, 1u64, 1u64).budget;
+    let sat_ok: bool = |bg|::budget_for_extent(wide, 3u64 * ref_ext).validation_steps == u64_max;
+
+    require_true(s0 && s1 && s2 && s3 && lin_ok && quad_exceeds && sat_ok);
+}
+
+// Mirrors `usage_checks_every_budget_axis`.
+machine test_usage_checks_every_budget_axis()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64).budget;
+    let exact: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex0: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 2u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex1: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 3u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex2: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 4u64,
+        commits: 4u64,
+        iterations: 5u64
+    };
+    let ex3: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 5u64,
+        iterations: 5u64
+    };
+    let ex4: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 2u64,
+        validation_steps: 3u64,
+        commits: 4u64,
+        iterations: 6u64
+    };
+
+    require_true(|bg|::usage_within(|bg|::usage_default(), b) && |bg|::usage_within(exact, b) && !|bg|::usage_within(ex0, b) && !|bg|::usage_within(ex1, b)
+        && !|bg|::usage_within(ex2, b) && !|bg|::usage_within(ex3, b) && !|bg|::usage_within(ex4, b));
+}
+
+// Mirrors `identity_domains_are_distinct_for_equal_canonical_bytes` and `streamed_and_contiguous_digests_agree`.
+machine test_identity_domains_distinct_and_streamed_agrees()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
+    let d1: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
+    let d2: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_ACCEPTED_OBLIGATION_FACT, "same");
+    let d3: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE, "same");
+    let d4: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE, "same");
+    let d5: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_NATIVE_OPTIMIZATION_PROJECTION, "same");
+
+    let all_distinct: bool = !|id|::digest_equals(@d0[..], @d1[..]) && !|id|::digest_equals(@d0[..], @d2[..]) && !|id|::digest_equals(@d0[..], @d3[..])
+        && !|id|::digest_equals(@d0[..], @d4[..]) && !|id|::digest_equals(@d0[..], @d5[..]) && !|id|::digest_equals(@d1[..], @d2[..]) && !|id|::digest_equals(
+        @d1[..],
+        @d3[..]
+    ) && !|id|::digest_equals(@d1[..], @d4[..]) && !|id|::digest_equals(@d1[..], @d5[..]) && !|id|::digest_equals(@d2[..], @d3[..]) && !|id|::digest_equals(
+        @d2[..],
+        @d4[..]
+    ) && !|id|::digest_equals(@d2[..], @d5[..]) && !|id|::digest_equals(@d3[..], @d4[..]) && !|id|::digest_equals(@d3[..], @d5[..]) && !|id|::digest_equals(
+        @d4[..],
+        @d5[..]
+    );
+
+    mutable enc: |id|::CanonicalIdentityEncoder;
+    |id|::identity_encoder_init(@mutable enc, |id|::DOMAIN_OPTIMIZATION_UNIT, 6u64);
+    |id|::identity_encoder_update(@mutable enc, "abc");
+    |id|::identity_encoder_update(@mutable enc, "def");
+    let streamed: [u8; 32] = |id|::identity_encoder_finish(@enc);
+    let contiguous: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "abcdef");
+
+    require_true(all_distinct && |id|::digest_equals(@streamed[..], @contiguous[..]));
+}

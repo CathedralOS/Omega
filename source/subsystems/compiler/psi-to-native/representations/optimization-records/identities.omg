@@ -1,0 +1,135 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/optimization-records/src/identities.rs`.
+// Domain-separated 32-byte BLAKE3 canonical identities for native optimization phases.
+
+use {omega}/language/core/cryptography/blake3.omg;
+
+public const DOMAIN_OPTIMIZATION_UNIT: u8 = 0u8;
+public const DOMAIN_OPTIMIZATION_VALIDATOR: u8 = 1u8;
+public const DOMAIN_ACCEPTED_OBLIGATION_FACT: u8 = 2u8;
+public const DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE: u8 = 3u8;
+public const DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE: u8 = 4u8;
+public const DOMAIN_NATIVE_OPTIMIZATION_PROJECTION: u8 = 5u8;
+
+public data CanonicalIdentityEncoder {
+    hasher: |blake3|::Hasher;
+}
+
+machine domain_label(
+    domain_id: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        domain_id == DOMAIN_OPTIMIZATION_UNIT -> "omega.optimization-unit-identity.v1",
+        domain_id == DOMAIN_OPTIMIZATION_VALIDATOR -> "omega.optimization-validator-identity.v1",
+        domain_id == DOMAIN_ACCEPTED_OBLIGATION_FACT -> "omega.accepted-obligation-fact-identity.v1",
+        domain_id == DOMAIN_OPTIMIZED_BOUNDARY_OCCURRENCE -> "omega.optimized-boundary-occurrence-identity.v2",
+        domain_id == DOMAIN_OPTIMIZED_OPERATOR_OCCURRENCE -> "omega.optimized-operator-occurrence-identity.v2",
+        _ -> "omega.native-optimization-projection-identity.v3"
+    }
+}
+
+machine u64_le_bytes(
+    value: u64
+) -> [u8; 8]
+    reaches none
+{
+    mutable out: [u8; 8];
+    step(@mutable out[..], value, 0u64);
+    out
+
+    machine step(
+        buf: @mutable [u8],
+        value: u64,
+        idx: u64
+    )
+        requires idx <= 8u64, buf.length == 8u64
+        reaches none
+        terminates by 8u64 - idx
+    {
+        transition idx < 8u64 {
+            true -> {
+                let shift: u64 = idx * 8u64;
+                buf[idx] = ((value >> shift) & 255u64) as u8;
+                step(buf, value, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine identity_encoder_init(
+    enc: @mutable CanonicalIdentityEncoder,
+    domain_id: u8,
+    canonical_len: u64
+)
+    terminates?
+{
+    |blake3|::reset(@mutable enc.hasher);
+    |blake3|::update_slice(@mutable enc.hasher, domain_label(domain_id));
+    |blake3|::update_byte(@mutable enc.hasher, 0u8);
+    let len_bytes: [u8; 8] = u64_le_bytes(canonical_len);
+    |blake3|::update_slice(@mutable enc.hasher, @len_bytes[..]);
+}
+
+public machine identity_encoder_update(
+    enc: @mutable CanonicalIdentityEncoder,
+    bytes: @[u8]
+)
+    terminates?
+{
+    |blake3|::update_slice(@mutable enc.hasher, bytes);
+}
+
+public machine identity_encoder_finish(
+    enc: @CanonicalIdentityEncoder
+) -> [u8; 32]
+    terminates?
+{
+    |blake3|::finalize(@enc.hasher)
+}
+
+public machine identity_from_canonical_bytes(
+    domain_id: u8,
+    canonical: @[u8]
+) -> [u8; 32]
+    terminates?
+{
+    mutable enc: CanonicalIdentityEncoder;
+    identity_encoder_init(@mutable enc, domain_id, canonical.length);
+    identity_encoder_update(@mutable enc, canonical);
+    identity_encoder_finish(@enc)
+}
+
+public machine digest_equals(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    reaches none
+{
+    transition a.length == 32u64 && b.length == 32u64 {
+        false -> false,
+        true -> cmp(a, b, 0u64)
+    }
+
+    machine cmp(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= 32u64, a.length == 32u64, b.length == 32u64
+        reaches none
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> true,
+            true -> {
+                transition a[idx] == b[idx] {
+                    false -> false,
+                    true -> cmp(a, b, idx + 1u64)
+                }
+            }
+        }
+    }
+}

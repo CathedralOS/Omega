@@ -30,36 +30,33 @@ pub struct OptimizationWorkBudget {
 }
 
 impl OptimizationWorkBudget {
-    pub fn new(
+    pub const fn new(
         rule_evaluations: u64,
         candidates: u64,
         validation_steps: u64,
         commits: u64,
         iterations: u64,
     ) -> Result<Self, InvalidOptimizationWorkBudget> {
-        let budget = Self {
+        if rule_evaluations == 0
+            || candidates == 0
+            || validation_steps == 0
+            || commits == 0
+            || iterations == 0
+        {
+            return Err(InvalidOptimizationWorkBudget);
+        }
+        Ok(Self {
             rule_evaluations,
             candidates,
             validation_steps,
             commits,
             iterations,
-        };
-        if [
-            budget.rule_evaluations,
-            budget.candidates,
-            budget.validation_steps,
-            budget.commits,
-            budget.iterations,
-        ]
-        .contains(&0)
-        {
-            return Err(InvalidOptimizationWorkBudget);
-        }
-        Ok(budget)
+        })
     }
 
-    pub fn for_extent(self, extent: u64) -> Self {
-        let multiple = extent.div_ceil(OPTIMIZATION_REFERENCE_EXTENT).max(1);
+    pub const fn for_extent(self, extent: u64) -> Self {
+        let blocks = extent.div_ceil(OPTIMIZATION_REFERENCE_EXTENT);
+        let multiple = if blocks == 0 { 1 } else { blocks };
         Self {
             rule_evaluations: self.rule_evaluations.saturating_mul(multiple),
             candidates: self.candidates.saturating_mul(multiple),
@@ -69,7 +66,7 @@ impl OptimizationWorkBudget {
         }
     }
 
-    pub fn encode(self) -> [u8; 40] {
+    pub const fn encode(self) -> [u8; 40] {
         encode_work_counters([
             self.rule_evaluations,
             self.candidates,
@@ -106,7 +103,7 @@ impl OptimizationWorkUsage {
             && self.iterations <= budget.iterations()
     }
 
-    pub fn encode(self) -> [u8; 40] {
+    pub const fn encode(self) -> [u8; 40] {
         encode_work_counters([
             self.rule_evaluations,
             self.candidates,
@@ -117,10 +114,18 @@ impl OptimizationWorkUsage {
     }
 }
 
-fn encode_work_counters(fields: [u64; 5]) -> [u8; 40] {
-    let mut encoded = [0; 40];
-    for (index, value) in fields.into_iter().enumerate() {
-        ::wire::codec_bytes::patch_encoded(&mut encoded, index * 8, value.to_le_bytes());
+const fn encode_work_counters(fields: [u64; 5]) -> [u8; 40] {
+    let mut encoded = [0u8; 40];
+    let mut index = 0;
+    while index < 5 {
+        let bytes = fields[index].to_le_bytes();
+        let base = index * 8;
+        let mut byte = 0;
+        while byte < 8 {
+            encoded[base + byte] = bytes[byte];
+            byte += 1;
+        }
+        index += 1;
     }
     encoded
 }
@@ -211,5 +216,28 @@ mod tests {
                 "over-budget work admitted: {excess:?}"
             );
         }
+    }
+
+    #[test]
+    fn const_budget_and_usage_encoding_produce_exact_le_words() {
+        const BUDGET: OptimizationWorkBudget = match OptimizationWorkBudget::new(1, 2, 3, 4, 258) {
+            Ok(b) => b,
+            Err(_) => panic!("valid const budget"),
+        };
+        const ENCODED: [u8; 40] = BUDGET.encode();
+        assert_eq!(ENCODED[0], 1);
+        assert_eq!(ENCODED[8], 2);
+        assert_eq!(ENCODED[16], 3);
+        assert_eq!(ENCODED[24], 4);
+        assert_eq!(ENCODED[32], 2);
+        assert_eq!(ENCODED[33], 1);
+        let usage = OptimizationWorkUsage {
+            rule_evaluations: 1,
+            candidates: 2,
+            validation_steps: 3,
+            commits: 4,
+            iterations: 258,
+        };
+        assert_eq!(usage.encode(), ENCODED);
     }
 }

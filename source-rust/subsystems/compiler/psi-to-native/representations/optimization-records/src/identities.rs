@@ -59,7 +59,7 @@ macro_rules! canonical_identity {
                 self.0
             }
 
-            pub fn encode(self) -> [u8; IDENTITY_WIDTH] {
+            pub const fn encode(self) -> [u8; IDENTITY_WIDTH] {
                 self.0
             }
         }
