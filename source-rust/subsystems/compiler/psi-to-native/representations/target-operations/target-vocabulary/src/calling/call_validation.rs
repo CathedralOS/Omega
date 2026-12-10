@@ -81,23 +81,23 @@ impl LegalizedScalarCall {
             }
         }
         if !self.access_bindings.is_empty() {
-            let structural = self
-                .arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    crate::LegalizedScalarArgument::Structural { target, .. } => Some(target),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
+            let mut structural = self.arguments.iter().filter_map(|argument| match argument {
+                crate::LegalizedScalarArgument::Structural { target, .. } => Some(target),
+                _ => None,
+            });
             let mut previous = None;
+            let mut next_position = 0usize;
             for (index, binding) in self.access_bindings.iter().enumerate() {
+                if previous.is_some_and(|previous| previous >= binding.argument_index) {
+                    return Err(Error::AccessBinding { binding: index });
+                }
                 let position = usize::try_from(binding.argument_index)
                     .map_err(|_| Error::AccessBinding { binding: index })?;
-                let Some(argument) = structural.get(position) else {
+                let Some(argument) = structural.nth(position - next_position) else {
                     return Err(Error::AccessBinding { binding: index });
                 };
-                if previous.is_some_and(|previous| previous >= binding.argument_index)
-                    || binding.argument_index != binding.input.runtime_position
+                next_position = position + 1;
+                if binding.argument_index != binding.input.runtime_position
                     || self.target != crate::NativeCallTarget::Machine(binding.input.machine)
                     || argument.access != binding.input.access
                     || argument.access == terminal_psi::StructuralAccess::Owned
@@ -232,8 +232,10 @@ fn source_claims_unique(
         }
         return true;
     }
-    let mut seen = std::collections::BTreeSet::new();
-    claim_sources.iter().all(|source| seen.insert(source.claim))
+    let mut claims = Vec::with_capacity(claim_sources.len());
+    claims.extend(claim_sources.iter().map(|source| source.claim));
+    claims.sort_unstable();
+    claims.windows(2).all(|pair| pair[0] != pair[1])
 }
 
 fn validate_completion(

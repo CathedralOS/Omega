@@ -34,6 +34,10 @@ fn the_table_keeps_its_position_among_semantic_and_private_arguments() {
         dispatch: None,
         parameters: &parameters,
     };
+    assert_eq!(passed.semantic_positions(&[]), Some(vec![0, 1, 2, 3]));
     assert_eq!(passed.semantic_positions(&[0, 1]), Some(vec![2, 3]));
+    assert_eq!(passed.semantic_positions(&[0, 3]), Some(vec![1, 2]));
+    assert_eq!(passed.semantic_positions(&[0, 1, 2, 3]), Some(Vec::new()));
+    assert!(passed.semantic_positions(&[2, 1]).is_none());
     assert_eq!(passed.native_ordinal(2), Some(2));
 }

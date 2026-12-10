@@ -8,6 +8,7 @@ use arithmetic.omg as arith;
 use operations.omg as ops;
 use calling.omg as callv;
 use fixed_activation.omg as fact;
+use boundary.omg as bnd;
 
 public trait TargetVocabularyTests {
     machine run()
@@ -683,4 +684,301 @@ public machine test_fixed_activation_encoding_and_frame()
         res_shape
     );
     require_true(!bad_win.valid);
+}
+
+public machine test_boundary_execution_and_realizations()
+    satisfies TargetVocabularyTests::run
+    crashes? Trap
+    terminates?
+{
+    // ProviderExecutionBinding & NativeBindingExecution non-zero invariants.
+    let prov_ok: |bnd|::ProviderExecutionBinding = |bnd|::provider_execution_binding_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    require_true(prov_ok.valid);
+    let prov_bad: |bnd|::ProviderExecutionBinding = |bnd|::provider_execution_binding_new(0u64, 2u64, 3u64, 4u64, 5u64);
+    require_true(!prov_bad.valid);
+
+    let zero32: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let d1: [u8; 32] = sample_digest(1u8);
+    let d2: [u8; 32] = sample_digest(2u8);
+    let d3: [u8; 32] = sample_digest(3u8);
+    let nbe_ok: |bnd|::NativeBindingExecution = |bnd|::native_binding_execution_new(d1, d2, d3);
+    require_true(nbe_ok.valid);
+    let nbe_bad: |bnd|::NativeBindingExecution = |bnd|::native_binding_execution_new(zero32, d2, d3);
+    require_true(!nbe_bad.valid);
+
+    // Exhaustive round-trip over all 73 append-only IEEE float arithmetic ordinals (0..=72).
+    verify_all_float_ordinals(0u8);
+
+    // Spot-check pinned append-only ordinals from Rust execution::tests.
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_simple(|bnd|::FOP_MULTIPLY_THEN_ADD)) == 30u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_simple(|bnd|::FOP_IS_NAN)) == 31u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_simple(|bnd|::FOP_IS_INFINITE)) == 32u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_from_integer(|bnd|::FLOAT_CARRIER_U64)) == 33u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_simple(|bnd|::FOP_FUSED_MULTIPLY_ADD)) == 44u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_truncate(|bnd|::FLOAT_CARRIER_U64, |bnd|::FLOAT_TO_INT_TRAPPING)) == 43u8);
+    require_true(|bnd|::ieee_float_op_ordinal(|bnd|::ieee_float_op_directed_fma(|bnd|::ROUND_TOWARD_NEGATIVE)) == 72u8);
+
+    // Rounding direction, operand count, and signature matching.
+    let dir_add: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_directed_binary(|bnd|::FLOAT_BIN_ADD, |bnd|::ROUND_TOWARD_ZERO);
+    require_true(|bnd|::ieee_float_op_rounding_direction(dir_add) == |bnd|::ROUND_TOWARD_ZERO);
+    require_true(|bnd|::ieee_float_op_rounding_direction(|bnd|::ieee_float_op_simple(|bnd|::FOP_ADD)) == |bnd|::ROUND_NONE);
+    let f64_ty: |bnd|::ScalarTypeDesc = |bnd|::ScalarTypeDesc { kind: |ops|::SCALAR_FLOAT, signed: false, bits: 64u16 };
+    let f32_ty: |bnd|::ScalarTypeDesc = |bnd|::ScalarTypeDesc { kind: |ops|::SCALAR_FLOAT, signed: false, bits: 32u16 };
+    let bool_ty: |bnd|::ScalarTypeDesc = |bnd|::ScalarTypeDesc { kind: |ops|::SCALAR_BOOL, signed: false, bits: 1u16 };
+    let u64_ty: |bnd|::ScalarTypeDesc = |bnd|::ScalarTypeDesc { kind: |ops|::SCALAR_INTEGER, signed: false, bits: 64u16 };
+    let fma_params: [|bnd|::ScalarTypeDesc; 3] = [f64_ty, f64_ty, f64_ty];
+    require_true(|bnd|::ieee_float_op_signature_matches(
+        |bnd|::ieee_float_op_simple(|bnd|::FOP_FUSED_MULTIPLY_ADD),
+        |bnd|::FLOAT_FMT_BINARY64,
+        @fma_params[..],
+        f64_ty
+    ));
+    let conv_params: [|bnd|::ScalarTypeDesc; 1] = [f32_ty];
+    require_true(|bnd|::ieee_float_op_signature_matches(
+        |bnd|::ieee_float_op_simple(|bnd|::FOP_CONVERT_FORMAT),
+        |bnd|::FLOAT_FMT_BINARY64,
+        @conv_params[..],
+        f64_ty
+    ));
+    let cmp_params: [|bnd|::ScalarTypeDesc; 2] = [f64_ty, f64_ty];
+    require_true(|bnd|::ieee_float_op_signature_matches(
+        |bnd|::ieee_float_op_compare(|bnd|::FLOAT_CMP_LESS),
+        |bnd|::FLOAT_FMT_BINARY64,
+        @cmp_params[..],
+        bool_ty
+    ));
+    let cls_params: [|bnd|::ScalarTypeDesc; 1] = [f64_ty];
+    require_true(|bnd|::ieee_float_op_signature_matches(|bnd|::ieee_float_op_simple(|bnd|::FOP_CLASSIFY), |bnd|::FLOAT_FMT_BINARY64, @cls_params[..], u64_ty));
+
+    // Conventional FloatClass & atomic-once sum geometries.
+    let fc_counts: [u32; 5] = [0u32, 1u32, 1u32, 1u32, 1u32];
+    let fc_bools: [bool; 5] = [false, true, true, true, true];
+    let fc_ok: |bnd|::ConventionalSumGeometry = |bnd|::conventional_float_class_layout(true, @fc_counts[..], @fc_bools[..]);
+    require_true(fc_ok.valid && fc_ok.byte_size == 8u32 && fc_ok.alignment == 4u16 && fc_ok.payload_byte_offset == 4u32 && fc_ok.payload_byte_size == 1u32);
+    let fc_bad_counts: [u32; 5] = [1u32, 1u32, 1u32, 1u32, 1u32];
+    require_true(!|bnd|::conventional_float_class_layout(true, @fc_bad_counts[..], @fc_bools[..]).valid);
+    require_true(!|bnd|::conventional_float_class_layout(false, @fc_counts[..], @fc_bools[..]).valid);
+
+    let u32_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 32u16
+    };
+    let u64_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let addr_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_ADDRESS,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let ao32: |bnd|::ConventionalSumGeometry = |bnd|::conventional_atomic_once_layout(u32_desc, true);
+    require_true(ao32.valid && ao32.byte_size == 8u32 && ao32.alignment == 4u16 && ao32.payload_byte_offset == 4u32);
+    let ao64: |bnd|::ConventionalSumGeometry = |bnd|::conventional_atomic_once_layout(u64_desc, true);
+    require_true(ao64.valid && ao64.byte_size == 16u32 && ao64.alignment == 8u16 && ao64.payload_byte_offset == 8u32);
+    require_true(!|bnd|::conventional_atomic_once_layout(addr_desc, true).valid);
+
+    // Hosted intrinsic target support + retired HostedReadByte.
+    let linux_x64: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let linux_arm64: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    let wasm32: |tp|::NativeTarget = |tp|::target_wasm32_wasi();
+    require_true(|bnd|::hosted_exit_process_supports_target(linux_x64));
+    require_true(|bnd|::hosted_write_byte_supports_target(linux_arm64));
+    require_true(!|bnd|::hosted_read_byte_supports_target(linux_x64));
+    require_true(!|bnd|::hosted_read_byte_supports_target(linux_arm64));
+    require_true(!|bnd|::hosted_exit_process_supports_target(wasm32));
+
+    // NearestIeeeFloatRealization target matrix.
+    let fma_base: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
+        op: |bnd|::ieee_float_op_simple(|bnd|::FOP_FUSED_MULTIPLY_ADD),
+        format: |bnd|::FLOAT_FMT_BINARY64,
+        has_x86_scalar_fma: false,
+        x86_fma_profile: |tp|::PROFILE_NONE
+    };
+    require_true(|bnd|::nearest_ieee_float_supports_target(fma_base, linux_arm64));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, linux_x64));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(fma_base, wasm32));
+    let fma_x86: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
+        op: |bnd|::ieee_float_op_simple(|bnd|::FOP_FUSED_MULTIPLY_ADD),
+        format: |bnd|::FLOAT_FMT_BINARY64,
+        has_x86_scalar_fma: true,
+        x86_fma_profile: |tp|::PROFILE_LINUX_X64
+    };
+    require_true(|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_x64));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(fma_x86, linux_arm64));
+    let dir_bin: |bnd|::NearestIeeeFloatRealization = |bnd|::NearestIeeeFloatRealization {
+        op: dir_add,
+        format: |bnd|::FLOAT_FMT_BINARY64,
+        has_x86_scalar_fma: false,
+        x86_fma_profile: |tp|::PROFILE_NONE
+    };
+    require_true(|bnd|::nearest_ieee_float_supports_target(dir_bin, linux_x64));
+    require_true(!|bnd|::nearest_ieee_float_supports_target(dir_bin, wasm32));
+
+    // CompilerImport & NativeBindingStack + TableBindingSource commitments.
+    require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_WINDOWS_X64) == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
+    require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_WINDOWS_ARM64) == |bnd|::COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT);
+    require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_LINUX_X64) == |bnd|::COMPILER_IMPORT_NONE);
+    require_true(|bnd|::compiler_import_from_tag(0u8) == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
+    require_true(|bnd|::compiler_import_from_tag(2u8) == |bnd|::COMPILER_IMPORT_NONE);
+    require_true(|bnd|::compiler_import_target(|bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT) == |tp|::PROFILE_WINDOWS_X64);
+
+    let fe_prov: |bnd|::NormalizedForeignExecution = |bnd|::NormalizedForeignExecution {
+        kind: |bnd|::FOREIGN_EXEC_PROVIDER_PLAN,
+        provider_report: 42u64,
+        commitment_or_receipt: d1
+    };
+    require_true(|bnd|::foreign_execution_is_complete(fe_prov));
+    require_true(|bnd|::foreign_execution_provider_report(fe_prov).some && |bnd|::foreign_execution_provider_report(fe_prov).value == 42u64);
+    let fe_bad: |bnd|::NormalizedForeignExecution = |bnd|::NormalizedForeignExecution {
+        kind: |bnd|::FOREIGN_EXEC_PROVIDER_PLAN,
+        provider_report: 0u64,
+        commitment_or_receipt: d1
+    };
+    require_true(!|bnd|::foreign_execution_is_complete(fe_bad));
+    require_true(|bnd|::mechanism_requires_fp_control_preservation(|bnd|::MECH_IMPORT));
+    require_true(!|bnd|::mechanism_requires_fp_control_preservation(|bnd|::MECH_SYSTEM_CALL));
+
+    let exit_exec: |bnd|::BoundaryExecutionBinding = |bnd|::BoundaryExecutionBinding {
+        kind: |bnd|::BEXEC_COMPILER_BUILTIN,
+        builtin_kind: |bnd|::BUILTIN_HOSTED_EXIT_PROCESS_I32,
+        fixed_activation: |fact|::FixedActivationBinding { boundary: 0u64, operation: 0u8 },
+        provider: prov_ok,
+        native_binding: nbe_ok
+    };
+    let ext_imp: |bnd|::ExternalExecutionBinding = |bnd|::normalized_foreign_external_execution(
+        exit_exec,
+        |bnd|::MECH_COMPILER_IMPORT,
+        |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT
+    );
+    require_true(ext_imp.kind == |bnd|::EXT_EXEC_COMPILER_IMPORT && ext_imp.compiler_import == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
+
+    let hosted_stack: |bnd|::NativeBindingStack = |bnd|::native_binding_stack_for_requirement(|tp|::PROFILE_LINUX_X64, nbe_ok, 0u64);
+    require_true(hosted_stack.valid && hosted_stack.kind == |bnd|::STACK_HOSTED);
+    require_true(|bnd|::native_binding_stack_permits(hosted_stack, |tp|::PROFILE_LINUX_X64, @d1));
+    let uefi_zero: |bnd|::NativeBindingStack = |bnd|::native_binding_stack_for_requirement(|tp|::PROFILE_UEFI_X64, nbe_ok, 0u64);
+    require_true(!uefi_zero.valid);
+    let bounded_stack: |bnd|::NativeBindingStack = |bnd|::native_binding_stack_for_requirement(|tp|::PROFILE_UEFI_X64, nbe_ok, 4096u64);
+    require_true(bounded_stack.valid && bounded_stack.kind == |bnd|::STACK_BOUNDED);
+    require_true(|bnd|::native_binding_stack_permits(bounded_stack, |tp|::PROFILE_UEFI_X64, @d1));
+    require_true(!|bnd|::native_binding_stack_permits(bounded_stack, |tp|::PROFILE_UEFI_X64, @d2));
+
+    mutable enc: |de|::DomainDigestEncoder;
+    let sc_hosted: [u8; 32] = |bnd|::native_binding_stack_commitment(@mutable enc, hosted_stack);
+    let sc_bounded: [u8; 32] = |bnd|::native_binding_stack_commitment(@mutable enc, bounded_stack);
+    require_true(!|pubf|::digest32_eq(@sc_hosted, @sc_bounded));
+    let tb_prov: [u8; 32] = |bnd|::table_binding_source_commitment(@mutable enc, |bnd|::TABLE_SRC_PROVIDER, @d1, hosted_stack, @d1, "req.a");
+    let tb_build: [u8; 32] = |bnd|::table_binding_source_commitment(@mutable enc, |bnd|::TABLE_SRC_BUILD_BINDING, @d1, bounded_stack, @d1, "req.a");
+    require_true(!|pubf|::digest32_eq(@tb_prov, @tb_build));
+
+    // ForeignCallOperands & O(N) semantic_positions (mirrors operand_tests.rs 1:1).
+    let dummy_pl: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
+        shape: |callv|::AbiValueShape {
+            class: |callv|::VCLASS_INTEGER,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        loc_start: 0u64,
+        loc_len: 0u64
+    };
+    let dummy_loc: |callv|::ValueLocationDesc = |callv|::ValueLocationDesc {
+        kind: |callv|::VLOC_REGISTER,
+        register_id: 11u32,
+        stack_byte_offset: 0u32,
+        value_byte_offset: 0u32,
+        byte_size: 8u32,
+        alignment: 8u16,
+        has_copy_stack_offset: false
+    };
+    let fops_disp: |bnd|::ForeignCallOperandsSummary = |bnd|::ForeignCallOperandsSummary {
+        has_dispatch: true,
+        dispatch_index: 2u64,
+        dispatch_placement: dummy_pl,
+        dispatch_location: dummy_loc,
+        parameter_count: 4u64
+    };
+    require_true(|bnd|::foreign_call_operands_len(fops_disp) == 5u64);
+    require_true(!|bnd|::foreign_call_operands_native_ordinal(fops_disp, 2u64).some);
+    require_true(|bnd|::foreign_call_operands_native_ordinal(fops_disp, 3u64).some && |bnd|::foreign_call_operands_native_ordinal(fops_disp, 3u64).value == 2u64);
+    require_true(|bnd|::operand_for_native_ordinal(true, 2u64, 1u64) == 1u64);
+    require_true(|bnd|::operand_for_native_ordinal(true, 2u64, 2u64) == 3u64);
+
+    mutable pos_out: [u64; 8];
+    let priv_ok: [u64; 3] = [0u64, 1u64, 4u64];
+    let r_ok: |bnd|::SemanticPositionsResult = |bnd|::foreign_call_operands_semantic_positions(fops_disp, @priv_ok[..], @mutable pos_out[..]);
+    require_true(r_ok.valid && r_ok.count == 2u64 && pos_out[0u64] == 2u64 && pos_out[1u64] == 3u64);
+    let priv_disp: [u64; 1] = [2u64];
+    require_true(!|bnd|::foreign_call_operands_semantic_positions(fops_disp, @priv_disp[..], @mutable pos_out[..]).valid);
+    let priv_dup: [u64; 2] = [0u64, 0u64];
+    require_true(!|bnd|::foreign_call_operands_semantic_positions(fops_disp, @priv_dup[..], @mutable pos_out[..]).valid);
+    let priv_oob: [u64; 1] = [5u64];
+    require_true(!|bnd|::foreign_call_operands_semantic_positions(fops_disp, @priv_oob[..], @mutable pos_out[..]).valid);
+
+    let fops_plain: |bnd|::ForeignCallOperandsSummary = |bnd|::ForeignCallOperandsSummary {
+        has_dispatch: false,
+        dispatch_index: 0u64,
+        dispatch_placement: dummy_pl,
+        dispatch_location: dummy_loc,
+        parameter_count: 4u64
+    };
+    let priv_empty: [u64; 1] = [0u64];
+    let r_all: |bnd|::SemanticPositionsResult = |bnd|::foreign_call_operands_semantic_positions(fops_plain, @priv_empty[0..0], @mutable pos_out[..]);
+    require_true(r_all.valid && r_all.count == 4u64 && pos_out[0u64] == 0u64 && pos_out[3u64] == 3u64);
+
+    // Component slot matching.
+    let provider_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: d1 };
+    let slot_digest: [u8; 32] = |bnd|::native_binding_stack_commitment(@mutable enc, hosted_stack);
+    require_true(!|bnd|::component_slot_matches_provider(@mutable enc, provider_id, @zero32, @slot_digest));
+
+    machine verify_all_float_ordinals(
+        ord: u8
+    )
+        crashes? Trap
+        terminates?
+    {
+        transition ord < |bnd|::IEEE_FLOAT_ARITH_OP_COUNT {
+            true -> {
+                let op: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_from_ordinal(ord);
+                require_true(|bnd|::ieee_float_op_ordinal(op) == ord);
+                verify_all_float_ordinals(ord + 1u8)
+            },
+            _ -> {
+            }
+        }
+    }
 }

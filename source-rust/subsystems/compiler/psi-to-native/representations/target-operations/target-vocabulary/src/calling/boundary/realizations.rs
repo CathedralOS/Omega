@@ -655,12 +655,19 @@ impl NormalizedForeignCallBinding {
                     && call.entry_control == EntryControl::CallReturn
                     && self
                         .table_operand_index()
-                        .is_none_or(|index| index < self.operand_placements().len())
+                        .is_none_or(|index| index < self.operand_count())
             }
             NormalizedForeignCallMechanism::SystemCall(binding) => {
                 let Some(policy) = CallingPolicy::native_syscall_for_target(target) else {
                     return false;
                 };
+                if binding.number < 0
+                    || binding.requirement_identity.is_empty()
+                    || !binding.execution.is_complete()
+                    || call.policy != policy
+                {
+                    return false;
+                }
                 let signature = CallSignature {
                     parameters: call
                         .parameters
@@ -669,13 +676,14 @@ impl NormalizedForeignCallBinding {
                         .collect(),
                     result: call.result.as_ref().map(|result| result.shape),
                 };
-                binding.number >= 0
-                    && !binding.requirement_identity.is_empty()
-                    && binding.execution.is_complete()
-                    && calling_conventions::evaluate_call_plan(policy, &signature).as_ref()
-                        == Ok(call)
+                calling_conventions::evaluate_call_plan(policy, &signature).as_ref() == Ok(call)
             }
         }
+    }
+
+    pub fn operand_count(&self) -> usize {
+        self.boundary_entry_plan.call.parameters.len()
+            + usize::from(self.dispatch_only_operand().is_some())
     }
 
     pub fn fixed_activation(&self) -> Option<&crate::FixedActivationCall> {
@@ -797,18 +805,22 @@ impl ForeignCallOperands<'_> {
     /// Maps semantic parameters to full operand indices, skipping sorted
     /// `private` callback slots (which already account for any dispatch slot).
     pub fn semantic_positions(&self, private: &[usize]) -> Option<Vec<usize>> {
+        let total = self.len();
         if private.windows(2).any(|pair| pair[0] >= pair[1])
             || private
                 .iter()
-                .any(|&index| index >= self.len() || self.native_ordinal(index).is_none())
+                .any(|&index| index >= total || self.native_ordinal(index).is_none())
         {
             return None;
         }
-        Some(
-            (0..self.len())
-                .filter(|index| private.binary_search(index).is_err())
-                .collect(),
-        )
+        let mut positions = Vec::with_capacity(total.saturating_sub(private.len()));
+        let mut cursor = 0usize;
+        for &skip in private {
+            positions.extend(cursor..skip);
+            cursor = skip + 1;
+        }
+        positions.extend(cursor..total);
+        Some(positions)
     }
 
     pub fn native_ordinal(&self, operand_index: usize) -> Option<usize> {
