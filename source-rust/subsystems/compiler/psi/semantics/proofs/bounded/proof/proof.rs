@@ -1,9 +1,9 @@
 /*
-    Explicit `ProofNode` proof_evidence traversal, local rule verification,
+    Explicit `ProofNode` proof evidence traversal, local rule verification,
     trust-closure recording (`ProofEvidenceAcceptance`), and mathematical-core
     re-decision.
 
-    We walk bounded proof_evidence in scoped postorder on an explicit work stack,
+    We walk bounded proof evidence in scoped postorder on an explicit work stack,
     verify propositional, equality, integer-order, and integer-bound rules
     against their cited premises, and require agreement from the common
     mathematical core on every covered proof_evidence.

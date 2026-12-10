@@ -18,7 +18,7 @@ use terminal_check_tables::{
 use terminal_psi::{TerminalMachine, TerminalModule};
 
 /// A published `ensures` clause holds when every `Destination::Return` edge
-/// has a proof evidence-discharged `NormalGuarantee` for it naming this
+/// has a proved `NormalGuarantee` for it naming this
 /// published identity; vacuously when there is no return edge.
 /// control_flow.md: "All normal returns, including returns after a cycle,
 /// must establish the published guarantees."

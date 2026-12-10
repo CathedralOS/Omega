@@ -1,6 +1,6 @@
 /*
 We bind mathematical proof arguments to the source carriers and invocation
-slots expected by the receiver. We then replay the decoded proof_evidence and
+slots expected by the receiver. We then replay the decoded proof evidence and
 check their used assumptions against the receiver's grants.
 */
 

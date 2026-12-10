@@ -97,7 +97,8 @@ fn mathematical_strict_order_weakens_across_carriers_only_at_its_own_endpoints()
             },
         };
         assert_eq!(
-            check_proof_evidence(&ctx, &expected, std::slice::from_ref(&premise), &[], &proof).is_ok(),
+            check_proof_evidence(&ctx, &expected, std::slice::from_ref(&premise), &[], &proof)
+                .is_ok(),
             accepted
         );
     }

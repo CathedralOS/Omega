@@ -107,8 +107,8 @@ pub use sections::semantic_module::provider_candidate_wire::{
 pub use codec_error::CodecError;
 pub use obligation_evidence::{
     EncodedOperationEvidence, EvidenceSealList, EvidenceSealValidationError, EvidenceSealValidator,
-    EvidenceSeals, ObligationEvidenceSeal, canonical_proof_evidence_bytes, decode_operation_evidence,
-    encode_operation_evidence,
+    EvidenceSeals, ObligationEvidenceSeal, canonical_proof_evidence_bytes,
+    decode_operation_evidence, encode_operation_evidence,
 };
 pub use observation_profile::{
     OBSERVATION_PROFILE_DOMAIN, OBSERVATION_PROFILE_SCHEMA_VERSION, ObservationBoundaryCrashSite,

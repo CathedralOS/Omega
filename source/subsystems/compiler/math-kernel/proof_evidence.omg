@@ -262,7 +262,7 @@ public machine share_proof_evidence_in_place(
     machine canonicalize_postorder(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
         // Deduplicate postorder handles via small open-addressed scan and rewrite proof evidence handles.
         mark_canon(ks, 0, plen);
-        rewrite_cert(ks, evidence);
+        rewrite_evidence(ks, evidence);
         dag_reset(ks);
         |lvl|::ERR_OK
     }
@@ -285,7 +285,7 @@ public machine share_proof_evidence_in_place(
         ks.dag_canon[h] = h;
         mark_canon(ks, i + 1, plen)
     }
-    machine rewrite_cert(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence) terminates? {
+    machine rewrite_evidence(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence) terminates? {
         let t: u32 = evidence.term;
         let e: u32 = evidence.expected;
         transition t < 16384 && e < 16384 {
@@ -813,7 +813,7 @@ machine slice_has_quotient(decls: @[MathDeclDesc]) -> bool terminates? {
 
 // Walk parsed `theorem` / `axiom` / `inductive` / `quotient` / `proof_term`
 // declarations, lower them into `TermArena` + `SignatureArena`, check them
-// through `typing.omg` / `inductive.omg` / `quotient.omg` / `cert_closed`,
+// through `typing.omg` / `inductive.omg` / `quotient.omg` / `closed_proof_evidence`,
 // and fail closed (`res.err != ERR_OK`) on any ill-typed proof or invalid decl.
 public machine verify_math_decl_slice(
     ks: @mutable MathKernelState,

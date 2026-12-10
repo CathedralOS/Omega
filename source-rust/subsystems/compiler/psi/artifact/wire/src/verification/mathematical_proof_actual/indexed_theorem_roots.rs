@@ -67,7 +67,8 @@ pub fn verify_indexed_theorem_roots(
             return Err(Error::SourceCarrierMismatch);
         }
         matched[*position] = true;
-        let decoded = decode_mathematical_proof_evidence(&actual.proof_evidence).map_err(Error::Wire)?;
+        let decoded =
+            decode_mathematical_proof_evidence(&actual.proof_evidence).map_err(Error::Wire)?;
         let expected_judgment =
             decode_mathematical_proof_evidence(&trusted.proof_evidence).map_err(Error::Wire)?;
         if !decoded.proof_evidence.context.is_empty()

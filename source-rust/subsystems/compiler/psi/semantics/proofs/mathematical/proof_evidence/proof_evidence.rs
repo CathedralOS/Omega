@@ -138,7 +138,8 @@ pub(crate) fn verify_mathematical_proof_evidence_returning_signature(
         arena
             .try_node(proof_evidence.expected)
             .ok_or(CoreError::DummyTerm)?;
-        return verify_shared_proof_evidence_returning_signature(arena, proof_evidence, budget).map(Some);
+        return verify_shared_proof_evidence_returning_signature(arena, proof_evidence, budget)
+            .map(Some);
     }
     // Keep shared syntax and inferred error terms in the caller's arena.
     let shared = batch::share_proof_evidence_in_place(arena, proof_evidence)?;
@@ -151,7 +152,8 @@ pub fn verify_mathematical_proof_evidence(
     proof_evidence: &MathematicalProofEvidence,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget).map(|_| ())
+    verify_mathematical_proof_evidence_returning_signature(arena, proof_evidence, budget)
+        .map(|_| ())
 }
 
 pub fn proof_evidence_assumption_closure(

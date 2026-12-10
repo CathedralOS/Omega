@@ -10,8 +10,8 @@ use super::{
     IntegerAffineWitnessError, IntegerCastBoundConversionError, IntegerCastChainWitnessError,
     IntegerCorrelatedForbiddenRootConversionError, IntegerCorrelatedForbiddenRootWitnessError,
     MathematicalCoreDecision, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
-    ValueId, accept_proof_evidence, accept_proof_evidence_with_machine_parameters, check_proof_evidence,
-    lift_fixed_integer_relation,
+    ValueId, accept_proof_evidence, accept_proof_evidence_with_machine_parameters,
+    check_proof_evidence, lift_fixed_integer_relation,
 };
 use crate::IntegerAffineWitness;
 use crate::{

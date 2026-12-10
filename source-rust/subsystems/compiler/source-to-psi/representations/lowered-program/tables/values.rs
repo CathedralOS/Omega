@@ -172,7 +172,7 @@ pub enum Justification {
     /// lifetime and mutation rules as for named calls", and "The right
     /// operand of `&&` may use the left operand's true-path facts; `||` may
     /// use its false-path facts." `wiki/spec/proofs/classicality.md` lists
-    /// `fact:branch-condition-transport` as proof evidence-gated.
+    /// `fact:branch-condition-transport` as proof-gated.
     /// `fact_validity.md` has no sentence on it; its availability is ordinary
     /// dominance from the edge.
     BranchCondition { edge: EdgeId, holds: bool },

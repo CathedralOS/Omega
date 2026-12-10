@@ -12,7 +12,7 @@ use loading_and_sections.omg as wire;
 public const EVIDENCE_SEAL_DOMAIN_LEN: u64 = 36u64;
 
 public const VERIFY_OK: u8 = 0u8;
-public const VERIFY_ERR_EMPTY_WITH_CERT: u8 = 1u8;
+public const VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE: u8 = 1u8;
 public const VERIFY_ERR_UNORDERED_DECLARATIONS: u8 = 2u8;
 public const VERIFY_ERR_INVALID_ORIGINS: u8 = 3u8;
 public const VERIFY_ERR_EMPTY_IDENTITY: u8 = 4u8;
@@ -141,7 +141,7 @@ public machine validate_identity_formation_rows(
     match rows.length == 0u64 {
         true ->
             match has_proof_evidence {
-                true -> VERIFY_ERR_EMPTY_WITH_CERT,
+                true -> VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE,
                 _ -> VERIFY_OK
             },
         _ -> check_row(rows, origins, signature_len, 0u64, false, 0u32)

@@ -39,8 +39,14 @@ fn receive_catalog(
     let mut decoded = decode_mathematical_proof_evidence(&catalog.proof_evidence)?;
     if decoded.proof_evidence.level_arity != 0
         || !decoded.proof_evidence.context.is_empty()
-        || !matches!(decoded.arena.get(decoded.proof_evidence.term), Term::TwoZero)
-        || !matches!(decoded.arena.get(decoded.proof_evidence.expected), Term::Two)
+        || !matches!(
+            decoded.arena.get(decoded.proof_evidence.term),
+            Term::TwoZero
+        )
+        || !matches!(
+            decoded.arena.get(decoded.proof_evidence.expected),
+            Term::Two
+        )
     {
         return Err(fail(
             "Id formation catalog is not a closed signature judgment",

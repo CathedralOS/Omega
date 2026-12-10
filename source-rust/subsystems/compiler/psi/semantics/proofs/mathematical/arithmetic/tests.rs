@@ -1441,19 +1441,19 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
     // Zero-assumption tail definition referencing only prefix constants.
     let expected_zero = arena.apply_binary(le, zero, zero);
     let proof_zero = arena.apply_arguments(refl, &[zero]);
-    let zero_cert = crate::MathematicalProofEvidence::with_signature(
+    let zero_evidence = crate::MathematicalProofEvidence::with_signature(
         decls.clone(),
         Vec::new(),
         proof_zero,
         expected_zero,
     );
     let fast_zero = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &zero_cert, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(&mut arena, &zero_evidence, &mut Budget::default())
         .expect("zero-assumption tail verifies");
     assert_eq!(fast_zero, 0);
     assert_eq!(
-        prefix.proof_evidence_assumption_closure_count(&arena, &zero_cert),
-        crate::proof_evidence_assumption_closure_count(&arena, &zero_cert)
+        prefix.proof_evidence_assumption_closure_count(&arena, &zero_evidence),
+        crate::proof_evidence_assumption_closure_count(&arena, &zero_evidence)
     );
 
     // Tail assumption referenced through a tail definition must be counted exactly.
@@ -1471,20 +1471,20 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
         declaration: def_pos,
         levels: Vec::new(),
     });
-    let one_cert =
+    let one_evidence =
         crate::MathematicalProofEvidence::with_signature(decls, Vec::new(), def_ref, expected_x);
     let fast_one = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &one_cert, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(&mut arena, &one_evidence, &mut Budget::default())
         .expect("one-assumption tail verifies");
     assert_eq!(fast_one, 1);
     assert_eq!(
-        prefix.proof_evidence_assumption_closure_count(&arena, &one_cert),
-        crate::proof_evidence_assumption_closure_count(&arena, &one_cert)
+        prefix.proof_evidence_assumption_closure_count(&arena, &one_evidence),
+        crate::proof_evidence_assumption_closure_count(&arena, &one_evidence)
     );
 
     // Negative: replacing a prefix declaration with an assumption must fall back
     // and count the prefix assumption instead of trusting the prefix shortcut.
-    let mut tampered = zero_cert.clone();
+    let mut tampered = zero_evidence.clone();
     tampered.signature[core.int_zero as usize] = Declaration::assumption(0, int_ty);
     assert_eq!(
         prefix.proof_evidence_assumption_closure_count(&arena, &tampered),
@@ -1495,7 +1495,7 @@ fn prefix_assumption_closure_count_matches_full_walk_and_falls_back_on_mismatch(
         crate::proof_evidence_assumption_closure_count(&arena, &tampered)
     );
     // And verification rejects an ill-typed tampered prefix declaration.
-    let mut bad_prefix = zero_cert;
+    let mut bad_prefix = zero_evidence;
     bad_prefix.signature[core.int_zero as usize].body = Some(le);
     assert!(
         prefix
@@ -1549,10 +1549,10 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     }
     let expected = arena.apply_binary(le, cur, cur);
     let proof = arena.apply_arguments(refl, &[cur]);
-    let valid_cert =
+    let valid_evidence =
         crate::MathematicalProofEvidence::with_signature(decls.clone(), Vec::new(), proof, expected);
     let assumptions = prefix
-        .verify_proof_evidence_with_assumption_count(&mut arena, &valid_cert, &mut Budget::default())
+        .verify_proof_evidence_with_assumption_count(&mut arena, &valid_evidence, &mut Budget::default())
         .expect("valid delta tail verifies on Standard prefix");
     assert_eq!(assumptions, 0);
 
@@ -1560,13 +1560,13 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
     let mut bad_def_decls = decls.clone();
     let two_zero = arena.insert(Term::TwoZero);
     bad_def_decls.push(Declaration::definition(0, int_ty, two_zero));
-    let bad_def_cert =
+    let bad_def_evidence =
         crate::MathematicalProofEvidence::with_signature(bad_def_decls, Vec::new(), proof, expected);
     assert!(
         prefix
             .verify_proof_evidence_with_assumption_count(
                 &mut arena,
-                &bad_def_cert,
+                &bad_def_evidence,
                 &mut Budget::default(),
             )
             .is_err(),
@@ -1580,13 +1580,13 @@ fn delta_signature_and_checked_env_verify_valid_tails_and_refuse_ill_typed_or_un
         levels: Vec::new(),
     });
     let wrong_expected = arena.apply_binary(le, cur, zero);
-    let bad_goal_cert =
+    let bad_goal_evidence =
         crate::MathematicalProofEvidence::with_signature(decls, Vec::new(), proof, wrong_expected);
     assert!(
         matches!(
             prefix.verify_proof_evidence_with_assumption_count(
                 &mut arena,
-                &bad_goal_cert,
+                &bad_goal_evidence,
                 &mut Budget::default(),
             ),
             Err(crate::CoreError::TypeMismatch { .. })

@@ -150,7 +150,7 @@ still require the explicit admissions listed above.
 
 Every reconstructed fact that `SemanticAxiom` may cite falls into one of the
 following exhaustive categories, distinguishing explicitly trusted
-reconstructions from proof evidence-gated derivations:
+reconstructions from proof-gated derivations:
 
 | Inventory member(s) | Foundation | Note |
 | ------------------- | ---------- | ---- |
@@ -159,11 +159,11 @@ reconstructions from proof evidence-gated derivations:
 | `fact:semantic-axiom-roster` | Trusted admission | Ordered, deduplicated proposition set cited by `SemanticAxiom` indices; dominance-order traversal decides membership, not equality. |
 | `fact:goal-free-scalar-result`, `fact:scalar-carrier-bounds`, `fact:integer-structural-field-read-range`, `fact:field-store-leaf-equation`, `fact:structural-case-arm` | Trusted admission | Emits result-equality, carrier-bound, and establishment propositions into the axiom roster. |
 | `fact:call-{parameter-instantiation, requires-instantiation, ensures-import}`, `fact:content-partition-composition`, `fact:successor-parameter-binding` | Trusted admission | Call-frame premise transport: adds parameter-binding equations and rewritten ensures/requires to the axiom set by reconstruction authority. |
-| `fact:boolean-polarity-implications`, `fact:successor-path-transport`, `fact:branch-condition-transport`, `fact:header-invariant-members` | Constructive (proof evidence-gated) | Every emitted fact must carry its own canonical proof evidence accepted by the proof checker before joining a premise roster—a re-decided derivation, not a trusted premise. |
+| `fact:boolean-polarity-implications`, `fact:successor-path-transport`, `fact:branch-condition-transport`, `fact:header-invariant-members` | Constructive (proof-gated) | Every emitted fact must carry its own canonical proof evidence accepted by the proof checker before joining a premise roster—a re-decided derivation, not a trusted premise. |
 | Licensed premise introductions inside `successor-path-transport` and `branch-condition` | Trusted admission | Explicitly enumerated residues admitted on the row: unrejected fixed-shape restatement, literal-adjacency disequality strengthening, equal-terms unsatisfiable arm falsehood, and backward-only boundary truth. |
 | `fact:borrowed-storage-restoration-debt`, `fact:crash-site-retention`, `fact:proof-bearing-scalar-goal`, `fact:record-establishment`, `fact:scalar-case-establishment`, `fact:byte-extent-length`, `fact:structural-effect-observation`, `fact:return-result-binding` | Trusted admission | Reconstructed debt, retention, goal, and establishment propositions; the canonical-goal row fixes which proposition a producer may choose. |
 
-Proof evidence-gated rows require checked derivations from the classified rules and
+Proof-gated rows require checked derivations from the classified rules and
 keep their premise dependencies. Trusted rows record their admissions. Listing
 these routes exposes the trust boundary for review, but exhaustiveness alone
 does not prove that reconstruction or rule implementations honor the boundary.

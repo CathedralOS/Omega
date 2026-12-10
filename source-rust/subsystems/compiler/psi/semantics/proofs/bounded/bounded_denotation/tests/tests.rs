@@ -590,7 +590,9 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         levels: Vec::new(),
     });
     tampered.signature[one_decl as usize].body = Some(zero);
-    assert!(verify_mathematical_proof_evidence(&mut d_ord.arena, &tampered, &mut budget()).is_err());
+    assert!(
+        verify_mathematical_proof_evidence(&mut d_ord.arena, &tampered, &mut budget()).is_err()
+    );
 
     // Truth has empty signature and empty closure
     let d_t = verify_ok(
@@ -632,7 +634,10 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
         },
     );
     let d_sym = verify_and_forge(&ctx, &eyx, std::slice::from_ref(&exy), &[], &sym);
-    assert_eq!(d_sym.arena.get(d_sym.proof_evidence.term), Term::Variable(0));
+    assert_eq!(
+        d_sym.arena.get(d_sym.proof_evidence.term),
+        Term::Variable(0)
+    );
     assert_eq!(
         proof_evidence_assumption_closure(&d_sym.arena, &d_sym.proof_evidence).len(),
         2,
@@ -842,7 +847,10 @@ fn binary_carry_signed_zero_closures_and_large_opaque_values() {
         1,
         "only the single opaque large value remains as an assumption"
     );
-    assert!(matches!(d.arena.get(d.proof_evidence.term), Term::Refl { .. }));
+    assert!(matches!(
+        d.arena.get(d.proof_evidence.term),
+        Term::Refl { .. }
+    ));
 }
 
 // ------------------------------------------------------------------------
@@ -2313,7 +2321,8 @@ fn source_content_and_source_integer_theories() {
         term: proof,
         expected,
     };
-    verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget()).expect("VectorStep checks");
+    verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget())
+        .expect("VectorStep checks");
     let roster: BTreeSet<u32> = theory.source_safety_roster().into_iter().collect();
     for d in proof_evidence_assumption_closure(&arena, &evidence) {
         assert!(
@@ -2363,14 +2372,14 @@ fn source_content_and_source_integer_theories() {
         .closed_predicate(&mut arena, &mut decls, eq_23_5)
         .unwrap()
         .expect("2+3=5");
-    let cert_c = MathematicalProofEvidence {
+    let evidence_c = MathematicalProofEvidence {
         signature: decls.clone(),
         level_arity: 0,
         context: Vec::new(),
         term: pr_closed,
         expected: eq_23_5,
     };
-    verify_mathematical_proof_evidence(&mut arena, &cert_c, &mut budget()).unwrap();
+    verify_mathematical_proof_evidence(&mut arena, &evidence_c, &mut budget()).unwrap();
     let lt_2_5 = arena.apply_binary(lt_h, two, five);
     assert!(
         theory
@@ -2978,7 +2987,8 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         ),
     );
     assert!(
-        proof_evidence_assumption_closure(&d_pow_closed.arena, &d_pow_closed.proof_evidence).is_empty(),
+        proof_evidence_assumption_closure(&d_pow_closed.arena, &d_pow_closed.proof_evidence)
+            .is_empty(),
         "closed IntegerPowerOfTwoOrder must have empty assumption closure"
     );
     // Negative twin: negative low exponent rejected.

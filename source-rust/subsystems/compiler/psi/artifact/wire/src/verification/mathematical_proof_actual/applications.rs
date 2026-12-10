@@ -19,7 +19,8 @@ pub(crate) fn prepare(
     if arguments.is_empty() {
         return Err(Error::SourceCarrierMismatch);
     }
-    let mut decoded = crate::decode_mathematical_proof_evidence(proof_evidence).map_err(Error::Wire)?;
+    let mut decoded =
+        crate::decode_mathematical_proof_evidence(proof_evidence).map_err(Error::Wire)?;
     if decoded.proof_evidence.level_arity != 0 || !decoded.proof_evidence.context.is_empty() {
         return Err(Error::OpenContext);
     }

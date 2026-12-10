@@ -527,7 +527,8 @@ mod integer_float_reuse_tests {
         );
         let context =
             PropositionContext::from_value_types([(ValueId::new(11).unwrap(), scalar)]).unwrap();
-        proof_admission::accept_proof_evidence(&context, &moved.conclusion, &[], &[], &moved).unwrap();
+        proof_admission::accept_proof_evidence(&context, &moved.conclusion, &[], &[], &moved)
+            .unwrap();
         let mut wrong = moved;
         let Proposition::IntegerIeeeFloatExact { target, .. } = &mut wrong.conclusion else {
             unreachable!()

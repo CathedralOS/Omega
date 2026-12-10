@@ -1,7 +1,7 @@
 /*
-The one prover. It builds a proof_evidence for a goal from the hypotheses it is
+The one prover. It builds a proof evidence for a goal from the hypotheses it is
 given, in the kernel's own rules, and decides nothing itself: every node it
-emits is re-checked by `verify_obligation`, and a proof_evidence the kernel
+emits is re-checked by `verify_obligation`, and a proof evidence the kernel
 refuses is `Unproved`.
 
 The reasoning is interval bounds carried as proof. Each integer value gets a

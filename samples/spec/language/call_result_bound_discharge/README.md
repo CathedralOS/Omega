@@ -51,7 +51,7 @@ Check a twin with `omega --check samples/cli/facts/call_result_bound_discharge/i
 ## Requirements and Evidence
 
 - **Parent outcome:** `one integer bounds engine` (`TASKS.md`)
-- **Requirement families:** `language-state-contracts-001`, `terminal-psi-fact-validity-001`, `terminal-psi-integer-proof_evidence-001`
+- **Requirement families:** `language-state-contracts-001`, `terminal-psi-fact-validity-001`, `terminal-psi-integer-certificates-001`
 - **Requirement established:** A callee's `requires` contract (`scale <= 5`) discharges on a static integer bound learned from another call's closed result (`opaque() -> 4u64`) across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places.
 
 ### Full 8-Layer Specification and Lowering Evidence

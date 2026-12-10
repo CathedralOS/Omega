@@ -92,7 +92,7 @@ The module decoder accepts only the current semantic format and vocabulary
 markers and rejects any other marker or mismatched pair
 before reading the module body. Every current list is required; the decoder
 never fills in missing rows or migrates older files. Proof, envelope and
-installation markers version independently. Current proof evidence-bearing
+installation markers version independently. Current evidence-bearing
 forms remain carried and canonically decoded.
 
 Decoding checks only canonical form and structure, which suffices for inspection.

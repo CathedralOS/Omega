@@ -1,7 +1,7 @@
 /*
 Postorder term tables: the one wire shape for every recursive Terminal Psi term
 family (scalar terms, integer math terms, propositions, proof terms,
-proof_evidence, capacity scalars and static bindings).
+proof evidence, capacity scalars and static bindings).
 
 A recursive term is encoded as a `u32` entry count followed by its entries in
 postorder. Each entry is the node's row: its form tag and non-recursive fields,

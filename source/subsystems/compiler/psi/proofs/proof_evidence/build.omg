@@ -3,6 +3,6 @@ use proof_evidence_test.omg as ctest;
 machine build(
     builder: @mutable BuildPlan
 ) {
-    builder.product = BuildProduct::Package { name: "psi_proofs_proof_evidence" };
-    _ = builder.tests.group::<|ctest|::PsiProofsProofEvidenceTests::run>();
+    builder.product = BuildProduct::Package { name: "psi_proof_evidence" };
+    _ = builder.tests.group::<|ctest|::PsiProofEvidenceTests::run>();
 }

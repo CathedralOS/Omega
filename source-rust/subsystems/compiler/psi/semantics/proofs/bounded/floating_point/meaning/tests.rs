@@ -304,7 +304,8 @@ fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
     );
     let closure = |goal: &Proposition, facts: &[Proposition]| {
         let accepted =
-            accept_proof_evidence(&context, goal, &[], facts, &proof_evidence(goal, facts)).unwrap();
+            accept_proof_evidence(&context, goal, &[], facts, &proof_evidence(goal, facts))
+                .unwrap();
         let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
         receipt.assumption_closure
     };
@@ -1495,8 +1496,14 @@ fn ieee_comparisons_transport_proved_meanings_without_equating_raw_values() {
                 Proposition::Equal(x.clone(), source.clone()),
             ] {
                 assert!(
-                    accept_proof_evidence(&context, &wrong, &[], axioms, &make_proof(wrong.clone()))
-                        .is_err()
+                    accept_proof_evidence(
+                        &context,
+                        &wrong,
+                        &[],
+                        axioms,
+                        &make_proof(wrong.clone())
+                    )
+                    .is_err()
                 );
             }
         }

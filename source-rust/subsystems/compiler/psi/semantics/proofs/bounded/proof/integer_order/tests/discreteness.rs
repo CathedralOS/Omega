@@ -56,7 +56,8 @@ fn a_strict_bound_moves_one_literal_endpoint_inward() {
                 let mut altered = proof.clone();
                 altered.conclusion = wrong.clone();
                 assert!(
-                    check_proof_evidence(&context, &wrong, &[], from_ref(&premise), &altered).is_err(),
+                    check_proof_evidence(&context, &wrong, &[], from_ref(&premise), &altered)
+                        .is_err(),
                     "{wrong:?}"
                 );
             }

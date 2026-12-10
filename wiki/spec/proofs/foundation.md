@@ -228,7 +228,7 @@ requirements:
 provisional trusted integer proof evidence rules beyond the existing admitted set;
 new integer arithmetic capabilities enter as theorems checked by the
 mathematical core or as proved-sound reflected decision procedures. Every
-trusted rule-instance fallback in the proof evidence-to-core bridge—both rules
+trusted rule-instance fallback in the bridge from proof evidence to core terms—both rules
 explicitly marked provisional and older unmarked fallbacks—is temporary
 scaffolding that must be replaced by a checked core derivation or a
 proved-sound decision procedure before the kernel is claimed verified.

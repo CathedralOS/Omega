@@ -575,7 +575,8 @@ fn a_case_exhaustion_needs_its_sum_declaration() {
         )],
     )
     .unwrap();
-    let error = proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap_err();
+    let error =
+        proof_admission::accept_proof_evidence(&context, &goal, &[], &[], &proof).unwrap_err();
     let shown = format!("{error:?}");
     assert!(
         shown.contains("a case exhaustion of other than a theorem's sum input"),

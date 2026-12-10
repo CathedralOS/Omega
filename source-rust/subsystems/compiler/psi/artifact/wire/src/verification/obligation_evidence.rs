@@ -1,11 +1,11 @@
 /*
 Evidence seals: the canonical bytes and fingerprint of one obligation's
 accepted evidence, so a later stage can check that a fact it uses came with a
-proof_evidence the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
+proof evidence the proof kernel accepted (`wiki/drafts/designs/stage_trust.md`,
 rule 2).
 
 A seal holds the obligation's identity, its goal, the hypotheses passed to
-the kernel and the proof_evidence, and a SHA-256 fingerprint over their canonical
+the kernel and the proof evidence, and a SHA-256 fingerprint over their canonical
 encoding. Anyone holding the seal can recompute the fingerprint; a seal whose
 parts were changed after sealing no longer matches it.
 

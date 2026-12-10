@@ -204,7 +204,8 @@ fn wrapping_polynomial_does_not_supply_order_or_disequality() {
     ] {
         let proof = proof_evidence(goal);
         assert!(
-            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof).is_err()
+            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof)
+                .is_err()
         );
     }
 }
@@ -239,7 +240,8 @@ fn wrapping_polynomial_retains_policy_carrier_and_subject_identity() {
     ] {
         let proof = proof_evidence(Proposition::Equal(wrapped.clone(), changed));
         assert!(
-            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof).is_err()
+            check_proof_evidence(&context(carrier, 1), &proof.conclusion, &[], &[], &proof)
+                .is_err()
         );
     }
     let address = IntegerType::address(64).unwrap();
@@ -247,7 +249,9 @@ fn wrapping_polynomial_retains_policy_carrier_and_subject_identity() {
         add(address, value(address, 1), literal(address, 0)),
         value(address, 1),
     ));
-    assert!(check_proof_evidence(&context(address, 1), &proof.conclusion, &[], &[], &proof).is_err());
+    assert!(
+        check_proof_evidence(&context(address, 1), &proof.conclusion, &[], &[], &proof).is_err()
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::{
-    ProofError, ProofNode, ProofRule, Proposition, PropositionContext, ValueId, check_proof_evidence,
-    lift_fixed_integer_relation,
+    ProofError, ProofNode, ProofRule, Proposition, PropositionContext, ValueId,
+    check_proof_evidence, lift_fixed_integer_relation,
 };
 use crate::PrimitiveJudgment;
 use crate::proof::semantic_axiom_proof;

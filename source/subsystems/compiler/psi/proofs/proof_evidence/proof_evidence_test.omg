@@ -1,7 +1,7 @@
 use proof_evidence.omg as evidence;
 use node_ops.omg as ops;
 
-public trait PsiProofsProofEvidenceTests {
+public trait PsiProofEvidenceTests {
     machine run()
         crashes? Trap
         terminates?;
@@ -23,7 +23,7 @@ machine require_true(
 }
 
 machine marker_and_admission_test()
-    satisfies PsiProofsProofEvidenceTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {
@@ -94,7 +94,7 @@ machine build_diamond_dag(
 
 // Mirrors `node_ops.rs` deep chain & diamond DAG equality tests.
 machine deep_chain_and_diamond_dag_equality_test()
-    satisfies PsiProofsProofEvidenceTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {
@@ -135,7 +135,7 @@ machine deep_chain_and_diamond_dag_equality_test()
 }
 
 machine multi_child_rules_equality_test()
-    satisfies PsiProofsProofEvidenceTests::run
+    satisfies PsiProofEvidenceTests::run
     crashes? Trap
     terminates?
 {

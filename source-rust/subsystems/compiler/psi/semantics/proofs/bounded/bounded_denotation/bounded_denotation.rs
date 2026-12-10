@@ -1,10 +1,10 @@
 /*
-    Denotation and elaboration of bounded `ProofNode` proof_evidence into the
+    Denotation and elaboration of bounded `ProofNode` proof evidence into the
     common mathematical core: propositional connectives, Boolean case analysis,
     value-equality transport, signed binary numerals, and table-driven integer
     arithmetic and order laws.
 
-    Every covered proof_evidence elaborates into a `Term` judgment and is
+    Every covered proof evidence elaborates into a `Term` judgment and is
     re-decided through `verify_mathematical_proof_evidence`.
 */
 

@@ -1,6 +1,6 @@
 /*
 Canonical wire encoders and decoders for propositions, scalar terms, integer math terms, content
-transformations, callable contracts, proof declarations, proof terms, mathematical proof_evidence,
+transformations, callable contracts, proof declarations, proof terms, mathematical proof evidence,
 and scalar qualifications.
 */
 

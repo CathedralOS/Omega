@@ -1,6 +1,6 @@
 use mathematical_kernel::{
-    Budget, Context, Declaration, MathematicalProofEvidence, Signature, StrictProofEvidenceError, Term,
-    TermArena, abstract_proof_evidence_assumptions, check_type, infer_sort,
+    Budget, Context, Declaration, MathematicalProofEvidence, Signature, StrictProofEvidenceError,
+    Term, TermArena, abstract_proof_evidence_assumptions, check_type, infer_sort,
     strict_proof_evidence_context,
 };
 

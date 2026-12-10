@@ -1495,7 +1495,7 @@ machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mu
         && finish_m19_ir(ir)
         && |chk|::check_machine(prog, ir, cs)
         && cs.classicality_ok == 1
-        && cs.cert_assumption_mask == 1
+        && cs.proof_assumption_mask == 1
         && cs.proof_steps_used == 50;
 
     // Negative 1: forbidden classical rule tag 99:
