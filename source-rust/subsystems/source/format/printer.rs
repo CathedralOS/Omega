@@ -167,23 +167,23 @@ impl<'a> Printer<'a> {
         previous_token_index: Option<usize>,
         token_index: usize,
         indent: usize,
-        is_first: bool,
+        is_first_token_in_span: bool,
     ) {
-        let mut needs_line_break = false;
-        if let Some(previous_index) = previous_token_index
-            && self.tokens[previous_index].has_trailing_comment()
+        let mut comments_require_line_break = false;
+        if let Some(previous_comment_token_index) = previous_token_index
+            && self.tokens[previous_comment_token_index].has_trailing_comment()
         {
-            self.emit_trailing_comment(previous_index);
-            needs_line_break = true;
+            self.emit_trailing_comment(previous_comment_token_index);
+            comments_require_line_break = true;
         }
-        if !is_first && self.tokens[token_index].has_leading_comments() {
+        if !is_first_token_in_span && self.tokens[token_index].has_leading_comments() {
             self.emit_leading_comments_and_blank_lines(token_index, indent, false);
-            needs_line_break = true;
+            comments_require_line_break = true;
         }
-        if needs_line_break {
+        if comments_require_line_break {
             self.start_line(indent);
-        } else if let Some(previous_index) = previous_token_index
-            && self.needs_space(previous_index, token_index)
+        } else if let Some(previous_spacing_token_index) = previous_token_index
+            && self.needs_space(previous_spacing_token_index, token_index)
         {
             self.output.push(' ');
         }
@@ -752,8 +752,8 @@ impl<'a> Printer<'a> {
     ) {
         let inline_clause_width =
             self.measure_inline_width(clause_start_token_index, clause_limit_token_index);
-        let has_internal_comments =
-            self.range_has_internal_comments(clause_start_token_index, clause_limit_token_index);
+        let has_internal_comments = self
+            .token_range_has_internal_comments(clause_start_token_index, clause_limit_token_index);
         if !has_internal_comments && indent + inline_clause_width <= self.rules.max_width {
             self.format_inline_tokens(clause_start_token_index, clause_limit_token_index, indent);
             return;
@@ -1113,7 +1113,7 @@ impl<'a> Printer<'a> {
 
         let inline_body_width = self.measure_inline_width(open_brace_index + 1, close_brace_index);
         let has_assembly_comments =
-            self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
+            self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
         let has_original_assembly_blank_line = self.tokens[open_brace_index].span.end
             < self.tokens[close_brace_index].span.start
             && self.tokens[open_brace_index + 1..=close_brace_index]
@@ -1664,7 +1664,7 @@ impl<'a> Printer<'a> {
         let inline_width_bytes =
             self.measure_inline_width(open_bracket_index, close_bracket_index + 1);
         let has_internal_comments =
-            self.range_has_internal_comments(open_bracket_index, close_bracket_index + 1);
+            self.token_range_has_internal_comments(open_bracket_index, close_bracket_index + 1);
         let has_multiline_items =
             self.expression_requires_multiline_layout(open_bracket_index + 1, close_bracket_index);
         if !has_internal_comments
@@ -1746,7 +1746,7 @@ impl<'a> Printer<'a> {
         self.collect_comma_separated_item_ranges(open_brace_index + 1, close_brace_index);
         let end_item_index = self.scratch_items.len();
         if end_item_index == first_item_index
-            && !self.range_has_internal_comments(open_brace_index, close_brace_index + 1)
+            && !self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1)
         {
             self.scratch_items.truncate(first_item_index);
             self.emit_token_text(open_brace_index);
@@ -1756,7 +1756,7 @@ impl<'a> Printer<'a> {
 
         let inline_width_bytes = self.measure_inline_width(open_brace_index, close_brace_index + 1);
         let has_internal_comments =
-            self.range_has_internal_comments(open_brace_index, close_brace_index + 1);
+            self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
         let has_multiline_items =
             self.expression_requires_multiline_layout(open_brace_index + 1, close_brace_index);
         if !has_internal_comments
@@ -1828,7 +1828,7 @@ impl<'a> Printer<'a> {
         let end_item_index = self.scratch_items.len();
         let inline_width_bytes = self.measure_inline_width(open_paren_index, close_paren_index + 1);
         let has_internal_comments =
-            self.range_has_internal_comments(open_paren_index, close_paren_index + 1);
+            self.token_range_has_internal_comments(open_paren_index, close_paren_index + 1);
         let has_multiline_items =
             self.expression_requires_multiline_layout(open_paren_index + 1, close_paren_index);
         if !has_internal_comments
@@ -2731,21 +2731,25 @@ impl<'a> Printer<'a> {
         inline_width_bytes
     }
 
-    fn range_has_internal_comments(&self, start_index: usize, end_index: usize) -> bool {
+    fn token_range_has_internal_comments(
+        &self,
+        range_start_token_index: usize,
+        range_limit_token_index: usize,
+    ) -> bool {
         for (token_index, token) in self
             .tokens
             .iter()
             .enumerate()
-            .take(end_index)
-            .skip(start_index)
+            .take(range_limit_token_index)
+            .skip(range_start_token_index)
         {
-            if token_index > start_index && token.has_leading_comments() {
+            if token_index > range_start_token_index && token.has_leading_comments() {
                 return true;
             }
-            if token_index > start_index && token.has_inline_comments() {
+            if token_index > range_start_token_index && token.has_inline_comments() {
                 return true;
             }
-            if token_index + 1 < end_index && token.has_trailing_comment() {
+            if token_index + 1 < range_limit_token_index && token.has_trailing_comment() {
                 return true;
             }
         }
