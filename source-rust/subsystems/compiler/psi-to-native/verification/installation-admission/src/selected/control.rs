@@ -3,13 +3,19 @@ use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedInstructi
 
 pub struct Graph {
     positions: Vec<(SelectedInstructionId, (usize, usize))>,
-    dominators: Vec<Vec<bool>>,
+    words_per_block: usize,
+    dominators: Vec<u64>,
     reachable: Vec<bool>,
 }
 impl Graph {
     pub fn new(function: &SelectedFunction) -> Result<Self, Error> {
         let count = function.blocks.len();
-        let mut positions = Vec::new();
+        let total_positions: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let mut positions = Vec::with_capacity(total_positions);
         let mut successors = vec![Vec::new(); count];
         for (index, block) in function.blocks.iter().enumerate() {
             if block.id.0 as usize != index {
@@ -34,11 +40,13 @@ impl Graph {
                 successors[index].push(edge.block.0 as usize);
             }
         }
-        positions.sort_unstable_by_key(|row| row.0);
-        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(Error::Mismatch(
-                "installation has duplicated selected instruction IDs",
-            ));
+        if positions.len() > 1 {
+            positions.sort_unstable_by_key(|row| row.0);
+            if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(Error::Mismatch(
+                    "installation has duplicated selected instruction IDs",
+                ));
+            }
         }
         let entry = function.entry_block.0 as usize;
         if entry >= count {
@@ -59,26 +67,43 @@ impl Graph {
                 predecessors[to].push(from);
             }
         }
-        let mut dominators = vec![reachable.clone(); count];
-        dominators[entry].fill(false);
-        dominators[entry][entry] = true;
+        let words_per_block = count.div_ceil(64);
+        let mut reachable_bits = vec![0u64; words_per_block];
+        for (block, &is_reachable) in reachable.iter().enumerate() {
+            if is_reachable {
+                reachable_bits[block / 64] |= 1u64 << (block % 64);
+            }
+        }
+        let mut dominators = vec![0u64; count * words_per_block];
+        for block in 0..count {
+            let row = &mut dominators[block * words_per_block..(block + 1) * words_per_block];
+            if block == entry {
+                row[entry / 64] = 1u64 << (entry % 64);
+            } else {
+                row.copy_from_slice(&reachable_bits);
+            }
+        }
+        let mut next = vec![0u64; words_per_block];
         loop {
             let mut changed = false;
             for block in 0..count {
                 if block == entry || !reachable[block] {
                     continue;
                 }
-                let mut next = reachable.clone();
+                next.copy_from_slice(&reachable_bits);
                 for &predecessor in &predecessors[block] {
                     if reachable[predecessor] {
-                        for (value, previous) in next.iter_mut().zip(&dominators[predecessor]) {
-                            *value &= *previous;
+                        let pred_row = &dominators
+                            [predecessor * words_per_block..(predecessor + 1) * words_per_block];
+                        for (value, &previous) in next.iter_mut().zip(pred_row) {
+                            *value &= previous;
                         }
                     }
                 }
-                next[block] = true;
-                if next != dominators[block] {
-                    dominators[block] = next;
+                next[block / 64] |= 1u64 << (block % 64);
+                let row = &mut dominators[block * words_per_block..(block + 1) * words_per_block];
+                if row != next.as_slice() {
+                    row.copy_from_slice(&next);
                     changed = true;
                 }
             }
@@ -88,10 +113,18 @@ impl Graph {
         }
         Ok(Self {
             positions,
+            words_per_block,
             dominators,
             reachable,
         })
     }
+
+    #[inline]
+    fn dominates(&self, dominator: usize, block: usize) -> bool {
+        let word = self.dominators[block * self.words_per_block + dominator / 64];
+        (word & (1u64 << (dominator % 64))) != 0
+    }
+
     pub fn position(&self, id: SelectedInstructionId) -> Result<(usize, usize), Error> {
         self.positions
             .binary_search_by_key(&id, |row| row.0)
@@ -114,7 +147,7 @@ impl Graph {
         Ok(if a == b {
             ai < bi
         } else {
-            self.dominators[b][a]
+            self.dominates(a, b)
         })
     }
 
@@ -127,6 +160,6 @@ impl Graph {
         let (destination, _) = self.position(instruction)?;
         Ok(self.reachable.get(source).copied().unwrap_or(false)
             && self.reachable[destination]
-            && self.dominators[destination][source])
+            && self.dominates(source, destination))
     }
 }

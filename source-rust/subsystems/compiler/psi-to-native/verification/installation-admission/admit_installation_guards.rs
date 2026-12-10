@@ -34,11 +34,11 @@ pub struct InstalledHandlerEntry<'a> {
 }
 
 impl<'a> EntryInstallationResources<'a> {
-    pub fn stack_requirements(self) -> &'a [InstalledInterruptStackRequirement] {
+    pub const fn stack_requirements(self) -> &'a [InstalledInterruptStackRequirement] {
         self.stack_requirements
     }
 
-    pub fn handler(self) -> Option<InstalledHandlerEntry<'a>> {
+    pub const fn handler(self) -> Option<InstalledHandlerEntry<'a>> {
         self.handler
     }
 }
@@ -61,11 +61,11 @@ impl PlannedInstallationResources {
         self.program
     }
 
-    pub fn facts(&self) -> &Arc<BoundInstallations> {
+    pub const fn facts(&self) -> &Arc<BoundInstallations> {
         &self.facts
     }
 
-    pub fn installed_entry_execution(&self) -> Option<&AdmittedInstalledEntryExecution> {
+    pub const fn installed_entry_execution(&self) -> Option<&AdmittedInstalledEntryExecution> {
         self.entry_execution.as_ref()
     }
 
@@ -89,11 +89,11 @@ impl PlannedInstallationResources {
         &self.facts.stack_requirements
     }
 
-    pub fn installed_interrupts(&self) -> &AdmittedInstalledInterruptCohort {
+    pub const fn installed_interrupts(&self) -> &AdmittedInstalledInterruptCohort {
         &self.installed
     }
 
-    pub fn native_callbacks(&self) -> &AdmittedNativeCallbackCohort {
+    pub const fn native_callbacks(&self) -> &AdmittedNativeCallbackCohort {
         &self.callbacks
     }
 
@@ -175,13 +175,17 @@ fn validate_stack_requirements(
     )],
     requirements: &mut [InstalledInterruptStackRequirement],
 ) -> Result<(), &'static str> {
-    entries.sort_unstable();
-    requirements.sort_unstable_by_key(|row| {
-        (
-            (row.installation_machine, row.operation),
-            row.placement_index,
-        )
-    });
+    if entries.len() > 1 {
+        entries.sort_unstable();
+    }
+    if requirements.len() > 1 {
+        requirements.sort_unstable_by_key(|row| {
+            (
+                (row.installation_machine, row.operation),
+                row.placement_index,
+            )
+        });
+    }
     if entries.windows(2).any(|pair| pair[0] == pair[1])
         || requirements.windows(2).any(|pair| {
             (

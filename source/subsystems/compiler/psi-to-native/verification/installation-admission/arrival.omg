@@ -1,0 +1,681 @@
+// Compose admitted arrival domains over the measured handler and bridge resources.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/arrival.rs` 1:1.
+
+use admit_installation_guards.omg as grd;
+
+public const ARRIVAL_OK: u32 = 0u32;
+public const ARRIVAL_ERR_UNRELATED_COMPOSITION: u32 = 1u32;
+public const ARRIVAL_ERR_MISSING_DELIVERY: u32 = 2u32;
+public const ARRIVAL_ERR_LOST_ROSTER: u32 = 3u32;
+public const ARRIVAL_ERR_MISSING_ANCHOR: u32 = 4u32;
+public const ARRIVAL_ERR_ENTRY_MISMATCH: u32 = 5u32;
+public const ARRIVAL_ERR_INVALID_GATE: u32 = 6u32;
+public const ARRIVAL_ERR_UNRESOLVED_STACK_DOMAIN: u32 = 7u32;
+public const ARRIVAL_ERR_DUPLICATE_VECTOR: u32 = 8u32;
+public const ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS: u32 = 9u32;
+public const ARRIVAL_ERR_MISSING_PHYSICAL_ROOT: u32 = 10u32;
+public const ARRIVAL_ERR_RELOAD_DEDICATED_TOP: u32 = 11u32;
+public const ARRIVAL_ERR_OVERFLOW: u32 = 12u32;
+public const ARRIVAL_ERR_CAPACITY: u32 = 13u32;
+
+public const STACK_DOMAIN_INTERRUPTED: u8 = 0u8;
+public const STACK_DOMAIN_DEDICATED: u8 = 1u8;
+public const STACK_DOMAIN_PROVIDER_SELECTED: u8 = 2u8;
+
+public data ArrivalEntryInput [copy] {
+    placement_index: u64;
+    vector: u16;
+    has_dedicated_domain: bool;
+    domain_class: u16;
+    bytes: u64;
+    alignment: u32;
+}
+
+public data ArrivalScopeSpec [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    fatal_count: u64;
+    ack_count: u64;
+    has_delivery: bool;
+    delivery_psi: u64;
+    delivery_entry: u32;
+    has_context_anchor: bool;
+}
+
+public data PhysicalStackRoot [copy] {
+    present: bool;
+    adapter_machine: u32;
+    semantic_entry: u32;
+}
+
+public data ArrivalComposeScratch {
+    seen_vectors: [bool; 256];
+    peaks: [u64; 64];
+}
+
+data OccupancySlot [copy] {
+    used: bool;
+    has_domain: bool;
+    domain_class: u16;
+    bytes: u64;
+}
+
+data EvalHistoryOutcome [copy] {
+    status: u32;
+    root_peak: u64;
+}
+
+machine align_and_add(
+    current: u64,
+    bytes: u64,
+    alignment: u32
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    let align_u64: u64 = alignment as u64;
+    transition (align_u64 == 0u64) {
+        true -> max_u64,
+        false -> {
+            let mask: u64 = align_u64 - 1u64;
+            transition (current > max_u64 - mask) {
+                true -> max_u64,
+                false -> {
+                    let aligned: u64 = (current + mask) & (max_u64 ^ mask);
+                    transition (aligned > max_u64 - bytes) {
+                        true -> max_u64,
+                        false -> {
+                            aligned + bytes
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine align_and_add_ok(
+    current: u64,
+    bytes: u64,
+    alignment: u32
+) -> bool {
+    let max_u64: u64 = 18446744073709551615u64;
+    let align_u64: u64 = alignment as u64;
+    transition (align_u64 == 0u64) {
+        true -> false,
+        false -> {
+            let mask: u64 = align_u64 - 1u64;
+            transition (current > max_u64 - mask) {
+                true -> false,
+                false -> {
+                    let aligned: u64 = (current + mask) & (max_u64 ^ mask);
+                    aligned <= max_u64 - bytes
+                }
+            }
+        }
+    }
+}
+
+machine domain_eq(
+    has_a: bool,
+    a: u16,
+    has_b: bool,
+    b: u16
+) -> bool {
+    transition (has_a != has_b) {
+        true -> false,
+        false -> {
+            transition (!has_a) {
+                true -> true,
+                false -> {
+                    a == b
+                }
+            }
+        }
+    }
+}
+
+machine update_peaks_for_slot_iter(
+    entries: @[ArrivalEntryInput],
+    slot: OccupancySlot,
+    idx: u64,
+    peaks: @mutable [u64]
+)
+    requires entries.length <= peaks.length && idx <= entries.length
+    terminates?
+{
+    transition (idx >= entries.length) {
+        true -> {
+        },
+        false -> {
+            let e: ArrivalEntryInput = entries[idx];
+            transition (domain_eq(e.has_dedicated_domain, e.domain_class, slot.has_domain, slot.domain_class)) {
+                true -> {
+                    let next_peak: u64 = match (slot.bytes > peaks[idx]) {
+                        true -> slot.bytes,
+                        false -> peaks[idx]
+                    };
+                    peaks[idx] = next_peak;
+                    update_peaks_for_slot_iter(entries, slot, idx + 1u64, peaks)
+                },
+                false -> update_peaks_for_slot_iter(entries, slot, idx + 1u64, peaks)
+            }
+        }
+    }
+}
+
+machine find_or_alloc_slot_iter(
+    slots: @mutable [OccupancySlot; 4],
+    has_dom: bool,
+    dom: u16,
+    idx: u64
+) -> u64
+    requires idx <= 4u64
+    terminates?
+{
+    transition (idx >= 4u64) {
+        true -> 4u64,
+        false -> {
+            let s: OccupancySlot = slots[idx];
+            transition (!s.used) {
+                true -> {
+                    slots[idx] = OccupancySlot {
+                        used: true,
+                        has_domain: has_dom,
+                        domain_class: dom,
+                        bytes: 0u64
+                    };
+                    idx
+                },
+                false -> {
+                    transition (domain_eq(s.has_domain, s.domain_class, has_dom, dom)) {
+                        true -> idx,
+                        false -> find_or_alloc_slot_iter(slots, has_dom, dom, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluate one arrival history sequence of length 1..=3.
+machine evaluate_history(
+    entries: @[ArrivalEntryInput],
+    hist: @[u64; 3],
+    hist_len: u64,
+    peaks: @mutable [u64],
+    root_peak: u64
+) -> EvalHistoryOutcome
+    requires entries.length <= peaks.length && hist_len <= 3u64
+    terminates?
+{
+    let zero_slot: OccupancySlot = OccupancySlot {
+        used: false,
+        has_domain: false,
+        domain_class: 0u16,
+        bytes: 0u64
+    };
+    mutable slots: [OccupancySlot; 4] = [zero_slot, zero_slot, zero_slot, zero_slot];
+    slots[0u64] = OccupancySlot {
+        used: true,
+        has_domain: false,
+        domain_class: 0u16,
+        bytes: 0u64
+    };
+    let step_st: u32 = apply_history_steps_iter(entries, hist, hist_len, 0u64, false, 0u16, @mutable slots);
+    transition (step_st != ARRIVAL_OK) {
+        true -> EvalHistoryOutcome { status: step_st, root_peak: root_peak },
+        false -> {
+            // Check pairwise simultaneous dedicated-domain collisions.
+            let col_ok: bool = check_simultaneous_collisions(entries, hist, hist_len);
+            transition (!col_ok) {
+                true -> EvalHistoryOutcome {
+                        status: ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
+                        root_peak: root_peak
+                    },
+                false -> {
+                    let new_root: u64 = update_all_slot_peaks_iter(entries, @slots, 0u64, peaks, root_peak);
+                    EvalHistoryOutcome { status: ARRIVAL_OK, root_peak: new_root }
+                }
+            }
+        }
+    }
+}
+
+machine apply_history_steps_iter(
+    entries: @[ArrivalEntryInput],
+    hist: @[u64; 3],
+    hist_len: u64,
+    step: u64,
+    active_has_dom: bool,
+    active_dom: u16,
+    slots: @mutable [OccupancySlot; 4]
+) -> u32
+    requires hist_len <= 3u64 && step <= hist_len
+    terminates?
+{
+    transition (step >= hist_len) {
+        true -> ARRIVAL_OK,
+        false -> {
+            let e_idx: u64 = hist[step];
+            transition (e_idx >= entries.length) {
+                true -> ARRIVAL_ERR_ENTRY_MISMATCH,
+                false -> {
+                    let e: ArrivalEntryInput = entries[e_idx];
+                    transition (!|grd|::is_power_of_two_u32(e.alignment)) {
+                        true -> ARRIVAL_ERR_ENTRY_MISMATCH,
+                        false -> {
+                            let next_has: bool = match e.has_dedicated_domain {
+                                true -> true,
+                                false -> active_has_dom
+                            };
+                            let next_dom: u16 = match e.has_dedicated_domain {
+                                true -> e.domain_class,
+                                false -> active_dom
+                            };
+                            let s_idx: u64 = find_or_alloc_slot_iter(slots, next_has, next_dom, 0u64);
+                            transition (s_idx >= 4u64) {
+                                true -> ARRIVAL_ERR_CAPACITY,
+                                false -> {
+                                    let cur: u64 = slots[s_idx].bytes;
+                                    transition (!align_and_add_ok(cur, e.bytes, e.alignment)) {
+                                        true -> ARRIVAL_ERR_OVERFLOW,
+                                        false -> {
+                                            slots[s_idx].bytes = align_and_add(cur, e.bytes, e.alignment);
+                                            apply_history_steps_iter(entries, hist, hist_len, step + 1u64, next_has, next_dom, slots)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_pair_collision(
+    entries: @[ArrivalEntryInput],
+    i1: u64,
+    i2: u64
+) -> bool {
+    transition (i1 >= entries.length || i2 >= entries.length) {
+        true -> false,
+        false -> {
+            let a: ArrivalEntryInput = entries[i1];
+            let b: ArrivalEntryInput = entries[i2];
+            a.has_dedicated_domain && b.has_dedicated_domain && a.domain_class == b.domain_class
+        }
+    }
+}
+
+machine check_simultaneous_collisions(
+    entries: @[ArrivalEntryInput],
+    hist: @[u64; 3],
+    hist_len: u64
+) -> bool
+    requires hist_len <= 3u64
+{
+    transition (hist_len <= 1u64) {
+        true -> true,
+        false -> {
+            let c01: bool = check_pair_collision(entries, hist[0u64], hist[1u64]);
+            transition (c01) {
+                true -> false,
+                false -> {
+                    transition (hist_len <= 2u64) {
+                        true -> true,
+                        false -> {
+                            let c02: bool = check_pair_collision(entries, hist[0u64], hist[2u64]);
+                            let c12: bool = check_pair_collision(entries, hist[1u64], hist[2u64]);
+                            !c02 && !c12
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine update_all_slot_peaks_iter(
+    entries: @[ArrivalEntryInput],
+    slots: @[OccupancySlot; 4],
+    slot_idx: u64,
+    peaks: @mutable [u64],
+    root_peak: u64
+) -> u64
+    requires entries.length <= peaks.length && slot_idx <= 4u64
+    terminates?
+{
+    transition (slot_idx >= 4u64) {
+        true -> root_peak,
+        false -> {
+            let s: OccupancySlot = slots[slot_idx];
+            transition (!s.used) {
+                true -> update_all_slot_peaks_iter(entries, slots, slot_idx + 1u64, peaks, root_peak),
+                false -> {
+                    let next_root: u64 = match (!s.has_domain && s.bytes > root_peak) {
+                        true -> s.bytes,
+                        false -> root_peak
+                    };
+                    update_peaks_for_slot_iter(entries, s, 0u64, peaks);
+                    update_all_slot_peaks_iter(entries, slots, slot_idx + 1u64, peaks, next_root)
+                }
+            }
+        }
+    }
+}
+
+machine find_vector_iter(
+    entries: @[ArrivalEntryInput],
+    vec_num: u16,
+    idx: u64
+) -> u64
+    requires idx <= entries.length
+    terminates?
+{
+    transition (idx >= entries.length) {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition (entries[idx].vector == vec_num) {
+                true -> idx,
+                false -> find_vector_iter(entries, vec_num, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine clear_seen_iter(
+    seen: @mutable [bool; 256],
+    idx: u64
+)
+    requires idx <= 256u64
+    terminates?
+{
+    transition (idx >= 256u64) {
+        true -> {
+        },
+        false -> {
+            seen[idx] = false;
+            clear_seen_iter(seen, idx + 1u64)
+        }
+    }
+}
+
+machine clear_peaks_iter(
+    peaks: @mutable [u64; 64],
+    len: u64,
+    idx: u64
+)
+    requires len <= 64u64 && idx <= len
+    terminates?
+{
+    transition (idx >= len) {
+        true -> {
+        },
+        false -> {
+            peaks[idx] = 0u64;
+            clear_peaks_iter(peaks, len, idx + 1u64)
+        }
+    }
+}
+
+machine check_vectors_iter(
+    entries: @[ArrivalEntryInput],
+    idx: u64,
+    seen: @mutable [bool; 256]
+) -> u32
+    requires idx <= entries.length
+    terminates?
+{
+    transition (idx >= entries.length) {
+        true -> ARRIVAL_OK,
+        false -> {
+            let v: u64 = entries[idx].vector as u64;
+            transition (v >= 256u64) {
+                true -> ARRIVAL_ERR_INVALID_GATE,
+                false -> {
+                    transition (seen[v]) {
+                        true -> ARRIVAL_ERR_DUPLICATE_VECTOR,
+                        false -> {
+                            seen[v] = true;
+                            check_vectors_iter(entries, idx + 1u64, seen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_arch_exceptions_iter(
+    seen: @[bool; 256],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates?
+{
+    transition (idx >= 32u64) {
+        true -> true,
+        false -> {
+            transition (!seen[idx]) {
+                true -> false,
+                false -> check_arch_exceptions_iter(seen, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine run_nmi_branch(
+    entries: @[ArrivalEntryInput],
+    first: u64,
+    nmi_idx: u64,
+    mc_idx: u64,
+    has_nmi: bool,
+    has_mc: bool,
+    peaks: @mutable [u64],
+    prev: EvalHistoryOutcome
+) -> EvalHistoryOutcome
+    requires entries.length <= peaks.length
+    terminates?
+{
+    transition (!has_nmi) {
+        true -> prev,
+        false -> {
+            let h_nmi: [u64; 3] = [first, nmi_idx, 0u64];
+            let rn: EvalHistoryOutcome = evaluate_history(entries, @h_nmi, 2u64, peaks, prev.root_peak);
+            transition (rn.status != ARRIVAL_OK || !has_mc) {
+                true -> rn,
+                false -> {
+                    let h_nmi_mc: [u64; 3] = [first, nmi_idx, mc_idx];
+                    evaluate_history(entries, @h_nmi_mc, 3u64, peaks, rn.root_peak)
+                }
+            }
+        }
+    }
+}
+
+// Run all valid arrival histories starting from `first` (up to NMI=2 and MC=18 nested).
+machine run_histories_for_first(
+    entries: @[ArrivalEntryInput],
+    first: u64,
+    nmi_idx: u64,
+    mc_idx: u64,
+    peaks: @mutable [u64],
+    root_peak: u64
+) -> EvalHistoryOutcome
+    requires entries.length <= peaks.length && first < entries.length
+    terminates?
+{
+    let h1: [u64; 3] = [first, 0u64, 0u64];
+    let r1: EvalHistoryOutcome = evaluate_history(entries, @h1, 1u64, peaks, root_peak);
+    transition (r1.status != ARRIVAL_OK) {
+        true -> r1,
+        false -> {
+            let has_nmi: bool = nmi_idx < entries.length && entries[first].vector != 2u16;
+            let has_mc: bool = mc_idx < entries.length && entries[first].vector != 18u16;
+            let r2: EvalHistoryOutcome = run_nmi_branch(entries, first, nmi_idx, mc_idx, has_nmi, has_mc, peaks, r1);
+            transition (r2.status != ARRIVAL_OK || !has_mc) {
+                true -> r2,
+                false -> {
+                    let h_mc: [u64; 3] = [first, mc_idx, 0u64];
+                    let rm: EvalHistoryOutcome = evaluate_history(entries, @h_mc, 2u64, peaks, r2.root_peak);
+                    transition (rm.status != ARRIVAL_OK || !has_nmi) {
+                        true -> rm,
+                        false -> {
+                            let h_mc_nmi: [u64; 3] = [first, mc_idx, nmi_idx];
+                            evaluate_history(entries, @h_mc_nmi, 3u64, peaks, rm.root_peak)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_all_histories_iter(
+    entries: @[ArrivalEntryInput],
+    first: u64,
+    nmi_idx: u64,
+    mc_idx: u64,
+    peaks: @mutable [u64],
+    root_peak: u64
+) -> EvalHistoryOutcome
+    requires entries.length <= peaks.length && first <= entries.length
+    terminates?
+{
+    transition (first >= entries.length) {
+        true -> EvalHistoryOutcome { status: ARRIVAL_OK, root_peak: root_peak },
+        false -> {
+            let res: EvalHistoryOutcome = run_histories_for_first(entries, first, nmi_idx, mc_idx, peaks, root_peak);
+            transition (res.status != ARRIVAL_OK) {
+                true -> res,
+                false -> run_all_histories_iter(entries, first + 1u64, nmi_idx, mc_idx, peaks, res.root_peak)
+            }
+        }
+    }
+}
+
+machine apply_results_to_reqs_iter(
+    entries: @[ArrivalEntryInput],
+    peaks: @[u64],
+    root_peak: u64,
+    idx: u64,
+    reqs: @mutable [|grd|::InstalledStackRequirement]
+)
+    requires entries.length <= peaks.length && entries.length == reqs.length && idx <= entries.length
+    terminates?
+{
+    transition (idx >= entries.length) {
+        true -> {
+        },
+        false -> {
+            reqs[idx].has_arrival = true;
+            reqs[idx].arrival_root_reserve = root_peak;
+            reqs[idx].arrival_domain_bytes = peaks[idx];
+            apply_results_to_reqs_iter(entries, peaks, root_peak, idx + 1u64, reqs)
+        }
+    }
+}
+
+machine any_req_has_arrival_iter(
+    reqs: @[|grd|::InstalledStackRequirement],
+    idx: u64
+) -> bool
+    requires idx <= reqs.length
+    terminates?
+{
+    transition (idx >= reqs.length) {
+        true -> false,
+        false -> {
+            transition (reqs[idx].has_arrival) {
+                true -> true,
+                false -> any_req_has_arrival_iter(reqs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine compose_arrival_domains(
+    scope: ArrivalScopeSpec,
+    entries: @[ArrivalEntryInput],
+    requirements: @mutable [|grd|::InstalledStackRequirement],
+    physical_root: PhysicalStackRoot,
+    scratch: @mutable ArrivalComposeScratch
+) -> u32
+    terminates?
+{
+    transition (scope.fatal_count == 0u64) {
+        true -> {
+            let any_arr: bool = any_req_has_arrival_iter(requirements, 0u64);
+            transition (any_arr) {
+                true -> ARRIVAL_ERR_UNRELATED_COMPOSITION,
+                false -> ARRIVAL_OK
+            }
+        },
+        false -> {
+            transition (!scope.has_delivery) {
+                true -> ARRIVAL_ERR_MISSING_DELIVERY,
+                false -> {
+                    transition (scope.fatal_count > 64u64 || scope.ack_count > 64u64 - scope.fatal_count) {
+                        true -> ARRIVAL_ERR_CAPACITY,
+                        false -> {
+                            let expected_len: u64 = scope.fatal_count + scope.ack_count;
+                            transition (entries.length != expected_len || requirements.length != entries.length) {
+                                true -> ARRIVAL_ERR_LOST_ROSTER,
+                                false -> {
+                                    transition (!scope.has_context_anchor) {
+                                        true -> ARRIVAL_ERR_MISSING_ANCHOR,
+                                        false -> {
+                                            clear_seen_iter(@mutable scratch.seen_vectors, 0u64);
+                                            let vec_st: u32 = check_vectors_iter(entries, 0u64, @mutable scratch.seen_vectors);
+                                            transition (vec_st != ARRIVAL_OK) {
+                                                true -> vec_st,
+                                                false -> {
+                                                    let arch_ok: bool = check_arch_exceptions_iter(@scratch.seen_vectors, 0u64);
+                                                    transition (!arch_ok) {
+                                                        true -> ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS,
+                                                        false -> {
+                                                            transition (!physical_root.present || physical_root.semantic_entry != scope.delivery_entry) {
+                                                                true -> ARRIVAL_ERR_MISSING_PHYSICAL_ROOT,
+                                                                false -> {
+                                                                    clear_peaks_iter(@mutable scratch.peaks, entries.length, 0u64);
+                                                                    let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
+                                                                    let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
+                                                                    let eval: EvalHistoryOutcome = run_all_histories_iter(
+                                                                        entries,
+                                                                        0u64,
+                                                                        nmi_idx,
+                                                                        mc_idx,
+                                                                        @mutable scratch.peaks[..],
+                                                                        0u64
+                                                                    );
+                                                                    transition (eval.status != ARRIVAL_OK) {
+                                                                        true -> eval.status,
+                                                                        false -> {
+                                                                            apply_results_to_reqs_iter(
+                                                                                entries,
+                                                                                @scratch.peaks[..],
+                                                                                eval.root_peak,
+                                                                                0u64,
+                                                                                requirements
+                                                                            );
+                                                                            ARRIVAL_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,317 @@
+// Compute register and machine-state footprints and preemption mask checks.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/cpu.rs` 1:1.
+
+public const CPU_OK: u32 = 0u32;
+public const CPU_ERR_FLOATING_CONTROL: u32 = 1u32;
+public const CPU_ERR_OPAQUE_CONTROL: u32 = 2u32;
+public const CPU_ERR_VECTOR_STATE: u32 = 3u32;
+public const CPU_ERR_UNKNOWN_UNIT: u32 = 4u32;
+public const CPU_ERR_NO_CALLING_PLAN_ID: u32 = 5u32;
+public const CPU_ERR_MASKED_UNMASK: u32 = 6u32;
+
+// MachineState bitmask bits.
+public const STATE_GENERAL_REGS: u32 = 1u32;
+public const STATE_VECTOR_REGS: u32 = 2u32;
+public const STATE_FLAGS: u32 = 4u32;
+public const STATE_STACK_POINTER: u32 = 8u32;
+public const STATE_INSTRUCTION_POINTER: u32 = 16u32;
+public const STATE_CONTROL_STATE: u32 = 32u32;
+
+// RegisterUnitKind codes.
+public const UNIT_KIND_INTEGER_LANE: u8 = 0u8;
+public const UNIT_KIND_VECTOR_LANE: u8 = 1u8;
+public const UNIT_KIND_FLAGS: u8 = 2u8;
+public const UNIT_KIND_STACK_POINTER: u8 = 3u8;
+public const UNIT_KIND_INSTRUCTION_POINTER: u8 = 4u8;
+public const UNIT_KIND_FLOATING_CONTROL: u8 = 5u8;
+public const UNIT_KIND_ZERO: u8 = 6u8;
+
+// Preemption and RegisterOperation codes.
+public const PREEMPTION_MASKED: u8 = 0u8;
+public const PREEMPTION_UNMASKED: u8 = 1u8;
+
+public const REG_OP_OTHER: u8 = 0u8;
+public const REG_OP_INTERRUPT_ENABLE: u8 = 1u8;
+public const REG_OP_WRITE_RFLAGS: u8 = 2u8;
+public const REG_OP_PRIVILEGE_EXIT: u8 = 3u8;
+
+// MachineEncodedControlEffect codes.
+public const CTRL_FALL_THROUGH: u8 = 0u8;
+public const CTRL_DIRECT_CALL: u8 = 1u8;
+public const CTRL_DIRECT_TAIL_CALL: u8 = 2u8;
+public const CTRL_INDIRECT_EXTERNAL_CALL: u8 = 3u8;
+public const CTRL_INDIRECT_TABLE_CALL: u8 = 4u8;
+public const CTRL_SUPERVISOR_CALL: u8 = 5u8;
+public const CTRL_HOSTED_EXIT: u8 = 6u8;
+public const CTRL_HOSTED_READ: u8 = 7u8;
+public const CTRL_HOSTED_WRITE: u8 = 8u8;
+public const CTRL_BRANCH: u8 = 9u8;
+
+public data UnitDescriptor [copy] {
+    valid: bool;
+    kind: u8;
+    has_calling_plan_register: bool;
+    register_bit: u64;
+}
+
+public data StateEffectsSummary [copy] {
+    read_regs_mask: u64;
+    written_regs_mask: u64;
+    used_states: u32;
+    clobbered_states: u32;
+}
+
+public data BodyCpuEffects [copy] {
+    effects: StateEffectsSummary;
+    generated_effects: StateEffectsSummary;
+    floating_control: bool;
+    opaque_control: bool;
+}
+
+public data FinishFootprintOutcome [copy] {
+    status: u32;
+    body_effects: BodyCpuEffects;
+}
+
+public machine empty_state_effects(
+) -> StateEffectsSummary {
+    StateEffectsSummary {
+        read_regs_mask: 0u64,
+        written_regs_mask: 0u64,
+        used_states: 0u32,
+        clobbered_states: 0u32
+    }
+}
+
+public machine compose_state_effects(
+    a: StateEffectsSummary,
+    b: StateEffectsSummary
+) -> StateEffectsSummary {
+    StateEffectsSummary {
+        read_regs_mask: a.read_regs_mask | b.read_regs_mask,
+        written_regs_mask: a.written_regs_mask | b.written_regs_mask,
+        used_states: a.used_states | b.used_states,
+        clobbered_states: a.clobbered_states | b.clobbered_states
+    }
+}
+
+public machine with_generated_effects(
+    base: BodyCpuEffects,
+    generated: StateEffectsSummary,
+    frame_floating: bool,
+    opaque: bool
+) -> BodyCpuEffects {
+    BodyCpuEffects {
+        effects: compose_state_effects(base.effects, generated),
+        generated_effects: generated,
+        floating_control: base.floating_control || frame_floating,
+        opaque_control: opaque
+    }
+}
+
+public machine require_without_floating_state(
+    body: BodyCpuEffects
+) -> u32 {
+    transition (body.floating_control) {
+        true -> CPU_ERR_FLOATING_CONTROL,
+        false -> {
+            transition (body.opaque_control) {
+                true -> CPU_ERR_OPAQUE_CONTROL,
+                false -> {
+                    transition ((body.effects.used_states & STATE_VECTOR_REGS) != 0u32) {
+                        true -> CPU_ERR_VECTOR_STATE,
+                        false -> CPU_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_mask_operation(
+    preemption: u8,
+    reg_op: u8
+) -> u32 {
+    let unmasks: bool = reg_op == REG_OP_INTERRUPT_ENABLE || reg_op == REG_OP_WRITE_RFLAGS || reg_op == REG_OP_PRIVILEGE_EXIT;
+    transition (preemption == PREEMPTION_MASKED && unmasks) {
+        true -> CPU_ERR_MASKED_UNMASK,
+        false -> CPU_OK
+    }
+}
+
+public machine is_call_control_effect(
+    control: u8
+) -> bool {
+    control == CTRL_DIRECT_CALL || control == CTRL_DIRECT_TAIL_CALL || control == CTRL_INDIRECT_EXTERNAL_CALL || control == CTRL_INDIRECT_TABLE_CALL
+        || control == CTRL_SUPERVISOR_CALL || control == CTRL_HOSTED_EXIT || control == CTRL_HOSTED_READ || control == CTRL_HOSTED_WRITE
+}
+
+machine unit_kind_state_bit(
+    kind: u8
+) -> u32 {
+    transition (kind == UNIT_KIND_INTEGER_LANE) {
+        true -> STATE_GENERAL_REGS,
+        false -> {
+            transition (kind == UNIT_KIND_VECTOR_LANE) {
+                true -> STATE_VECTOR_REGS,
+                false -> {
+                    transition (kind == UNIT_KIND_FLAGS) {
+                        true -> STATE_FLAGS,
+                        false -> {
+                            transition (kind == UNIT_KIND_STACK_POINTER) {
+                                true -> STATE_STACK_POINTER,
+                                false -> {
+                                    transition (kind == UNIT_KIND_INSTRUCTION_POINTER) {
+                                        true -> STATE_INSTRUCTION_POINTER,
+                                        false -> {
+                                            transition (kind == UNIT_KIND_FLOATING_CONTROL) {
+                                                true -> STATE_CONTROL_STATE,
+                                                false -> 0u32
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_footprint_iter(
+    model: @[UnitDescriptor],
+    unit_written: @[bool],
+    unit_read: @[bool],
+    idx: u64,
+    read_regs: u64,
+    written_regs: u64,
+    used_states: u32,
+    clobbered_states: u32,
+    floating_control: bool
+) -> FinishFootprintOutcome
+    requires model.length == unit_written.length && model.length == unit_read.length && idx <= model.length
+    terminates?
+{
+    transition (idx >= model.length) {
+        true ->
+            FinishFootprintOutcome {
+                status: CPU_OK,
+                body_effects: BodyCpuEffects {
+                    effects: StateEffectsSummary {
+                        read_regs_mask: read_regs,
+                        written_regs_mask: written_regs,
+                        used_states: used_states,
+                        clobbered_states: clobbered_states
+                    },
+                    generated_effects: empty_state_effects(),
+                    floating_control: floating_control,
+                    opaque_control: false
+                }
+            },
+        false -> {
+            let in_w: bool = unit_written[idx];
+            let in_r: bool = unit_read[idx];
+            transition (!in_w && !in_r) {
+                true ->
+                    finish_footprint_iter(model, unit_written, unit_read, idx + 1u64, read_regs, written_regs, used_states, clobbered_states, floating_control),
+                false -> {
+                    let desc: UnitDescriptor = model[idx];
+                    transition (!desc.valid) {
+                        true ->
+                            FinishFootprintOutcome {
+                                status: CPU_ERR_UNKNOWN_UNIT,
+                                body_effects: BodyCpuEffects {
+                                    effects: empty_state_effects(),
+                                    generated_effects: empty_state_effects(),
+                                    floating_control: false,
+                                    opaque_control: false
+                                }
+                            },
+                        false -> {
+                            let next_fc: bool = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
+                            transition (desc.kind == UNIT_KIND_ZERO) {
+                                true ->
+                                    finish_footprint_iter(
+                                        model,
+                                        unit_written,
+                                        unit_read,
+                                        idx + 1u64,
+                                        read_regs,
+                                        written_regs,
+                                        used_states,
+                                        clobbered_states,
+                                        next_fc
+                                    ),
+                                false -> {
+                                    let st_bit: u32 = unit_kind_state_bit(desc.kind);
+                                    let next_used: u32 = used_states | st_bit;
+                                    let next_clob: u32 = match in_w {
+                                        true -> {
+                                            clobbered_states | st_bit
+                                        },
+                                        false -> clobbered_states
+                                    };
+                                    let next_reads: u64 = match (in_r && desc.has_calling_plan_register) {
+                                        true -> {
+                                            read_regs | desc.register_bit
+                                        },
+                                        false -> read_regs
+                                    };
+                                    let tracks_write: bool = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE
+                                        || desc.kind == UNIT_KIND_STACK_POINTER);
+                                    let missing_id: bool = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                                    transition (missing_id) {
+                                        true ->
+                                            FinishFootprintOutcome {
+                                                status: CPU_ERR_NO_CALLING_PLAN_ID,
+                                                body_effects: BodyCpuEffects {
+                                                    effects: empty_state_effects(),
+                                                    generated_effects: empty_state_effects(),
+                                                    floating_control: false,
+                                                    opaque_control: false
+                                                }
+                                            },
+                                        false -> {
+                                            let next_writes: u64 = match (tracks_write && desc.has_calling_plan_register) {
+                                                true -> {
+                                                    written_regs | desc.register_bit
+                                                },
+                                                false -> written_regs
+                                            };
+                                            finish_footprint_iter(
+                                                model,
+                                                unit_written,
+                                                unit_read,
+                                                idx + 1u64,
+                                                next_reads,
+                                                next_writes,
+                                                next_used,
+                                                next_clob,
+                                                next_fc
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finish_cpu_footprint(
+    model: @[UnitDescriptor],
+    unit_written: @[bool],
+    unit_read: @[bool],
+    initial_used_states: u32,
+    initial_clobbered_states: u32
+) -> FinishFootprintOutcome
+    requires model.length == unit_written.length && model.length == unit_read.length
+    terminates?
+{
+    finish_footprint_iter(model, unit_written, unit_read, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false)
+}
