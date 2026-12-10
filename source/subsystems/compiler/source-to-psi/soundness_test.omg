@@ -1169,3 +1169,35 @@ machine project_selects_transitive_library_callers(
         }
     );
 }
+
+public machine soundness_subslice_field_loan_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let accept_disjoint: bool = |drv|::check_source(
+        "data Cell { value: u64; } data Storage { first: [Cell; 2]; second: [Cell; 2]; } machine update(storage: @mutable Storage) { let first: @mutable [Cell] = @mutable storage.first[..]; let second: @mutable [Cell] = @mutable storage.second[..]; let cell: @mutable Cell = @mutable second[0]; cell.value = 42; let other: @mutable Cell = @mutable first[0]; other.value = 17; }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let reject_overlap: bool = !|drv|::check_source(
+        "data Cell { value: u64; } data Storage { first: [Cell; 2]; second: [Cell; 2]; } machine update(storage: @mutable Storage) { let first: @mutable [Cell] = @mutable storage.first[..]; let second: @mutable [Cell] = @mutable storage.first[..]; let cell: @mutable Cell = @mutable second[0]; cell.value = 42; let other: @mutable Cell = @mutable first[0]; other.value = 17; }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_BORROW_CONFLICT;
+    require_zero(
+        match accept_disjoint && reject_overlap {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}

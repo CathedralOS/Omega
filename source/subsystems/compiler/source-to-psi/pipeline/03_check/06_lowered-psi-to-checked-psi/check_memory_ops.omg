@@ -1202,7 +1202,7 @@ public machine check_recast_inst(
                 !pad_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_PADDING, idx, ins.src_tok),
                 !is_mut && !sh_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
                 is_mut && !mut_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
-                _ -> finish_rc(ir, dst, src_v, di, esz, is_mut, same_el, dst_te.layout_flags, flags, cs)
+                _ -> finish_rc(dst, src_v, is_mut, same_el, dst_te.layout_flags, flags, cs)
             }
         }
         machine check_typed_slice_target(
@@ -1305,7 +1305,7 @@ public machine check_recast_inst(
                 !pad_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_PADDING, idx, ins.src_tok),
                 !is_mut && !sh_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
                 is_mut && !mut_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
-                _ -> finish_rc(ir, dst, src_v, di, esz, is_mut, same_ty, dst_te.layout_flags, flags, cs)
+                _ -> finish_rc(dst, src_v, is_mut, same_ty, dst_te.layout_flags, flags, cs)
             }
         }
     }
@@ -1601,15 +1601,12 @@ public machine check_recast_inst(
             !pad_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_PADDING, idx, ins.src_tok),
             !is_mut && !sh_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
             is_mut && !mut_bits_ok -> |cint|::reject(cs, |cst|::CHK_RECAST_INVALID_BITS, idx, ins.src_tok),
-            _ -> finish_rc(ir, dst, src_v, di, 1, is_mut, same_ty, dst_te.layout_flags, flags, cs)
+            _ -> finish_rc(dst, src_v, is_mut, same_ty, dst_te.layout_flags, flags, cs)
         }
     }
     machine finish_rc(
-        ir: @|fir|::FlatIR,
         dst: u64,
         src_v: u64,
-        di: u64,
-        esz: u64,
         is_mut: bool,
         same_ty: bool,
         dst_lfl: u8,
@@ -1641,71 +1638,16 @@ public machine check_recast_inst(
             _ -> {
             }
         };
-        match di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_MAKE_SUBSLICE {
-            true -> record_rc_subslice(ir, dst, di, esz, lid, cs),
+        // Recasts keep the incoming extent. Index bounds alone do not establish a root-relative byte range.
+        match lid > 0 && lid < 32 {
+            true -> {
+                cs.val_recast_lo[dst] = cs.loan_byte_lo[lid as u64];
+                cs.val_recast_hi[dst] = cs.loan_byte_hi[lid as u64];
+            },
             _ -> {
             }
         };
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 0 }, cs)
-    }
-    machine record_rc_subslice(
-        ir: @|fir|::FlatIR,
-        dst: u64,
-        di: u64,
-        esz: u64,
-        lid: u8,
-        cs: @mutable |cst|::CheckState
-    )
-        requires dst < 1024, di < 1024
-        terminates?
-    {
-        let lo_v: u64 = (ir.insts[di].imm >> 16) & 65535;
-        let hi_v: u64 = ir.insts[di].imm & 65535;
-        transition lo_v > 0 && lo_v < 1024 && hi_v > 0 && hi_v < 1024 && esz <= 65536 {
-            true -> commit_sub(dst, lo_v, hi_v, esz, lid, cs),
-            _ -> {
-            }
-        }
-        machine commit_sub(
-            dst: u64,
-            lo_v: u64,
-            hi_v: u64,
-            esz: u64,
-            lid: u8,
-            cs: @mutable |cst|::CheckState
-        )
-            requires dst < 1024, lo_v < 1024, hi_v < 1024, esz <= 65536
-            terminates?
-        {
-            let v_lo: u64 = cs.val_lo[lo_v];
-            let v_hi: u64 = cs.val_lo[hi_v];
-            transition cs.val_known[lo_v] == 1 && cs.val_known[hi_v] == 1 && v_lo <= 1000000000 && v_hi <= 1000000000 {
-                true -> write_sub(dst, v_lo * esz, v_hi * esz, lid, cs),
-                _ -> {
-                }
-            }
-        }
-        machine write_sub(
-            dst: u64,
-            blo: u64,
-            bhi: u64,
-            lid: u8,
-            cs: @mutable |cst|::CheckState
-        )
-            requires dst < 1024
-            terminates?
-        {
-            cs.val_recast_lo[dst] = blo;
-            cs.val_recast_hi[dst] = bhi;
-            match lid > 0 && (lid as u64) < 32 && cs.loan_byte_hi[lid as u64] == 0 && bhi > blo {
-                true -> {
-                    cs.loan_byte_lo[lid as u64] = blo;
-                    cs.loan_byte_hi[lid as u64] = bhi;
-                },
-                _ -> {
-                }
-            };
-        }
     }
 }
 
