@@ -42,7 +42,7 @@ pub(super) fn continuation<'m>(
     parked: PausedCall,
     boundary: BoundaryMachineId,
 ) -> Result<Execution<'m>, PrivateWaitFailure> {
-    let mut stack = Vec::new();
+    let mut stack = Vec::with_capacity(callers.len() + 1);
     let mut memory = Storage::default();
     let mut destination = Destination::Unit;
     let mut expected_machine = entry;

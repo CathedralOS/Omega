@@ -1,0 +1,193 @@
+use continuation_and_readiness.omg as cr;
+use private_wait_classification.omg as pwc;
+
+public trait PrivateCellWaitsAndContinuationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wait_classification_and_progress_scope()
+    satisfies PrivateCellWaitsAndContinuationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // require_progress across OpenInterface vs Executable.
+    assert_true(|pwc|::require_progress(|pwc|::OBS_KNOWN_FALSE, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_NONE);
+    assert_true(|pwc|::require_progress(|pwc|::OBS_PENDING_PROVIDER, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_NONE);
+    assert_true(|pwc|::require_progress(|pwc|::OBS_KNOWN_TRUE, |pwc|::SCOPE_OPEN_INTERFACE) == |pwc|::FAIL_DEADLOCK);
+    assert_true(|pwc|::require_progress(|pwc|::OBS_UNPROVED, |pwc|::SCOPE_OPEN_INTERFACE) == |pwc|::FAIL_UNPROVED);
+    assert_true(|pwc|::require_progress(|pwc|::OBS_SUPPLIED, |pwc|::SCOPE_OPEN_INTERFACE) == |pwc|::FAIL_NONE);
+    assert_true(|pwc|::require_progress(|pwc|::OBS_SUPPLIED, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_UNPROVED_EXTERNAL);
+
+    // Witness classification: all deadlock => Known(true); mixed => Unproved; all clear => Known(false).
+    mutable w_dead: [|pwc|::WitnessOutcome; 2];
+    w_dead[0u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_DEADLOCK, awaits_provider: false };
+    w_dead[1u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_DEADLOCK, awaits_provider: false };
+    assert_true(|pwc|::classify_witnesses(true, @w_dead[..], false, |pwc|::FAIL_UNPROVED) == |pwc|::OBS_KNOWN_TRUE);
+
+    mutable w_mix: [|pwc|::WitnessOutcome; 2];
+    w_mix[0u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_DEADLOCK, awaits_provider: false };
+    w_mix[1u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_NONE, awaits_provider: false };
+    assert_true(|pwc|::classify_witnesses(true, @w_mix[..], false, |pwc|::FAIL_UNPROVED) == |pwc|::OBS_UNPROVED);
+
+    mutable w_pend: [|pwc|::WitnessOutcome; 2];
+    w_pend[0u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_NONE, awaits_provider: false };
+    w_pend[1u64] = |pwc|::WitnessOutcome { cause: |pwc|::FAIL_UNPROVED, awaits_provider: true };
+    assert_true(|pwc|::classify_witnesses(true, @w_pend[..], false, |pwc|::FAIL_UNPROVED) == |pwc|::OBS_PENDING_PROVIDER);
+
+    // No witnesses falls back to unresolved_cause.
+    mutable w_empty: [|pwc|::WitnessOutcome; 0];
+    assert_true(|pwc|::classify_witnesses(false, @w_empty[..], false, |pwc|::FAIL_DEADLOCK) == |pwc|::OBS_KNOWN_TRUE);
+    assert_true(|pwc|::classify_witnesses(false, @w_empty[..], false, |pwc|::FAIL_NONE) == |pwc|::OBS_KNOWN_FALSE);
+    assert_true(|pwc|::classify_witnesses(false, @w_empty[..], true, |pwc|::FAIL_UNPROVED) == |pwc|::OBS_PENDING_PROVIDER);
+
+    // Caller-supplied and operand pending-provider upgrades.
+    assert_true(|pwc|::classify_with_caller_and_operands(|pwc|::OBS_UNPROVED, true, false, false) == |pwc|::OBS_SUPPLIED);
+    assert_true(|pwc|::classify_with_caller_and_operands(|pwc|::OBS_UNPROVED, false, true, false) == |pwc|::OBS_PENDING_PROVIDER);
+    assert_true(|pwc|::classify_with_caller_and_operands(|pwc|::OBS_KNOWN_FALSE, true, true, true) == |pwc|::OBS_KNOWN_FALSE);
+
+    // Periodic trip assessment.
+    assert_true(|pwc|::periodic_trip_assess(true, true, false, true) == |pwc|::FAIL_NONE);
+    assert_true(|pwc|::periodic_trip_assess(false, true, true, false) == |pwc|::FAIL_UNPROVED);
+    assert_true(|pwc|::periodic_trip_assess(false, false, true, true) == |pwc|::FAIL_DEADLOCK);
+    assert_true(|pwc|::periodic_trip_assess(false, false, true, false) == |pwc|::FAIL_NONE);
+}
+
+public machine test_continuation_visit_merge_and_shared_propagation()
+    satisfies PrivateCellWaitsAndContinuationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // First visit never skips.
+    let v0: |cr|::VisitedState = |cr|::VisitedState { seen: false, first_pos: 0u64, shared_mask: 0u64 };
+    let m0: |cr|::VisitMergeResult = |cr|::continuation_visit_merge(v0, 3u64, 6u64);
+    assert_true(!m0.should_skip && m0.merged_first == 3u64 && m0.merged_shared_mask == 6u64);
+
+    // Revisit at later position with superset of shared places skips.
+    let v1: |cr|::VisitedState = |cr|::VisitedState { seen: true, first_pos: 3u64, shared_mask: 6u64 };
+    let m1: |cr|::VisitMergeResult = |cr|::continuation_visit_merge(v1, 5u64, 14u64);
+    assert_true(m1.should_skip);
+
+    // Revisit with narrower shared places or earlier position does NOT skip and intersects!
+    let m2: |cr|::VisitMergeResult = |cr|::continuation_visit_merge(v1, 1u64, 10u64);
+    assert_true(!m2.should_skip && m2.merged_first == 1u64 && m2.merged_shared_mask == 2u64);
+
+    // Intra-block shared propagation chains p1 -> p3 -> p5, skips unrelated p4.
+    mutable ops: [|cr|::BlockOpShare; 3];
+    ops[0u64] = |cr|::BlockOpShare {
+        has_structural_res: true,
+        res_place: 3u64,
+        used_places_mask: 2u64
+    };
+    ops[1u64] = |cr|::BlockOpShare {
+        has_structural_res: true,
+        res_place: 4u64,
+        used_places_mask: 1u64
+    };
+    ops[2u64] = |cr|::BlockOpShare {
+        has_structural_res: true,
+        res_place: 5u64,
+        used_places_mask: 8u64
+    };
+    assert_true(|cr|::propagate_block_shared(@ops[..], 0u64) == 0u64);
+    assert_true(|cr|::propagate_block_shared(@ops[..], 2u64) == (2u64 | 8u64 | 32u64));
+
+    // Whole-parent transitive closure: place 4 -> parent 2 -> parent 0.
+    mutable parents: [|cr|::ParentEdge; 2];
+    parents[0u64] = |cr|::ParentEdge { child_place: 4u64, parent_place: 2u64 };
+    parents[1u64] = |cr|::ParentEdge { child_place: 2u64, parent_place: 0u64 };
+    assert_true(|cr|::mark_with_whole_parents(4u64, @parents[..], 0u64) == (1u64 | 4u64 | 16u64));
+}
+
+public machine test_cycle_obligations_and_readiness_validation()
+    satisfies PrivateCellWaitsAndContinuationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // AtomicCycleStatus checks.
+    assert_true(|cr|::check_callee_cycle_obligation(|cr|::CYCLE_NONE, 3u64, 0u64) == |cr|::CONT_OK);
+    assert_true(|cr|::check_callee_cycle_obligation(|cr|::CYCLE_PRIVATE_OR_UNRESOLVED, 0u64, 3u64) == |cr|::CONT_UNPROVED_CONTINUATION);
+    assert_true(|cr|::check_callee_cycle_obligation(|cr|::CYCLE_SHARED_PARAMS, 5u64, 7u64) == |cr|::CONT_OK);
+    assert_true(|cr|::check_callee_cycle_obligation(|cr|::CYCLE_SHARED_PARAMS, 5u64, 4u64) == |cr|::CONT_UNPROVED_CONTINUATION);
+
+    // Dynamic callable import obligations.
+    assert_true(|cr|::check_callable_import_obligation(true, false, true, true) == |cr|::CONT_OK);
+    assert_true(|cr|::check_callable_import_obligation(true, false, false, false) == |cr|::CONT_OK);
+    assert_true(|cr|::check_callable_import_obligation(true, false, false, true) == |cr|::CONT_UNPROVED_IMPORT);
+    assert_true(|cr|::check_callable_import_obligation(false, true, false, false) == |cr|::CONT_UNPROVED_IMPORT);
+
+    // Completed call input forgetting eligibility.
+    let good_local: |cr|::CompletedCallSpec = |cr|::CompletedCallSpec {
+        has_suspension: false,
+        has_required_contract: false,
+        has_transfers_or_receipts: false,
+        is_local_machine: true,
+        local_declared: true,
+        local_may_suspend_or_block: false,
+        local_has_service_or_sync: false,
+        local_writes_empty: true,
+        scalar_arity_match: true,
+        boundary_returns_without_authority: false,
+        boundary_normal_return: false,
+        structural_arity_and_access_match: true
+    };
+    assert_true(|cr|::can_forget_completed_call_inputs(good_local));
+
+    let bad_local: |cr|::CompletedCallSpec = |cr|::CompletedCallSpec {
+        has_suspension: false,
+        has_required_contract: false,
+        has_transfers_or_receipts: false,
+        is_local_machine: true,
+        local_declared: true,
+        local_may_suspend_or_block: true,
+        local_has_service_or_sync: false,
+        local_writes_empty: true,
+        scalar_arity_match: true,
+        boundary_returns_without_authority: false,
+        boundary_normal_return: false,
+        structural_arity_and_access_match: true
+    };
+    assert_true(!|cr|::can_forget_completed_call_inputs(bad_local));
+
+    // Paused site validation (parked boundary vs intermediate local caller).
+    let good_park: |cr|::PausedSiteSpec = |cr|::PausedSiteSpec {
+        machine_matches: true,
+        is_parked: true,
+        callee_matches_boundary: true,
+        has_suspension: true,
+        unit_result: true,
+        normal_return: true,
+        crash_routes_empty: true,
+        returns_without_authority: true,
+        caller_is_local_machine: false
+    };
+    assert_true(|cr|::validate_paused_call_site(good_park));
+
+    let bad_park: |cr|::PausedSiteSpec = |cr|::PausedSiteSpec {
+        machine_matches: true,
+        is_parked: true,
+        callee_matches_boundary: true,
+        has_suspension: true,
+        unit_result: true,
+        normal_return: true,
+        crash_routes_empty: false,
+        returns_without_authority: true,
+        caller_is_local_machine: false
+    };
+    assert_true(!|cr|::validate_paused_call_site(bad_park));
+}
