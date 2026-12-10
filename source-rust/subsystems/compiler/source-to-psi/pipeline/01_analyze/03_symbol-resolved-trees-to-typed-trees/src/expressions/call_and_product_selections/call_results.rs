@@ -7,8 +7,19 @@ pub(crate) fn declared_call_state(
     program: &resolved::SymbolResolvedTrees,
     target: SymbolHandle,
 ) -> Option<&resolved::state::State> {
-    if !target.is_valid() || program.symbols.get(target).kind != SymbolKind::State {
+    if !target.is_valid() {
         return None;
+    }
+    let sym = program.symbols.get(target);
+    if sym.kind != SymbolKind::State {
+        return None;
+    }
+    if let Some(machine) = program.machine(sym.parent) {
+        return program
+            .machine_state_handles(machine.states)
+            .iter()
+            .map(|handle| program.machine_state(*handle))
+            .find(|state| state.symbol == target);
     }
     program
         .tables
@@ -26,10 +37,18 @@ pub(crate) fn declared_call_return(
     if !target.is_valid() {
         return None;
     }
-    match program.symbols.get(target).kind {
+    let sym = program.symbols.get(target);
+    match sym.kind {
         SymbolKind::State => declared_call_state(program, target)
             .and_then(|state| state.return_type.as_ref())
             .or_else(|| {
+                if let Some(definition) = program.trait_definition(sym.parent) {
+                    return program
+                        .trait_machine_signatures(definition.machines)
+                        .iter()
+                        .find(|signature| signature.symbol == target)
+                        .and_then(|signature| signature.return_type.as_ref());
+                }
                 program.traits.iter().find_map(|definition| {
                     program
                         .trait_machine_signatures(definition.machines)
@@ -117,15 +136,18 @@ pub(crate) fn computed_receiver_method_target(
     target: &resolved::name::DiagnosticName,
 ) -> SymbolHandle {
     let mut resolve = || {
-        let mut projections = Vec::new();
+        // Pre-check that the projection chain bottoms out at a Call before
+        // allocating a projections Vec (most dot-calls root at a Name).
+        let mut probe = receiver;
+        let mut depth = 0usize;
         let call = loop {
-            receiver = match expressions.expression(receiver) {
-                node @ ExpressionNode::Member(member) => {
-                    projections.push(node);
+            probe = match expressions.expression(probe) {
+                ExpressionNode::Member(member) => {
+                    depth += 1;
                     member.receiver
                 }
-                node @ ExpressionNode::Indexed(indexed) => {
-                    projections.push(node);
+                ExpressionNode::Indexed(indexed) => {
+                    depth += 1;
                     indexed.collection
                 }
                 ExpressionNode::Borrow(borrow) => borrow.target,
@@ -133,6 +155,24 @@ pub(crate) fn computed_receiver_method_target(
                 _ => return None,
             };
         };
+        let mut projections = Vec::with_capacity(depth);
+        if depth > 0 {
+            loop {
+                receiver = match expressions.expression(receiver) {
+                    node @ ExpressionNode::Member(member) => {
+                        projections.push(node);
+                        member.receiver
+                    }
+                    node @ ExpressionNode::Indexed(indexed) => {
+                        projections.push(node);
+                        indexed.collection
+                    }
+                    ExpressionNode::Borrow(borrow) => borrow.target,
+                    ExpressionNode::Call(_) => break,
+                    _ => return None,
+                };
+            }
+        }
         let state = declared_call_state(program, call.target_symbol)?;
         let owner = program.symbols.get(state.symbol).parent;
         let producer = program.machine(owner)?;

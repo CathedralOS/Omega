@@ -104,12 +104,21 @@ pub(crate) fn normalize(
                         .with_source_span(source_span),
                 );
             }
-            let name = program
-                .domain_path_members(membership.domain)
-                .iter()
-                .map(|part| part.as_str())
-                .collect::<Vec<_>>()
-                .join("::");
+            let name = {
+                let parts = program.domain_path_members(membership.domain);
+                if parts.len() == 1 {
+                    parts.at(0).as_str().to_owned()
+                } else {
+                    let mut joined = String::new();
+                    for (index, part) in parts.iter().enumerate() {
+                        if index > 0 {
+                            joined.push_str("::");
+                        }
+                        joined.push_str(part.as_str());
+                    }
+                    joined
+                }
+            };
             let arguments = program
                 .type_reference_table
                 .type_reference_handles(membership.domain_arguments)
@@ -151,9 +160,9 @@ pub(crate) fn normalize(
         }
         rows.extend(holders.into_iter().map(|owner| (owner, source_span)));
     }
-    let mut selections = program.authored_declaration_selections().clone();
     for (_, occurrence, domain) in &updates {
-        if let Some(resolved) = selections
+        if let Some(resolved) = program
+            .authored_declaration_selections()
             .get(*occurrence)
             .and_then(|selection| selection.target().as_resolved().copied())
         {
@@ -164,8 +173,12 @@ pub(crate) fn normalize(
                 .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid));
             }
         } else {
-            selections
-                .finalize_late_bound(*occurrence, Binding::CheckedDomainMembership, *domain)
+            program
+                .finalize_authored_declaration_selection(
+                    *occurrence,
+                    Binding::CheckedDomainMembership,
+                    *domain,
+                )
                 .map_err(|error| {
                     Diagnostic::error(format!(
                         "failed to finalize contract membership domain custody: {error:?}",
@@ -174,7 +187,6 @@ pub(crate) fn normalize(
                 })?;
         }
     }
-    program.retain_authored_declaration_selections(selections);
     for (handle, _, domain) in updates {
         let ProofFact::Membership(membership) = program.proof_facts.get_mut(handle) else {
             return Err(Diagnostic::error("domain membership changed its fact kind")

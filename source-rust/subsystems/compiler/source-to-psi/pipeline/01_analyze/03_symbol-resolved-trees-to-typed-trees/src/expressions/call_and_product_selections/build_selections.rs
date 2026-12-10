@@ -150,17 +150,22 @@ pub(crate) fn lower(
     );
     let preparation = (!describes).then(|| find(preparing)).transpose()?;
     let commit = find(operation)?;
-    let mut value_helpers = match (&request, operation) {
+    let mut value_helpers = [(0usize, ""); 2];
+    let mut value_helper_len = 0usize;
+    if !tests_facet && !describes {
+        value_helpers[value_helper_len] = (0, "build_selection_receiver");
+        value_helper_len += 1;
+    }
+    match (&request, operation) {
         (BuildSelectionRequest::Exclusion(request), _) => {
-            vec![(1, request.vocabulary.helper())]
+            value_helpers[value_helper_len] = (1, request.vocabulary.helper());
+            value_helper_len += 1;
         }
         (_, Protocol::BindNative | Protocol::ExportNative | Protocol::SelectProvider) => {
-            vec![(1, "build_selection_target")]
+            value_helpers[value_helper_len] = (1, "build_selection_target");
+            value_helper_len += 1;
         }
-        _ => Vec::new(),
-    };
-    if !tests_facet && !describes {
-        value_helpers.insert(0, (0, "build_selection_receiver"));
+        _ => {}
     }
     let table = &mut target.expression_table;
     let mut members = Default::default();
@@ -184,13 +189,13 @@ pub(crate) fn lower(
     });
     let committed_selection =
         table.insert_build_selection_call(BuildSelectionCall { request, operation });
-    let mut emit = |symbol,
-                    name: crate::source_state::name::Identifier,
-                    receiver,
-                    arguments: Vec<ExpressionHandle>,
-                    context,
-                    operational_acknowledgement| {
-        let arguments = table.insert_expression_handles(arguments);
+    let emit_call = |table: &mut crate::source_state::expression::ExpressionTable,
+                     symbol,
+                     name: crate::source_state::name::Identifier,
+                     receiver,
+                     arguments: arena::HandleSpan<ExpressionHandle>,
+                     context,
+                     operational_acknowledgement| {
         let expression = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call: None,
@@ -219,7 +224,7 @@ pub(crate) fn lower(
         table.set_source_span(expression, source_span);
         expression
     };
-    for (position, helper_name) in value_helpers {
+    for &(position, helper_name) in &value_helpers[..value_helper_len] {
         let helper = source
             .machines
             .iter()
@@ -236,32 +241,38 @@ pub(crate) fn lower(
                 .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span)
             })?;
-        arguments[position] = emit(
+        let arg_span = table.insert_expression_handles([arguments[position]]);
+        arguments[position] = emit_call(
+            table,
             helper.symbol,
             crate::lowerer::name::lower_name(&helper.name),
             ExpressionHandle::invalid(),
-            vec![arguments[position]],
+            arg_span,
             Default::default(),
             Default::default(),
         );
     }
     let prepared = prepared_selection.map(|(preparation, selection)| {
-        let prepared = emit(
+        let arg_span = table.insert_expression_handles([arguments[0]]);
+        let prepared = emit_call(
+            table,
             preparation.symbol,
             crate::lowerer::name::lower_name(&preparation.name),
             receiver,
-            vec![arguments[0]],
+            arg_span,
             selection,
             Default::default(),
         );
         arguments[0] = prepared;
         (prepared, selection)
     });
-    let committed = emit(
+    let commit_args = table.insert_expression_handles(arguments);
+    let committed = emit_call(
+        table,
         commit.symbol,
         crate::lowerer::name::lower_name(&commit.name),
         receiver,
-        arguments,
+        commit_args,
         committed_selection,
         acknowledgement,
     );

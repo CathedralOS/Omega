@@ -97,25 +97,34 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         if cast.semantic_domain.is_empty() {
             continue;
         }
-        let matching_occurrences = expression_table(program)
-            .authored_selection_occurrences(handle)
-            .filter(|occurrence| {
-                program
-                    .authored_declaration_selections()
-                    .get(*occurrence)
-                    .is_some_and(|selection| {
-                        selection.kind() == AuthoredDeclarationSelectionKind::DomainMembership
-                    })
-            })
-            .collect::<Vec<_>>();
-        let [authored_occurrence] = matching_occurrences.as_slice() else {
-            return Err(Diagnostic::error(format!(
-                "internal compiler error: qualification cast recorded {} domain selections; expected 1",
-                matching_occurrences.len(),
-            ))
-            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+        let authored_occurrence = {
+            let mut matching_occurrences = expression_table(program)
+                .authored_selection_occurrences(handle)
+                .filter(|occurrence| {
+                    program
+                        .authored_declaration_selections()
+                        .get(*occurrence)
+                        .is_some_and(|selection| {
+                            selection.kind() == AuthoredDeclarationSelectionKind::DomainMembership
+                        })
+                });
+            match (matching_occurrences.next(), matching_occurrences.next()) {
+                (Some(occurrence), None) => occurrence,
+                (None, _) => {
+                    return Err(Diagnostic::error(
+                        "internal compiler error: qualification cast recorded 0 domain selections; expected 1",
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+                }
+                (Some(_), Some(_)) => {
+                    let total = 2 + matching_occurrences.count();
+                    return Err(Diagnostic::error(format!(
+                        "internal compiler error: qualification cast recorded {total} domain selections; expected 1",
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+                }
+            }
         };
-        let authored_occurrence = *authored_occurrence;
         let Some(authored_selection) = program
             .authored_declaration_selections()
             .get(authored_occurrence)
@@ -200,38 +209,35 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         updates.push((handle, authored_occurrence, domain.symbol, semantic_id));
     }
 
-    if updates.iter().any(|(_, _, domain, _)| domain.is_valid()) {
-        let mut selections = program.authored_declaration_selections().clone();
-        for (_, authored_occurrence, domain, _) in &updates {
-            if !domain.is_valid() {
-                continue;
-            }
-            if let Some(resolved) = selections
-                .get(*authored_occurrence)
-                .and_then(|selection| selection.target().as_resolved().copied())
-            {
-                if resolved.selected_symbol() != *domain {
-                    return Err(Diagnostic::error(
-                        "internal compiler error: copied qualification cast changed its domain declaration",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
-                }
-                continue;
-            }
-            selections
-                .finalize_late_bound(
-                    *authored_occurrence,
-                    AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership,
-                    *domain,
-                )
-                .map_err(|error| {
-                    Diagnostic::error(format!(
-                        "failed to finalize semantic qualification-cast domain custody: {error:?}",
-                    ))
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
-                })?;
+    for (_, authored_occurrence, domain, _) in &updates {
+        if !domain.is_valid() {
+            continue;
         }
-        program.retain_authored_declaration_selections(selections);
+        if let Some(resolved) = program
+            .authored_declaration_selections()
+            .get(*authored_occurrence)
+            .and_then(|selection| selection.target().as_resolved().copied())
+        {
+            if resolved.selected_symbol() != *domain {
+                return Err(Diagnostic::error(
+                    "internal compiler error: copied qualification cast changed its domain declaration",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
+            }
+            continue;
+        }
+        program
+            .finalize_authored_declaration_selection(
+                *authored_occurrence,
+                AuthoredDeclarationSelectionLateBinding::CheckedDomainMembership,
+                *domain,
+            )
+            .map_err(|error| {
+                Diagnostic::error(format!(
+                    "failed to finalize semantic qualification-cast domain custody: {error:?}",
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+            })?;
     }
 
     for (handle, _, domain, semantic_id) in updates {
@@ -325,11 +331,11 @@ fn reject_retired_domain_type_cast(
                     | "isize"
                     | "usize"
             );
-        let is_declared = program
-            .domain_definitions()
-            .iter()
-            .any(|definition| definition.name.as_str() == *domain);
-        is_policy || is_declared
+        is_policy
+            || program
+                .domain_definitions()
+                .iter()
+                .any(|definition| definition.name.as_str() == *domain)
     });
     if !exact_domain && carrier_and_domain.is_none() {
         return Ok(());

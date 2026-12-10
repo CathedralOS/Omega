@@ -1,0 +1,250 @@
+// Stage 03 qualification-cast domain selection finalization and contract
+// membership selection normalization over flat zero-allocation tables.
+// Mirrors:
+// - `expressions/call_and_product_selections/qualification_casts.rs`
+// - `declarations/contracts_and_signatures/contracts/proof_facts/domain_selections.rs`
+
+public const SEL_KIND_OTHER: u8 = 0u8;
+public const SEL_KIND_DOMAIN_MEMBERSHIP: u8 = 1u8;
+
+public const SEL_STATE_LATE_BOUND_DOMAIN: u8 = 0u8;
+public const SEL_STATE_RESOLVED: u8 = 1u8;
+public const SEL_STATE_OTHER: u8 = 2u8;
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_ZERO_MATCHES: u8 = 1u8;
+public const CUSTODY_ERR_MULTI_MATCHES: u8 = 2u8;
+public const CUSTODY_ERR_INVALID_SPAN_OR_BINDING: u8 = 3u8;
+public const CUSTODY_ERR_CHANGED_TARGET: u8 = 4u8;
+
+public data SelectionRow [copy] {
+    kind: u8;
+    state: u8;
+    resolved_symbol: u32;
+    has_nonempty_span: bool;
+}
+
+public data SingleDomainOccurrenceResult [copy] {
+    status: u8;
+    occurrence: u32;
+}
+
+// Finds the unique `SEL_KIND_DOMAIN_MEMBERSHIP` occurrence in `occurrences`
+// without collecting a temporary `Vec` (mirrors `qualification_casts.rs`).
+public machine select_unique_domain_occurrence(
+    occurrences: @[u32],
+    selections: @[SelectionRow]
+) -> SingleDomainOccurrenceResult
+    terminates?
+{
+    walk(occurrences, selections, 0u64, 0u8, 0u32)
+
+    machine walk(
+        occurrences: @[u32],
+        selections: @[SelectionRow],
+        idx: u64,
+        found_count: u8,
+        first_occ: u32
+    ) -> SingleDomainOccurrenceResult
+        requires idx <= occurrences.length
+        terminates?
+    {
+        transition idx < occurrences.length {
+            true -> {
+                let occ: u32 = occurrences[idx];
+                let oidx: u64 = occ as u64;
+                let matches: bool = match oidx < selections.length {
+                    true -> selections[oidx].kind == SEL_KIND_DOMAIN_MEMBERSHIP,
+                    _ -> false
+                };
+                match matches {
+                    true ->
+                        match found_count >= 1u8 {
+                            true -> SingleDomainOccurrenceResult { status: CUSTODY_ERR_MULTI_MATCHES, occurrence: 0u32 },
+                            _ -> walk(occurrences, selections, idx + 1u64, 1u8, occ)
+                        },
+                    _ -> walk(occurrences, selections, idx + 1u64, found_count, first_occ)
+                }
+            },
+            _ ->
+                match found_count == 0u8 {
+                    true -> SingleDomainOccurrenceResult { status: CUSTODY_ERR_ZERO_MATCHES, occurrence: 0u32 },
+                    _ -> {
+                        let fidx: u64 = first_occ as u64;
+                        match fidx < selections.length {
+                            true -> {
+                                let row: SelectionRow = selections[fidx];
+                                let valid_binding: bool = row.has_nonempty_span && (row.state == SEL_STATE_LATE_BOUND_DOMAIN || row.state == SEL_STATE_RESOLVED);
+                                match valid_binding {
+                                    true -> SingleDomainOccurrenceResult { status: CUSTODY_OK, occurrence: first_occ },
+                                    _ -> SingleDomainOccurrenceResult {
+                                            status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
+                                            occurrence: first_occ
+                                        }
+                                }
+                            },
+                            _ -> SingleDomainOccurrenceResult {
+                                    status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
+                                    occurrence: 0u32
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public data DomainSelectionUpdate [copy] {
+    occurrence: u32;
+    domain_symbol: u32;
+    domain_valid: bool;
+}
+
+public data FinalizeDomainsResult [copy] {
+    status: u8;
+    finalized_count: u64;
+    verified_existing_count: u64;
+}
+
+// Finalizes resolved domain selections in place without cloning the selection
+// table (mirrors `qualification_casts.rs` and `domain_selections.rs`).
+public machine finalize_domain_selections_in_place(
+    updates: @[DomainSelectionUpdate],
+    selections: @mutable [SelectionRow]
+) -> FinalizeDomainsResult
+    terminates?
+{
+    walk(updates, selections, 0u64, 0u64, 0u64)
+
+    machine walk(
+        updates: @[DomainSelectionUpdate],
+        selections: @mutable [SelectionRow],
+        idx: u64,
+        fin: u64,
+        existing: u64
+    ) -> FinalizeDomainsResult
+        requires idx <= updates.length
+        terminates?
+    {
+        transition idx < updates.length {
+            true -> {
+                let u: DomainSelectionUpdate = updates[idx];
+                match !u.domain_valid {
+                    true -> walk(updates, selections, idx + 1u64, fin, existing),
+                    _ -> {
+                        let oidx: u64 = u.occurrence as u64;
+                        match oidx >= selections.length {
+                            true ->
+                                FinalizeDomainsResult {
+                                    status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
+                                    finalized_count: fin,
+                                    verified_existing_count: existing
+                                },
+                            _ -> {
+                                let row: SelectionRow = selections[oidx];
+                                match row.state == SEL_STATE_RESOLVED {
+                                    true ->
+                                        match row.resolved_symbol != u.domain_symbol {
+                                            true ->
+                                                FinalizeDomainsResult {
+                                                    status: CUSTODY_ERR_CHANGED_TARGET,
+                                                    finalized_count: fin,
+                                                    verified_existing_count: existing
+                                                },
+                                            _ -> {
+                                                let ne: u64 = match existing < 4294967295u64 {
+                                                    true -> existing + 1u64,
+                                                    _ -> existing
+                                                };
+                                                walk(updates, selections, idx + 1u64, fin, ne)
+                                            }
+                                        },
+                                    _ ->
+                                        match row.state == SEL_STATE_LATE_BOUND_DOMAIN {
+                                            true -> {
+                                                selections[oidx] = SelectionRow {
+                                                    kind: row.kind,
+                                                    state: SEL_STATE_RESOLVED,
+                                                    resolved_symbol: u.domain_symbol,
+                                                    has_nonempty_span: row.has_nonempty_span
+                                                };
+                                                let nf: u64 = match fin < 4294967295u64 {
+                                                    true -> fin + 1u64,
+                                                    _ -> fin
+                                                };
+                                                walk(updates, selections, idx + 1u64, nf, existing)
+                                            },
+                                            _ ->
+                                                FinalizeDomainsResult {
+                                                    status: CUSTODY_ERR_INVALID_SPAN_OR_BINDING,
+                                                    finalized_count: fin,
+                                                    verified_existing_count: existing
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> FinalizeDomainsResult {
+                    status: CUSTODY_OK,
+                    finalized_count: fin,
+                    verified_existing_count: existing
+                }
+        }
+    }
+}
+
+public const CARRIER_CHECK_OK: u8 = 0u8;
+public const CARRIER_CHECK_MISSING: u8 = 1u8;
+public const CARRIER_CHECK_CONFLICT: u8 = 2u8;
+
+public data HolderCarrierRow [copy] {
+    has_carrier: bool;
+    plain_identity: u32;
+}
+
+// Validates that all holder contexts for a contract membership agree on one
+// plain base-type identity (mirrors `domain_selections::normalize` carrier check).
+public machine check_membership_holder_carriers(
+    holders: @[HolderCarrierRow]
+) -> u8
+    terminates?
+{
+    walk(holders, 0u64, false, 0u32, false)
+
+    machine walk(
+        holders: @[HolderCarrierRow],
+        idx: u64,
+        has_first: bool,
+        first_id: u32,
+        missing: bool
+    ) -> u8
+        requires idx <= holders.length
+        terminates?
+    {
+        transition idx < holders.length {
+            true -> {
+                let h: HolderCarrierRow = holders[idx];
+                match !h.has_carrier {
+                    true -> walk(holders, idx + 1u64, has_first, first_id, true),
+                    _ ->
+                        match has_first {
+                            true ->
+                                match h.plain_identity != first_id {
+                                    true -> CARRIER_CHECK_CONFLICT,
+                                    _ -> walk(holders, idx + 1u64, true, first_id, missing)
+                                },
+                            _ -> walk(holders, idx + 1u64, true, h.plain_identity, missing)
+                        }
+                }
+            },
+            _ ->
+                match missing || !has_first {
+                    true -> CARRIER_CHECK_MISSING,
+                    _ -> CARRIER_CHECK_OK
+                }
+        }
+    }
+}
