@@ -1,0 +1,240 @@
+// Tests for `provider_correspondence`: scoped direct-boundary nominees,
+// installation reach resolution via `{compiler_foundation}/graphs/reach.omg`,
+// and root-grant plan matching.
+
+use {compiler_foundation}/graphs/reach.omg;
+use scoped_selection.omg as ss;
+use installation_reach.omg as ir;
+use provider_grants.omg as pg;
+
+public data CorrespondenceBufs {
+    ws: |reach|::ReachWorkspace;
+    scratch_deps: [u32; 64];
+}
+
+public trait ProviderCorrespondenceTests {
+    machine run(
+        bufs: @mutable CorrespondenceBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CorrespondenceTestFn = machine(bufs: @mutable CorrespondenceBufs) crashes? Trap terminates?;
+
+public machine with_correspondence_bufs<const Test: CorrespondenceTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: CorrespondenceBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_scoped_nominees_and_provider_grants(
+    bufs: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    let _touch: u64 = bufs.ws.row_count;
+
+    // Exact match cases from `scoped_selection::tests`
+    let mask: [bool; 4] = [false, true, false, true];
+    let ok_noms: [u64; 2] = [1, 3];
+    require_true(|ss|::check_nominees(@ok_noms[..], @mask[..]) == |ss|::NOMINEE_OK);
+
+    let all_false: [bool; 2] = [false, false];
+    require_true(|ss|::check_nominees(@ok_noms[0..0], @all_false[..]) == |ss|::NOMINEE_OK);
+
+    // Omitted, extra, duplicate, reversed, out-of-range all rejected
+    let n_short: [u64; 1] = [1];
+    require_true(|ss|::check_nominees(@n_short[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    let n_extra: [u64; 3] = [1, 2, 3];
+    require_true(|ss|::check_nominees(@n_extra[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    let n_dup: [u64; 3] = [1, 1, 3];
+    require_true(|ss|::check_nominees(@n_dup[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    let n_rev: [u64; 2] = [3, 1];
+    require_true(|ss|::check_nominees(@n_rev[..], @mask[..]) == |ss|::NOMINEE_SCOPED_MISMATCH);
+    let n_over: [u64; 3] = [1, 3, 4];
+    require_true(|ss|::check_nominees(@n_over[..], @mask[..]) == |ss|::NOMINEE_EXCEEDS_OR_REPEATS);
+
+    // Provider grants sorted table: (type=10, app=100, pkg=7), (type=20, app=20, pkg=9), (type=30, app=0, pkg=1) x2
+    let plans: [|pg|::SelectedPlanKey; 4] = [
+        |pg|::SelectedPlanKey {
+            original_index: 5,
+            provider_type_id: 10u32,
+            application_id: 100u32,
+            has_package: true,
+            package_id: 7u32
+        },
+        |pg|::SelectedPlanKey {
+            original_index: 2,
+            provider_type_id: 20u32,
+            application_id: 20u32,
+            has_package: true,
+            package_id: 9u32
+        },
+        |pg|::SelectedPlanKey {
+            original_index: 0,
+            provider_type_id: 30u32,
+            application_id: 0u32,
+            has_package: true,
+            package_id: 1u32
+        },
+        |pg|::SelectedPlanKey {
+            original_index: 1,
+            provider_type_id: 30u32,
+            application_id: 0u32,
+            has_package: true,
+            package_id: 1u32
+        }
+    ];
+    let g1: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 7u32);
+    require_true(g1.status == |pg|::GRANT_OK && g1.plan_index == 5);
+    // Fallback to (app, app) = (20, 20) when (99, 20) absent
+    let g2: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 99u32, true, 20u32, false, false, true, 9u32);
+    require_true(g2.status == |pg|::GRANT_OK && g2.plan_index == 2);
+    // Package mismatch rejected
+    let g3: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 10u32, true, 100u32, false, false, true, 8u32);
+    require_true(g3.status == |pg|::GRANT_PACKAGE_MISMATCH);
+    // Duplicate plans rejected
+    let g4: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 30u32, false, 0u32, false, false, true, 1u32);
+    require_true(g4.status == |pg|::GRANT_NOT_UNIQUE && g4.match_count == 2);
+    // Unmatched grant skipped when target filter does not include active target
+    let g5: |pg|::GrantMatchResult = |pg|::match_provider_grant(@plans[..], 77u32, false, 0u32, true, false, true, 1u32);
+    require_true(g5.status == |pg|::GRANT_SKIPPED_TARGET);
+}
+
+public machine test_installation_reach_publisher_rules(
+    bufs: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Owning plan wins over competing publishers:
+    //    row 0: req A(1), plan 1, fixed [], deps [B(2)]
+    //    row 1: req B(2), plan 1, fixed [X(10)], deps []
+    //    row 2: req B(2), plan 2, fixed [Y(20)], deps []
+    let fixed1: [u32; 2] = [10u32, 20u32];
+    let deps1: [u32; 1] = [2u32];
+    let rows1: [|ir|::InstallationRowSpec; 3] = [
+        |ir|::InstallationRowSpec {
+            requirement_id: 1u32,
+            plan_id: 1,
+            fixed_start: 0,
+            fixed_len: 0,
+            deps_start: 0,
+            deps_len: 1
+        },
+        |ir|::InstallationRowSpec {
+            requirement_id: 2u32,
+            plan_id: 1,
+            fixed_start: 0,
+            fixed_len: 1,
+            deps_start: 0,
+            deps_len: 0
+        },
+        |ir|::InstallationRowSpec {
+            requirement_id: 2u32,
+            plan_id: 2,
+            fixed_start: 1,
+            fixed_len: 1,
+            deps_start: 0,
+            deps_len: 0
+        }
+    ];
+    let r1: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows1[..], @fixed1[..], @deps1[..], @mutable bufs.scratch_deps[..]);
+    require_true(r1.status == |reach|::REACH_OK);
+    let s0: u64 = bufs.ws.out_start[0] as u64;
+    let e0: u64 = bufs.ws.out_end[0] as u64;
+    require_true(e0 == s0 + 1);
+    match s0 < 512 {
+        true -> require_true(bufs.ws.out_items[s0] == 10u32),
+        _ -> require_true(false)
+    };
+
+    // 2. Single foreign publisher resolves cleanly:
+    //    row 0: req A(1), plan 1, fixed [], deps [B(2)]
+    //    row 1: req B(2), plan 2, fixed [X(10)], deps []
+    let rows2: [|ir|::InstallationRowSpec; 2] = [
+        |ir|::InstallationRowSpec {
+            requirement_id: 1u32,
+            plan_id: 1,
+            fixed_start: 0,
+            fixed_len: 0,
+            deps_start: 0,
+            deps_len: 1
+        },
+        |ir|::InstallationRowSpec {
+            requirement_id: 2u32,
+            plan_id: 2,
+            fixed_start: 0,
+            fixed_len: 1,
+            deps_start: 0,
+            deps_len: 0
+        }
+    ];
+    let r2: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows2[..], @fixed1[..], @deps1[..], @mutable bufs.scratch_deps[..]);
+    require_true(r2.status == |reach|::REACH_OK);
+    let s0_b: u64 = bufs.ws.out_start[0] as u64;
+    let e0_b: u64 = bufs.ws.out_end[0] as u64;
+    require_true(e0_b == s0_b + 1);
+    match s0_b < 512 {
+        true -> require_true(bufs.ws.out_items[s0_b] == 10u32),
+        _ -> require_true(false)
+    };
+
+    // 3. Competing foreign publishers refuse even when one is unfinished:
+    //    row 0: req A(1), plan 1, deps [B(2)]
+    //    row 1: req B(2), plan 2, fixed [X(10)]
+    //    row 2: req B(2), plan 3, deps [missing(99)]
+    let deps3: [u32; 2] = [2u32, 99u32];
+    let rows3: [|ir|::InstallationRowSpec; 3] = [
+        |ir|::InstallationRowSpec {
+            requirement_id: 1u32,
+            plan_id: 1,
+            fixed_start: 0,
+            fixed_len: 0,
+            deps_start: 0,
+            deps_len: 1
+        },
+        |ir|::InstallationRowSpec {
+            requirement_id: 2u32,
+            plan_id: 2,
+            fixed_start: 0,
+            fixed_len: 1,
+            deps_start: 0,
+            deps_len: 0
+        },
+        |ir|::InstallationRowSpec {
+            requirement_id: 2u32,
+            plan_id: 3,
+            fixed_start: 0,
+            fixed_len: 0,
+            deps_start: 1,
+            deps_len: 1
+        }
+    ];
+    let r3: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows3[..], @fixed1[..], @deps3[..], @mutable bufs.scratch_deps[..]);
+    require_true(r3.status == |reach|::REACH_ERR_UNRESOLVED);
+}

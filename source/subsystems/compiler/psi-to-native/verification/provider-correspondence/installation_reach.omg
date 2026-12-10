@@ -1,0 +1,177 @@
+// Installation reach closure resolution on top of `{compiler_foundation}/graphs/reach.omg`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence/src/installation_reach.rs` 1:1:
+// owning plan wins over foreign publishers, and foreign children require a single
+// unique publisher across the entire selected closure.
+
+use {compiler_foundation}/graphs/reach.omg;
+
+const U64_MAX: u64 = 18446744073709551615;
+
+public data InstallationRowSpec [copy] {
+    requirement_id: u32;
+    plan_id: u64;
+    fixed_start: u64;
+    fixed_len: u64;
+    deps_start: u64;
+    deps_len: u64;
+}
+
+// Resolves a single dependency requirement `dep_req` for `owner_plan`:
+// 1) First row matching `(requirement_id == dep_req && plan_id == owner_plan)` wins.
+// 2) Otherwise, if all rows with `requirement_id == dep_req` share one `plan_id`,
+//    return the first such row index.
+// 3) Otherwise return `REACH_DEP_NONE`.
+machine resolve_dep_target(
+    rows: @[InstallationRowSpec],
+    dep_req: u32,
+    owner_plan: u64
+) -> u32
+    terminates?
+{
+    let own_idx: u64 = find_own(rows, dep_req, owner_plan, 0);
+    match own_idx < rows.length && own_idx < |reach|::REACH_MAX_ROWS {
+        true -> own_idx as u32,
+        _ -> find_unique_publisher(rows, dep_req, 0, false, 0, 0)
+    }
+
+    machine find_own(
+        rs: @[InstallationRowSpec],
+        req: u32,
+        plan: u64,
+        i: u64
+    ) -> u64
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true ->
+                match rs[i].requirement_id == req && rs[i].plan_id == plan {
+                    true -> i,
+                    _ -> find_own(rs, req, plan, i + 1)
+                },
+            _ -> rs.length
+        }
+    }
+
+    machine find_unique_publisher(
+        rs: @[InstallationRowSpec],
+        req: u32,
+        i: u64,
+        found_any: bool,
+        first_plan: u64,
+        first_idx: u64
+    ) -> u32
+        requires i <= rs.length
+        requires first_idx <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true ->
+                match rs[i].requirement_id == req {
+                    true ->
+                        match !found_any {
+                            true -> find_unique_publisher(rs, req, i + 1, true, rs[i].plan_id, i),
+                            _ ->
+                                match rs[i].plan_id != first_plan {
+                                    true -> |reach|::REACH_DEP_NONE,
+                                    _ -> find_unique_publisher(rs, req, i + 1, true, first_plan, first_idx)
+                                }
+                        },
+                    _ -> find_unique_publisher(rs, req, i + 1, found_any, first_plan, first_idx)
+                },
+            _ ->
+                match found_any && first_idx < rs.length && first_idx < |reach|::REACH_MAX_ROWS {
+                    true -> first_idx as u32,
+                    _ -> |reach|::REACH_DEP_NONE
+                }
+        }
+    }
+}
+
+public machine resolve_installation_reach(
+    ws: @mutable |reach|::ReachWorkspace,
+    rows: @[InstallationRowSpec],
+    fixed_pool: @[u32],
+    dep_reqs: @[u32],
+    scratch_deps: @mutable [u32]
+) -> |reach|::ReachResult
+    terminates?
+{
+    |reach|::reach_init(ws);
+    match rows.length > |reach|::REACH_MAX_ROWS {
+        true -> |reach|::ReachResult {
+                status: |reach|::REACH_ERR_CAPACITY,
+                err_row: 0,
+                err_dep: 0,
+                unresolved_count: 0
+            },
+        _ -> load_rows(ws, rows, fixed_pool, dep_reqs, scratch_deps, 0)
+    }
+
+    machine load_rows(
+        w: @mutable |reach|::ReachWorkspace,
+        rs: @[InstallationRowSpec],
+        fp: @[u32],
+        dr: @[u32],
+        sd: @mutable [u32],
+        i: u64
+    ) -> |reach|::ReachResult
+        requires i <= rs.length
+        terminates?
+    {
+        transition i < rs.length {
+            true -> {
+                let r: InstallationRowSpec = rs[i];
+                match r.fixed_start <= fp.length && r.fixed_len <= fp.length - r.fixed_start && r.fixed_start <= U64_MAX - r.fixed_len && r.deps_start <= dr.length
+                        && r.deps_len <= dr.length - r.deps_start && r.deps_start <= U64_MAX - r.deps_len && r.deps_len <= sd.length {
+                    true -> {
+                        resolve_row_deps(rs, dr, r.deps_start, r.deps_len, r.plan_id, sd, 0);
+                        let added: bool = |reach|::reach_add_row(w, @fp[r.fixed_start..r.fixed_start + r.fixed_len], @sd[0..r.deps_len]);
+                        match added {
+                            true -> load_rows(w, rs, fp, dr, sd, i + 1),
+                            _ -> |reach|::ReachResult {
+                                    status: |reach|::REACH_ERR_CAPACITY,
+                                    err_row: i,
+                                    err_dep: 0,
+                                    unresolved_count: 0
+                                }
+                        }
+                    },
+                    _ -> |reach|::ReachResult {
+                            status: |reach|::REACH_ERR_CAPACITY,
+                            err_row: i,
+                            err_dep: 0,
+                            unresolved_count: 0
+                        }
+                }
+            },
+            _ -> |reach|::reach_resolve(w)
+        }
+    }
+
+    machine resolve_row_deps(
+        rs: @[InstallationRowSpec],
+        dr: @[u32],
+        d_start: u64,
+        d_len: u64,
+        owner_plan: u64,
+        out: @mutable [u32],
+        k: u64
+    )
+        requires d_start <= dr.length
+        requires d_len <= dr.length - d_start
+        requires d_start <= U64_MAX - d_len
+        requires d_len <= out.length
+        requires k <= d_len
+        terminates?
+    {
+        transition k < d_len {
+            true -> {
+                out[k] = resolve_dep_target(rs, dr[d_start + k], owner_plan);
+                resolve_row_deps(rs, dr, d_start, d_len, owner_plan, out, k + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
