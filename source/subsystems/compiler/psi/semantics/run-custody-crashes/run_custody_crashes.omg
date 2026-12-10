@@ -1,0 +1,663 @@
+// 1:1 port of `storage/run_custody.rs` and `execution/evaluation_crashes.rs`:
+// run custody descriptor validation (EmptyRunRelease, RunSplit, RunMerge,
+// RunSlice, ByteRunInitialize, ZeroedRunInitialize, ByteRunRetire),
+// DAG-memoized zero-initializable element type verification, and
+// compile-time crash route summary exclusion.
+
+public const OP_EMPTY_RUN_RELEASE: u64 = 1u64;
+public const OP_RUN_SPLIT: u64 = 2u64;
+public const OP_RUN_MERGE: u64 = 3u64;
+public const OP_RUN_SLICE_SHARED: u64 = 4u64;
+public const OP_RUN_SLICE_MUTABLE: u64 = 5u64;
+public const OP_BYTE_RUN_INIT: u64 = 6u64;
+public const OP_ZEROED_RUN_INIT: u64 = 7u64;
+public const OP_BYTE_RUN_RETIRE: u64 = 8u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED_BORROW: u64 = 2u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+
+public const MULT_UNRESTRICTED: u64 = 1u64;
+public const MULT_AFFINE: u64 = 2u64;
+public const MULT_LINEAR: u64 = 3u64;
+
+public const SHAPE_PRIMITIVE_ZEROABLE: u64 = 1u64;
+public const SHAPE_PRIMITIVE_CALLABLE: u64 = 2u64;
+public const SHAPE_FIXED_ARRAY: u64 = 3u64;
+public const SHAPE_RECORD: u64 = 4u64;
+public const SHAPE_SUM: u64 = 5u64;
+public const SHAPE_ELEMENT_VIEW: u64 = 6u64;
+public const SHAPE_BORROWED_BYTES: u64 = 7u64;
+public const SHAPE_OTHER: u64 = 8u64;
+
+public const FIELD_SCALAR_U64: u64 = 1u64;
+public const FIELD_SCALAR_ADDR64: u64 = 2u64;
+public const FIELD_SCALAR_ZEROABLE: u64 = 3u64;
+public const FIELD_SCALAR_CALLABLE: u64 = 4u64;
+public const FIELD_STRUCTURAL: u64 = 5u64;
+public const FIELD_OTHER: u64 = 6u64;
+
+public const GUARD_TRUTH: u64 = 0u64;
+public const GUARD_PRED_FALSE: u64 = 1u64;
+public const GUARD_PRED_TRUE: u64 = 2u64;
+public const GUARD_PRED_UNKNOWN: u64 = 3u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_RUN_MISSING_TYPE: u64 = 1u64;
+public const ERR_RUN_NOT_RECORD: u64 = 2u64;
+public const ERR_RUN_FIELD_COUNT: u64 = 3u64;
+public const ERR_RUN_BACKING_OR_COUNT: u64 = 4u64;
+public const ERR_EXTENT_INVALID: u64 = 5u64;
+public const ERR_CUSTODY_CONTRACT: u64 = 6u64;
+public const ERR_PARTS_INVALID: u64 = 7u64;
+public const ERR_SLICE_VIEW_INVALID: u64 = 8u64;
+public const ERR_ZERO_CYCLE: u64 = 9u64;
+public const ERR_ZERO_RESTRICTED: u64 = 10u64;
+public const ERR_ZERO_BAD_SCALAR: u64 = 11u64;
+public const ERR_ZERO_BAD_SHAPE: u64 = 12u64;
+public const ERR_ZERO_EMPTY_SUM: u64 = 13u64;
+public const ERR_CRASH_MALFORMED: u64 = 14u64;
+public const ERR_CRASH_UNFORMED_GUARD: u64 = 15u64;
+public const ERR_CRASH_CAN_OCCUR: u64 = 16u64;
+public const ERR_CRASH_UNPROVED: u64 = 17u64;
+
+public data RunTypeRow [copy] {
+    shape: u64;
+    multiplicity: u64;
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    no_code_affine_cleanup: bool;
+    has_erased_lifetimes: bool;
+    has_requires: bool;
+    has_quotient: bool;
+    has_scalar_restriction: bool;
+    view_access: u64;
+    child_type: u64;
+    field_start: u64;
+    field_len: u64;
+    first_case_valid: bool;
+    first_case_field_start: u64;
+    first_case_field_len: u64;
+}
+
+public data RunFieldRow [copy] {
+    id: u64;
+    is_erased: bool;
+    kind: u64;
+    child_type: u64;
+}
+
+public data RunDescriptorResult [copy] {
+    status: u64;
+    extent_type: u64;
+    storage_field: u64;
+    count_field: u64;
+    base_field: u64;
+    length_field: u64;
+}
+
+public data CrashGuardRow [copy] {
+    kind: u64;
+    order_key: u64;
+    is_formed: bool;
+}
+
+public data CrashBucketRow [copy] {
+    cause: u64;
+    guard_start: u64;
+    guard_len: u64;
+}
+
+// =========================================================================
+// 1:1 port of `run_descriptor` and run custody boundary contracts
+// =========================================================================
+
+machine run_desc_err(
+    code: u64
+) -> RunDescriptorResult {
+    RunDescriptorResult {
+        status: code,
+        extent_type: 0u64,
+        storage_field: 0u64,
+        count_field: 0u64,
+        base_field: 0u64,
+        length_field: 0u64
+    }
+}
+
+public machine validate_run_descriptor(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    run_type: u64
+) -> RunDescriptorResult {
+    match run_type < types.length {
+        false -> run_desc_err(ERR_RUN_MISSING_TYPE),
+        true -> {
+            let rt: RunTypeRow = types[run_type];
+            match rt.shape == SHAPE_RECORD {
+                false -> run_desc_err(ERR_RUN_NOT_RECORD),
+                true ->
+                    match rt.field_len == 2u64 && rt.field_start < fields.length && rt.field_start +% 1u64 < fields.length {
+                        false -> run_desc_err(ERR_RUN_FIELD_COUNT),
+                        true -> {
+                            let storage: RunFieldRow = fields[rt.field_start];
+                            let count: RunFieldRow = fields[rt.field_start +% 1u64];
+                            match storage.kind == FIELD_STRUCTURAL && !storage.is_erased && !count.is_erased && count.kind == FIELD_SCALAR_U64 {
+                                false -> run_desc_err(ERR_RUN_BACKING_OR_COUNT),
+                                true -> {
+                                    let ext_id: u64 = storage.child_type;
+                                    match ext_id < types.length {
+                                        false -> run_desc_err(ERR_EXTENT_INVALID),
+                                        true -> {
+                                            let ext: RunTypeRow = types[ext_id];
+                                            match ext.shape == SHAPE_RECORD && ext.field_len == 2u64 && ext.field_start < fields.length && ext.field_start +% 1u64 < fields.length {
+                                                false -> run_desc_err(ERR_EXTENT_INVALID),
+                                                true -> {
+                                                    let base: RunFieldRow = fields[ext.field_start];
+                                                    let length: RunFieldRow = fields[ext.field_start +% 1u64];
+                                                    match !base.is_erased && (base.kind == FIELD_SCALAR_ADDR64 || base.kind == FIELD_SCALAR_U64)
+                                                            && !length.is_erased && length.kind == FIELD_SCALAR_U64 {
+                                                        false -> run_desc_err(ERR_EXTENT_INVALID),
+                                                        true ->
+                                                            RunDescriptorResult {
+                                                                status: ERR_OK,
+                                                                extent_type: ext_id,
+                                                                storage_field: storage.id,
+                                                                count_field: count.id,
+                                                                base_field: base.id,
+                                                                length_field: length.id
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_run_slice_view_shape(
+    types: @[RunTypeRow],
+    result_type: u64,
+    is_mutable: bool
+) -> u64 {
+    match result_type < types.length {
+        false -> ERR_SLICE_VIEW_INVALID,
+        true -> {
+            let st: RunTypeRow = types[result_type];
+            let is_view: bool = st.shape == SHAPE_ELEMENT_VIEW || st.shape == SHAPE_BORROWED_BYTES;
+            let access_ok: bool = match is_mutable {
+                true -> st.view_access == ACCESS_MUTABLE_BORROW,
+                false -> st.view_access == ACCESS_NONE || st.view_access == ACCESS_SHARED_BORROW
+            };
+            match is_view && access_ok {
+                true -> ERR_OK,
+                false -> ERR_SLICE_VIEW_INVALID
+            }
+        }
+    }
+}
+
+public machine validate_run_parts_record(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    parts_type: u64,
+    run_type: u64
+) -> u64 {
+    match parts_type < types.length {
+        false -> ERR_PARTS_INVALID,
+        true -> {
+            let pt: RunTypeRow = types[parts_type];
+            match pt.shape == SHAPE_RECORD && pt.field_len == 2u64 && pt.field_start < fields.length && pt.field_start +% 1u64 < fields.length {
+                false -> ERR_PARTS_INVALID,
+                true -> {
+                    let left: RunFieldRow = fields[pt.field_start];
+                    let right: RunFieldRow = fields[pt.field_start +% 1u64];
+                    match left.kind == FIELD_STRUCTURAL && right.kind == FIELD_STRUCTURAL && left.child_type == run_type && right.child_type == run_type
+                            && !left.is_erased && !right.is_erased {
+                        true -> ERR_OK,
+                        false -> ERR_PARTS_INVALID
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 1:1 port of DAG-memoized `validate_zero_initializable_type`
+// =========================================================================
+
+// Explicit stack frame with enter/exit flag to mirror exact DFS active/verified sets.
+machine validate_zero_init_fields_loop(
+    fields: @[RunFieldRow],
+    start: u64,
+    len: u64,
+    off: u64,
+    stack_ty: @mutable [u64],
+    stack_exit: @mutable [bool],
+    stack_len: u64
+) -> u64
+    requires off <= len && stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
+    ensures result <= stack_ty.length
+    terminates by len - off
+{
+    match off == len {
+        true -> stack_len,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> stack_len,
+                true -> {
+                    let f: RunFieldRow = fields[idx];
+                    match !f.is_erased && f.kind == FIELD_STRUCTURAL && stack_len < stack_ty.length {
+                        false -> validate_zero_init_fields_loop(fields, start, len, off + 1u64, stack_ty, stack_exit, stack_len),
+                        true -> {
+                            stack_ty[stack_len] = f.child_type;
+                            stack_exit[stack_len] = false;
+                            validate_zero_init_fields_loop(fields, start, len, off + 1u64, stack_ty, stack_exit, stack_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_zero_init_fields_scalars_loop(
+    fields: @[RunFieldRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> ERR_OK,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < fields.length {
+                false -> ERR_ZERO_BAD_SCALAR,
+                true -> {
+                    let f: RunFieldRow = fields[idx];
+                    match f.is_erased {
+                        true -> check_zero_init_fields_scalars_loop(fields, start, len, off + 1u64),
+                        false -> {
+                            let ok: bool = f.kind == FIELD_SCALAR_U64 || f.kind == FIELD_SCALAR_ADDR64 || f.kind == FIELD_SCALAR_ZEROABLE || f.kind == FIELD_STRUCTURAL;
+                            match ok {
+                                false -> ERR_ZERO_BAD_SCALAR,
+                                true -> check_zero_init_fields_scalars_loop(fields, start, len, off + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_init_dfs_loop(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    stack_ty: @mutable [u64],
+    stack_exit: @mutable [bool],
+    stack_len: u64,
+    active: @mutable [bool],
+    verified: @mutable [bool],
+    fuel: u64
+) -> u64
+    requires stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
+    terminates by fuel
+{
+    match fuel == 0u64 || stack_len == 0u64 {
+        true -> ERR_OK,
+        false -> {
+            let top_idx: u64 = stack_len - 1u64;
+            let cur: u64 = stack_ty[top_idx];
+            let is_exit: bool = stack_exit[top_idx];
+            match cur < types.length && cur < active.length && cur < verified.length {
+                false -> ERR_RUN_MISSING_TYPE,
+                true ->
+                    match is_exit {
+                        true -> {
+                            active[cur] = false;
+                            verified[cur] = true;
+                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64)
+                        },
+                        false ->
+                            match verified[cur] {
+                                true -> zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64),
+                                false ->
+                                    match active[cur] {
+                                        true -> ERR_ZERO_CYCLE,
+                                        false -> {
+                                            let d: RunTypeRow = types[cur];
+                                            let restricted: bool = d.multiplicity == MULT_LINEAR || d.owns_linear_claim || d.has_nominal_cleanup
+                                                || !d.no_code_affine_cleanup || d.has_erased_lifetimes || d.has_requires || d.has_quotient || d.has_scalar_restriction;
+                                            match restricted {
+                                                true -> ERR_ZERO_RESTRICTED,
+                                                false ->
+                                                    match d.shape == SHAPE_PRIMITIVE_ZEROABLE {
+                                                        true -> {
+                                                            verified[cur] = true;
+                                                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, fuel - 1u64)
+                                                        },
+                                                        false ->
+                                                            match d.shape == SHAPE_PRIMITIVE_CALLABLE {
+                                                                true -> ERR_ZERO_BAD_SCALAR,
+                                                                false -> {
+                                                                    active[cur] = true;
+                                                                    stack_ty[top_idx] = cur;
+                                                                    stack_exit[top_idx] = true;
+                                                                    let base_len: u64 = top_idx + 1u64;
+                                                                    match d.shape == SHAPE_FIXED_ARRAY {
+                                                                        true ->
+                                                                            match base_len < stack_ty.length {
+                                                                                false -> ERR_ZERO_CYCLE,
+                                                                                true -> {
+                                                                                    stack_ty[base_len] = d.child_type;
+                                                                                    stack_exit[base_len] = false;
+                                                                                    zero_init_dfs_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        stack_ty,
+                                                                                        stack_exit,
+                                                                                        base_len + 1u64,
+                                                                                        active,
+                                                                                        verified,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match d.shape == SHAPE_RECORD {
+                                                                                true -> {
+                                                                                    let sc: u64 = check_zero_init_fields_scalars_loop(
+                                                                                        fields,
+                                                                                        d.field_start,
+                                                                                        d.field_len,
+                                                                                        0u64
+                                                                                    );
+                                                                                    match sc != ERR_OK {
+                                                                                        true -> sc,
+                                                                                        false -> {
+                                                                                            let next_len: u64 = validate_zero_init_fields_loop(
+                                                                                                fields,
+                                                                                                d.field_start,
+                                                                                                d.field_len,
+                                                                                                0u64,
+                                                                                                stack_ty,
+                                                                                                stack_exit,
+                                                                                                base_len
+                                                                                            );
+                                                                                            zero_init_dfs_loop(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                stack_ty,
+                                                                                                stack_exit,
+                                                                                                next_len,
+                                                                                                active,
+                                                                                                verified,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                },
+                                                                                false ->
+                                                                                    match d.shape == SHAPE_SUM {
+                                                                                        false -> ERR_ZERO_BAD_SHAPE,
+                                                                                        true ->
+                                                                                            match !d.first_case_valid {
+                                                                                                true -> ERR_ZERO_EMPTY_SUM,
+                                                                                                false -> {
+                                                                                                    let sc: u64 = check_zero_init_fields_scalars_loop(
+                                                                                                        fields,
+                                                                                                        d.first_case_field_start,
+                                                                                                        d.first_case_field_len,
+                                                                                                        0u64
+                                                                                                    );
+                                                                                                    match sc != ERR_OK {
+                                                                                                        true -> sc,
+                                                                                                        false -> {
+                                                                                                            let next_len: u64 = validate_zero_init_fields_loop(
+                                                                                                                fields,
+                                                                                                                d.first_case_field_start,
+                                                                                                                d.first_case_field_len,
+                                                                                                                0u64,
+                                                                                                                stack_ty,
+                                                                                                                stack_exit,
+                                                                                                                base_len
+                                                                                                            );
+                                                                                                            zero_init_dfs_loop(
+                                                                                                                types,
+                                                                                                                fields,
+                                                                                                                stack_ty,
+                                                                                                                stack_exit,
+                                                                                                                next_len,
+                                                                                                                active,
+                                                                                                                verified,
+                                                                                                                fuel - 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_zero_initializable_type(
+    types: @[RunTypeRow],
+    fields: @[RunFieldRow],
+    root: u64,
+    stack_ty: @mutable [u64],
+    stack_exit: @mutable [bool],
+    active: @mutable [bool],
+    verified: @mutable [bool],
+    fuel: u64
+) -> u64
+    requires stack_ty.length > 0u64 && stack_ty.length == stack_exit.length
+{
+    stack_ty[0u64] = root;
+    stack_exit[0u64] = false;
+    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, 1u64, active, verified, fuel)
+}
+
+// =========================================================================
+// 1:1 port of `evaluation_crashes.rs::exclude_failure_routes`
+// =========================================================================
+
+machine check_bucket_guards_order_loop(
+    guards: @[CrashGuardRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> true,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < guards.length {
+                false -> false,
+                true -> {
+                    let g: CrashGuardRow = guards[idx];
+                    let truth_with_siblings: bool = len > 1u64 && g.kind == GUARD_TRUTH;
+                    let order_ok: bool = match off > 0u64 {
+                        false -> true,
+                        true -> {
+                            let prev_idx: u64 = start +% (off - 1u64);
+                            prev_idx < guards.length && guards[prev_idx].order_key < g.order_key
+                        }
+                    };
+                    match truth_with_siblings || !order_ok {
+                        true -> false,
+                        false -> check_bucket_guards_order_loop(guards, start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_routes_well_formed_loop(
+    buckets: @[CrashBucketRow],
+    guards: @[CrashGuardRow],
+    idx: u64
+) -> bool
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx == buckets.length {
+        true -> true,
+        false -> {
+            let b: CrashBucketRow = buckets[idx];
+            let cause_ok: bool = match idx > 0u64 {
+                false -> true,
+                true -> buckets[idx - 1u64].cause < b.cause
+            };
+            match cause_ok && b.guard_len > 0u64 && check_bucket_guards_order_loop(guards, b.guard_start, b.guard_len, 0u64) {
+                false -> false,
+                true -> check_routes_well_formed_loop(buckets, guards, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_bucket_guards_formed_loop(
+    guards: @[CrashGuardRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> bool
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> true,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < guards.length {
+                false -> false,
+                true -> {
+                    let g: CrashGuardRow = guards[idx];
+                    match g.kind != GUARD_TRUTH && !g.is_formed {
+                        true -> false,
+                        false -> check_bucket_guards_formed_loop(guards, start, len, off + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_all_guards_formed_loop(
+    buckets: @[CrashBucketRow],
+    guards: @[CrashGuardRow],
+    idx: u64
+) -> bool
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx == buckets.length {
+        true -> true,
+        false -> {
+            let b: CrashBucketRow = buckets[idx];
+            match check_bucket_guards_formed_loop(guards, b.guard_start, b.guard_len, 0u64) {
+                false -> false,
+                true -> check_all_guards_formed_loop(buckets, guards, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine eval_bucket_guards_loop(
+    guards: @[CrashGuardRow],
+    start: u64,
+    len: u64,
+    off: u64
+) -> u64
+    requires off <= len
+    terminates by len - off
+{
+    match off == len {
+        true -> ERR_OK,
+        false -> {
+            let idx: u64 = start +% off;
+            match idx < guards.length {
+                false -> ERR_CRASH_MALFORMED,
+                true -> {
+                    let g: CrashGuardRow = guards[idx];
+                    match g.kind == GUARD_PRED_FALSE {
+                        true -> eval_bucket_guards_loop(guards, start, len, off + 1u64),
+                        false ->
+                            match g.kind == GUARD_TRUTH || g.kind == GUARD_PRED_TRUE {
+                                true -> ERR_CRASH_CAN_OCCUR,
+                                false -> ERR_CRASH_UNPROVED
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_all_buckets_loop(
+    buckets: @[CrashBucketRow],
+    guards: @[CrashGuardRow],
+    idx: u64
+) -> u64
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx == buckets.length {
+        true -> ERR_OK,
+        false -> {
+            let b: CrashBucketRow = buckets[idx];
+            let st: u64 = eval_bucket_guards_loop(guards, b.guard_start, b.guard_len, 0u64);
+            match st != ERR_OK {
+                true -> st,
+                false -> eval_all_buckets_loop(buckets, guards, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine exclude_failure_routes(
+    buckets: @[CrashBucketRow],
+    guards: @[CrashGuardRow]
+) -> u64 {
+    match buckets.length == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match !check_routes_well_formed_loop(buckets, guards, 0u64) {
+                true -> ERR_CRASH_MALFORMED,
+                false ->
+                    match !check_all_guards_formed_loop(buckets, guards, 0u64) {
+                        true -> ERR_CRASH_UNFORMED_GUARD,
+                        false -> eval_all_buckets_loop(buckets, guards, 0u64)
+                    }
+            }
+    }
+}

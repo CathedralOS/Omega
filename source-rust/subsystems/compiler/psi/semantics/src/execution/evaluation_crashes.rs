@@ -51,6 +51,9 @@ fn exclude_failure_routes(
     routes: &[CrashRouteBucket],
     context: &PropositionContext,
 ) -> Result<(), String> {
+    if routes.is_empty() {
+        return Ok(());
+    }
     if routes.windows(2).any(|pair| pair[0].cause >= pair[1].cause)
         || routes.iter().any(|bucket| {
             bucket.alternatives.is_empty()
@@ -59,7 +62,10 @@ fn exclude_failure_routes(
                     .windows(2)
                     .any(|pair| pair[0] >= pair[1])
                 || (bucket.alternatives.len() > 1
-                    && bucket.alternatives.contains(&CrashRouteGuard::Truth))
+                    && bucket
+                        .alternatives
+                        .binary_search(&CrashRouteGuard::Truth)
+                        .is_ok())
         })
     {
         return Err("the checked crash summary is malformed".into());
@@ -71,22 +77,26 @@ fn exclude_failure_routes(
         })
     }))
     .map_err(|reason| format!("the checked crash summary exceeds evaluation limits: {reason:?}"))?;
-    let mut integers = ClosedIntegerEvaluator::default();
+    let mut integers = None;
     for guard in routes.iter().flat_map(|bucket| &bucket.alternatives) {
         if let CrashRouteGuard::Predicate(predicate) = guard {
             context
                 .validate(predicate.proposition())
                 .map_err(|reason| format!("the checked crash guard is malformed: {reason:?}"))?;
-            require_formed_operands(predicate.proposition(), &mut integers)?;
+            require_formed_operands(
+                predicate.proposition(),
+                integers.get_or_insert_with(ClosedIntegerEvaluator::default),
+            )?;
         }
     }
     for bucket in routes {
         for guard in &bucket.alternatives {
             let possible = match guard {
                 CrashRouteGuard::Truth => Some(true),
-                CrashRouteGuard::Predicate(predicate) => {
-                    closed_guard(predicate.proposition(), &mut integers)?
-                }
+                CrashRouteGuard::Predicate(predicate) => closed_guard(
+                    predicate.proposition(),
+                    integers.get_or_insert_with(ClosedIntegerEvaluator::default),
+                )?,
             };
             match possible {
                 Some(false) => (),

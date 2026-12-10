@@ -1,0 +1,8 @@
+use run_custody_crashes_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "run_custody_crashes" };
+    _ = builder.tests.group::<|test|::RunCustodyCrashesTests::run>();
+}

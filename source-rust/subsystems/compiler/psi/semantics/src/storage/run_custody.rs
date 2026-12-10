@@ -1,3 +1,5 @@
+use crate::descriptor_lifetimes::StructuralTypeIndex;
+use arena::IdSet;
 use language_core::sealed_intrinsics::{
     ByteRunOperation, RunPartitionOperation, RunSliceOperation,
 };
@@ -119,8 +121,10 @@ pub fn run_split_contract<'module>(
     {
         return Err("run split changed its linear custody contract");
     }
-    let run = run_descriptor(types, parameter.structural_type, "run split")?;
-    let parts = terminal_psi::find_structural_type(types, result.structural_type)
+    let type_index = StructuralTypeIndex::new(types);
+    let run = run_descriptor_indexed(&type_index, parameter.structural_type, "run split")?;
+    let parts = type_index
+        .find(result.structural_type)
         .ok_or("run split lost its RunParts carrier")?;
     let StructuralTypeShape::Record { fields, .. } = &parts.shape else {
         return Err("run split has no RunParts record descriptor");
@@ -209,8 +213,10 @@ pub fn run_slice_contract<'module>(
     if result.multiplicity != expected_multiplicity {
         return Err("run slice result multiplicity differs from its borrow access");
     }
-    let run = run_descriptor(types, parameter.structural_type, "run slice")?;
-    let slice_type = terminal_psi::find_structural_type(types, result.structural_type)
+    let type_index = StructuralTypeIndex::new(types);
+    let run = run_descriptor_indexed(&type_index, parameter.structural_type, "run slice")?;
+    let slice_type = type_index
+        .find(result.structural_type)
         .ok_or("run slice lost its result slice descriptor")?;
     let valid_shape = match &slice_type.shape {
         StructuralTypeShape::ElementView { access, .. } => match operation {
@@ -301,11 +307,16 @@ pub fn zeroed_run_initialize_contract<'module>(
     {
         return Err("zeroed-run initialization changed its linear custody contract");
     }
-    let run = run_descriptor(types, result.structural_type, "zeroed-run initialization")?;
+    let type_index = StructuralTypeIndex::new(types);
+    let run = run_descriptor_indexed(
+        &type_index,
+        result.structural_type,
+        "zeroed-run initialization",
+    )?;
     if run.extent_type != parameter.structural_type {
         return Err("zeroed-run initialization changed its backing extent carrier");
     }
-    validate_zero_initializable_type(types, element)?;
+    validate_zero_initializable_type_indexed(&type_index, element)?;
     Ok(ZeroedRunInitializeContract {
         run,
         element,
@@ -317,6 +328,14 @@ pub fn validate_zero_initializable_type(
     types: &[StructuralTypeDeclaration],
     element: StructuralTypeId,
 ) -> Result<(), &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
+    validate_zero_initializable_type_indexed(&type_index, element)
+}
+
+fn validate_zero_initializable_type_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    element: StructuralTypeId,
+) -> Result<(), &'static str> {
     fn visit_scalar(scalar: ScalarType) -> Result<(), &'static str> {
         match scalar {
             ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => Ok(()),
@@ -324,26 +343,32 @@ pub fn validate_zero_initializable_type(
         }
     }
     fn visit_field(
-        types: &[StructuralTypeDeclaration],
+        type_index: &StructuralTypeIndex<'_>,
         field_type: &StructuralFieldType,
-        active: &mut Vec<StructuralTypeId>,
+        active: &mut IdSet<StructuralTypeId>,
+        verified: &mut IdSet<StructuralTypeId>,
     ) -> Result<(), &'static str> {
         match field_type {
             StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar),
             StructuralFieldType::IeeeFloat(_) => Ok(()),
-            StructuralFieldType::Structural(child) => visit(types, *child, active),
+            StructuralFieldType::Structural(child) => visit(type_index, *child, active, verified),
             _ => Err("zeroed-run element contains a non-zero-initializable field"),
         }
     }
     fn visit(
-        types: &[StructuralTypeDeclaration],
+        type_index: &StructuralTypeIndex<'_>,
         identity: StructuralTypeId,
-        active: &mut Vec<StructuralTypeId>,
+        active: &mut IdSet<StructuralTypeId>,
+        verified: &mut IdSet<StructuralTypeId>,
     ) -> Result<(), &'static str> {
-        if active.contains(&identity) {
+        if verified.contains(identity) {
+            return Ok(());
+        }
+        if !active.insert(identity) {
             return Err("zeroed-run element cannot contain cyclic inline storage");
         }
-        let declaration = terminal_psi::find_structural_type(types, identity)
+        let declaration = type_index
+            .find(identity)
             .ok_or("zeroed-run element lost its structural declaration")?;
         if declaration.multiplicity == StructuralMultiplicity::Linear
             || declaration.owns_linear_claim
@@ -354,26 +379,18 @@ pub fn validate_zero_initializable_type(
             || declaration.quotient_carrier.is_some()
             || declaration.scalar_restriction.is_some()
         {
+            active.remove(identity);
             return Err("zeroed-run element must be plain, non-linear, and unrestricted");
         }
-        if let StructuralTypeShape::PrimitiveScalar(scalar) = &declaration.shape {
-            return visit_scalar(*scalar);
-        }
-        if !matches!(
-            declaration.shape,
-            StructuralTypeShape::FixedArray { .. }
-                | StructuralTypeShape::Record { .. }
-                | StructuralTypeShape::Sum { .. }
-        ) {
-            return Err("zeroed-run element type cannot be zero-initialized");
-        }
-        active.push(identity);
         let outcome = match &declaration.shape {
-            StructuralTypeShape::FixedArray { element, .. } => visit(types, *element, active),
+            StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                visit(type_index, *element, active, verified)
+            }
             StructuralTypeShape::Record { fields, .. } => fields
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
-                .try_for_each(|field| visit_field(types, &field.field_type, active)),
+                .try_for_each(|field| visit_field(type_index, &field.field_type, active, verified)),
             StructuralTypeShape::Sum { cases, .. } => {
                 let first = cases
                     .first()
@@ -382,14 +399,21 @@ pub fn validate_zero_initializable_type(
                     .fields
                     .iter()
                     .filter(|field| !field.relevance.is_erased())
-                    .try_for_each(|field| visit_field(types, &field.field_type, active))
+                    .try_for_each(|field| {
+                        visit_field(type_index, &field.field_type, active, verified)
+                    })
             }
-            _ => unreachable!("leaf shapes handled above"),
+            _ => Err("zeroed-run element type cannot be zero-initialized"),
         };
-        active.pop();
+        active.remove(identity);
+        if outcome.is_ok() {
+            verified.insert(identity);
+        }
         outcome
     }
-    visit(types, element, &mut Vec::new())
+    let mut active = IdSet::new();
+    let mut verified = IdSet::new();
+    visit(type_index, element, &mut active, &mut verified)
 }
 
 pub fn byte_run_retire_contract<'module>(
@@ -427,9 +451,19 @@ pub fn byte_run_retire_contract<'module>(
 fn run_descriptor(
     types: &[StructuralTypeDeclaration],
     run_type: StructuralTypeId,
+    operation: &'static str,
+) -> Result<RunDescriptorFields, &'static str> {
+    let type_index = StructuralTypeIndex::new(types);
+    run_descriptor_indexed(&type_index, run_type, operation)
+}
+
+fn run_descriptor_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    run_type: StructuralTypeId,
     _operation: &'static str,
 ) -> Result<RunDescriptorFields, &'static str> {
-    let run = terminal_psi::find_structural_type(types, run_type)
+    let run = type_index
+        .find(run_type)
         .ok_or("run custody operation lost its run carrier")?;
     let StructuralTypeShape::Record { fields, .. } = &run.shape else {
         return Err("run custody operation has no record descriptor");
@@ -446,7 +480,8 @@ fn run_descriptor(
     {
         return Err("run custody operation changed its backing or count carrier");
     }
-    let extent = terminal_psi::find_structural_type(types, extent_type)
+    let extent = type_index
+        .find(extent_type)
         .ok_or("run custody operation lost its extent carrier")?;
     let StructuralTypeShape::Record { fields, .. } = &extent.shape else {
         return Err("run custody operation has no extent descriptor");
