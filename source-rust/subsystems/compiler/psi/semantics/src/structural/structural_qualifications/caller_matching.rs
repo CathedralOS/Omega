@@ -107,6 +107,33 @@ impl TypeIdentityPackageOwnerVisitor for MachineCallerDescription {
     }
 }
 
+fn caller_nominal_matches(
+    actual: &CallerNominal,
+    declared: &CallerNominal,
+    revision_source: &[u8],
+) -> bool {
+    if actual.2 != declared.2 {
+        return false;
+    }
+    match (actual.0, declared.0) {
+        (OwnerForm::Package, OwnerForm::Package) => actual.1 == declared.1,
+        (OwnerForm::ToolchainSource, OwnerForm::Toolchain) => {
+            actual.1
+                == Some(source_provenance::toolchain_source_revision_digest(
+                    revision_source,
+                ))
+        }
+        (OwnerForm::ToolchainSource, OwnerForm::ToolchainSource) => {
+            actual.1 == declared.1
+                && actual.1
+                    == Some(source_provenance::toolchain_source_revision_digest(
+                        revision_source,
+                    ))
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn read_machine_caller_declaration(
     module: &TerminalModule,
     description: &schema_reflection::CallableDescription,
@@ -151,16 +178,7 @@ pub(super) fn read_machine_caller_declaration(
         ));
     };
     let declared = &described.machine[0];
-    let revision = source_provenance::toolchain_source_revision_digest(&description.1[2]);
-    let same_owner = match (actual.0, declared.0) {
-        (OwnerForm::Package, OwnerForm::Package) => actual.1 == declared.1,
-        (OwnerForm::ToolchainSource, OwnerForm::Toolchain) => actual.1 == Some(revision),
-        (OwnerForm::ToolchainSource, OwnerForm::ToolchainSource) => {
-            actual.1 == declared.1 && actual.1 == Some(revision)
-        }
-        _ => false,
-    };
-    if !same_owner || actual.2 != declared.2 {
+    if !caller_nominal_matches(actual, declared, &description.1[2]) {
         return Err(error(
             "machine caller describes another source declaration or revision",
         ));
@@ -187,7 +205,6 @@ pub(super) fn machine_caller_application_matches(
         machine: Some(current.id),
         detail,
     };
-    let revision = source_provenance::toolchain_source_revision_digest(&description.1[2]);
     let declaration = current
         .declaration
         .as_ref()
@@ -213,15 +230,7 @@ pub(super) fn machine_caller_application_matches(
         return Err(error("current caller has no unique original entry"));
     };
     let described_entry = &described.entry[0];
-    let entry_owner_matches = match (entry.0, described_entry.0) {
-        (OwnerForm::Package, OwnerForm::Package) => entry.1 == described_entry.1,
-        (OwnerForm::ToolchainSource, OwnerForm::Toolchain) => entry.1 == Some(revision),
-        (OwnerForm::ToolchainSource, OwnerForm::ToolchainSource) => {
-            entry.1 == described_entry.1 && entry.1 == Some(revision)
-        }
-        _ => false,
-    };
-    if !entry_owner_matches || entry.2 != described_entry.2 {
+    if !caller_nominal_matches(entry, described_entry, &description.1[2]) {
         return Ok(false);
     }
     let arguments = &described.static_arguments;
