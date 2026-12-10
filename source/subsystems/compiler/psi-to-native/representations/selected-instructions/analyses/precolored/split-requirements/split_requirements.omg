@@ -1,0 +1,1017 @@
+// Self-host Omega port of `selected-instructions/analyses/src/precolored/`:
+// `fixed_precolored_split_requirements/compute/{topology.rs, cuts.rs, partition.rs}`
+// and `fixed_precolored_segment_homes/domains.rs`.
+// Uses flat sorted tables and 64-bit register-view masks instead of BTreeMap/BTreeSet.
+
+public const SPLIT_OK: u8 = 0u8;
+public const SPLIT_ERR_MISSING_FRAGMENT: u8 = 1u8;
+public const SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK: u8 = 2u8;
+public const SPLIT_ERR_INTERVAL_OVERFLOW: u8 = 3u8;
+public const SPLIT_ERR_NON_CANONICAL_SPAN: u8 = 4u8;
+public const SPLIT_ERR_UNAUTHENTICATED_BREAK: u8 = 5u8;
+public const SPLIT_ERR_AMBIGUOUS_CUT: u8 = 6u8;
+public const SPLIT_ERR_UNSUPPORTED_ACCESS: u8 = 7u8;
+public const SPLIT_ERR_CAPACITY: u8 = 8u8;
+public const SPLIT_ERR_MISSING_INCOMING_DOMAIN: u8 = 9u8;
+public const SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION: u8 = 10u8;
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+
+public const OPENING_SOURCE_START: u8 = 0u8;
+public const OPENING_INCOMING_EDGE: u8 = 1u8;
+public const OPENING_INCOMPATIBLE_CUT: u8 = 2u8;
+
+public data FragmentSpec [copy] {
+    block_id: u32;
+    start_point: u32;
+    end_point: u32;
+}
+
+public data EdgeConnectorSpec [copy] {
+    source_block: u32;
+    target_block: u32;
+}
+
+public data LegalitySpanSpec [copy] {
+    block_id: u32;
+    start_point: u32;
+    end_point: u32;
+    candidates_mask: u64;
+}
+
+public data FixedIntervalSpec [copy] {
+    block_id: u32;
+    start_point: u32;
+    site_id: u32;
+    access: u8;
+    view_id: u16;
+}
+
+public data EntryTransitionSpec [copy] {
+    to_site_id: u32;
+    from_view: u16;
+    to_view: u16;
+}
+
+public data FragmentSpanSlice [copy] {
+    block_id: u32;
+    span_start: u64;
+    span_count: u64;
+    has_incoming: bool;
+    incoming_source_block: u32;
+}
+
+public data SourceSegmentOut [copy] {
+    segment_id: u32;
+    block_id: u32;
+    start_point: u32;
+    end_point: u32;
+    candidates_mask: u64;
+    opening_kind: u8;
+    incoming_source_block: u32;
+    cut_site_id: u32;
+    destination_view: u16;
+}
+
+public data BlockMaskEntry [copy] {
+    block_id: u32;
+    mask: u64;
+}
+
+public data BlockDomainEntry [copy] {
+    block_id: u32;
+    domain_index: u64;
+}
+
+public data SplitResult [copy] {
+    status: u8;
+    segment_count: u64;
+    error_point: u32;
+}
+
+public data CutBoundaryResult [copy] {
+    status: u8;
+    site_id: u32;
+    view_id: u16;
+}
+
+public data DomainBuildResult [copy] {
+    status: u8;
+    domain_count: u64;
+}
+
+public machine view_bit(
+    view_id: u16
+) -> u64 {
+    match view_id < 64u16 {
+        true -> 1u64 << ((view_id as u64) & 63u64),
+        false -> 0u64
+    }
+}
+
+// =========================================================================
+// Tree topology validation (mirrors compute/topology.rs)
+// =========================================================================
+
+machine has_duplicate_connector_target(
+    connectors: @[EdgeConnectorSpec],
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count
+    terminates by count - i
+{
+    transition (i < count && i < connectors.length) {
+        false -> false,
+        true ->
+            match has_duplicate_connector_inner(connectors, count, connectors[i].target_block, i + 1u64) {
+                true -> true,
+                false -> has_duplicate_connector_target(connectors, count, i + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_connector_inner(
+    connectors: @[EdgeConnectorSpec],
+    count: u64,
+    target: u32,
+    j: u64
+) -> bool
+    requires j <= count
+    terminates by count - j
+{
+    transition (j < count && j < connectors.length) {
+        false -> false,
+        true ->
+            match connectors[j].target_block == target {
+                true -> true,
+                false -> has_duplicate_connector_inner(connectors, count, target, j + 1u64)
+            }
+    }
+}
+
+machine find_connector_by_target(
+    connectors: @[EdgeConnectorSpec],
+    count: u64,
+    target: u32,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count && idx < connectors.length) {
+        false -> 18446744073709551615u64,
+        true ->
+            match connectors[idx].target_block == target {
+                true -> idx,
+                false -> find_connector_by_target(connectors, count, target, idx + 1u64)
+            }
+    }
+}
+
+machine is_block_admitted(
+    fragments: @[FragmentSpec],
+    admitted_count: u64,
+    block_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= admitted_count
+    terminates by admitted_count - idx
+{
+    transition (idx < admitted_count && idx < fragments.length) {
+        false -> false,
+        true ->
+            match fragments[idx].block_id == block_id {
+                true -> true,
+                false -> is_block_admitted(fragments, admitted_count, block_id, idx + 1u64)
+            }
+    }
+}
+
+machine consume_fragment_spans(
+    spans: @[LegalitySpanSpec],
+    span_count: u64,
+    block_id: u32,
+    frag_end: u32,
+    offset: u64,
+    expected: u32
+) -> u64
+    requires offset <= span_count
+    ensures result <= span_count || result == 18446744073709551615u64
+    terminates by span_count - offset
+{
+    transition (expected < frag_end) {
+        false -> offset,
+        true ->
+            match offset < span_count && offset < spans.length {
+                false -> 18446744073709551615u64,
+                true -> {
+                    let sp: LegalitySpanSpec = spans[offset];
+                    let valid: bool = sp.block_id == block_id && sp.start_point == expected && sp.start_point < sp.end_point && sp.end_point <= frag_end;
+                    match valid {
+                        false -> 18446744073709551615u64,
+                        true -> consume_fragment_spans(spans, span_count, block_id, frag_end, offset + 1u64, sp.end_point)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_tree_loop(
+    fragments: @[FragmentSpec],
+    frag_count: u64,
+    connectors: @[EdgeConnectorSpec],
+    conn_count: u64,
+    spans: @[LegalitySpanSpec],
+    span_count: u64,
+    slices_out: @mutable [FragmentSpanSlice],
+    frag_idx: u64,
+    span_offset: u64
+) -> u8
+    requires frag_idx <= frag_count && span_offset <= span_count
+    terminates by frag_count - frag_idx
+{
+    transition (frag_idx < frag_count && frag_idx < fragments.length) {
+        false ->
+            match span_offset == span_count {
+                true -> SPLIT_OK,
+                false -> SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK
+            },
+        true -> {
+            let frag: FragmentSpec = fragments[frag_idx];
+            match frag.start_point > frag.end_point {
+                true -> SPLIT_ERR_INTERVAL_OVERFLOW,
+                false -> {
+                    let next_off: u64 = consume_fragment_spans(spans, span_count, frag.block_id, frag.end_point, span_offset, frag.start_point);
+                    match next_off == 18446744073709551615u64 || next_off < span_offset || next_off > span_count {
+                        true -> SPLIT_ERR_NON_CANONICAL_SPAN,
+                        false -> {
+                            let conn_pos: u64 = find_connector_by_target(connectors, conn_count, frag.block_id, 0u64);
+                            let has_conn: bool = conn_pos < conn_count && conn_pos < connectors.length;
+                            let conn_ok: bool = match has_conn {
+                                false -> true,
+                                true -> is_block_admitted(fragments, frag_idx, connectors[conn_pos].source_block, 0u64)
+                            };
+                            match !conn_ok {
+                                true -> SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK,
+                                false -> {
+                                    let src_blk: u32 = match has_conn && conn_pos < connectors.length {
+                                        true -> connectors[conn_pos].source_block,
+                                        false -> 0u32
+                                    };
+                                    match frag_idx < slices_out.length {
+                                        true -> {
+                                            slices_out[frag_idx] = FragmentSpanSlice {
+                                                block_id: frag.block_id,
+                                                span_start: span_offset,
+                                                span_count: next_off - span_offset,
+                                                has_incoming: has_conn,
+                                                incoming_source_block: src_blk
+                                            };
+                                            validate_tree_loop(
+                                                fragments,
+                                                frag_count,
+                                                connectors,
+                                                conn_count,
+                                                spans,
+                                                span_count,
+                                                slices_out,
+                                                frag_idx + 1u64,
+                                                next_off
+                                            )
+                                        },
+                                        false -> SPLIT_ERR_CAPACITY
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_tree_topology(
+    fragments: @[FragmentSpec],
+    frag_count: u64,
+    connectors: @[EdgeConnectorSpec],
+    conn_count: u64,
+    spans: @[LegalitySpanSpec],
+    span_count: u64,
+    slices_out: @mutable [FragmentSpanSlice]
+) -> u8 {
+    match frag_count == 0u64 || frag_count > fragments.length {
+        true -> SPLIT_ERR_MISSING_FRAGMENT,
+        false ->
+            match has_duplicate_connector_target(connectors, conn_count, 0u64) {
+                true -> SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK,
+                false -> validate_tree_loop(fragments, frag_count, connectors, conn_count, spans, span_count, slices_out, 0u64, 0u64)
+            }
+    }
+}
+
+// =========================================================================
+// CutIndex boundary & transition checks (mirrors compute/cuts.rs)
+// =========================================================================
+
+machine scan_fixed_matches(
+    fixed: @[FixedIntervalSpec],
+    fixed_count: u64,
+    block_id: u32,
+    start_point: u32,
+    idx: u64,
+    matches: u64,
+    first_idx: u64
+) -> CutBoundaryResult
+    requires idx <= fixed_count
+    terminates by fixed_count - idx
+{
+    transition (idx < fixed_count && idx < fixed.length) {
+        false ->
+            match matches == 0u64 {
+                true -> CutBoundaryResult {
+                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                        site_id: 0u32,
+                        view_id: 0u16
+                    },
+                false ->
+                    match matches != 1u64 {
+                        true -> CutBoundaryResult {
+                                status: SPLIT_ERR_AMBIGUOUS_CUT,
+                                site_id: 0u32,
+                                view_id: 0u16
+                            },
+                        false ->
+                            match first_idx < fixed.length {
+                                false -> CutBoundaryResult {
+                                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                        site_id: 0u32,
+                                        view_id: 0u16
+                                    },
+                                true -> {
+                                    let row: FixedIntervalSpec = fixed[first_idx];
+                                    match row.access != ACCESS_USE {
+                                        true -> CutBoundaryResult {
+                                                status: SPLIT_ERR_UNSUPPORTED_ACCESS,
+                                                site_id: row.site_id,
+                                                view_id: row.view_id
+                                            },
+                                        false -> CutBoundaryResult { status: SPLIT_OK, site_id: row.site_id, view_id: row.view_id }
+                                    }
+                                }
+                            }
+                    }
+            },
+        true -> {
+            let row: FixedIntervalSpec = fixed[idx];
+            let hit: bool = row.block_id == block_id && row.start_point == start_point;
+            let next_m: u64 = match hit && matches < 1000000u64 {
+                true -> matches + 1u64,
+                false -> matches
+            };
+            let next_first: u64 = match hit && matches == 0u64 {
+                true -> idx,
+                false -> first_idx
+            };
+            scan_fixed_matches(fixed, fixed_count, block_id, start_point, idx + 1u64, next_m, next_first)
+        }
+    }
+}
+
+public machine cut_index_boundary(
+    fixed: @[FixedIntervalSpec],
+    fixed_count: u64,
+    span: LegalitySpanSpec
+) -> CutBoundaryResult {
+    let found: CutBoundaryResult = scan_fixed_matches(fixed, fixed_count, span.block_id, span.start_point, 0u64, 0u64, 0u64);
+    match found.status != SPLIT_OK {
+        true -> found,
+        false ->
+            match span.candidates_mask == view_bit(found.view_id) {
+                true -> found,
+                false -> CutBoundaryResult {
+                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                        site_id: 0u32,
+                        view_id: 0u16
+                    }
+            }
+    }
+}
+
+machine count_unique_transition_sources(
+    transitions: @[EntryTransitionSpec],
+    trans_count: u64,
+    source_mask: u64,
+    site_id: u32,
+    dest_view: u16,
+    idx: u64,
+    matched_mask: u64
+) -> u64
+    requires idx <= trans_count
+    terminates by trans_count - idx
+{
+    transition (idx < trans_count && idx < transitions.length) {
+        false -> matched_mask,
+        true -> {
+            let t: EntryTransitionSpec = transitions[idx];
+            let bit: u64 = view_bit(t.from_view);
+            let hit: bool = t.to_site_id == site_id && t.to_view == dest_view && (source_mask & bit) != 0u64;
+            let next_mask: u64 = match hit {
+                true -> matched_mask | bit,
+                false -> matched_mask
+            };
+            count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, idx + 1u64, next_mask)
+        }
+    }
+}
+
+public machine cut_index_require_transition(
+    transitions: @[EntryTransitionSpec],
+    trans_count: u64,
+    source_mask: u64,
+    site_id: u32,
+    dest_view: u16
+) -> bool {
+    let m: u64 = count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, 0u64, 0u64);
+    // Exactly one bit set iff m != 0 && (m & (m - 1)) == 0.
+    match m == 0u64 {
+        true -> false,
+        false -> (m & (m - 1u64)) == 0u64
+    }
+}
+
+// =========================================================================
+// Partition register into fixed-precolored segments (mirrors partition.rs)
+// =========================================================================
+
+machine lookup_closing_mask(
+    closing: @[BlockMaskEntry],
+    count: u64,
+    block_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count && idx < closing.length) {
+        false -> 0u64,
+        true ->
+            match closing[idx].block_id == block_id {
+                true -> closing[idx].mask,
+                false -> lookup_closing_mask(closing, count, block_id, idx + 1u64)
+            }
+    }
+}
+
+machine partition_fragment_spans(
+    block_id: u32,
+    frag_start: u32,
+    frag_end: u32,
+    spans: @[LegalitySpanSpec],
+    span_start: u64,
+    span_count: u64,
+    fixed: @[FixedIntervalSpec],
+    fixed_count: u64,
+    segments_out: @mutable [SourceSegmentOut],
+    rel: u64,
+    seg_start: u32,
+    shared_mask: u64,
+    opening_kind: u8,
+    incoming_src: u32,
+    cut_site: u32,
+    dest_view: u16,
+    seg_count: u64
+) -> SplitResult
+    requires rel <= span_count
+    terminates by span_count - rel
+{
+    transition (rel < span_count && span_start <= 1000000000u64 && rel <= 1000000000u64) {
+        false ->
+            match seg_start >= frag_end || shared_mask == 0u64 {
+                true -> SplitResult {
+                        status: SPLIT_ERR_NON_CANONICAL_SPAN,
+                        segment_count: 0u64,
+                        error_point: seg_start
+                    },
+                false ->
+                    match seg_count < segments_out.length && seg_count < 1000000000u64 {
+                        false -> SplitResult {
+                                status: SPLIT_ERR_CAPACITY,
+                                segment_count: 0u64,
+                                error_point: seg_start
+                            },
+                        true -> {
+                            segments_out[seg_count] = SourceSegmentOut {
+                                segment_id: seg_count as u32,
+                                block_id: block_id,
+                                start_point: seg_start,
+                                end_point: frag_end,
+                                candidates_mask: shared_mask,
+                                opening_kind: opening_kind,
+                                incoming_source_block: incoming_src,
+                                cut_site_id: cut_site,
+                                destination_view: dest_view
+                            };
+                            SplitResult {
+                                status: SPLIT_OK,
+                                segment_count: seg_count + 1u64,
+                                error_point: 0u32
+                            }
+                        }
+                    }
+            },
+        true -> {
+            let sp_idx: u64 = span_start + rel;
+            match sp_idx < spans.length {
+                false -> SplitResult {
+                        status: SPLIT_ERR_NON_CANONICAL_SPAN,
+                        segment_count: 0u64,
+                        error_point: 0u32
+                    },
+                true -> {
+                    let pt: LegalitySpanSpec = spans[sp_idx];
+                    match pt.start_point == frag_start {
+                        true ->
+                            partition_fragment_spans(
+                                block_id,
+                                frag_start,
+                                frag_end,
+                                spans,
+                                span_start,
+                                span_count,
+                                fixed,
+                                fixed_count,
+                                segments_out,
+                                rel + 1u64,
+                                seg_start,
+                                shared_mask,
+                                opening_kind,
+                                incoming_src,
+                                cut_site,
+                                dest_view,
+                                seg_count
+                            ),
+                        false -> {
+                            let inter: u64 = shared_mask & pt.candidates_mask;
+                            match inter != 0u64 {
+                                true ->
+                                    partition_fragment_spans(
+                                        block_id,
+                                        frag_start,
+                                        frag_end,
+                                        spans,
+                                        span_start,
+                                        span_count,
+                                        fixed,
+                                        fixed_count,
+                                        segments_out,
+                                        rel + 1u64,
+                                        seg_start,
+                                        inter,
+                                        opening_kind,
+                                        incoming_src,
+                                        cut_site,
+                                        dest_view,
+                                        seg_count
+                                    ),
+                                false -> {
+                                    let cut: CutBoundaryResult = cut_index_boundary(fixed, fixed_count, pt);
+                                    match cut.status != SPLIT_OK {
+                                        true -> SplitResult {
+                                                status: cut.status,
+                                                segment_count: 0u64,
+                                                error_point: pt.start_point
+                                            },
+                                        false ->
+                                            match seg_start >= pt.start_point || shared_mask == 0u64 {
+                                                true -> SplitResult {
+                                                        status: SPLIT_ERR_NON_CANONICAL_SPAN,
+                                                        segment_count: 0u64,
+                                                        error_point: seg_start
+                                                    },
+                                                false ->
+                                                    match seg_count < segments_out.length && seg_count < 1000000000u64 {
+                                                        false -> SplitResult {
+                                                                status: SPLIT_ERR_CAPACITY,
+                                                                segment_count: 0u64,
+                                                                error_point: seg_start
+                                                            },
+                                                        true -> {
+                                                            segments_out[seg_count] = SourceSegmentOut {
+                                                                segment_id: seg_count as u32,
+                                                                block_id: block_id,
+                                                                start_point: seg_start,
+                                                                end_point: pt.start_point,
+                                                                candidates_mask: shared_mask,
+                                                                opening_kind: opening_kind,
+                                                                incoming_source_block: incoming_src,
+                                                                cut_site_id: cut_site,
+                                                                destination_view: dest_view
+                                                            };
+                                                            partition_fragment_spans(
+                                                                block_id,
+                                                                frag_start,
+                                                                frag_end,
+                                                                spans,
+                                                                span_start,
+                                                                span_count,
+                                                                fixed,
+                                                                fixed_count,
+                                                                segments_out,
+                                                                rel + 1u64,
+                                                                pt.start_point,
+                                                                pt.candidates_mask,
+                                                                OPENING_INCOMPATIBLE_CUT,
+                                                                0u32,
+                                                                cut.site_id,
+                                                                cut.view_id,
+                                                                seg_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_fragments_loop(
+    fragments: @[FragmentSpec],
+    slices: @[FragmentSpanSlice],
+    frag_count: u64,
+    spans: @[LegalitySpanSpec],
+    fixed: @[FixedIntervalSpec],
+    fixed_count: u64,
+    transitions: @[EntryTransitionSpec],
+    trans_count: u64,
+    closing_scratch: @mutable [BlockMaskEntry],
+    segments_out: @mutable [SourceSegmentOut],
+    frag_idx: u64,
+    seg_count: u64
+) -> SplitResult
+    requires frag_idx <= frag_count
+    terminates by frag_count - frag_idx
+{
+    transition (frag_idx < frag_count && frag_idx < fragments.length && frag_idx < slices.length) {
+        false -> SplitResult {
+                status: SPLIT_OK,
+                segment_count: seg_count,
+                error_point: 0u32
+            },
+        true -> {
+            let frag: FragmentSpec = fragments[frag_idx];
+            let sl: FragmentSpanSlice = slices[frag_idx];
+            match sl.span_count == 0u64 || sl.span_start >= spans.length {
+                true -> SplitResult {
+                        status: SPLIT_ERR_MISSING_FRAGMENT,
+                        segment_count: 0u64,
+                        error_point: frag.start_point
+                    },
+                false -> {
+                    let first_span: LegalitySpanSpec = spans[sl.span_start];
+                    let first_mask: u64 = first_span.candidates_mask;
+                    match !sl.has_incoming {
+                        true -> {
+                            let sub: SplitResult = partition_fragment_spans(
+                                frag.block_id,
+                                frag.start_point,
+                                frag.end_point,
+                                spans,
+                                sl.span_start,
+                                sl.span_count,
+                                fixed,
+                                fixed_count,
+                                segments_out,
+                                0u64,
+                                frag.start_point,
+                                first_mask,
+                                OPENING_SOURCE_START,
+                                0u32,
+                                0u32,
+                                0u16,
+                                seg_count
+                            );
+                            match sub.status != SPLIT_OK {
+                                true -> sub,
+                                false -> {
+                                    let last_mask: u64 = match sub.segment_count > 0u64 && sub.segment_count <= segments_out.length {
+                                        true -> segments_out[sub.segment_count - 1u64].candidates_mask,
+                                        false -> 0u64
+                                    };
+                                    match frag_idx < closing_scratch.length {
+                                        true -> {
+                                            closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    partition_fragments_loop(
+                                        fragments,
+                                        slices,
+                                        frag_count,
+                                        spans,
+                                        fixed,
+                                        fixed_count,
+                                        transitions,
+                                        trans_count,
+                                        closing_scratch,
+                                        segments_out,
+                                        frag_idx + 1u64,
+                                        sub.segment_count
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let parent_mask: u64 = lookup_closing_mask(closing_scratch, frag_idx, sl.incoming_source_block, 0u64);
+                            let compat: u64 = parent_mask & first_mask;
+                            match compat != 0u64 {
+                                true -> {
+                                    let sub: SplitResult = partition_fragment_spans(
+                                        frag.block_id,
+                                        frag.start_point,
+                                        frag.end_point,
+                                        spans,
+                                        sl.span_start,
+                                        sl.span_count,
+                                        fixed,
+                                        fixed_count,
+                                        segments_out,
+                                        0u64,
+                                        frag.start_point,
+                                        compat,
+                                        OPENING_INCOMING_EDGE,
+                                        sl.incoming_source_block,
+                                        0u32,
+                                        0u16,
+                                        seg_count
+                                    );
+                                    match sub.status != SPLIT_OK {
+                                        true -> sub,
+                                        false -> {
+                                            let last_mask: u64 = match sub.segment_count > 0u64 && sub.segment_count <= segments_out.length {
+                                                true -> segments_out[sub.segment_count - 1u64].candidates_mask,
+                                                false -> 0u64
+                                            };
+                                            match frag_idx < closing_scratch.length {
+                                                true -> {
+                                                    closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            partition_fragments_loop(
+                                                fragments,
+                                                slices,
+                                                frag_count,
+                                                spans,
+                                                fixed,
+                                                fixed_count,
+                                                transitions,
+                                                trans_count,
+                                                closing_scratch,
+                                                segments_out,
+                                                frag_idx + 1u64,
+                                                sub.segment_count
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let cut: CutBoundaryResult = cut_index_boundary(fixed, fixed_count, first_span);
+                                    match cut.status != SPLIT_OK {
+                                        true -> SplitResult {
+                                                status: cut.status,
+                                                segment_count: 0u64,
+                                                error_point: first_span.start_point
+                                            },
+                                        false ->
+                                            match !cut_index_require_transition(transitions, trans_count, parent_mask, cut.site_id, cut.view_id) {
+                                                true ->
+                                                    SplitResult {
+                                                        status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
+                                                        segment_count: 0u64,
+                                                        error_point: first_span.start_point
+                                                    },
+                                                false -> {
+                                                    let sub: SplitResult = partition_fragment_spans(
+                                                        frag.block_id,
+                                                        frag.start_point,
+                                                        frag.end_point,
+                                                        spans,
+                                                        sl.span_start,
+                                                        sl.span_count,
+                                                        fixed,
+                                                        fixed_count,
+                                                        segments_out,
+                                                        0u64,
+                                                        frag.start_point,
+                                                        first_mask,
+                                                        OPENING_INCOMPATIBLE_CUT,
+                                                        sl.incoming_source_block,
+                                                        cut.site_id,
+                                                        cut.view_id,
+                                                        seg_count
+                                                    );
+                                                    match sub.status != SPLIT_OK {
+                                                        true -> sub,
+                                                        false -> {
+                                                            let last_mask: u64 = match sub.segment_count > 0u64 && sub.segment_count <= segments_out.length {
+                                                                true -> segments_out[sub.segment_count - 1u64].candidates_mask,
+                                                                false -> 0u64
+                                                            };
+                                                            match frag_idx < closing_scratch.length {
+                                                                true -> {
+                                                                    closing_scratch[frag_idx] = BlockMaskEntry { block_id: frag.block_id, mask: last_mask };
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            partition_fragments_loop(
+                                                                fragments,
+                                                                slices,
+                                                                frag_count,
+                                                                spans,
+                                                                fixed,
+                                                                fixed_count,
+                                                                transitions,
+                                                                trans_count,
+                                                                closing_scratch,
+                                                                segments_out,
+                                                                frag_idx + 1u64,
+                                                                sub.segment_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine partition_register_splits(
+    fragments: @[FragmentSpec],
+    frag_count: u64,
+    connectors: @[EdgeConnectorSpec],
+    conn_count: u64,
+    spans: @[LegalitySpanSpec],
+    span_count: u64,
+    fixed: @[FixedIntervalSpec],
+    fixed_count: u64,
+    transitions: @[EntryTransitionSpec],
+    trans_count: u64,
+    slices_scratch: @mutable [FragmentSpanSlice],
+    closing_scratch: @mutable [BlockMaskEntry],
+    segments_out: @mutable [SourceSegmentOut]
+) -> SplitResult {
+    let topo: u8 = validate_tree_topology(fragments, frag_count, connectors, conn_count, spans, span_count, slices_scratch);
+    match topo != SPLIT_OK {
+        true -> SplitResult { status: topo, segment_count: 0u64, error_point: 0u32 },
+        false ->
+            partition_fragments_loop(
+                fragments,
+                slices_scratch,
+                frag_count,
+                spans,
+                fixed,
+                fixed_count,
+                transitions,
+                trans_count,
+                closing_scratch,
+                segments_out,
+                0u64,
+                0u64
+            )
+    }
+}
+
+// =========================================================================
+// Home domain construction (mirrors fixed_precolored_segment_homes/domains.rs)
+// =========================================================================
+
+machine lookup_closing_domain(
+    closing: @[BlockDomainEntry],
+    count: u64,
+    block_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count && idx < closing.length) {
+        false -> 18446744073709551615u64,
+        true ->
+            match closing[idx].block_id == block_id {
+                true -> closing[idx].domain_index,
+                false -> lookup_closing_domain(closing, count, block_id, idx + 1u64)
+            }
+    }
+}
+
+machine upsert_closing_domain_loop(
+    closing: @mutable [BlockDomainEntry],
+    count: u64,
+    block_id: u32,
+    domain_idx: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx < count && idx < closing.length) {
+        false ->
+            match count < closing.length && count < 1000000000u64 {
+                true -> {
+                    closing[count] = BlockDomainEntry { block_id: block_id, domain_index: domain_idx };
+                    count + 1u64
+                },
+                false -> count
+            },
+        true ->
+            match closing[idx].block_id == block_id {
+                true -> {
+                    closing[idx] = BlockDomainEntry { block_id: block_id, domain_index: domain_idx };
+                    count
+                },
+                false -> upsert_closing_domain_loop(closing, count, block_id, domain_idx, idx + 1u64)
+            }
+    }
+}
+
+machine build_domains_loop(
+    segments: @[SourceSegmentOut],
+    seg_count: u64,
+    domain_masks_out: @mutable [u64],
+    closing_scratch: @mutable [BlockDomainEntry],
+    idx: u64,
+    domain_count: u64,
+    closing_count: u64
+) -> DomainBuildResult
+    requires idx <= seg_count
+    terminates by seg_count - idx
+{
+    transition (idx < seg_count && idx < segments.length) {
+        false -> DomainBuildResult { status: SPLIT_OK, domain_count: domain_count },
+        true -> {
+            let seg: SourceSegmentOut = segments[idx];
+            match seg.opening_kind == OPENING_INCOMING_EDGE {
+                true -> {
+                    let parent_dom: u64 = lookup_closing_domain(closing_scratch, closing_count, seg.incoming_source_block, 0u64);
+                    match parent_dom == 18446744073709551615u64 || parent_dom >= domain_count || parent_dom >= domain_masks_out.length {
+                        true -> DomainBuildResult {
+                                status: SPLIT_ERR_MISSING_INCOMING_DOMAIN,
+                                domain_count: 0u64
+                            },
+                        false -> {
+                            let inter: u64 = domain_masks_out[parent_dom] & seg.candidates_mask;
+                            match inter == 0u64 {
+                                true -> DomainBuildResult {
+                                        status: SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION,
+                                        domain_count: 0u64
+                                    },
+                                false -> {
+                                    domain_masks_out[parent_dom] = inter;
+                                    let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, parent_dom, 0u64);
+                                    build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count, next_cc)
+                                }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match domain_count < domain_masks_out.length && domain_count < 1000000000u64 {
+                        false -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
+                        true -> {
+                            domain_masks_out[domain_count] = seg.candidates_mask;
+                            let next_cc: u64 = upsert_closing_domain_loop(closing_scratch, closing_count, seg.block_id, domain_count, 0u64);
+                            build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, idx + 1u64, domain_count + 1u64, next_cc)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_home_domains(
+    segments: @[SourceSegmentOut],
+    seg_count: u64,
+    domain_masks_out: @mutable [u64],
+    closing_scratch: @mutable [BlockDomainEntry]
+) -> DomainBuildResult {
+    build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, 0u64, 0u64, 0u64)
+}

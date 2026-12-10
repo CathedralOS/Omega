@@ -1,0 +1,378 @@
+use split_requirements.omg as sr;
+
+public trait PrecoloredSplitTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_intra_block_split_and_cross_block_transition()
+    satisfies PrecoloredSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 1 [0..4): span [0..2) mask {0,1} -> span [2..4) mask {2} (authenticated fixed Use cut at (1,2), view 2).
+    // Block 2 [4..6): incoming edge from Block 1, span [4..6) mask {2,3} -> compatible! narrows to {2}.
+    // Block 3 [6..8): incoming edge from Block 2, span [6..8) mask {4} -> incompatible, authenticated by fixed Use cut at (3,6) + transition (2 -> 4).
+    let frags: [|sr|::FragmentSpec; 3] = [
+        |sr|::FragmentSpec { block_id: 1u32, start_point: 0u32, end_point: 4u32 },
+        |sr|::FragmentSpec { block_id: 2u32, start_point: 4u32, end_point: 6u32 },
+        |sr|::FragmentSpec { block_id: 3u32, start_point: 6u32, end_point: 8u32 }
+    ];
+    let conns: [|sr|::EdgeConnectorSpec; 2] = [
+        |sr|::EdgeConnectorSpec { source_block: 1u32, target_block: 2u32 },
+        |sr|::EdgeConnectorSpec { source_block: 2u32, target_block: 3u32 }
+    ];
+    let m01: u64 = |sr|::view_bit(0u16) | |sr|::view_bit(1u16);
+    let m2: u64 = |sr|::view_bit(2u16);
+    let m23: u64 = |sr|::view_bit(2u16) | |sr|::view_bit(3u16);
+    let m4: u64 = |sr|::view_bit(4u16);
+    let spans: [|sr|::LegalitySpanSpec; 4] = [
+        |sr|::LegalitySpanSpec {
+            block_id: 1u32,
+            start_point: 0u32,
+            end_point: 2u32,
+            candidates_mask: m01
+        },
+        |sr|::LegalitySpanSpec {
+            block_id: 1u32,
+            start_point: 2u32,
+            end_point: 4u32,
+            candidates_mask: m2
+        },
+        |sr|::LegalitySpanSpec {
+            block_id: 2u32,
+            start_point: 4u32,
+            end_point: 6u32,
+            candidates_mask: m23
+        },
+        |sr|::LegalitySpanSpec {
+            block_id: 3u32,
+            start_point: 6u32,
+            end_point: 8u32,
+            candidates_mask: m4
+        }
+    ];
+    let fixed: [|sr|::FixedIntervalSpec; 2] = [
+        |sr|::FixedIntervalSpec {
+            block_id: 1u32,
+            start_point: 2u32,
+            site_id: 10u32,
+            access: |sr|::ACCESS_USE,
+            view_id: 2u16
+        },
+        |sr|::FixedIntervalSpec {
+            block_id: 3u32,
+            start_point: 6u32,
+            site_id: 20u32,
+            access: |sr|::ACCESS_USE,
+            view_id: 4u16
+        }
+    ];
+    let trans: [|sr|::EntryTransitionSpec; 1] = [|sr|::EntryTransitionSpec { to_site_id: 20u32, from_view: 2u16, to_view: 4u16 }];
+    mutable slices: [|sr|::FragmentSpanSlice; 4] = [
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        },
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        },
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        },
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        }
+    ];
+    mutable closing: [|sr|::BlockMaskEntry; 4] = [
+        |sr|::BlockMaskEntry { block_id: 0u32, mask: 0u64 },
+        |sr|::BlockMaskEntry { block_id: 0u32, mask: 0u64 },
+        |sr|::BlockMaskEntry { block_id: 0u32, mask: 0u64 },
+        |sr|::BlockMaskEntry { block_id: 0u32, mask: 0u64 }
+    ];
+    mutable segs: [|sr|::SourceSegmentOut; 6] = [
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 0u32,
+            start_point: 0u32,
+            end_point: 0u32,
+            candidates_mask: 0u64,
+            opening_kind: 0u8,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        }
+    ];
+    let res: |sr|::SplitResult = |sr|::partition_register_splits(
+        @frags[..],
+        3u64,
+        @conns[..],
+        2u64,
+        @spans[..],
+        4u64,
+        @fixed[..],
+        2u64,
+        @trans[..],
+        1u64,
+        @mutable slices[..],
+        @mutable closing[..],
+        @mutable segs[..]
+    );
+    assert_eq_u8(res.status, |sr|::SPLIT_OK);
+    // 4 segments: [0..2) start, [2..4) cut, [4..6) incoming edge, [6..8) cut.
+    assert_eq_u64(res.segment_count, 4u64);
+    assert_eq_u8(segs[0].opening_kind, |sr|::OPENING_SOURCE_START);
+    assert_eq_u64(segs[0].candidates_mask, m01);
+    assert_eq_u8(segs[1].opening_kind, |sr|::OPENING_INCOMPATIBLE_CUT);
+    assert_eq_u64(segs[1].candidates_mask, m2);
+    assert_eq_u8(segs[2].opening_kind, |sr|::OPENING_INCOMING_EDGE);
+    assert_eq_u64(segs[2].candidates_mask, m2);
+    assert_eq_u8(segs[3].opening_kind, |sr|::OPENING_INCOMPATIBLE_CUT);
+    assert_eq_u64(segs[3].candidates_mask, m4);
+
+    // Build home domains: seg 0 -> dom 0 ({0,1}), seg 1+2 merged -> dom 1 ({2}), seg 3 -> dom 2 ({4}).
+    mutable dom_masks: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable dom_closing: [|sr|::BlockDomainEntry; 4] = [
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 },
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 },
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 },
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 }
+    ];
+    let dres: |sr|::DomainBuildResult = |sr|::build_home_domains(@segs[..], res.segment_count, @mutable dom_masks[..], @mutable dom_closing[..]);
+    assert_eq_u8(dres.status, |sr|::SPLIT_OK);
+    assert_eq_u64(dres.domain_count, 3u64);
+    assert_eq_u64(dom_masks[0], m01);
+    assert_eq_u64(dom_masks[1], m2);
+    assert_eq_u64(dom_masks[2], m4);
+}
+
+public machine test_rejects_ambiguous_cut_non_use_and_missing_transition()
+    satisfies PrecoloredSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let m2: u64 = |sr|::view_bit(2u16);
+    let sp: |sr|::LegalitySpanSpec = |sr|::LegalitySpanSpec {
+        block_id: 1u32,
+        start_point: 5u32,
+        end_point: 6u32,
+        candidates_mask: m2
+    };
+    // Duplicate fixed intervals at (1, 5) -> ambiguous cut site.
+    let dup_fixed: [|sr|::FixedIntervalSpec; 2] = [
+        |sr|::FixedIntervalSpec {
+            block_id: 1u32,
+            start_point: 5u32,
+            site_id: 1u32,
+            access: |sr|::ACCESS_USE,
+            view_id: 2u16
+        },
+        |sr|::FixedIntervalSpec {
+            block_id: 1u32,
+            start_point: 5u32,
+            site_id: 2u32,
+            access: |sr|::ACCESS_USE,
+            view_id: 2u16
+        }
+    ];
+    let amb: |sr|::CutBoundaryResult = |sr|::cut_index_boundary(@dup_fixed[..], 2u64, sp);
+    assert_eq_u8(amb.status, |sr|::SPLIT_ERR_AMBIGUOUS_CUT);
+
+    // Non-Use (Def) access -> unsupported transition access.
+    let def_fixed: [|sr|::FixedIntervalSpec; 1] = [|sr|::FixedIntervalSpec { block_id: 1u32, start_point: 5u32, site_id: 1u32, access: |sr|::ACCESS_DEF, view_id: 2u16 }];
+    let bad_acc: |sr|::CutBoundaryResult = |sr|::cut_index_boundary(@def_fixed[..], 1u64, sp);
+    assert_eq_u8(bad_acc.status, |sr|::SPLIT_ERR_UNSUPPORTED_ACCESS);
+
+    // Ambiguous entry transitions (two distinct from_views both in source_mask) -> rejected.
+    let src_mask: u64 = |sr|::view_bit(0u16) | |sr|::view_bit(1u16);
+    let amb_trans: [|sr|::EntryTransitionSpec; 2] = [
+        |sr|::EntryTransitionSpec { to_site_id: 9u32, from_view: 0u16, to_view: 4u16 },
+        |sr|::EntryTransitionSpec { to_site_id: 9u32, from_view: 1u16, to_view: 4u16 }
+    ];
+    match |sr|::cut_index_require_transition(@amb_trans[..], 2u64, src_mask, 9u32, 4u16) {
+        false -> {
+        },
+        true -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_rejects_bad_topology_and_empty_domain_intersection()
+    satisfies PrecoloredSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    // Forward connector referencing unadmitted block 2 from block 1 -> rejected.
+    let frags: [|sr|::FragmentSpec; 2] = [
+        |sr|::FragmentSpec { block_id: 1u32, start_point: 0u32, end_point: 2u32 },
+        |sr|::FragmentSpec { block_id: 2u32, start_point: 2u32, end_point: 4u32 }
+    ];
+    let bad_conns: [|sr|::EdgeConnectorSpec; 1] = [|sr|::EdgeConnectorSpec { source_block: 2u32, target_block: 1u32 }];
+    let spans: [|sr|::LegalitySpanSpec; 2] = [
+        |sr|::LegalitySpanSpec {
+            block_id: 1u32,
+            start_point: 0u32,
+            end_point: 2u32,
+            candidates_mask: 1u64
+        },
+        |sr|::LegalitySpanSpec {
+            block_id: 2u32,
+            start_point: 2u32,
+            end_point: 4u32,
+            candidates_mask: 1u64
+        }
+    ];
+    mutable slices: [|sr|::FragmentSpanSlice; 2] = [
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        },
+        |sr|::FragmentSpanSlice {
+            block_id: 0u32,
+            span_start: 0u64,
+            span_count: 0u64,
+            has_incoming: false,
+            incoming_source_block: 0u32
+        }
+    ];
+    let topo: u8 = |sr|::validate_tree_topology(@frags[..], 2u64, @bad_conns[..], 1u64, @spans[..], 2u64, @mutable slices[..]);
+    assert_eq_u8(topo, |sr|::SPLIT_ERR_UNSUPPORTED_CROSS_BLOCK);
+
+    // Disjoint incoming edge domain intersection must fail closed.
+    let bad_segs: [|sr|::SourceSegmentOut; 2] = [
+        |sr|::SourceSegmentOut {
+            segment_id: 0u32,
+            block_id: 1u32,
+            start_point: 0u32,
+            end_point: 2u32,
+            candidates_mask: 1u64,
+            opening_kind: |sr|::OPENING_SOURCE_START,
+            incoming_source_block: 0u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        },
+        |sr|::SourceSegmentOut {
+            segment_id: 1u32,
+            block_id: 2u32,
+            start_point: 2u32,
+            end_point: 4u32,
+            candidates_mask: 2u64,
+            opening_kind: |sr|::OPENING_INCOMING_EDGE,
+            incoming_source_block: 1u32,
+            cut_site_id: 0u32,
+            destination_view: 0u16
+        }
+    ];
+    mutable dom_masks: [u64; 2] = [0u64, 0u64];
+    mutable dom_closing: [|sr|::BlockDomainEntry; 2] = [
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 },
+        |sr|::BlockDomainEntry { block_id: 0u32, domain_index: 0u64 }
+    ];
+    let dres: |sr|::DomainBuildResult = |sr|::build_home_domains(@bad_segs[..], 2u64, @mutable dom_masks[..], @mutable dom_closing[..]);
+    assert_eq_u8(dres.status, |sr|::SPLIT_ERR_EMPTY_DOMAIN_INTERSECTION);
+}

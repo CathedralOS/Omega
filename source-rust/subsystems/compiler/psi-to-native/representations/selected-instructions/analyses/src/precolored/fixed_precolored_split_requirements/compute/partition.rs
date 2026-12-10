@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use register_model::RegisterViewId;
 
 use crate::FixedPrecoloredSplitRequirementError;
@@ -9,7 +7,7 @@ use register_homes::{
     FixedPrecoloredSourceSegmentId, FixedPrecoloredSourceSegmentOpening, VirtualLegalitySpan,
     VirtualRegisterAllocationLegality,
 };
-use selected_instructions::{LiveRangeFragment, LiveRangePoint, VirtualLiveRange};
+use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId, VirtualLiveRange};
 
 use super::{cuts::CutIndex, topology};
 use crate::work_accounting::{Work, WorkDefect, count};
@@ -43,7 +41,8 @@ pub(super) fn register(
     let cuts = CutIndex::new(fixed, &legality.entry_transitions);
     let mut next_segment_id = 0u32;
     let mut fragments = Vec::with_capacity(inputs.len());
-    let mut closing_by_block = BTreeMap::<_, Vec<RegisterViewId>>::new();
+    let mut closing_by_block =
+        Vec::<(SelectedBlockId, Vec<RegisterViewId>)>::with_capacity(inputs.len());
     for input in &inputs {
         let first_domain = point_domain(function, register, input.spans.first())?;
         let (initial, opening) = match input.incoming {
@@ -52,9 +51,10 @@ pub(super) fn register(
                 FixedPrecoloredSourceSegmentOpening::SourceRangeStartV1,
             ),
             Some(connector) => {
-                let parent = closing_by_block
-                    .get(&connector.source)
+                let parent_pos = closing_by_block
+                    .binary_search_by_key(&connector.source, |&(block, _)| block)
                     .expect("tree topology admitted the connector source fragment");
+                let parent = &closing_by_block[parent_pos].1;
                 let compatible = parent
                     .iter()
                     .copied()
@@ -92,7 +92,10 @@ pub(super) fn register(
             &mut next_segment_id,
             work,
         )?;
-        closing_by_block.insert(input.fragment.block, closing);
+        match closing_by_block.binary_search_by_key(&input.fragment.block, |&(block, _)| block) {
+            Ok(pos) => closing_by_block[pos].1 = closing,
+            Err(pos) => closing_by_block.insert(pos, (input.fragment.block, closing)),
+        }
         fragments.push(derived);
     }
     Ok(FixedPrecoloredRegisterSplitRequirements {

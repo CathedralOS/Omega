@@ -1,5 +1,4 @@
 use super::super::{SiteKey, site_key, site_point};
-use std::collections::{BTreeMap, BTreeSet};
 
 use register_model::{RegisterOperandAccess, RegisterViewId};
 
@@ -8,8 +7,8 @@ use register_homes::{EntryFixedViewTransition, FixedPrecoloredInterval, VirtualL
 use selected_instructions::VirtualFixedConstraintSite;
 
 pub(super) struct CutIndex<'a> {
-    fixed: BTreeMap<(u32, u32), Vec<&'a FixedPrecoloredInterval>>,
-    transitions: BTreeMap<(SiteKey, u16), BTreeSet<u16>>,
+    fixed: Vec<((u32, u32), &'a FixedPrecoloredInterval)>,
+    transitions: Vec<((SiteKey, u16), u16)>,
 }
 
 impl<'a> CutIndex<'a> {
@@ -17,20 +16,17 @@ impl<'a> CutIndex<'a> {
         fixed: &'a [FixedPrecoloredInterval],
         transitions: &[EntryFixedViewTransition],
     ) -> Self {
-        let mut fixed_by_point = BTreeMap::<_, Vec<_>>::new();
-        for row in fixed {
-            fixed_by_point
-                .entry((row.block.0, row.start.0))
-                .or_default()
-                .push(row);
-        }
-        let mut transition_index = BTreeMap::<_, BTreeSet<_>>::new();
-        for row in transitions {
-            transition_index
-                .entry((site_key(row.to_site), row.to_view.0))
-                .or_default()
-                .insert(row.from_view.0);
-        }
+        let mut fixed_by_point: Vec<_> = fixed
+            .iter()
+            .map(|row| ((row.block.0, row.start.0), row))
+            .collect();
+        fixed_by_point.sort_unstable_by_key(|&(key, _)| key);
+        let mut transition_index: Vec<_> = transitions
+            .iter()
+            .map(|row| ((site_key(row.to_site), row.to_view.0), row.from_view.0))
+            .collect();
+        transition_index.sort_unstable();
+        transition_index.dedup();
         Self {
             fixed: fixed_by_point,
             transitions: transition_index,
@@ -44,8 +40,14 @@ impl<'a> CutIndex<'a> {
         point: &VirtualLegalitySpan,
     ) -> Result<(VirtualFixedConstraintSite, RegisterViewId), FixedPrecoloredSplitRequirementError>
     {
-        let rows = self.fixed.get(&(point.block.0, point.start.0));
-        let Some(rows) = rows else {
+        let key = (point.block.0, point.start.0);
+        let start = self.fixed.partition_point(|&(k, _)| k < key);
+        let mut end = start;
+        while end < self.fixed.len() && self.fixed[end].0 == key {
+            end += 1;
+        }
+        let rows = &self.fixed[start..end];
+        if rows.is_empty() {
             return Err(
                 FixedPrecoloredSplitRequirementError::UnauthenticatedDomainBreak {
                     function,
@@ -53,7 +55,7 @@ impl<'a> CutIndex<'a> {
                     point: point.start.0,
                 },
             );
-        };
+        }
         if rows.len() != 1 {
             return Err(
                 FixedPrecoloredSplitRequirementError::AmbiguousFixedCutSite {
@@ -63,7 +65,7 @@ impl<'a> CutIndex<'a> {
                 },
             );
         }
-        let row = rows[0];
+        let row = rows[0].1;
         let VirtualFixedConstraintSite::Operand {
             instruction,
             operand,
@@ -109,17 +111,21 @@ impl<'a> CutIndex<'a> {
         site: VirtualFixedConstraintSite,
         destination: RegisterViewId,
     ) -> Result<(), FixedPrecoloredSplitRequirementError> {
-        let unique = self
-            .transitions
-            .get(&(site_key(site), destination.0))
-            .is_some_and(|from| {
-                let mut matching = from
-                    .iter()
-                    .copied()
-                    .filter(|view| source.binary_search(&RegisterViewId(*view)).is_ok());
-                matching.next().is_some() && matching.next().is_none()
-            });
-        if unique {
+        let key = (site_key(site), destination.0);
+        let start = self.transitions.partition_point(|&(k, _)| k < key);
+        let mut matches = 0usize;
+        for &(k, from_view) in &self.transitions[start..] {
+            if k != key {
+                break;
+            }
+            if source.binary_search(&RegisterViewId(from_view)).is_ok() {
+                matches += 1;
+                if matches > 1 {
+                    break;
+                }
+            }
+        }
+        if matches == 1 {
             Ok(())
         } else {
             Err(
