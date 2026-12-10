@@ -1,0 +1,236 @@
+use places.omg as pl;
+use signatures.omg as sig;
+use opaque_storage.omg as opq;
+
+public trait PsiTypesValuesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_ordering_inner(
+    items: @[|pl|::ResolvedSegment],
+    i: u64,
+    j: u64,
+    len: u64
+) -> bool
+    requires i < len
+    requires j <= len
+    requires len <= items.length
+    terminates?
+{
+    transition j == len {
+        true -> true,
+        false -> {
+            let expected: i8 = match i < j {
+                true -> -1i8,
+                false ->
+                    match i > j {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            };
+            let actual: i8 = |pl|::resolved_segment_cmp(items[i], items[j]);
+            let eq_ok: bool = |pl|::resolved_segment_eq(items[i], items[j]) == (expected == 0i8);
+            transition actual == expected && eq_ok {
+                false -> false,
+                true -> check_ordering_inner(items, i, j + 1u64, len)
+            }
+        }
+    }
+}
+
+machine check_ordering_outer(
+    items: @[|pl|::ResolvedSegment],
+    i: u64,
+    len: u64
+) -> bool
+    requires i <= len
+    requires len <= items.length
+    terminates?
+{
+    transition i == len {
+        true -> true,
+        false -> {
+            transition check_ordering_inner(items, i, 0u64, len) {
+                false -> false,
+                true -> check_ordering_outer(items, i + 1u64, len)
+            }
+        }
+    }
+}
+
+// Mirrors `values.rs::resolved_structural_path_segment_ordering_and_equality` (all 18 segments, 18x18 matrix).
+machine resolved_segment_ordering_test()
+    satisfies PsiTypesValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable ordered: [|pl|::ResolvedSegment; 18];
+    ordered[0u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
+    ordered[1u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
+    ordered[2u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_CASE, a: 1u64, b: 0u64, has_b: false };
+    ordered[3u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_CASE, a: 2u64, b: 0u64, has_b: false };
+    ordered[4u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_INDEX, a: 0u64, b: 0u64, has_b: false };
+    ordered[5u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_INDEX, a: 7u64, b: 0u64, has_b: false };
+    ordered[6u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 0u64, b: 4u64, has_b: true };
+    ordered[7u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 0u64, b: 8u64, has_b: true };
+    ordered[8u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIXED_RANGE, a: 2u64, b: 4u64, has_b: true };
+    ordered[9u64] = |pl|::ResolvedSegment {
+        kind: |pl|::RSEG_RUNTIME_INDEX,
+        a: 1u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[10u64] = |pl|::ResolvedSegment {
+        kind: |pl|::RSEG_RUNTIME_INDEX,
+        a: 2u64,
+        b: 0u64,
+        has_b: false
+    };
+    ordered[11u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_EXTENT, a: 0u64, b: 0u64, has_b: false };
+    ordered[12u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 1u64, b: 0u64, has_b: false };
+    ordered[13u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 1u64, b: 1u64, has_b: true };
+    ordered[14u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REP_VIEW, a: 2u64, b: 0u64, has_b: false };
+    ordered[15u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_REFERENT, a: 0u64, b: 0u64, has_b: false };
+    ordered[16u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_ANY_ELEMENT, a: 0u64, b: 0u64, has_b: false };
+    ordered[17u64] = |pl|::ResolvedSegment {
+        kind: |pl|::RSEG_UNKNOWN_CONTENTS,
+        a: 0u64,
+        b: 0u64,
+        has_b: false
+    };
+
+    require_true(check_ordering_outer(@ordered[..], 0u64, 18u64));
+}
+
+// Mirrors `values.rs::field_store_carriers_compose_fields_and_elements_in_any_order`
+// and `static_store_paths_compose_fields_and_literal_indices`.
+machine path_predicates_and_runtime_indexes_test()
+    satisfies PsiTypesValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable p_static: [|pl|::StructuralPathSeg; 3];
+    p_static[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
+    p_static[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIXED_INDEX, a: 2u64, b: 0u64 };
+    p_static[2u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_CASE, a: 3u64, b: 0u64 };
+
+    mutable p_runtime: [|pl|::StructuralPathSeg; 3];
+    p_runtime[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
+    p_runtime[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_RUNTIME_INDEX, a: 7u64, b: 9u64 };
+    p_runtime[2u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 2u64, b: 0u64 };
+
+    mutable p_absent_field: [|pl|::StructuralPathSeg; 1];
+    p_absent_field[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 0u64, b: 0u64 };
+
+    mutable rt_out: [|pl|::RuntimeIndexEntry; 4];
+    let rt_count: u64 = |pl|::extract_runtime_indexes(@p_runtime[..], 3u64, @mutable rt_out[..]);
+
+    require_true(|pl|::declared_lifetime_path_is_static(@p_static[..], 3u64) && !|pl|::declared_lifetime_path_is_static(@p_runtime[..], 3u64)
+        && |pl|::is_static_structural_path(@p_static[..], 3u64) && !|pl|::is_static_structural_path(@p_runtime[..], 3u64) && |pl|::is_structural_scalar_store_path(
+        @p_static[..],
+        3u64
+    ) && |pl|::is_structural_scalar_store_path(@p_runtime[..], 3u64) && |pl|::is_static_structural_scalar_store_path(@p_static[..], 3u64) && !|pl|::is_static_structural_scalar_store_path(
+        @p_runtime[..],
+        3u64
+    ) && !|pl|::is_structural_scalar_store_path(@p_absent_field[..], 1u64) && rt_count == 1u64 && rt_out[0u64].index_value == 7u64 && rt_out[0u64].obligation == 9u64);
+}
+
+machine signatures_and_opaque_storage_roundtrip_test()
+    satisfies PsiTypesValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable params: [|sig|::StructuralParamDecl; 2];
+    params[0u64] = |sig|::StructuralParamDecl {
+        place: 10u64,
+        position: 0u32,
+        structural_type: 1u64,
+        multiplicity: |sig|::MULT_AFFINE,
+        access: |sig|::ACCESS_OWNED,
+        quals_len: 0u64,
+        projected_quals_len: 0u64
+    };
+    params[1u64] = |sig|::StructuralParamDecl {
+        place: 20u64,
+        position: 1u32,
+        structural_type: 2u64,
+        multiplicity: |sig|::MULT_LINEAR,
+        access: |sig|::ACCESS_OWNED,
+        quals_len: 0u64,
+        projected_quals_len: 0u64
+    };
+
+    let up: |sig|::StructuralRefOrigin = |sig|::StructuralRefOrigin {
+        kind: |sig|::ORIGIN_UPGRADED_PARAMETER,
+        place_or_carrier: 10u64,
+        access: |sig|::ACCESS_SHARED,
+        extent_kind: 0u8
+    };
+
+    mutable types: [|opq|::StructuralTypeRow; 3];
+    types[0u64] = |opq|::StructuralTypeRow {
+        id: 1u64,
+        shape_kind: |opq|::SHAPE_RECORD,
+        has_scalar_restriction: true,
+        restriction_tag: 5u32,
+        requires_len: 0u64,
+        has_quotient_carrier: false
+    };
+    types[1u64] = |opq|::StructuralTypeRow {
+        id: 2u64,
+        shape_kind: |opq|::SHAPE_SCALAR,
+        has_scalar_restriction: false,
+        restriction_tag: 0u32,
+        requires_len: 0u64,
+        has_quotient_carrier: false
+    };
+    types[2u64] = |opq|::StructuralTypeRow {
+        id: 3u64,
+        shape_kind: |opq|::SHAPE_RECORD,
+        has_scalar_restriction: false,
+        restriction_tag: 0u32,
+        requires_len: 1u64,
+        has_quotient_carrier: false
+    };
+
+    mutable opq_ids: [u64; 2];
+    opq_ids[0u64] = 1u64;
+    opq_ids[1u64] = 2u64;
+    let saved: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable types[..], 3u64, @opq_ids[..], 2u64);
+    let hidden_ok: bool = saved.status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_OPAQUE && !types[0u64].has_scalar_restriction
+        && types[1u64].shape_kind == |opq|::SHAPE_OPAQUE;
+
+    let restored_status: u8 = |opq|::restore_opaque_storage_shapes(saved, @mutable types[..], 3u64);
+    let restored_ok: bool = restored_status == |opq|::OPAQUE_OK && types[0u64].shape_kind == |opq|::SHAPE_RECORD && types[0u64].has_scalar_restriction
+        && types[0u64].restriction_tag == 5u32 && types[1u64].shape_kind == |opq|::SHAPE_SCALAR;
+
+    // Reject opaque with authored requires
+    opq_ids[0u64] = 3u64;
+    let bad_req: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable types[..], 3u64, @opq_ids[..], 1u64);
+
+    // Reject reordered opaque list [2, 1]
+    opq_ids[0u64] = 2u64;
+    opq_ids[1u64] = 1u64;
+    let bad_order: |opq|::SavedOpaqueShapes = |opq|::take_opaque_storage_shapes(@mutable types[..], 3u64, @opq_ids[..], 2u64);
+
+    require_true(|sig|::find_param_by_place(@params[..], 2u64, 20u64) == 1u64 && |sig|::param_is_unqualified_root(params[0u64]) && !|sig|::param_is_unqualified_root(params[1u64])
+        && |sig|::ref_origin_has_parameter(up) && |sig|::ref_origin_access(up) == |sig|::ACCESS_MUTABLE && hidden_ok && restored_ok && bad_req.status == |opq|::OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED
+        && bad_order.status == |opq|::OPAQUE_ERR_REORDERED);
+}

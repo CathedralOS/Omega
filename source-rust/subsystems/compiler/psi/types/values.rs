@@ -324,7 +324,15 @@ pub(crate) mod places {
     }
 
     pub fn is_static_structural_scalar_store_path(path: &[StructuralPathSegment]) -> bool {
-        is_static_structural_path(path) && is_structural_scalar_store_path(path)
+        path.iter().all(|segment| match segment {
+            StructuralPathSegment::Field(identity) => !identity.is_absent(),
+            StructuralPathSegment::Case(_) | StructuralPathSegment::FixedIndex(_) => true,
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RuntimeIndex { .. }
+            | StructuralPathSegment::RepresentationView { .. }
+            | StructuralPathSegment::Referent => false,
+        })
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -572,8 +580,9 @@ pub(crate) mod places {
 
         pub fn structural_projections(&self) -> Vec<OperationProjection<'_>> {
             let mut projections = Vec::new();
-            for (storage, _) in self.storage_uses() {
-                match storage {
+            self.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| match storage {
                     StructuralStorageUse::Projection(projection) => projections.push(projection),
                     StructuralStorageUse::Element { descriptor, .. } => {
                         projections.push(descriptor);
@@ -582,8 +591,8 @@ pub(crate) mod places {
                     | StructuralStorageUse::Canonical { .. }
                     | StructuralStorageUse::ObservedField { .. }
                     | StructuralStorageUse::Type(_) => {}
-                }
-            }
+                },
+            );
             projections
         }
 
@@ -609,12 +618,22 @@ pub(crate) mod places {
             StructuralStorageUse<'_>,
             Option<access_vocabulary::AccessOperation>,
         )> {
+            let mut uses = Vec::new();
+            self.visit_storage_uses_with_arguments(include, |storage, operation| {
+                uses.push((storage, operation));
+            });
+            uses
+        }
+
+        pub fn visit_storage_uses_with_arguments<'a>(
+            &'a self,
+            include: impl Fn(&crate::StructuralArgument) -> bool,
+            mut push: impl FnMut(StructuralStorageUse<'a>, Option<access_vocabulary::AccessOperation>),
+        ) {
             use access_vocabulary::AccessOperation::CompoundMutation;
             use access_vocabulary::AccessOperation::Read;
             use access_vocabulary::AccessOperation::Take;
             use access_vocabulary::AccessOperation::Write;
-            let mut uses = Vec::new();
-            let mut push = |storage, operation| uses.push((storage, operation));
             match self {
                 Self::ActivateTaskRegister {
                     gdt,
@@ -998,7 +1017,6 @@ pub(crate) mod places {
                 | Self::BorrowAt { .. }
                 | scalar_predicate_operations!() => {}
             }
-            uses
         }
 
         pub fn structural_projection_paths_mut(&mut self) -> Vec<&mut Vec<StructuralPathSegment>> {
@@ -1127,11 +1145,26 @@ pub(crate) mod places {
         }
 
         pub fn runtime_indexes(&self) -> Vec<(ValueId, ObligationId)> {
-            self.structural_projections()
-                .iter()
-                .flat_map(|projection| projection.path)
-                .filter_map(StructuralPathSegment::runtime_index)
-                .collect()
+            let mut indexes = Vec::new();
+            self.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| {
+                    let path = match storage {
+                        StructuralStorageUse::Projection(projection) => projection.path,
+                        StructuralStorageUse::Element { descriptor, .. } => descriptor.path,
+                        StructuralStorageUse::Place(_)
+                        | StructuralStorageUse::Canonical { .. }
+                        | StructuralStorageUse::ObservedField { .. }
+                        | StructuralStorageUse::Type(_) => return,
+                    };
+                    for segment in path {
+                        if let Some(runtime_index) = segment.runtime_index() {
+                            indexes.push(runtime_index);
+                        }
+                    }
+                },
+            );
+            indexes
         }
     }
 
@@ -1687,7 +1720,7 @@ pub(crate) mod signatures {
                 .find(|parameter| parameter.place == place)
         }
 
-        pub fn is_unqualified_root(&self) -> bool {
+        pub const fn is_unqualified_root(&self) -> bool {
             matches!(
                 self.multiplicity,
                 crate::nonlinear_multiplicity_pair_pattern!()
@@ -1727,26 +1760,26 @@ pub(crate) mod signatures {
     }
 
     impl StructuralReferenceOrigin {
-        pub fn parameter(&self) -> Option<&super::ReferenceOriginSource> {
+        pub const fn parameter(&self) -> Option<&super::ReferenceOriginSource> {
             match self {
                 Self::Parameter(source) | Self::UpgradedParameter(source) => Some(source),
                 Self::Invocation { .. } => None,
             }
         }
-        pub fn access(&self) -> crate::StructuralAccess {
+        pub const fn access(&self) -> crate::StructuralAccess {
             match self {
                 Self::Parameter(source) => source.access,
                 Self::UpgradedParameter(_) => crate::StructuralAccess::MutableBorrow,
                 Self::Invocation { access, .. } => *access,
             }
         }
-        pub fn path(&self) -> &[super::ReferenceOriginProjection] {
+        pub const fn path(&self) -> &[super::ReferenceOriginProjection] {
             match self {
-                Self::Parameter(source) | Self::UpgradedParameter(source) => &source.path,
-                Self::Invocation { path, .. } => path,
+                Self::Parameter(source) | Self::UpgradedParameter(source) => source.path.as_slice(),
+                Self::Invocation { path, .. } => path.as_slice(),
             }
         }
-        pub fn extent(&self) -> semantic_vocabulary::ReferenceOriginExtent {
+        pub const fn extent(&self) -> semantic_vocabulary::ReferenceOriginExtent {
             match self {
                 Self::Parameter(source) | Self::UpgradedParameter(source) => source.extent,
                 Self::Invocation { extent, .. } => *extent,
@@ -1774,7 +1807,7 @@ pub(crate) mod signatures {
     }
 
     impl StructuralArgument {
-        pub fn whole(place: PlaceId, access: StructuralAccess) -> Self {
+        pub const fn whole(place: PlaceId, access: StructuralAccess) -> Self {
             Self {
                 place,
                 path: Vec::new(),

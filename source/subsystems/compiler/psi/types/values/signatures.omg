@@ -1,0 +1,86 @@
+// Port of `source-rust/subsystems/compiler/psi/types/values.rs` (`signatures` & `reference_origins`).
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const ORIGIN_PARAMETER: u8 = 0u8;
+public const ORIGIN_INVOCATION: u8 = 1u8;
+public const ORIGIN_UPGRADED_PARAMETER: u8 = 2u8;
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data StructuralParamDecl [copy] {
+    place: u64;
+    position: u32;
+    structural_type: u64;
+    multiplicity: u8;
+    access: u8;
+    quals_len: u64;
+    projected_quals_len: u64;
+}
+
+public machine param_is_unqualified_root(
+    p: StructuralParamDecl
+) -> bool {
+    (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_UNRESTRICTED) && p.quals_len == 0u64 && p.projected_quals_len == 0u64
+}
+
+machine find_param_step(
+    params: @[StructuralParamDecl],
+    idx: u64,
+    len: u64,
+    place: u64
+) -> u64
+    requires idx <= len
+    requires len <= params.length
+    terminates?
+{
+    transition idx == len {
+        true -> NOT_FOUND,
+        false -> {
+            transition params[idx].place == place {
+                true -> idx,
+                false -> find_param_step(params, idx + 1u64, len, place)
+            }
+        }
+    }
+}
+
+public machine find_param_by_place(
+    params: @[StructuralParamDecl],
+    len: u64,
+    place: u64
+) -> u64
+    requires len <= params.length
+    terminates?
+{
+    find_param_step(params, 0u64, len, place)
+}
+
+public data StructuralRefOrigin [copy] {
+    kind: u8;
+    place_or_carrier: u64;
+    access: u8;
+    extent_kind: u8;
+}
+
+public machine ref_origin_has_parameter(
+    o: StructuralRefOrigin
+) -> bool {
+    o.kind == ORIGIN_PARAMETER || o.kind == ORIGIN_UPGRADED_PARAMETER
+}
+
+public machine ref_origin_access(
+    o: StructuralRefOrigin
+) -> u8 {
+    match o.kind == ORIGIN_UPGRADED_PARAMETER {
+        true -> ACCESS_MUTABLE,
+        false -> o.access
+    }
+}

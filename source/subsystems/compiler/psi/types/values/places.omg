@@ -1,0 +1,268 @@
+// Port of `source-rust/subsystems/compiler/psi/types/values.rs` (`places` module).
+
+public const RSEG_FIELD: u8 = 0u8;
+public const RSEG_CASE: u8 = 1u8;
+public const RSEG_FIXED_INDEX: u8 = 2u8;
+public const RSEG_FIXED_RANGE: u8 = 3u8;
+public const RSEG_RUNTIME_INDEX: u8 = 4u8;
+public const RSEG_EXTENT: u8 = 5u8;
+public const RSEG_REP_VIEW: u8 = 6u8;
+public const RSEG_REFERENT: u8 = 7u8;
+public const RSEG_ANY_ELEMENT: u8 = 8u8;
+public const RSEG_UNKNOWN_CONTENTS: u8 = 9u8;
+
+public data ResolvedSegment [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+    has_b: bool;
+}
+
+machine cmp_u64(
+    x: u64,
+    y: u64
+) -> i8 {
+    match x < y {
+        true -> -1i8,
+        false ->
+            match x > y {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine cmp_opt_u64(
+    has_x: bool,
+    x: u64,
+    has_y: bool,
+    y: u64
+) -> i8 {
+    match !has_x && !has_y {
+        true -> 0i8,
+        false ->
+            match !has_x {
+                true -> -1i8,
+                false ->
+                    match !has_y {
+                        true -> 1i8,
+                        false -> cmp_u64(x, y)
+                    }
+            }
+    }
+}
+
+// Mirrors `ResolvedStructuralPathSegment::cmp` (total ordering across all 10 variants).
+public machine resolved_segment_cmp(
+    l: ResolvedSegment,
+    r: ResolvedSegment
+) -> i8 {
+    match l.kind < r.kind {
+        true -> -1i8,
+        false ->
+            match l.kind > r.kind {
+                true -> 1i8,
+                false ->
+                    match l.kind == RSEG_FIELD || l.kind == RSEG_CASE || l.kind == RSEG_FIXED_INDEX || l.kind == RSEG_RUNTIME_INDEX {
+                        true -> cmp_u64(l.a, r.a),
+                        false ->
+                            match l.kind == RSEG_FIXED_RANGE {
+                                true -> {
+                                    let c0: i8 = cmp_u64(l.a, r.a);
+                                    match c0 != 0i8 {
+                                        true -> c0,
+                                        false -> cmp_u64(l.b, r.b)
+                                    }
+                                },
+                                false ->
+                                    match l.kind == RSEG_REP_VIEW {
+                                        true -> {
+                                            let c0: i8 = cmp_u64(l.a, r.a);
+                                            match c0 != 0i8 {
+                                                true -> c0,
+                                                false -> cmp_opt_u64(l.has_b, l.b, r.has_b, r.b)
+                                            }
+                                        },
+                                        false -> 0i8
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolved_segment_eq(
+    l: ResolvedSegment,
+    r: ResolvedSegment
+) -> bool {
+    resolved_segment_cmp(l, r) == 0i8
+}
+
+// StructuralPathSegment predicates & runtime-index extraction.
+public const PSEG_ALL_ELEMENTS: u8 = 0u8;
+public const PSEG_CASE: u8 = 1u8;
+public const PSEG_FIELD: u8 = 2u8;
+public const PSEG_FIXED_INDEX: u8 = 3u8;
+public const PSEG_FIXED_RANGE: u8 = 4u8;
+public const PSEG_RUNTIME_INDEX: u8 = 5u8;
+public const PSEG_REP_VIEW: u8 = 6u8;
+public const PSEG_REFERENT: u8 = 7u8;
+
+public data StructuralPathSeg [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+}
+
+public data RuntimeIndexEntry [copy] {
+    index_value: u64;
+    obligation: u64;
+}
+
+machine declared_lifetime_static_step(
+    segs: @[StructuralPathSeg],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= segs.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let k: u8 = segs[idx].kind;
+            let ok: bool = k == PSEG_FIELD || k == PSEG_CASE || k == PSEG_FIXED_INDEX || k == PSEG_REFERENT || k == PSEG_ALL_ELEMENTS;
+            transition ok {
+                false -> false,
+                true -> declared_lifetime_static_step(segs, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine declared_lifetime_path_is_static(
+    segs: @[StructuralPathSeg],
+    len: u64
+) -> bool
+    requires len <= segs.length
+    terminates?
+{
+    declared_lifetime_static_step(segs, 0u64, len)
+}
+
+machine is_static_path_step(
+    segs: @[StructuralPathSeg],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= segs.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let k: u8 = segs[idx].kind;
+            transition k == PSEG_ALL_ELEMENTS || k == PSEG_RUNTIME_INDEX {
+                true -> false,
+                false -> is_static_path_step(segs, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine is_static_structural_path(
+    segs: @[StructuralPathSeg],
+    len: u64
+) -> bool
+    requires len <= segs.length
+    terminates?
+{
+    is_static_path_step(segs, 0u64, len)
+}
+
+machine is_scalar_store_path_step(
+    segs: @[StructuralPathSeg],
+    idx: u64,
+    len: u64,
+    allow_runtime: bool
+) -> bool
+    requires idx <= len
+    requires len <= segs.length
+    terminates?
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            let s: StructuralPathSeg = segs[idx];
+            let ok: bool = match s.kind == PSEG_FIELD {
+                true -> s.a != 0u64,
+                false -> s.kind == PSEG_CASE || s.kind == PSEG_FIXED_INDEX || (allow_runtime && s.kind == PSEG_RUNTIME_INDEX)
+            };
+            transition ok {
+                false -> false,
+                true -> is_scalar_store_path_step(segs, idx + 1u64, len, allow_runtime)
+            }
+        }
+    }
+}
+
+public machine is_structural_scalar_store_path(
+    segs: @[StructuralPathSeg],
+    len: u64
+) -> bool
+    requires len <= segs.length
+    terminates?
+{
+    is_scalar_store_path_step(segs, 0u64, len, true)
+}
+
+// Single-pass `is_static_structural_scalar_store_path`.
+public machine is_static_structural_scalar_store_path(
+    segs: @[StructuralPathSeg],
+    len: u64
+) -> bool
+    requires len <= segs.length
+    terminates?
+{
+    is_scalar_store_path_step(segs, 0u64, len, false)
+}
+
+machine extract_runtime_indexes_step(
+    segs: @[StructuralPathSeg],
+    idx: u64,
+    len: u64,
+    out: @mutable [RuntimeIndexEntry],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= segs.length
+    requires out_len <= out.length
+    terminates?
+{
+    transition idx == len {
+        true -> out_len,
+        false -> {
+            let s: StructuralPathSeg = segs[idx];
+            transition s.kind == PSEG_RUNTIME_INDEX && out_len < out.length {
+                true -> {
+                    out[out_len] = RuntimeIndexEntry { index_value: s.a, obligation: s.b };
+                    extract_runtime_indexes_step(segs, idx + 1u64, len, out, out_len + 1u64)
+                },
+                false -> extract_runtime_indexes_step(segs, idx + 1u64, len, out, out_len)
+            }
+        }
+    }
+}
+
+public machine extract_runtime_indexes(
+    segs: @[StructuralPathSeg],
+    len: u64,
+    out: @mutable [RuntimeIndexEntry]
+) -> u64
+    requires len <= segs.length
+    terminates?
+{
+    extract_runtime_indexes_step(segs, 0u64, len, out, 0u64)
+}

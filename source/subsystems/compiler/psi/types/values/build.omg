@@ -1,0 +1,8 @@
+use values_test.omg as vtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_types_values" };
+    _ = builder.tests.group::<|vtest|::PsiTypesValuesTests::run>();
+}
