@@ -3111,6 +3111,119 @@ machine main() -> u8 terminates? { bad_nibble(0) }
     )
 
 
+def signed_negation_and_exit_contract_cases():
+    pos_src = rb"""
+machine abs_i64(v: i64) -> u64 terminates? {
+    transition v < 0 {
+        true -> abs_neg(v),
+        _ -> v as u64
+    }
+}
+
+machine abs_neg(v: i64) -> u64
+requires v < 0 terminates? {
+    match v == -9223372036854775808i64 {
+        true -> 9223372036854775808u64,
+        _ -> (0 - v) as u64
+    }
+}
+
+machine floor_diff(nb0: u64, db0: u64, dec: bool) -> i64
+ensures result >= -2048, result <= 2048 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;
+    let est: i64 = nb - db;
+    let _mag: u64 = match est < 0 {
+        true -> (0 - est) as u64,
+        _ -> est as u64
+    };
+    transition dec {
+        true -> (est - 1),
+        _ -> est
+    }
+}
+
+machine use_range(x: i64) -> i64
+requires x >= -2048, x <= 2048 terminates? {
+    x + 2048
+}
+
+machine main() -> u8 terminates? {
+    let a1: u64 = abs_i64(-42);
+    let a2: u64 = abs_i64(-9223372036854775808i64);
+    let e: i64 = floor_diff(20, 61, true);
+    let u: i64 = use_range(e);
+    transition a1 == 42 && a2 == 9223372036854775808u64 && e == -42 && u == 2006 {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    neg_no_min_guard = rb"""
+machine bad_abs(v: i64) -> u64
+requires v < 0 terminates? {
+    (0 - v) as u64
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_abs(-5);
+    42
+}
+"""
+    neg_exit_oob = rb"""
+machine bad_diff(nb0: u64, db0: u64) -> i64
+ensures result >= -1023 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;
+    nb - db
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_diff(0, 1);
+    42
+}
+"""
+    neg_caller_tight = rb"""
+machine wide() -> i64
+ensures result >= -2048, result <= 2048 terminates? {
+    0
+}
+machine need_tight(x: i64) -> i64
+requires x >= -2047 terminates? {
+    x
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = need_tight(wide());
+    42
+}
+"""
+    neg_unbounded_rhs = rb"""
+machine bad_sub(nb0: u64, db: i64) -> i64
+ensures result >= -2048 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    nb - db
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_sub(0, 0);
+    42
+}
+"""
+    return (
+        [
+            ("signed-negation-sub-split-and-exit-contracts",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("signed-negation-without-i64-min-guard-refused",
+             encode([("app", 0)], [], [(0, neg_no_min_guard)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-exit-contract-body-out-of-range-refused",
+             encode([("app", 0)], [], [(0, neg_exit_oob)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-exit-contract-caller-too-tight-refused",
+             encode([("app", 0)], [], [(0, neg_caller_tight)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("signed-sub-split-unbounded-rhs-refused",
+             encode([("app", 0)], [], [(0, neg_unbounded_rhs)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -3207,4 +3320,7 @@ if __name__ == "__main__":
     ud_pos, ud_neg = unsigned_div_and_shift_interval_cases()
     programs.extend(ud_pos)
     refusals.extend(ud_neg)
+    sn_pos, sn_neg = signed_negation_and_exit_contract_cases()
+    programs.extend(sn_pos)
+    refusals.extend(sn_neg)
     run_cases(__doc__, programs, refusals)

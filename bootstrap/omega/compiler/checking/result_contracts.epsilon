@@ -1,9 +1,54 @@
+data OmegaSignedBoundLit {
+    case Absent;
+    case Value(value: i32);
+}
+
+// Parse a signed integer literal (positive or negated) in [-2147483647, 2147483647]
+// without mutating compiler status on non-literal expressions.
+machine OmegaScalarCompiler::scan_signed_bound_literal(
+    @mutable self, source: @[u8], expression: i32, kind: i32
+) -> OmegaSignedBoundLit {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition node.kind {
+        OmegaExpressionKind::Integer -> pos(node)
+        OmegaExpressionKind::Unary -> neg(self.parser.unary_expressions[node.payload0])
+        _ -> return OmegaSignedBoundLit::Absent
+    }
+    machine pos(item: OmegaExpressionSyntax) {
+        self.scan_integer(source, item, kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> return OmegaSignedBoundLit::Value(self.literal_value)
+            _ -> return OmegaSignedBoundLit::Absent
+        }
+    }
+    machine neg(u: OmegaUnaryExpressionSyntax) {
+        transition u.operator {
+            OmegaUnaryOperatorKind::Negate -> neg_operand(self.parser.expressions[u.operand])
+            _ -> return OmegaSignedBoundLit::Absent
+        }
+    }
+    machine neg_operand(item: OmegaExpressionSyntax) {
+        transition item.kind {
+            OmegaExpressionKind::Integer -> neg_scan(item)
+            _ -> return OmegaSignedBoundLit::Absent
+        }
+    }
+    machine neg_scan(item: OmegaExpressionSyntax) {
+        self.scan_integer(source, item, kind);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
+            true -> return OmegaSignedBoundLit::Value(0 - self.literal_value)
+            _ -> return OmegaSignedBoundLit::Absent
+        }
+    }
+}
+
 // Entry predicates describe what a caller supplies. Exit predicates must be
 // proved about the checked return value or parameter fields before this body
 // can be emitted.
 machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
     let kind: i32 = self.state_types[state_index];
-    transition ((kind == 8) || (kind == 32) || (kind == 64)) && (state_index >= 0) && (state_index < 16384) {
+    transition ((kind == 8) || (kind == 32) || (kind == 64) || (kind == 33) || (kind == 65)) &&
+        (state_index >= 0) && (state_index < 16384) {
         true -> authored(kind)
         _ -> return
     }
@@ -32,9 +77,58 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine leaf(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.is_result_binding(source, row.left) {
-            1 -> rhs(kind, row, self.parser.expressions[row.right])
+            1 -> dispatch_kind(kind, row)
             _ -> return
         }
+    }
+    machine dispatch_kind(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition omega_signed_width(kind) > 0 {
+            true -> signed_rhs(kind, row)
+            _ -> rhs(kind, row, self.parser.expressions[row.right])
+        }
+    }
+    machine signed_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.scan_signed_bound_literal(source, row.right, kind) {
+            OmegaSignedBoundLit::Value{value} -> apply_signed(row.operator, value)
+            _ -> return
+        }
+    }
+    machine apply_signed(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> tighten_signed(0, 0, 1, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> tighten_signed(1, value, 0, 0)
+            OmegaBinaryOperatorKind::Equal -> tighten_signed(1, value, 1, value)
+            OmegaBinaryOperatorKind::Less -> signed_below(value)
+            OmegaBinaryOperatorKind::Greater -> signed_above(value)
+            _ -> return
+        }
+    }
+    machine signed_below(value: i32) {
+        transition value > -2147483647 { true -> tighten_signed(0, 0, 1, value - 1) _ -> return }
+    }
+    machine signed_above(value: i32) {
+        transition value < 2147483647 { true -> tighten_signed(1, value + 1, 0, 0) _ -> return }
+    }
+    machine tighten_signed(has_min: i32, lo: i32, has_max: i32, hi: i32) {
+        transition (has_min == 1) && (((self.result_bound_flags[state_index] & 1) == 0) || (lo > self.result_bound_min[state_index])) {
+            true -> set_signed_min(lo, has_max, hi)
+            _ -> check_signed_max(has_max, hi)
+        }
+    }
+    machine set_signed_min(lo: i32, has_max: i32, hi: i32) {
+        self.result_bound_min[state_index] = lo;
+        self.result_bound_flags[state_index] = self.result_bound_flags[state_index] | 1;
+        transition true { true -> check_signed_max(has_max, hi) }
+    }
+    machine check_signed_max(has_max: i32, hi: i32) {
+        transition (has_max == 1) && (((self.result_bound_flags[state_index] & 2) == 0) || (hi < self.result_bound_max[state_index])) {
+            true -> set_signed_max(hi)
+            _ -> return
+        }
+    }
+    machine set_signed_max(hi: i32) {
+        self.result_bound_max[state_index] = hi;
+        self.result_bound_flags[state_index] = self.result_bound_flags[state_index] | 2;
     }
     machine rhs(kind: i32, row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax) {
         transition right.kind {
@@ -93,6 +187,19 @@ machine OmegaScalarCompiler::result_bound_satisfies(@mutable self, callee: i32, 
         ((maximum < 0) || ((self.result_bound_max[callee] >= 0) && (self.result_bound_max[callee] <= maximum)));
 }
 
+machine OmegaScalarCompiler::result_signed_bound_satisfies(
+    @mutable self, callee: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32
+) -> i32 {
+    transition (callee >= 0) && (callee < 16384) && (omega_signed_width(self.state_types[callee]) > 0) {
+        true -> check(self.result_bound_flags[callee])
+        _ -> return 0
+    }
+    machine check(flags: i32) {
+        return ((has_min == 0) || (((flags & 1) != 0) && (self.result_bound_min[callee] >= minimum))) &&
+            ((has_max == 0) || (((flags & 2) != 0) && (self.result_bound_max[callee] <= maximum)));
+    }
+}
+
 // A state transfer satisfies its caller's exit contract only when every exit
 // predicate is a `result` interval guaranteed by the target state's own exit
 // postcondition. Parameter/field exit predicates continue to refuse transfers.
@@ -136,8 +243,35 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(@mutable self, source
     }
     machine leaf(row: OmegaBinaryExpressionSyntax) {
         let kind: i32 = self.state_types[state_index];
-        transition (self.is_result_binding(source, row.left) == 1) &&
-            ((kind == 8) || (kind == 32) || (kind == 64)) {
+        transition self.is_result_binding(source, row.left) {
+            1 -> dispatch_kind(kind, row)
+            _ -> return 0
+        }
+    }
+    machine dispatch_kind(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (kind == 33) || (kind == 65) {
+            true -> signed_rhs(kind, row)
+            _ -> unsigned_rhs(kind, row)
+        }
+    }
+    machine signed_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.scan_signed_bound_literal(source, row.right, kind) {
+            OmegaSignedBoundLit::Value{value} -> signed_interval(row.operator, value)
+            _ -> return 0
+        }
+    }
+    machine signed_interval(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> return self.result_signed_bound_satisfies(target, 0, 0, 1, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> return self.result_signed_bound_satisfies(target, 1, value, 0, 0)
+            OmegaBinaryOperatorKind::Equal -> return self.result_signed_bound_satisfies(target, 1, value, 1, value)
+            OmegaBinaryOperatorKind::Less -> return (value > -2147483647) && (self.result_signed_bound_satisfies(target, 0, 0, 1, value - 1) == 1)
+            OmegaBinaryOperatorKind::Greater -> return (value < 2147483647) && (self.result_signed_bound_satisfies(target, 1, value + 1, 0, 0) == 1)
+            _ -> return 0
+        }
+    }
+    machine unsigned_rhs(kind: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (kind == 8) || (kind == 32) || (kind == 64) {
             true -> rhs(kind, row, self.parser.expressions[row.right])
             _ -> return 0
         }
@@ -253,6 +387,47 @@ machine OmegaScalarCompiler::prove_result_predicate(
         }
     }
     machine bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
+        is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
+        transition (is_result == 1) && ((kind == 33) || (kind == 65)) {
+            true -> signed_literal(row, kind)
+            _ -> unsigned_bound(row, right, kind, is_result, root, off, ext, field)
+        }
+    }
+    machine signed_literal(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition self.scan_signed_bound_literal(source, row.right, kind) {
+            OmegaSignedBoundLit::Value{value} -> signed_interval(row.operator, value)
+            _ -> unsupported()
+        }
+    }
+    machine signed_interval(op: OmegaBinaryOperatorKind, value: i32) {
+        transition op {
+            OmegaBinaryOperatorKind::LessEqual -> prove_signed_result(0, 0, 1, value)
+            OmegaBinaryOperatorKind::GreaterEqual -> prove_signed_result(1, value, 0, 0)
+            OmegaBinaryOperatorKind::Equal -> prove_signed_result(1, value, 1, value)
+            OmegaBinaryOperatorKind::Less -> signed_below(value)
+            OmegaBinaryOperatorKind::Greater -> signed_above(value)
+            _ -> unsupported()
+        }
+    }
+    machine signed_below(value: i32) {
+        transition value > -2147483647 {
+            true -> prove_signed_result(0, 0, 1, value - 1)
+            _ -> unsupported()
+        }
+    }
+    machine signed_above(value: i32) {
+        transition value < 2147483647 {
+            true -> prove_signed_result(1, value + 1, 0, 0)
+            _ -> unsupported()
+        }
+    }
+    machine prove_signed_result(has_min: i32, minimum: i32, has_max: i32, maximum: i32) {
+        transition self.prove_signed_range(source, state_index, before, result_expression, has_min, minimum, has_max, maximum, -1, 0) {
+            1 -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine unsigned_bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
         transition (kind == 8) || (kind == 32) || (kind == 64) {
             true -> literal(row, right, kind, is_result, root, off, ext, field)
