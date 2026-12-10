@@ -21,8 +21,3 @@
 13 source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/vector_promotion.rs
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/runtime_spill/recovery/candidates.rs
 1 source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/derivation/uses.rs
-1 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/frame_application/branch_patching.rs
-1 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/jump_threading.rs
-2 source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/ordinary.rs
-6 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/geometry.rs
-2 source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/validation.rs

@@ -11,7 +11,6 @@ use machine_code::{
 use selected_instructions::{
     MachineAlternativeFamily, MachineSizeKnowledge, SelectedBlockId, SelectedInstructionId,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use target::Architecture;
 
 pub struct ConditionalBranchDescriptor<'a> {
@@ -57,12 +56,116 @@ impl BaselineBranchTargets {
     }
 }
 
+/// Flat sorted table mapping function-local `SelectedBlockId`s to values.
+/// Block identifiers are sparse, so storing one contiguous sorted slice per
+/// function avoids per-node tree allocations while keeping `O(log B)` lookup.
+#[derive(Debug, Clone)]
+pub struct BlockTable<T> {
+    entries: Vec<(SelectedBlockId, T)>,
+}
+
+impl<T> Default for BlockTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> BlockTable<T> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_entries(entries: impl IntoIterator<Item = (SelectedBlockId, T)>) -> Self {
+        let mut entries: Vec<_> = entries.into_iter().collect();
+        if !entries.is_sorted_by_key(|(block, _)| *block) {
+            entries.sort_unstable_by_key(|(block, _)| *block);
+        }
+        Self { entries }
+    }
+
+    pub fn from_unique_entries(
+        entries: impl IntoIterator<Item = (SelectedBlockId, T)>,
+    ) -> Result<Self, SelectedBlockId> {
+        let table = Self::from_entries(entries);
+        if let Some(pair) = table.entries.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(pair[0].0);
+        }
+        Ok(table)
+    }
+
+    pub fn get(&self, block: SelectedBlockId) -> Option<&T> {
+        self.entries
+            .binary_search_by_key(&block, |(identity, _)| *identity)
+            .ok()
+            .map(|position| &self.entries[position].1)
+    }
+}
+
+/// Flat sorted table mapping function-local `SelectedInstructionId`s to values.
+#[derive(Debug, Clone)]
+pub struct InstructionTable<T> {
+    entries: Vec<(SelectedInstructionId, T)>,
+}
+
+impl<T> Default for InstructionTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> InstructionTable<T> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_entries(entries: impl IntoIterator<Item = (SelectedInstructionId, T)>) -> Self {
+        let mut entries: Vec<_> = entries.into_iter().collect();
+        if !entries.is_sorted_by_key(|(instruction, _)| *instruction) {
+            entries.sort_unstable_by_key(|(instruction, _)| *instruction);
+        }
+        Self { entries }
+    }
+
+    pub fn get(&self, instruction: SelectedInstructionId) -> Option<&T> {
+        self.entries
+            .binary_search_by_key(&instruction, |(identity, _)| *identity)
+            .ok()
+            .map(|position| &self.entries[position].1)
+    }
+}
+
+/// Flat sorted set of AArch64 conditional branches widened to 8-byte skip+branch pairs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WidenedBranches {
+    instructions: Vec<SelectedInstructionId>,
+}
+
+impl WidenedBranches {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
+        self.instructions.binary_search(&instruction).is_ok()
+    }
+
+    pub fn insert(&mut self, instruction: SelectedInstructionId) {
+        if let Err(position) = self.instructions.binary_search(&instruction) {
+            self.instructions.insert(position, instruction);
+        }
+    }
+}
+
 pub struct LayoutPlan {
-    pub block_offsets: BTreeMap<SelectedBlockId, u64>, // Function-relative start offset of each block.
-    pub block_sizes: BTreeMap<SelectedBlockId, u64>,   // Total byte size of each block.
-    pub instruction_offsets: BTreeMap<SelectedInstructionId, u64>, // Function-relative byte offset of each instruction.
+    pub block_offsets: BlockTable<u64>, // Function-relative start offset of each block.
+    pub block_sizes: BlockTable<u64>,   // Total byte size of each block.
+    pub instruction_offsets: InstructionTable<u64>, // Function-relative byte offset of each instruction.
     pub function_size: u64, // Total byte size of the function across all blocks.
-    pub widened_branches: BTreeSet<SelectedInstructionId>, // AArch64 conditional branches widened to 8-byte skip+branch pairs.
+    pub widened_branches: WidenedBranches, // AArch64 conditional branches widened to 8-byte skip+branch pairs.
     pub branches: BaselineBranchTargets, // Baseline trampoline resolutions and fallthrough-elided jumps.
 }
 
@@ -182,7 +285,7 @@ pub fn resolve_baseline_branches(
             .map(|pos| positions[pos].1)
     };
 
-    let empty_widened = BTreeSet::new();
+    let empty_widened = WidenedBranches::new();
     let mut zero_body = vec![false; count];
     let mut deferred_jump: Vec<Option<(SelectedInstructionId, SelectedBlockId)>> =
         vec![None; count];
@@ -326,7 +429,7 @@ pub fn derive_plan(
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
 ) -> Result<LayoutPlan, Error> {
     let branches = resolve_baseline_branches(architecture, blocks, pre_rows)?;
-    let mut widened = BTreeSet::new();
+    let mut widened = WidenedBranches::new();
     loop {
         let plan = derive_once(architecture, blocks, pre_rows, &widened, &branches)?;
         if architecture != Architecture::Aarch64 {
@@ -337,7 +440,7 @@ pub fn derive_plan(
             let Some(descriptor) = conditional_branch_descriptor(block) else {
                 continue;
             };
-            if grown.contains(&descriptor.terminator.id) {
+            if grown.contains(descriptor.terminator.id) {
                 continue;
             }
             let missing = || Error::MissingInstruction(descriptor.terminator.id);
@@ -346,10 +449,10 @@ pub fn derive_plan(
                 continue;
             }
             let taken_block = branches.resolve(descriptor.when_taken.block);
-            let taken_offset = *plan.block_offsets.get(&taken_block).ok_or_else(missing)?;
+            let taken_offset = *plan.block_offsets.get(taken_block).ok_or_else(missing)?;
             let instruction_offset = *plan
                 .instruction_offsets
-                .get(&descriptor.terminator.id)
+                .get(descriptor.terminator.id)
                 .ok_or_else(missing)?;
             let displacement = byte_displacement(taken_offset, instruction_offset)?;
             if !isa_aarch64::AARCH64_CONDITIONAL_BRANCH_BYTE_REACH.contains(&displacement) {
@@ -367,18 +470,22 @@ fn derive_once(
     architecture: Architecture,
     blocks: &[&EncodedLayoutBlock],
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
-    widened: &BTreeSet<SelectedInstructionId>,
+    widened: &WidenedBranches,
     branches: &BaselineBranchTargets,
 ) -> Result<LayoutPlan, Error> {
-    let mut block_offsets = BTreeMap::new();
-    let mut block_sizes = BTreeMap::new();
-    let mut instruction_offsets = BTreeMap::new();
+    let instruction_count = blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let mut block_offsets = Vec::with_capacity(blocks.len());
+    let mut block_sizes = Vec::with_capacity(blocks.len());
+    let mut instruction_offsets = Vec::with_capacity(instruction_count);
     let mut offset = 0_u64;
     for block in blocks {
-        block_offsets.insert(block.id, offset);
+        block_offsets.push((block.id, offset));
         let start = offset;
         for instruction in instructions(block) {
-            instruction_offsets.insert(instruction.id, offset);
+            instruction_offsets.push((instruction.id, offset));
             let pre = pre_rows
                 .get(instruction.id)
                 .ok_or(Error::MissingInstruction(instruction.id))?;
@@ -389,12 +496,12 @@ fn derive_once(
             };
             offset = offset.checked_add(size).ok_or(Error::OffsetOverflow)?;
         }
-        block_sizes.insert(block.id, offset - start);
+        block_sizes.push((block.id, offset - start));
     }
     Ok(LayoutPlan {
-        block_offsets,
-        block_sizes,
-        instruction_offsets,
+        block_offsets: BlockTable::from_entries(block_offsets),
+        block_sizes: BlockTable::from_entries(block_sizes),
+        instruction_offsets: InstructionTable::from_entries(instruction_offsets),
         function_size: offset,
         widened_branches: widened.clone(),
         branches: branches.clone(),
@@ -439,7 +546,7 @@ fn instruction_size(
     architecture: Architecture,
     instruction: &EncodedLayoutRow,
     row: &SelectedFormEncodingRow,
-    widened: &BTreeSet<SelectedInstructionId>,
+    widened: &WidenedBranches,
 ) -> Result<u64, Error> {
     match &row.machine_disposition {
         SelectedFormMachineDisposition::Aarch64ElidedCompareI64ZeroV1 { .. } => {
@@ -504,7 +611,7 @@ fn instruction_size(
             if row.instruction != instruction.id {
                 return Err(Error::MissingInstruction(instruction.id));
             }
-            let form = if widened.contains(&instruction.id) {
+            let form = if widened.contains(instruction.id) {
                 alternatives
                     .widened
                     .as_ref()

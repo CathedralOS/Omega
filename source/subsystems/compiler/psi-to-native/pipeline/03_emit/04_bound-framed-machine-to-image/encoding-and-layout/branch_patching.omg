@@ -1,0 +1,801 @@
+// Frame-application branch widening, prefix-sum insertion offset shifting,
+// and final branch coordinate/displacement patching.
+// Mirrors `encoding-and-layout/src/frame_application/branch_patching.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use {native_encoding_admission}/layout_geometry.omg as lg;
+use x86_branch_relaxation.omg as br;
+
+public const MAX_PATCH_INSERTIONS: u64 = 32u64;
+
+public const PATCH_OK: u8 = 0u8;
+public const PATCH_MISSING_TARGET: u8 = 1u8;
+public const PATCH_FALLTHROUGH_MISMATCH: u8 = 2u8;
+public const PATCH_OVERFLOW: u8 = 3u8;
+public const PATCH_DISPLACEMENT_OVERFLOW: u8 = 4u8;
+
+public data InsertionPoint [copy] {
+    position: u64;
+    growth: u64;
+    cumulative_growth: u64;
+}
+
+public data PatchOutcome [copy] {
+    status: u8;
+    widened_count: u64;
+    total_growth: u64;
+}
+
+// Compute `offset + sum(growth for insertion with position <= offset)` using
+// binary search over sorted insertion points. Mirrors `branch_patching.rs::widen`.
+public machine shift_offset_by_insertions(
+    offset: u64,
+    insertions: @[InsertionPoint],
+    ins_count: u64
+) -> |cb|::OptU64
+    requires ins_count <= insertions.length
+{
+    let count: u64 = partition_point(insertions, 0u64, ins_count, ins_count, offset);
+    let growth: u64 = match count > 0u64 {
+        true -> insertions[count - 1u64].cumulative_growth,
+        _ -> 0u64
+    };
+    match growth > 18446744073709551615u64 - offset {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        _ -> |cb|::OptU64 { some: true, value: offset + growth }
+    }
+
+    machine partition_point(
+        insertions: @[InsertionPoint],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        offset: u64
+    ) -> u64
+        requires lo <= hi && hi <= insertions.length
+        ensures result <= insertions.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match insertions[mid].position <= offset {
+                    true -> partition_point(insertions, mid + 1u64, hi, rem - 1u64, offset),
+                    _ -> partition_point(insertions, lo, mid, rem - 1u64, offset)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+public machine cond_branch_reaches(
+    arch: u8,
+    row_offset: u64,
+    row_len: u64,
+    target_offset: u64
+) -> bool {
+    match arch == |tp|::ARCH_X86_64 {
+        true -> {
+            let ref_off: u64 = match row_len <= 18446744073709551615u64 - row_offset {
+                true -> row_offset + row_len,
+                _ -> row_offset
+            };
+            let d: |lg|::OptI64 = |lg|::byte_displacement(target_offset, ref_off);
+            match !d.some {
+                true -> false,
+                _ ->
+                    match row_len == 2u64 {
+                        true -> d.value >= -128i64 && d.value <= 127i64,
+                        _ -> d.value >= -2147483648i64 && d.value <= 2147483647i64
+                    }
+            }
+        },
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> {
+                    let d: |lg|::OptI64 = |lg|::byte_displacement(target_offset, row_offset);
+                    match !d.some {
+                        true -> false,
+                        _ ->
+                            match row_len == 4u64 {
+                                true -> |lg|::aarch64_cond_branch_in_range(d.value),
+                                _ -> d.value >= -134217728i64 && d.value <= 134217724i64 && (d.value % 4i64) == 0i64
+                            }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+public machine next_wider_cond_len(
+    arch: u8,
+    current_len: u64
+) -> |cb|::OptU64 {
+    match arch == |tp|::ARCH_X86_64 && current_len == 2u64 {
+        true -> |cb|::OptU64 { some: true, value: 6u64 },
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 && current_len == 4u64 {
+                true -> |cb|::OptU64 { some: true, value: 8u64 },
+                _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            }
+    }
+}
+
+public machine widen_and_patch_branches(
+    arch: u8,
+    blocks: @mutable [|br|::BlockLayout],
+    block_count: u64,
+    insts: @mutable [|br|::InstRow],
+    inst_count: u64,
+    epilogue_offsets: @mutable [u64],
+    epilogue_count: u64,
+    offsets: @mutable [|br|::BlockOffsetEntry]
+) -> PatchOutcome
+    requires block_count <=
+    blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length
+{
+    widen_loop(arch, blocks, block_count, insts, inst_count, epilogue_offsets, epilogue_count, offsets, 0u64, 0u64, MAX_PATCH_INSERTIONS)
+
+    machine widen_loop(
+        arch: u8,
+        blocks: @mutable [|br|::BlockLayout],
+        block_count: u64,
+        insts: @mutable [|br|::InstRow],
+        inst_count: u64,
+        epilogue_offsets: @mutable [u64],
+        epilogue_count: u64,
+        offsets: @mutable [|br|::BlockOffsetEntry],
+        widened_so_far: u64,
+        growth_so_far: u64,
+        rem: u64
+    ) -> PatchOutcome
+        requires block_count <=
+        blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length
+        terminates by rem
+    {
+        fill_and_sort_offsets(blocks, block_count, offsets);
+        transition rem > 0u64 {
+            true -> {
+                mutable insertions: [InsertionPoint; 32];
+                let collect: PatchOutcome = collect_widenings(arch, blocks, block_count, insts, inst_count, offsets, @mutable insertions, 0u64, 0u64, 0u64);
+                match collect.status != PATCH_OK {
+                    true -> collect,
+                    _ ->
+                        match collect.widened_count == 0u64 {
+                            true -> finish_patch(arch, blocks, block_count, insts, inst_count, offsets, widened_so_far, growth_so_far),
+                            _ -> {
+                                let shift_ok: bool = apply_shifts(
+                                    blocks,
+                                    block_count,
+                                    insts,
+                                    inst_count,
+                                    epilogue_offsets,
+                                    epilogue_count,
+                                    @insertions,
+                                    collect.widened_count
+                                );
+                                match !shift_ok {
+                                    true -> PatchOutcome {
+                                            status: PATCH_OVERFLOW,
+                                            widened_count: widened_so_far,
+                                            total_growth: growth_so_far
+                                        },
+                                    _ -> {
+                                        let next_w: u64 = match collect.widened_count <= 18446744073709551615u64 - widened_so_far {
+                                            true -> widened_so_far + collect.widened_count,
+                                            _ -> widened_so_far
+                                        };
+                                        let next_g: u64 = match collect.total_growth <= 18446744073709551615u64 - growth_so_far {
+                                            true -> growth_so_far + collect.total_growth,
+                                            _ -> growth_so_far
+                                        };
+                                        widen_loop(
+                                            arch,
+                                            blocks,
+                                            block_count,
+                                            insts,
+                                            inst_count,
+                                            epilogue_offsets,
+                                            epilogue_count,
+                                            offsets,
+                                            next_w,
+                                            next_g,
+                                            rem - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> PatchOutcome {
+                    status: PATCH_DISPLACEMENT_OVERFLOW,
+                    widened_count: widened_so_far,
+                    total_growth: growth_so_far
+                }
+        }
+    }
+
+    machine find_block_offset(
+        offsets: @[|br|::BlockOffsetEntry],
+        count: u64,
+        block_id: u64
+    ) -> |cb|::OptU64
+        requires count <= offsets.length
+    {
+        bsearch(offsets, 0u64, count, count, block_id)
+
+        machine bsearch(
+            offsets: @[|br|::BlockOffsetEntry],
+            lo: u64,
+            hi: u64,
+            rem: u64,
+            block_id: u64
+        ) -> |cb|::OptU64
+            requires lo <= hi && hi <= offsets.length
+            terminates by rem
+        {
+            transition lo < hi && rem > 0u64 {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    let e: |br|::BlockOffsetEntry = offsets[mid];
+                    match e.block_id == block_id {
+                        true -> |cb|::OptU64 { some: true, value: e.offset },
+                        _ ->
+                            match e.block_id < block_id {
+                                true -> bsearch(offsets, mid + 1u64, hi, rem - 1u64, block_id),
+                                _ -> bsearch(offsets, lo, mid, rem - 1u64, block_id)
+                            }
+                    }
+                },
+                _ -> |cb|::OptU64 { some: false, value: 0u64 }
+            }
+        }
+    }
+
+    machine fill_and_sort_offsets(
+        blocks: @[|br|::BlockLayout],
+        block_count: u64,
+        offsets: @mutable [|br|::BlockOffsetEntry]
+    )
+        requires block_count <=
+        blocks.length && block_count <= offsets.length
+    {
+        copy_sort(blocks, offsets, 0u64, block_count)
+
+        machine copy_sort(
+            blocks: @[|br|::BlockLayout],
+            offsets: @mutable [|br|::BlockOffsetEntry],
+            i: u64,
+            n: u64
+        )
+            requires n <=
+            blocks.length && n <= offsets.length && i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    let e: |br|::BlockOffsetEntry = |br|::BlockOffsetEntry { block_id: blocks[i].block_id, offset: blocks[i].offset };
+                    insert_sorted(offsets, i, e);
+                    copy_sort(blocks, offsets, i + 1u64, n)
+                },
+                _ -> {
+                }
+            }
+        }
+
+        machine insert_sorted(
+            offsets: @mutable [|br|::BlockOffsetEntry],
+            pos: u64,
+            entry: |br|::BlockOffsetEntry
+        )
+            requires pos < offsets.length
+            terminates by pos
+        {
+            transition pos > 0u64 {
+                true -> {
+                    let prev: |br|::BlockOffsetEntry = offsets[pos - 1u64];
+                    match prev.block_id > entry.block_id {
+                        true -> {
+                            offsets[pos] = prev;
+                            insert_sorted(offsets, pos - 1u64, entry)
+                        },
+                        _ -> {
+                            offsets[pos] = entry;
+                        }
+                    }
+                },
+                _ -> {
+                    offsets[0u64] = entry;
+                }
+            }
+        }
+    }
+
+    machine collect_widenings(
+        arch: u8,
+        blocks: @mutable [|br|::BlockLayout],
+        block_count: u64,
+        insts: @mutable [|br|::InstRow],
+        inst_count: u64,
+        offsets: @[|br|::BlockOffsetEntry],
+        insertions: @mutable [InsertionPoint; 32],
+        b_idx: u64,
+        ins_count: u64,
+        cum_growth: u64
+    ) -> PatchOutcome
+        requires block_count <=
+        blocks.length && block_count <= offsets.length && inst_count <= insts.length && b_idx <= block_count && ins_count <= MAX_PATCH_INSERTIONS
+        ensures result.widened_count <= MAX_PATCH_INSERTIONS
+        terminates by block_count - b_idx
+    {
+        transition b_idx < block_count {
+            true -> {
+                let blk: |br|::BlockLayout = blocks[b_idx];
+                let step: PatchOutcome = scan_block(
+                    arch,
+                    blocks,
+                    b_idx,
+                    insts,
+                    inst_count,
+                    offsets,
+                    block_count,
+                    insertions,
+                    blk.inst_start,
+                    blk.inst_len,
+                    ins_count,
+                    cum_growth
+                );
+                match step.status != PATCH_OK {
+                    true -> step,
+                    _ ->
+                        collect_widenings(
+                            arch,
+                            blocks,
+                            block_count,
+                            insts,
+                            inst_count,
+                            offsets,
+                            insertions,
+                            b_idx + 1u64,
+                            step.widened_count,
+                            step.total_growth
+                        )
+                }
+            },
+            _ -> PatchOutcome {
+                    status: PATCH_OK,
+                    widened_count: ins_count,
+                    total_growth: cum_growth
+                }
+        }
+    }
+
+    machine scan_block(
+        arch: u8,
+        blocks: @mutable [|br|::BlockLayout],
+        b_idx: u64,
+        insts: @mutable [|br|::InstRow],
+        inst_count: u64,
+        offsets: @[|br|::BlockOffsetEntry],
+        block_count: u64,
+        insertions: @mutable [InsertionPoint; 32],
+        row_idx: u64,
+        rem: u64,
+        ins_count: u64,
+        cum_growth: u64
+    ) -> PatchOutcome
+        requires b_idx <
+        blocks.length && block_count <= offsets.length && inst_count <= insts.length && ins_count <= MAX_PATCH_INSERTIONS
+        ensures result.widened_count <= MAX_PATCH_INSERTIONS
+        terminates by rem
+    {
+        transition rem > 0u64 && row_idx < inst_count {
+            true -> {
+                let row: |br|::InstRow = insts[row_idx];
+                match row.branch_kind == |br|::BRANCH_CONDITIONAL {
+                    true -> {
+                        let target_opt: |cb|::OptU64 = find_block_offset(offsets, block_count, row.target_block);
+                        match !target_opt.some {
+                            true -> PatchOutcome {
+                                    status: PATCH_MISSING_TARGET,
+                                    widened_count: ins_count,
+                                    total_growth: cum_growth
+                                },
+                            _ ->
+                                match cond_branch_reaches(arch, row.offset, row.byte_len, target_opt.value) {
+                                    true ->
+                                        scan_block(
+                                            arch,
+                                            blocks,
+                                            b_idx,
+                                            insts,
+                                            inst_count,
+                                            offsets,
+                                            block_count,
+                                            insertions,
+                                            row_idx + 1u64,
+                                            rem - 1u64,
+                                            ins_count,
+                                            cum_growth
+                                        ),
+                                    _ -> {
+                                        let wider: |cb|::OptU64 = next_wider_cond_len(arch, row.byte_len);
+                                        match !wider.some || wider.value <= row.byte_len || ins_count >= MAX_PATCH_INSERTIONS {
+                                            true -> PatchOutcome {
+                                                    status: PATCH_DISPLACEMENT_OVERFLOW,
+                                                    widened_count: ins_count,
+                                                    total_growth: cum_growth
+                                                },
+                                            _ -> {
+                                                let growth: u64 = wider.value - row.byte_len;
+                                                match row.byte_len > 18446744073709551615u64 - row.offset || growth > 18446744073709551615u64 - cum_growth {
+                                                    true -> PatchOutcome {
+                                                            status: PATCH_OVERFLOW,
+                                                            widened_count: ins_count,
+                                                            total_growth: cum_growth
+                                                        },
+                                                    _ -> {
+                                                        let pos: u64 = row.offset + row.byte_len;
+                                                        let new_cum: u64 = cum_growth + growth;
+                                                        insertions[ins_count] = InsertionPoint { position: pos, growth: growth, cumulative_growth: new_cum };
+                                                        insts[row_idx] = |br|::InstRow {
+                                                            inst_id: row.inst_id,
+                                                            offset: row.offset,
+                                                            byte_len: wider.value,
+                                                            branch_kind: row.branch_kind,
+                                                            target_block: row.target_block,
+                                                            fallthrough_block: row.fallthrough_block,
+                                                            target_offset: row.target_offset,
+                                                            fallthrough_offset: row.fallthrough_offset,
+                                                            displacement: row.displacement
+                                                        };
+                                                        let cur_blk: |br|::BlockLayout = blocks[b_idx];
+                                                        let new_bc: u64 = match growth <= 18446744073709551615u64 - cur_blk.byte_count {
+                                                            true -> cur_blk.byte_count + growth,
+                                                            _ -> cur_blk.byte_count
+                                                        };
+                                                        blocks[b_idx] = |br|::BlockLayout {
+                                                            block_id: cur_blk.block_id,
+                                                            offset: cur_blk.offset,
+                                                            byte_count: new_bc,
+                                                            inst_start: cur_blk.inst_start,
+                                                            inst_len: cur_blk.inst_len
+                                                        };
+                                                        scan_block(
+                                                            arch,
+                                                            blocks,
+                                                            b_idx,
+                                                            insts,
+                                                            inst_count,
+                                                            offsets,
+                                                            block_count,
+                                                            insertions,
+                                                            row_idx + 1u64,
+                                                            rem - 1u64,
+                                                            ins_count + 1u64,
+                                                            new_cum
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    },
+                    _ -> scan_block(arch, blocks, b_idx, insts, inst_count, offsets, block_count, insertions, row_idx + 1u64, rem - 1u64, ins_count, cum_growth)
+                }
+            },
+            _ -> PatchOutcome {
+                    status: PATCH_OK,
+                    widened_count: ins_count,
+                    total_growth: cum_growth
+                }
+        }
+    }
+
+    machine apply_shifts(
+        blocks: @mutable [|br|::BlockLayout],
+        block_count: u64,
+        insts: @mutable [|br|::InstRow],
+        inst_count: u64,
+        epilogue_offsets: @mutable [u64],
+        epilogue_count: u64,
+        insertions: @[InsertionPoint; 32],
+        ins_count: u64
+    ) -> bool
+        requires block_count <=
+        blocks.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length && ins_count <= MAX_PATCH_INSERTIONS
+    {
+        let b_ok: bool = shift_blocks(blocks, 0u64, block_count, insertions, ins_count);
+        let i_ok: bool = match b_ok {
+            true -> shift_insts(insts, 0u64, inst_count, insertions, ins_count),
+            _ -> false
+        };
+        match i_ok {
+            true -> shift_epilogues(epilogue_offsets, 0u64, epilogue_count, insertions, ins_count),
+            _ -> false
+        }
+    }
+
+    machine shift_blocks(
+        blocks: @mutable [|br|::BlockLayout],
+        i: u64,
+        n: u64,
+        insertions: @[InsertionPoint; 32],
+        ins_count: u64
+    ) -> bool
+        requires n <=
+        blocks.length && i <= n && ins_count <= MAX_PATCH_INSERTIONS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let blk: |br|::BlockLayout = blocks[i];
+                let shifted: |cb|::OptU64 = shift_offset_by_insertions(blk.offset, insertions[..], ins_count);
+                match !shifted.some {
+                    true -> false,
+                    _ -> {
+                        blocks[i] = |br|::BlockLayout {
+                            block_id: blk.block_id,
+                            offset: shifted.value,
+                            byte_count: blk.byte_count,
+                            inst_start: blk.inst_start,
+                            inst_len: blk.inst_len
+                        };
+                        shift_blocks(blocks, i + 1u64, n, insertions, ins_count)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine shift_insts(
+        insts: @mutable [|br|::InstRow],
+        i: u64,
+        n: u64,
+        insertions: @[InsertionPoint; 32],
+        ins_count: u64
+    ) -> bool
+        requires n <= insts.length && i <= n && ins_count <= MAX_PATCH_INSERTIONS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let row: |br|::InstRow = insts[i];
+                let shifted: |cb|::OptU64 = shift_offset_by_insertions(row.offset, insertions[..], ins_count);
+                match !shifted.some {
+                    true -> false,
+                    _ -> {
+                        insts[i] = |br|::InstRow {
+                            inst_id: row.inst_id,
+                            offset: shifted.value,
+                            byte_len: row.byte_len,
+                            branch_kind: row.branch_kind,
+                            target_block: row.target_block,
+                            fallthrough_block: row.fallthrough_block,
+                            target_offset: row.target_offset,
+                            fallthrough_offset: row.fallthrough_offset,
+                            displacement: row.displacement
+                        };
+                        shift_insts(insts, i + 1u64, n, insertions, ins_count)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine shift_epilogues(
+        epilogue_offsets: @mutable [u64],
+        i: u64,
+        n: u64,
+        insertions: @[InsertionPoint; 32],
+        ins_count: u64
+    ) -> bool
+        requires n <= epilogue_offsets.length && i <= n && ins_count <= MAX_PATCH_INSERTIONS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let shifted: |cb|::OptU64 = shift_offset_by_insertions(epilogue_offsets[i], insertions[..], ins_count);
+                match !shifted.some {
+                    true -> false,
+                    _ -> {
+                        epilogue_offsets[i] = shifted.value;
+                        shift_epilogues(epilogue_offsets, i + 1u64, n, insertions, ins_count)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine finish_patch(
+        arch: u8,
+        blocks: @[|br|::BlockLayout],
+        block_count: u64,
+        insts: @mutable [|br|::InstRow],
+        inst_count: u64,
+        offsets: @[|br|::BlockOffsetEntry],
+        widened_so_far: u64,
+        growth_so_far: u64
+    ) -> PatchOutcome
+        requires block_count <=
+        blocks.length && block_count <= offsets.length && inst_count <= insts.length
+    {
+        patch_rows(arch, insts, 0u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
+    }
+
+    machine patch_rows(
+        arch: u8,
+        insts: @mutable [|br|::InstRow],
+        i: u64,
+        inst_count: u64,
+        offsets: @[|br|::BlockOffsetEntry],
+        block_count: u64,
+        widened_so_far: u64,
+        growth_so_far: u64
+    ) -> PatchOutcome
+        requires block_count <= offsets.length && inst_count <= insts.length && i <= inst_count
+        terminates by inst_count - i
+    {
+        transition i < inst_count {
+            true -> {
+                let row: |br|::InstRow = insts[i];
+                match row.branch_kind == |br|::BRANCH_NONE {
+                    true -> patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far),
+                    _ ->
+                        match row.branch_kind == |br|::BRANCH_JUMP {
+                            true -> {
+                                let tgt: |cb|::OptU64 = find_block_offset(offsets, block_count, row.target_block);
+                                match !tgt.some {
+                                    true -> PatchOutcome {
+                                            status: PATCH_MISSING_TARGET,
+                                            widened_count: widened_so_far,
+                                            total_growth: growth_so_far
+                                        },
+                                    _ ->
+                                        match row.byte_len == 0u64 {
+                                            true ->
+                                                match tgt.value != row.offset {
+                                                    true ->
+                                                        PatchOutcome {
+                                                            status: PATCH_FALLTHROUGH_MISMATCH,
+                                                            widened_count: widened_so_far,
+                                                            total_growth: growth_so_far
+                                                        },
+                                                    _ -> {
+                                                        insts[i] = |br|::InstRow {
+                                                            inst_id: row.inst_id,
+                                                            offset: row.offset,
+                                                            byte_len: 0u64,
+                                                            branch_kind: row.branch_kind,
+                                                            target_block: row.target_block,
+                                                            fallthrough_block: row.fallthrough_block,
+                                                            target_offset: row.offset,
+                                                            fallthrough_offset: row.fallthrough_offset,
+                                                            displacement: 0i64
+                                                        };
+                                                        patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
+                                                    }
+                                                },
+                                            _ -> {
+                                                let ref_off: u64 = match arch == |tp|::ARCH_X86_64 {
+                                                    true ->
+                                                        match row.byte_len <= 18446744073709551615u64 - row.offset {
+                                                            true -> row.offset + row.byte_len,
+                                                            _ -> row.offset
+                                                        },
+                                                    _ -> row.offset
+                                                };
+                                                let disp: |lg|::OptI64 = |lg|::byte_displacement(tgt.value, ref_off);
+                                                match !disp.some {
+                                                    true -> PatchOutcome {
+                                                            status: PATCH_OVERFLOW,
+                                                            widened_count: widened_so_far,
+                                                            total_growth: growth_so_far
+                                                        },
+                                                    _ -> {
+                                                        insts[i] = |br|::InstRow {
+                                                            inst_id: row.inst_id,
+                                                            offset: row.offset,
+                                                            byte_len: row.byte_len,
+                                                            branch_kind: row.branch_kind,
+                                                            target_block: row.target_block,
+                                                            fallthrough_block: row.fallthrough_block,
+                                                            target_offset: tgt.value,
+                                                            fallthrough_offset: row.fallthrough_offset,
+                                                            displacement: disp.value
+                                                        };
+                                                        patch_rows(arch, insts, i + 1u64, inst_count, offsets, block_count, widened_so_far, growth_so_far)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            _ -> {
+                                let tgt: |cb|::OptU64 = find_block_offset(offsets, block_count, row.target_block);
+                                let ft: |cb|::OptU64 = find_block_offset(offsets, block_count, row.fallthrough_block);
+                                match !tgt.some || !ft.some {
+                                    true -> PatchOutcome {
+                                            status: PATCH_MISSING_TARGET,
+                                            widened_count: widened_so_far,
+                                            total_growth: growth_so_far
+                                        },
+                                    _ ->
+                                        match row.byte_len > 18446744073709551615u64 - row.offset {
+                                            true -> PatchOutcome {
+                                                    status: PATCH_OVERFLOW,
+                                                    widened_count: widened_so_far,
+                                                    total_growth: growth_so_far
+                                                },
+                                            _ -> {
+                                                let end_off: u64 = row.offset + row.byte_len;
+                                                match ft.value != end_off {
+                                                    true ->
+                                                        PatchOutcome {
+                                                            status: PATCH_FALLTHROUGH_MISMATCH,
+                                                            widened_count: widened_so_far,
+                                                            total_growth: growth_so_far
+                                                        },
+                                                    _ -> {
+                                                        let ref_off: u64 = match arch == |tp|::ARCH_X86_64 {
+                                                            true -> end_off,
+                                                            _ -> row.offset
+                                                        };
+                                                        let disp: |lg|::OptI64 = |lg|::byte_displacement(tgt.value, ref_off);
+                                                        match !disp.some {
+                                                            true ->
+                                                                PatchOutcome {
+                                                                    status: PATCH_OVERFLOW,
+                                                                    widened_count: widened_so_far,
+                                                                    total_growth: growth_so_far
+                                                                },
+                                                            _ -> {
+                                                                insts[i] = |br|::InstRow {
+                                                                    inst_id: row.inst_id,
+                                                                    offset: row.offset,
+                                                                    byte_len: row.byte_len,
+                                                                    branch_kind: row.branch_kind,
+                                                                    target_block: row.target_block,
+                                                                    fallthrough_block: row.fallthrough_block,
+                                                                    target_offset: tgt.value,
+                                                                    fallthrough_offset: ft.value,
+                                                                    displacement: disp.value
+                                                                };
+                                                                patch_rows(
+                                                                    arch,
+                                                                    insts,
+                                                                    i + 1u64,
+                                                                    inst_count,
+                                                                    offsets,
+                                                                    block_count,
+                                                                    widened_so_far,
+                                                                    growth_so_far
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> PatchOutcome {
+                    status: PATCH_OK,
+                    widened_count: widened_so_far,
+                    total_growth: growth_so_far
+                }
+        }
+    }
+}

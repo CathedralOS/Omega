@@ -1,0 +1,503 @@
+// Bypass single-instruction direct x86 jump trampolines with path-compressed
+// cycle detection and budget-charged branch redirection.
+// Mirrors `encoding-and-layout/src/jump_threading.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use {native_encoding_admission}/layout_geometry.omg as lg;
+use x86_branch_relaxation.omg as br;
+
+public const MAX_THREAD_BLOCKS: u64 = 32u64;
+public const IDX_NONE: u64 = 18446744073709551615u64;
+
+public const DEST_FORWARD: u8 = 0u8;
+public const DEST_VISITING: u8 = 1u8;
+public const DEST_CYCLE: u8 = 2u8;
+public const DEST_END: u8 = 3u8;
+
+public const THREAD_OK: u8 = 0u8;
+public const THREAD_MISSING_TARGET: u8 = 1u8;
+public const THREAD_BUDGET_EXCEEDED: u8 = 2u8;
+public const THREAD_OVERFLOW: u8 = 3u8;
+public const THREAD_TOO_MANY_BLOCKS: u8 = 4u8;
+
+public data ThreadBlock [copy] {
+    block_id: u64;
+    offset: u64;
+    inst_start: u64;
+    inst_len: u64;
+}
+
+public data ThreadInst [copy] {
+    inst_id: u64;
+    offset: u64;
+    byte_len: u64;
+    is_direct_x86_jump: bool;
+    branch_kind: u8;
+    target_block: u64;
+    target_offset: u64;
+    displacement: i64;
+    reference_offset: u64;
+    is_short_form: bool;
+}
+
+public data DestinationEntry [copy] {
+    state: u8;
+    forward_idx: u64;
+    end_block_id: u64;
+    end_offset: u64;
+}
+
+public data BlockIndexEntry [copy] {
+    block_id: u64;
+    index: u64;
+}
+
+public data ThreadOutcome [copy] {
+    status: u8;
+    usage: |br|::RelaxWorkUsage;
+}
+
+public machine build_block_index_table(
+    blocks: @[ThreadBlock],
+    block_count: u64,
+    indices: @mutable [BlockIndexEntry]
+) -> bool
+    requires block_count <=
+    blocks.length && block_count <= indices.length
+{
+    copy_and_sort(blocks, indices, 0u64, block_count);
+    match block_count <= 1u64 {
+        true -> true,
+        _ -> has_no_duplicates(indices, 1u64, block_count)
+    }
+
+    machine copy_and_sort(
+        blocks: @[ThreadBlock],
+        indices: @mutable [BlockIndexEntry],
+        i: u64,
+        n: u64
+    )
+        requires n <=
+        blocks.length && n <= indices.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let entry: BlockIndexEntry = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
+                insert_sorted(indices, i, entry);
+                copy_and_sort(blocks, indices, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_sorted(
+        indices: @mutable [BlockIndexEntry],
+        pos: u64,
+        entry: BlockIndexEntry
+    )
+        requires pos < indices.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: BlockIndexEntry = indices[pos - 1u64];
+                match prev.block_id > entry.block_id {
+                    true -> {
+                        indices[pos] = prev;
+                        insert_sorted(indices, pos - 1u64, entry)
+                    },
+                    _ -> {
+                        indices[pos] = entry;
+                    }
+                }
+            },
+            _ -> {
+                indices[0u64] = entry;
+            }
+        }
+    }
+
+    machine has_no_duplicates(
+        indices: @[BlockIndexEntry],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= indices.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match indices[i - 1u64].block_id == indices[i].block_id {
+                    true -> false,
+                    _ -> has_no_duplicates(indices, i + 1u64, n)
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine lookup_block_index(
+    indices: @[BlockIndexEntry],
+    count: u64,
+    block_id: u64
+) -> |cb|::OptU64
+    requires count <= indices.length
+{
+    bsearch(indices, 0u64, count, count, block_id)
+
+    machine bsearch(
+        indices: @[BlockIndexEntry],
+        lo: u64,
+        hi: u64,
+        rem: u64,
+        block_id: u64
+    ) -> |cb|::OptU64
+        requires lo <= hi && hi <= indices.length
+        terminates by rem
+    {
+        transition lo < hi && rem > 0u64 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let e: BlockIndexEntry = indices[mid];
+                match e.block_id == block_id {
+                    true -> |cb|::OptU64 { some: true, value: e.index },
+                    _ ->
+                        match e.block_id < block_id {
+                            true -> bsearch(indices, mid + 1u64, hi, rem - 1u64, block_id),
+                            _ -> bsearch(indices, lo, mid, rem - 1u64, block_id)
+                        }
+                }
+            },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+public machine form_reaches_delta(
+    delta: i64,
+    reference_offset: u64,
+    is_short_form: bool
+) -> |lg|::OptI64 {
+    match reference_offset > 9223372036854775807u64 {
+        true -> |lg|::OptI64 { some: false, value: 0i64 },
+        _ -> check_sub(delta, reference_offset as i64, is_short_form)
+    }
+
+    machine check_sub(
+        delta: i64,
+        ref_i64: i64,
+        is_short_form: bool
+    ) -> |lg|::OptI64
+        requires ref_i64 >= 0i64
+    {
+        let can_sub: bool = delta >= 0i64 || (delta >= -2147483648i64 && ref_i64 <= 2147483648i64);
+        match can_sub {
+            true -> {
+                let disp: i64 = delta - ref_i64;
+                let fits: bool = match is_short_form {
+                    true -> disp >= -128i64 && disp <= 127i64,
+                    _ -> disp >= -2147483648i64 && disp <= 2147483647i64
+                };
+                match fits {
+                    true -> |lg|::OptI64 { some: true, value: disp },
+                    _ -> |lg|::OptI64 { some: false, value: 0i64 }
+                }
+            },
+            _ -> |lg|::OptI64 { some: false, value: 0i64 }
+        }
+    }
+}
+
+public machine thread_function_jumps(
+    blocks: @[ThreadBlock],
+    block_count: u64,
+    insts: @mutable [ThreadInst],
+    inst_count: u64,
+    indices: @mutable [BlockIndexEntry],
+    budget: |br|::RelaxWorkBudget
+) -> ThreadOutcome
+    requires block_count <=
+    blocks.length && block_count <= indices.length && inst_count <= insts.length
+{
+    let empty_usage: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
+        iterations: 1u64,
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64
+    };
+    match block_count > MAX_THREAD_BLOCKS {
+        true -> ThreadOutcome { status: THREAD_TOO_MANY_BLOCKS, usage: empty_usage },
+        _ -> run_bounded(blocks, block_count, insts, inst_count, indices, budget, empty_usage)
+    }
+
+    machine run_bounded(
+        blocks: @[ThreadBlock],
+        block_count: u64,
+        insts: @mutable [ThreadInst],
+        inst_count: u64,
+        indices: @mutable [BlockIndexEntry],
+        budget: |br|::RelaxWorkBudget,
+        init_usage: |br|::RelaxWorkUsage
+    ) -> ThreadOutcome
+        requires block_count <= MAX_THREAD_BLOCKS && block_count <=
+        blocks.length && block_count <= indices.length && inst_count <= insts.length
+    {
+        _ = build_block_index_table(blocks, block_count, indices);
+        mutable exits: [DestinationEntry; 32];
+        let init_ok: bool = init_destinations(blocks, insts, inst_count, indices, @mutable exits, 0u64, block_count);
+        match !init_ok {
+            true -> ThreadOutcome { status: THREAD_MISSING_TARGET, usage: init_usage },
+            _ -> {
+                resolve_all_chains(@mutable exits, 0u64, block_count);
+                redirect_insts(insts, 0u64, inst_count, indices, block_count, @exits, budget, init_usage)
+            }
+        }
+    }
+
+    machine init_destinations(
+        blocks: @[ThreadBlock],
+        insts: @[ThreadInst],
+        inst_count: u64,
+        indices: @[BlockIndexEntry],
+        exits: @mutable [DestinationEntry; 32],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= MAX_THREAD_BLOCKS && n <=
+        blocks.length && n <= indices.length && inst_count <= insts.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let blk: ThreadBlock = blocks[i];
+                let is_tramp: bool = blk.inst_len == 1u64 && blk.inst_start < inst_count && insts[blk.inst_start].branch_kind == |br|::BRANCH_JUMP
+                    && insts[blk.inst_start].is_direct_x86_jump;
+                match is_tramp {
+                    true -> {
+                        let target: u64 = insts[blk.inst_start].target_block;
+                        let found: |cb|::OptU64 = lookup_block_index(indices, n, target);
+                        match !found.some || found.value >= n {
+                            true -> false,
+                            _ -> {
+                                exits[i] = DestinationEntry {
+                                    state: DEST_FORWARD,
+                                    forward_idx: found.value,
+                                    end_block_id: 0u64,
+                                    end_offset: 0u64
+                                };
+                                init_destinations(blocks, insts, inst_count, indices, exits, i + 1u64, n)
+                            }
+                        }
+                    },
+                    _ -> {
+                        exits[i] = DestinationEntry {
+                            state: DEST_END,
+                            forward_idx: IDX_NONE,
+                            end_block_id: blk.block_id,
+                            end_offset: blk.offset
+                        };
+                        init_destinations(blocks, insts, inst_count, indices, exits, i + 1u64, n)
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine walk_chain(
+        exits: @mutable [DestinationEntry; 32],
+        cur: u64,
+        n: u64,
+        rem: u64
+    ) -> DestinationEntry
+        requires n <= MAX_THREAD_BLOCKS && cur < n
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let st: DestinationEntry = exits[cur];
+                match st.state == DEST_FORWARD {
+                    true ->
+                        match st.forward_idx < n {
+                            true -> {
+                                let nxt: u64 = st.forward_idx;
+                                exits[cur] = DestinationEntry {
+                                    state: DEST_VISITING,
+                                    forward_idx: IDX_NONE,
+                                    end_block_id: 0u64,
+                                    end_offset: 0u64
+                                };
+                                walk_chain(exits, nxt, n, rem - 1u64)
+                            },
+                            _ -> DestinationEntry {
+                                    state: DEST_CYCLE,
+                                    forward_idx: IDX_NONE,
+                                    end_block_id: 0u64,
+                                    end_offset: 0u64
+                                }
+                        },
+                    _ ->
+                        match st.state == DEST_VISITING {
+                            true -> DestinationEntry {
+                                    state: DEST_CYCLE,
+                                    forward_idx: IDX_NONE,
+                                    end_block_id: 0u64,
+                                    end_offset: 0u64
+                                },
+                            _ -> st
+                        }
+                }
+            },
+            _ -> DestinationEntry {
+                    state: DEST_CYCLE,
+                    forward_idx: IDX_NONE,
+                    end_block_id: 0u64,
+                    end_offset: 0u64
+                }
+        }
+    }
+
+    machine replace_visiting(
+        exits: @mutable [DestinationEntry; 32],
+        i: u64,
+        n: u64,
+        exit_val: DestinationEntry
+    )
+        requires n <= MAX_THREAD_BLOCKS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                match exits[i].state == DEST_VISITING {
+                    true -> {
+                        exits[i] = exit_val;
+                    },
+                    _ -> {
+                    }
+                };
+                replace_visiting(exits, i + 1u64, n, exit_val)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine resolve_all_chains(
+        exits: @mutable [DestinationEntry; 32],
+        start: u64,
+        n: u64
+    )
+        requires n <= MAX_THREAD_BLOCKS && start <= n
+        terminates by n - start
+    {
+        transition start < n {
+            true -> {
+                match exits[start].state == DEST_FORWARD {
+                    true -> {
+                        let resolved: DestinationEntry = walk_chain(exits, start, n, MAX_THREAD_BLOCKS);
+                        replace_visiting(exits, 0u64, n, resolved);
+                    },
+                    _ -> {
+                    }
+                };
+                resolve_all_chains(exits, start + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine redirect_insts(
+        insts: @mutable [ThreadInst],
+        i: u64,
+        inst_count: u64,
+        indices: @[BlockIndexEntry],
+        block_count: u64,
+        exits: @[DestinationEntry; 32],
+        budget: |br|::RelaxWorkBudget,
+        usage: |br|::RelaxWorkUsage
+    ) -> ThreadOutcome
+        requires block_count <= MAX_THREAD_BLOCKS && block_count <= indices.length && inst_count <= insts.length && i <= inst_count
+        terminates by inst_count - i
+    {
+        transition i < inst_count {
+            true -> {
+                let row: ThreadInst = insts[i];
+                match row.branch_kind == |br|::BRANCH_NONE {
+                    true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, usage),
+                    _ -> {
+                        match usage.rule_evaluations >= budget.rule_evaluations {
+                            true -> ThreadOutcome { status: THREAD_BUDGET_EXCEEDED, usage: usage },
+                            _ -> {
+                                let u1: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
+                                    iterations: usage.iterations,
+                                    rule_evaluations: usage.rule_evaluations + 1u64,
+                                    candidates: usage.candidates,
+                                    validation_steps: usage.validation_steps,
+                                    commits: usage.commits
+                                };
+                                let found: |cb|::OptU64 = lookup_block_index(indices, block_count, row.target_block);
+                                match !found.some || found.value >= block_count {
+                                    true -> ThreadOutcome { status: THREAD_MISSING_TARGET, usage: u1 },
+                                    _ -> {
+                                        let ex: DestinationEntry = exits[found.value];
+                                        match ex.state != DEST_END || ex.end_block_id == row.target_block {
+                                            true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u1),
+                                            _ -> {
+                                                let delta_opt: |lg|::OptI64 = |lg|::byte_displacement(ex.end_offset, row.offset);
+                                                match !delta_opt.some {
+                                                    true -> ThreadOutcome { status: THREAD_OVERFLOW, usage: u1 },
+                                                    _ -> {
+                                                        let disp_opt: |lg|::OptI64 = form_reaches_delta(
+                                                            delta_opt.value,
+                                                            row.reference_offset,
+                                                            row.is_short_form
+                                                        );
+                                                        match !disp_opt.some {
+                                                            true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u1),
+                                                            _ ->
+                                                                match u1.candidates >= budget.candidates || u1.validation_steps >= budget.validation_steps
+                                                                        || u1.commits >= budget.commits {
+                                                                    true -> ThreadOutcome { status: THREAD_BUDGET_EXCEEDED, usage: u1 },
+                                                                    _ -> {
+                                                                        let u2: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
+                                                                            iterations: u1.iterations,
+                                                                            rule_evaluations: u1.rule_evaluations,
+                                                                            candidates: u1.candidates + 1u64,
+                                                                            validation_steps: u1.validation_steps + 1u64,
+                                                                            commits: u1.commits + 1u64
+                                                                        };
+                                                                        insts[i] = ThreadInst {
+                                                                            inst_id: row.inst_id,
+                                                                            offset: row.offset,
+                                                                            byte_len: row.byte_len,
+                                                                            is_direct_x86_jump: row.is_direct_x86_jump,
+                                                                            branch_kind: row.branch_kind,
+                                                                            target_block: ex.end_block_id,
+                                                                            target_offset: ex.end_offset,
+                                                                            displacement: disp_opt.value,
+                                                                            reference_offset: row.reference_offset,
+                                                                            is_short_form: row.is_short_form
+                                                                        };
+                                                                        redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u2)
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ThreadOutcome { status: THREAD_OK, usage: usage }
+        }
+    }
+}

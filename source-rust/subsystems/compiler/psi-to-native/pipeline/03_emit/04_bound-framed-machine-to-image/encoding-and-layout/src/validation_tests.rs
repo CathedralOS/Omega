@@ -73,6 +73,9 @@ mod tests {
         short: bool,
     ) -> Result<(), crate::OptimizedResolvedSelectedFormLayoutError> {
         use encoding_admission::layout_requirements::*;
+        let block_offsets = encoding_admission::layout::geometry::BlockTable::from_entries(
+            offsets.iter().map(|(&id, &offset)| (id, offset)),
+        );
         super::validate_row(
             architecture,
             &prepare_block_control(block),
@@ -81,7 +84,7 @@ mod tests {
             pre,
             physical,
             offset,
-            offsets,
+            &block_offsets,
             &encoding_admission::layout::geometry::BaselineBranchTargets::default(),
             candidate,
             widened,

@@ -1,17 +1,38 @@
 use super::*;
 
+fn fill_block_offsets(
+    function: &FunctionFragment,
+    block_offsets: &mut Vec<(SelectedBlockId, u64)>,
+) {
+    block_offsets.clear();
+    block_offsets.reserve(function.blocks.len());
+    for block in &function.blocks {
+        block_offsets.push((block.block, block.offset));
+    }
+    if !block_offsets.is_sorted_by_key(|(id, _)| *id) {
+        block_offsets.sort_unstable_by_key(|(id, _)| *id);
+    }
+}
+
+fn lookup_block_offset(
+    block_offsets: &[(SelectedBlockId, u64)],
+    block: SelectedBlockId,
+) -> Option<u64> {
+    block_offsets
+        .binary_search_by_key(&block, |(id, _)| *id)
+        .ok()
+        .map(|pos| block_offsets[pos].1)
+}
+
 pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: &EncodedControlIndex,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    widen_out_of_range_branches(function, epilogues, controls)?;
-    let block_offsets = function
-        .blocks
-        .iter()
-        .map(|block| (block.block, block.offset))
-        .collect::<BTreeMap<_, _>>();
+    let mut block_offsets = Vec::with_capacity(function.blocks.len());
+    widen_out_of_range_branches(function, epilogues, controls, &mut block_offsets)?;
+    fill_block_offsets(function, &mut block_offsets);
     let function_bytes = &mut function.bytes;
     for block in &mut function.blocks {
         for row in &mut block.instructions {
@@ -22,7 +43,7 @@ pub(crate) fn patch_branches(
                 let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
-                if block_offsets.get(&jump.target_block) != Some(&row.offset) {
+                if lookup_block_offset(&block_offsets, jump.target_block) != Some(row.offset) {
                     return Err(
                         FunctionFragmentFrameApplicationError::BranchFallthroughMismatch(
                             row.instruction,
@@ -39,7 +60,7 @@ pub(crate) fn patch_branches(
                 .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
             let target = match branch.as_mut() {
                 FunctionFragmentBranchEvidence::Jump(branch) => {
-                    let target = block_offsets.get(&branch.target_block).copied().ok_or(
+                    let target = lookup_block_offset(&block_offsets, branch.target_block).ok_or(
                         FunctionFragmentFrameApplicationError::MissingTargetBlock(
                             branch.target_block,
                         ),
@@ -113,17 +134,14 @@ fn rewrite_branch_coordinates(
     row_byte_count: usize,
     branch: &mut FunctionFragmentConditionalBranchEvidence,
     architecture: Architecture,
-    block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    block_offsets: &[(SelectedBlockId, u64)],
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
-    let taken = block_offsets.get(&branch.when_taken_block).copied().ok_or(
+    let taken = lookup_block_offset(block_offsets, branch.when_taken_block).ok_or(
         FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
     )?;
-    let fallthrough = block_offsets
-        .get(&branch.when_fallthrough_block)
-        .copied()
-        .ok_or(FunctionFragmentFrameApplicationError::MissingTargetBlock(
-            branch.when_fallthrough_block,
-        ))?;
+    let fallthrough = lookup_block_offset(block_offsets, branch.when_fallthrough_block).ok_or(
+        FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_fallthrough_block),
+    )?;
     let row_len = u64::try_from(row_byte_count)
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
     let end = row_offset
@@ -158,9 +176,10 @@ fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     controls: &EncodedControlIndex,
+    block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     loop {
-        let rows = out_of_reach_short_rows(function, controls)?;
+        let rows = out_of_reach_short_rows(function, controls, block_offsets)?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -177,12 +196,9 @@ struct BranchWidening<'forms> {
 fn out_of_reach_short_rows<'forms>(
     function: &FunctionFragment,
     controls: &'forms EncodedControlIndex,
+    block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<Vec<BranchWidening<'forms>>, FunctionFragmentFrameApplicationError> {
-    let block_offsets = function
-        .blocks
-        .iter()
-        .map(|block| (block.block, block.offset))
-        .collect::<BTreeMap<_, _>>();
+    fill_block_offsets(function, block_offsets);
     let mut rows = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (row_index, row) in block.instructions.iter().enumerate() {
@@ -190,7 +206,7 @@ fn out_of_reach_short_rows<'forms>(
             else {
                 continue;
             };
-            let target = block_offsets.get(&branch.when_taken_block).copied().ok_or(
+            let target = lookup_block_offset(block_offsets, branch.when_taken_block).ok_or(
                 FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
             )?;
             if let Some(form) = required_widening(

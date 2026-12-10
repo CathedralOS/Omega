@@ -3,8 +3,6 @@ use machine_code::layout_requirements::*;
 We validate retained function-relative layouts when explicitly requested, not on the producer's ordinary construction path. We verify root identities, re-derive canonical block order, recompute byte spans including AArch64 branch widening, and check row bytes, fixups and decoded branch footprints against the pre-layout store and physical register model.
 */
 
-use std::collections::BTreeMap;
-
 use machine_code::{
     DeferredControlEncodingReason, ResolvedMachineLayout, SelectedFormEncodedRowStore,
     SelectedFormEncoding, SelectedFormEncodingRow, SelectedFormEncodingState,
@@ -15,9 +13,9 @@ use selected_instructions::SelectedBlockId;
 use target::Architecture;
 
 use super::geometry::{
-    BaselineBranchTargets, ConditionalBranchDescriptor, branch_size, conditional_branch_descriptor,
-    conditional_branch_family, derive_plan, function_pre_rows, instructions,
-    resolve_baseline_branches, select,
+    BaselineBranchTargets, BlockTable, ConditionalBranchDescriptor, InstructionTable,
+    WidenedBranches, branch_size, conditional_branch_descriptor, conditional_branch_family,
+    derive_plan, function_pre_rows, instructions, resolve_baseline_branches, select,
 };
 use super::{
     OptimizedResolvedSelectedFormLayoutError as Error, ResolvedBranchEvidence,
@@ -132,14 +130,9 @@ pub fn validate_function(
         return Err(Error::ArtifactMismatch);
     }
     let pre_rows = function_pre_rows(selected, pre_rows)?;
-    let machine_blocks = machine
-        .blocks
-        .iter()
-        .map(|block| (block.block, block))
-        .collect::<BTreeMap<_, _>>();
-    if machine_blocks.len() != machine.blocks.len() {
-        return Err(Error::RootMismatch);
-    }
+    let machine_blocks =
+        BlockTable::from_unique_entries(machine.blocks.iter().map(|block| (block.block, block)))
+            .map_err(|_| Error::RootMismatch)?;
     let ordered = derive_order(selected, policy)?;
     if candidate.blocks.len() != ordered.len() {
         return Err(Error::ArtifactMismatch);
@@ -154,13 +147,13 @@ pub fn validate_function(
         return Err(Error::ArtifactMismatch);
     }
     for (block, candidate_block) in ordered.iter().copied().zip(&candidate.blocks) {
-        let machine_block = machine_blocks.get(&block.id).ok_or(Error::RootMismatch)?;
+        let machine_block = machine_blocks.get(block.id).ok_or(Error::RootMismatch)?;
         let instruction_count = block.instructions.len() + 1;
         if machine_block.instructions.len() != instruction_count
             || candidate_block.instructions.len() != instruction_count
             || candidate_block.block != block.id
-            || candidate_block.offset != layout.block_offsets[&block.id]
-            || candidate_block.byte_count != layout.block_sizes[&block.id]
+            || layout.block_offsets.get(block.id) != Some(&candidate_block.offset)
+            || layout.block_sizes.get(block.id) != Some(&candidate_block.byte_count)
         {
             return Err(Error::ArtifactMismatch);
         }
@@ -186,7 +179,7 @@ pub fn validate_function(
                 &layout.block_offsets,
                 &layout.branches,
                 candidate_row,
-                layout.widened_branches.contains(&instruction.id),
+                layout.widened_branches.contains(instruction.id),
                 encoded,
                 allow_x86_short,
             )?;
@@ -218,34 +211,33 @@ fn current_x86_spans(
     candidate: &ResolvedSelectedFunctionLayout,
     branches: BaselineBranchTargets,
 ) -> Result<super::geometry::LayoutPlan, Error> {
-    let mut layout = super::geometry::LayoutPlan {
-        block_offsets: BTreeMap::new(),
-        block_sizes: BTreeMap::new(),
-        instruction_offsets: BTreeMap::new(),
-        function_size: 0,
-        widened_branches: std::collections::BTreeSet::new(),
-        branches,
-    };
+    let mut block_offsets = Vec::with_capacity(ordered.len());
+    let mut block_sizes = Vec::with_capacity(ordered.len());
+    let mut function_size = 0_u64;
     for (block, claimed) in ordered.iter().zip(&candidate.blocks) {
         if claimed.block != block.id || claimed.instructions.len() != block.instructions.len() + 1 {
             return Err(Error::ArtifactMismatch);
         }
-        let start = layout.function_size;
-        layout.block_offsets.insert(block.id, start);
+        let start = function_size;
+        block_offsets.push((block.id, start));
         for (instruction, row) in instructions(block).zip(&claimed.instructions) {
             if row.instruction != instruction.id {
                 return Err(Error::ArtifactMismatch);
             }
-            layout.function_size = layout
-                .function_size
+            function_size = function_size
                 .checked_add(u64::try_from(row.bytes.len()).map_err(|_| Error::OffsetOverflow)?)
                 .ok_or(Error::OffsetOverflow)?;
         }
-        layout
-            .block_sizes
-            .insert(block.id, layout.function_size - start);
+        block_sizes.push((block.id, function_size - start));
     }
-    Ok(layout)
+    Ok(super::geometry::LayoutPlan {
+        block_offsets: BlockTable::from_entries(block_offsets),
+        block_sizes: BlockTable::from_entries(block_sizes),
+        instruction_offsets: InstructionTable::new(),
+        function_size,
+        widened_branches: WidenedBranches::new(),
+        branches,
+    })
 }
 
 pub fn derive_order(
@@ -253,21 +245,23 @@ pub fn derive_order(
     policy: SelectedFunctionLayoutPolicy,
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
     let invalid = || Error::UnsupportedFunctionShape(function.machine);
-    let mut positions = BTreeMap::new();
-    for (position, block) in function.blocks.iter().enumerate() {
-        if positions.insert(block.id, position).is_some() {
-            return Err(invalid());
-        }
-    }
+    let positions = BlockTable::from_unique_entries(
+        function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(position, block)| (block.id, position)),
+    )
+    .map_err(|_| invalid())?;
     let count = function.blocks.len();
-    let entry_pos = *positions.get(&function.entry_block).ok_or_else(invalid)?;
+    let entry_pos = *positions.get(function.entry_block).ok_or_else(invalid)?;
     let entry = &function.blocks[entry_pos];
     if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1
         && (count != 1 || !matches!(entry.terminator, EncodedLayoutTerminator::Return { .. }))
     {
         return Err(invalid());
     }
-    let position_of = |identity| positions.get(&identity).copied();
+    let position_of = |identity| positions.get(identity).copied();
     let mut following = vec![None; count];
     let mut preceding = vec![None; count];
     for (source, block) in function.blocks.iter().enumerate() {
@@ -466,7 +460,7 @@ pub fn validate_row(
     pre: &SelectedFormEncodingRow,
     physical: &ValidatedPhysicalRegisterModel,
     expected_offset: u64,
-    block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
     candidate: &ResolvedSelectedFormRow,
     widened: bool,
@@ -596,7 +590,7 @@ fn validate_branch(
     block: &EncodedLayoutBlock,
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
-    block_offsets: &BTreeMap<SelectedBlockId, u64>,
+    block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
     alternatives: &machine_code::EncodedControlAlternatives,
@@ -626,7 +620,7 @@ fn validate_branch(
             .elided_jump_target(instruction.id)
             .unwrap_or_else(|| branches.resolve(successor.block));
         let target = *block_offsets
-            .get(&target_block)
+            .get(target_block)
             .ok_or(Error::ArtifactMismatch)?;
         if branches.is_elided(instruction.id) {
             if !candidate.bytes.is_empty()
@@ -711,10 +705,10 @@ fn validate_branch(
     }
     let taken_block = branches.resolve(when_taken.block);
     let taken_offset = *block_offsets
-        .get(&taken_block)
+        .get(taken_block)
         .ok_or(Error::ArtifactMismatch)?;
     let fallthrough_offset = *block_offsets
-        .get(&when_fallthrough.block)
+        .get(when_fallthrough.block)
         .ok_or(Error::ArtifactMismatch)?;
     let branch_size = if short_branch {
         2

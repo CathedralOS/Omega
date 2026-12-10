@@ -1,0 +1,588 @@
+// Deterministic fallthrough-chain block ordering for ordinary functions.
+// Mirrors `encoding-and-layout/src/ordinary.rs::derive_order`.
+
+use {wire}/codec_bytes.omg as cb;
+use jump_threading.omg as jt;
+
+public const MAX_ORDER_BLOCKS: u64 = 32u64;
+public const POS_NONE: u64 = 18446744073709551615u64;
+
+public const TERM_RETURN: u8 = 0u8;
+public const TERM_STOP: u8 = 1u8;
+public const TERM_JUMP: u8 = 2u8;
+public const TERM_COND: u8 = 3u8;
+
+public data OrderBlock [copy] {
+    block_id: u64;
+    term_kind: u8;
+    taken_or_jump_target: u64;
+    fallthrough_target: u64;
+}
+
+public machine derive_block_order(
+    blocks: @[OrderBlock],
+    count: u64,
+    entry_block_id: u64,
+    single_entry_policy: bool,
+    out_order: @mutable [u64]
+) -> bool
+    requires count <=
+    blocks.length && count <= out_order.length
+{
+    match count == 0u64 || count > MAX_ORDER_BLOCKS {
+        true -> false,
+        _ -> run_bounded(blocks, count, entry_block_id, single_entry_policy, out_order)
+    }
+
+    machine run_bounded(
+        blocks: @[OrderBlock],
+        count: u64,
+        entry_block_id: u64,
+        single_entry_policy: bool,
+        out_order: @mutable [u64]
+    ) -> bool
+        requires count > 0u64 && count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && count <= out_order.length
+    {
+        mutable positions: [|jt|::BlockIndexEntry; 32];
+        let unique_ok: bool = build_positions(blocks, count, @mutable positions);
+        match !unique_ok {
+            true -> false,
+            _ -> {
+                let entry_opt: |cb|::OptU64 = |jt|::lookup_block_index(@positions[..], count, entry_block_id);
+                match !entry_opt.some || entry_opt.value >= count {
+                    true -> false,
+                    _ -> {
+                        let entry: u64 = entry_opt.value;
+                        let policy_ok: bool = !single_entry_policy || (count == 1u64 && blocks[entry].term_kind == TERM_RETURN);
+                        match !policy_ok {
+                            true -> false,
+                            _ -> run_with_entry(blocks, count, entry, @positions, out_order)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_positions(
+        blocks: @[OrderBlock],
+        count: u64,
+        positions: @mutable [|jt|::BlockIndexEntry; 32]
+    ) -> bool
+        requires count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length
+    {
+        copy_sort(blocks, positions, 0u64, count);
+        match count <= 1u64 {
+            true -> true,
+            _ -> check_unique(positions, 1u64, count)
+        }
+    }
+
+    machine copy_sort(
+        blocks: @[OrderBlock],
+        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_ORDER_BLOCKS && n <=
+        blocks.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let e: |jt|::BlockIndexEntry = |jt|::BlockIndexEntry { block_id: blocks[i].block_id, index: i };
+                insert_pos(positions, i, e);
+                copy_sort(blocks, positions, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine insert_pos(
+        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        pos: u64,
+        entry: |jt|::BlockIndexEntry
+    )
+        requires pos < MAX_ORDER_BLOCKS
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            true -> {
+                let prev: |jt|::BlockIndexEntry = positions[pos - 1u64];
+                match prev.block_id > entry.block_id {
+                    true -> {
+                        positions[pos] = prev;
+                        insert_pos(positions, pos - 1u64, entry)
+                    },
+                    _ -> {
+                        positions[pos] = entry;
+                    }
+                }
+            },
+            _ -> {
+                positions[0u64] = entry;
+            }
+        }
+    }
+
+    machine check_unique(
+        positions: @[|jt|::BlockIndexEntry; 32],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= MAX_ORDER_BLOCKS && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match positions[i - 1u64].block_id == positions[i].block_id {
+                    true -> false,
+                    _ -> check_unique(positions, i + 1u64, n)
+                },
+            _ -> true
+        }
+    }
+
+    machine run_with_entry(
+        blocks: @[OrderBlock],
+        count: u64,
+        entry: u64,
+        positions: @[|jt|::BlockIndexEntry; 32],
+        out_order: @mutable [u64]
+    ) -> bool
+        requires count > 0u64 && count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && count <= out_order.length && entry < count
+    {
+        mutable following: [u64; 32];
+        mutable preceding: [u64; 32];
+        mutable in_degree: [u64; 32];
+        mutable jump_target: [u64; 32];
+        mutable chain_head: [u64; 32];
+        mutable chain_tail: [u64; 32];
+        init_arrays(@mutable following, @mutable preceding, @mutable in_degree, @mutable jump_target, @mutable chain_head, @mutable chain_tail, 0u64, count);
+        let ft_ok: bool = link_fallthroughs(blocks, count, positions, @mutable following, @mutable preceding, 0u64);
+        match !ft_ok || preceding[entry] != POS_NONE {
+            true -> false,
+            _ -> {
+                count_edges(blocks, count, positions, @mutable in_degree, @mutable jump_target, 0u64);
+                mutable init_visited: [bool; 32];
+                let chains_ok: bool = init_chains(count, @following, @preceding, @mutable chain_head, @mutable chain_tail, @mutable init_visited, 0u64);
+                match !chains_ok {
+                    true -> false,
+                    _ -> {
+                        link_jumps_pass(
+                            0u8,
+                            count,
+                            entry,
+                            @in_degree,
+                            @jump_target,
+                            @mutable following,
+                            @mutable preceding,
+                            @mutable chain_head,
+                            @mutable chain_tail,
+                            0u64
+                        );
+                        link_jumps_pass(
+                            1u8,
+                            count,
+                            entry,
+                            @in_degree,
+                            @jump_target,
+                            @mutable following,
+                            @mutable preceding,
+                            @mutable chain_head,
+                            @mutable chain_tail,
+                            0u64
+                        );
+                        link_jumps_pass(
+                            2u8,
+                            count,
+                            entry,
+                            @in_degree,
+                            @jump_target,
+                            @mutable following,
+                            @mutable preceding,
+                            @mutable chain_head,
+                            @mutable chain_tail,
+                            0u64
+                        );
+                        mutable visited: [bool; 32];
+                        let w1: |cb|::OptU64 = emit_chain(blocks, count, @following, @mutable visited, entry, out_order, 0u64, MAX_ORDER_BLOCKS);
+                        match !w1.some {
+                            true -> false,
+                            _ -> {
+                                let w2: |cb|::OptU64 = emit_remaining_roots(
+                                    blocks,
+                                    count,
+                                    entry,
+                                    @following,
+                                    @preceding,
+                                    @mutable visited,
+                                    out_order,
+                                    0u64,
+                                    w1.value
+                                );
+                                w2.some && w2.value == count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_arrays(
+        following: @mutable [u64; 32],
+        preceding: @mutable [u64; 32],
+        in_degree: @mutable [u64; 32],
+        jump_target: @mutable [u64; 32],
+        chain_head: @mutable [u64; 32],
+        chain_tail: @mutable [u64; 32],
+        i: u64,
+        n: u64
+    )
+        requires n <= MAX_ORDER_BLOCKS && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                following[i] = POS_NONE;
+                preceding[i] = POS_NONE;
+                in_degree[i] = 0u64;
+                jump_target[i] = POS_NONE;
+                chain_head[i] = i;
+                chain_tail[i] = i;
+                init_arrays(following, preceding, in_degree, jump_target, chain_head, chain_tail, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine link_fallthroughs(
+        blocks: @[OrderBlock],
+        count: u64,
+        positions: @[|jt|::BlockIndexEntry; 32],
+        following: @mutable [u64; 32],
+        preceding: @mutable [u64; 32],
+        src: u64
+    ) -> bool
+        requires count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && src <= count
+        terminates by count - src
+    {
+        transition src < count {
+            true -> {
+                let blk: OrderBlock = blocks[src];
+                match blk.term_kind == TERM_COND {
+                    true -> {
+                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
+                        match !dst_opt.some || dst_opt.value >= count {
+                            true -> false,
+                            _ -> {
+                                let dst: u64 = dst_opt.value;
+                                match dst == src || preceding[dst] != POS_NONE {
+                                    true -> false,
+                                    _ -> {
+                                        preceding[dst] = src;
+                                        following[src] = dst;
+                                        link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine count_edges(
+        blocks: @[OrderBlock],
+        count: u64,
+        positions: @[|jt|::BlockIndexEntry; 32],
+        in_degree: @mutable [u64; 32],
+        jump_target: @mutable [u64; 32],
+        src: u64
+    )
+        requires count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && src <= count
+        terminates by count - src
+    {
+        transition src < count {
+            true -> {
+                let blk: OrderBlock = blocks[src];
+                match blk.term_kind == TERM_JUMP {
+                    true -> {
+                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.taken_or_jump_target);
+                        match dst_opt.some && dst_opt.value < count {
+                            true -> {
+                                let d0: u64 = in_degree[dst_opt.value];
+                                match d0 < 18446744073709551615u64 {
+                                    true -> {
+                                        in_degree[dst_opt.value] = d0 + 1u64;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                jump_target[src] = dst_opt.value;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ ->
+                        match blk.term_kind == TERM_COND {
+                            true -> {
+                                let t_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.taken_or_jump_target);
+                                match t_opt.some && t_opt.value < count {
+                                    true -> {
+                                        let d1: u64 = in_degree[t_opt.value];
+                                        match d1 < 18446744073709551615u64 {
+                                            true -> {
+                                                in_degree[t_opt.value] = d1 + 1u64;
+                                            },
+                                            _ -> {
+                                            }
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
+                                match f_opt.some && f_opt.value < count {
+                                    true -> {
+                                        let d2: u64 = in_degree[f_opt.value];
+                                        match d2 < 18446744073709551615u64 {
+                                            true -> {
+                                                in_degree[f_opt.value] = d2 + 1u64;
+                                            },
+                                            _ -> {
+                                            }
+                                        };
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        }
+                };
+                count_edges(blocks, count, positions, in_degree, jump_target, src + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine walk_fallthrough_chain(
+        count: u64,
+        following: @[u64; 32],
+        init_visited: @mutable [bool; 32],
+        cur: u64,
+        rem: u64
+    ) -> |cb|::OptU64
+        requires count <= MAX_ORDER_BLOCKS && cur < count
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true -> {
+                let nxt: u64 = following[cur];
+                match nxt < count {
+                    true ->
+                        match init_visited[nxt] {
+                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            _ -> {
+                                init_visited[nxt] = true;
+                                walk_fallthrough_chain(count, following, init_visited, nxt, rem - 1u64)
+                            }
+                        },
+                    _ -> |cb|::OptU64 { some: true, value: cur }
+                }
+            },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+
+    machine init_chains(
+        count: u64,
+        following: @[u64; 32],
+        preceding: @[u64; 32],
+        chain_head: @mutable [u64; 32],
+        chain_tail: @mutable [u64; 32],
+        init_visited: @mutable [bool; 32],
+        root: u64
+    ) -> bool
+        requires count <= MAX_ORDER_BLOCKS && root <= count
+        terminates by count - root
+    {
+        transition root < count {
+            true ->
+                match preceding[root] == POS_NONE {
+                    true -> {
+                        init_visited[root] = true;
+                        let tail_opt: |cb|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, MAX_ORDER_BLOCKS);
+                        match !tail_opt.some || tail_opt.value >= count {
+                            true -> false,
+                            _ -> {
+                                chain_head[tail_opt.value] = root;
+                                chain_tail[root] = tail_opt.value;
+                                init_chains(count, following, preceding, chain_head, chain_tail, init_visited, root + 1u64)
+                            }
+                        }
+                    },
+                    _ -> init_chains(count, following, preceding, chain_head, chain_tail, init_visited, root + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine try_link_jump(
+        src: u64,
+        dst: u64,
+        count: u64,
+        entry: u64,
+        following: @mutable [u64; 32],
+        preceding: @mutable [u64; 32],
+        chain_head: @mutable [u64; 32],
+        chain_tail: @mutable [u64; 32]
+    )
+        requires count <= MAX_ORDER_BLOCKS && src < count && dst < count
+    {
+        let blocked: bool = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
+        match blocked {
+            true -> {
+            },
+            _ -> {
+                let head: u64 = chain_head[src];
+                let tail: u64 = chain_tail[dst];
+                match head < count && tail < count {
+                    true -> {
+                        following[src] = dst;
+                        preceding[dst] = src;
+                        chain_tail[head] = tail;
+                        chain_head[tail] = head;
+                    },
+                    _ -> {
+                    }
+                }
+            }
+        }
+    }
+
+    machine link_jumps_pass(
+        pass_kind: u8,
+        count: u64,
+        entry: u64,
+        in_degree: @[u64; 32],
+        jump_target: @[u64; 32],
+        following: @mutable [u64; 32],
+        preceding: @mutable [u64; 32],
+        chain_head: @mutable [u64; 32],
+        chain_tail: @mutable [u64; 32],
+        src: u64
+    )
+        requires count <= MAX_ORDER_BLOCKS && src <= count
+        terminates by count - src
+    {
+        transition src < count {
+            true -> {
+                let dst: u64 = jump_target[src];
+                match dst < count {
+                    true -> {
+                        let eligible: bool = match pass_kind == 0u8 {
+                            true -> in_degree[dst] == 1u64,
+                            _ ->
+                                match pass_kind == 1u8 {
+                                    true -> preceding[src] == POS_NONE,
+                                    _ -> true
+                                }
+                        };
+                        match eligible {
+                            true -> {
+                                try_link_jump(src, dst, count, entry, following, preceding, chain_head, chain_tail);
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                link_jumps_pass(pass_kind, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, src + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine emit_chain(
+        blocks: @[OrderBlock],
+        count: u64,
+        following: @[u64; 32],
+        visited: @mutable [bool; 32],
+        cur: u64,
+        out_order: @mutable [u64],
+        written: u64,
+        rem: u64
+    ) -> |cb|::OptU64
+        requires count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && count <= out_order.length && cur < count
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            true ->
+                match visited[cur] || written >= count {
+                    true -> |cb|::OptU64 { some: false, value: written },
+                    _ -> {
+                        visited[cur] = true;
+                        out_order[written] = blocks[cur].block_id;
+                        let next_w: u64 = written + 1u64;
+                        let nxt: u64 = following[cur];
+                        match nxt < count {
+                            true -> emit_chain(blocks, count, following, visited, nxt, out_order, next_w, rem - 1u64),
+                            _ -> |cb|::OptU64 { some: true, value: next_w }
+                        }
+                    }
+                },
+            _ -> |cb|::OptU64 { some: false, value: written }
+        }
+    }
+
+    machine emit_remaining_roots(
+        blocks: @[OrderBlock],
+        count: u64,
+        entry: u64,
+        following: @[u64; 32],
+        preceding: @[u64; 32],
+        visited: @mutable [bool; 32],
+        out_order: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> |cb|::OptU64
+        requires count <= MAX_ORDER_BLOCKS && count <=
+        blocks.length && count <= out_order.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true ->
+                match idx != entry && preceding[idx] == POS_NONE {
+                    true -> {
+                        let w: |cb|::OptU64 = emit_chain(blocks, count, following, visited, idx, out_order, written, MAX_ORDER_BLOCKS);
+                        match !w.some {
+                            true -> w,
+                            _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, w.value)
+                        }
+                    },
+                    _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, written)
+                },
+            _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
