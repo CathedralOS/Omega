@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use work_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "terminal_work" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
+    _ = builder.tests.group::<|test|::TerminalWorkTests::run>();
+}

@@ -304,6 +304,10 @@ impl WorkAttributionMap {
                     self.operations[index] = row;
                     self.populated += 1;
                     true
+                } else if self.sparse_ops.last().is_some_and(|(last, _)| *last < id) {
+                    self.sparse_ops.push((id, row));
+                    self.populated += 1;
+                    true
                 } else {
                     match self
                         .sparse_ops
@@ -331,6 +335,10 @@ impl WorkAttributionMap {
                     self.edges[index] = row;
                     self.populated += 1;
                     true
+                } else if self.sparse_edges.last().is_some_and(|(last, _)| *last < id) {
+                    self.sparse_edges.push((id, row));
+                    self.populated += 1;
+                    true
                 } else {
                     match self
                         .sparse_edges
@@ -349,9 +357,20 @@ impl WorkAttributionMap {
     }
 }
 
+fn dense_slices_equal(left: &[WorkAttribution], right: &[WorkAttribution]) -> bool {
+    let common = left.len().min(right.len());
+    left[..common] == right[..common]
+        && left[common..].iter().all(|row| row.executions == 0)
+        && right[common..].iter().all(|row| row.executions == 0)
+}
+
 impl PartialEq for WorkAttributionMap {
     fn eq(&self, other: &Self) -> bool {
-        self.populated == other.populated && self.iter().eq(other.iter())
+        self.populated == other.populated
+            && self.sparse_ops == other.sparse_ops
+            && self.sparse_edges == other.sparse_edges
+            && dense_slices_equal(&self.operations, &other.operations)
+            && dense_slices_equal(&self.edges, &other.edges)
     }
 }
 

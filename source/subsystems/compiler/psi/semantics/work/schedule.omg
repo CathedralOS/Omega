@@ -1,0 +1,132 @@
+// Target-neutral work schedule identity, operation/terminator unit costs,
+// charge site ordering, and attribution counters.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs` 1:1.
+
+public const CURRENT_SCHEDULE_MARKER: u64 = 1u64;
+
+// WorkChargeSite variant tags (matching `#[derive(record_storage::Record)]` u32 tags).
+public const SITE_OPERATION: u32 = 0u32;
+public const SITE_EDGE: u32 = 1u32;
+
+// Terminator kind tags (used to distinguish single-edge vs multi-edge terminators).
+public const TERM_JUMP: u8 = 0u8;
+public const TERM_CONDITIONAL: u8 = 1u8;
+public const TERM_STRUCTURAL_CASE: u8 = 2u8;
+public const TERM_ELIMINATE_EMPTY: u8 = 3u8;
+public const TERM_RETURN: u8 = 4u8;
+public const TERM_RETURN_UNIT: u8 = 5u8;
+public const TERM_RETURN_STRUCTURAL: u8 = 6u8;
+public const TERM_CRASH: u8 = 7u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 8u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 9u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 10u8;
+
+public data WorkScheduleIdentity [copy] {
+    valid: bool;
+    marker: u64;
+}
+
+public data WorkSchedule [copy] {
+    identity: WorkScheduleIdentity;
+}
+
+public data WorkChargeSite [copy] {
+    kind: u32;
+    id: u64;
+}
+
+public data WorkAttribution [copy] {
+    executions: u64;
+    units: u64;
+}
+
+public machine work_schedule_identity_new(
+    raw: u64
+) -> WorkScheduleIdentity {
+    match raw > 0u64 {
+        true -> WorkScheduleIdentity { valid: true, marker: raw },
+        _ -> WorkScheduleIdentity { valid: false, marker: 0u64 }
+    }
+}
+
+public machine work_schedule_current(
+) -> WorkSchedule {
+    WorkSchedule {
+        identity: WorkScheduleIdentity { valid: true, marker: CURRENT_SCHEDULE_MARKER }
+    }
+}
+
+// Every represented operation in `WorkSchedule::CURRENT` costs 1 unit.
+public machine schedule_operation_units(
+    schedule: WorkSchedule,
+    op_kind: u8
+) -> u64 {
+    let _unused_schedule: u64 = schedule.identity.marker;
+    let _unused_kind: u8 = op_kind;
+    1u64
+}
+
+// Every represented terminator in `WorkSchedule::CURRENT` costs 1 unit.
+public machine schedule_terminator_units(
+    schedule: WorkSchedule,
+    term_kind: u8
+) -> u64 {
+    let _unused_schedule: u64 = schedule.identity.marker;
+    let _unused_kind: u8 = term_kind;
+    1u64
+}
+
+// `Conditional` and `StructuralCase` require an explicit edge selection via `charge_edge`.
+public machine terminator_is_single_edge(
+    term_kind: u8
+) -> bool {
+    term_kind != TERM_CONDITIONAL && term_kind != TERM_STRUCTURAL_CASE
+}
+
+public machine site_operation(
+    id: u64
+) -> WorkChargeSite {
+    WorkChargeSite { kind: SITE_OPERATION, id: id }
+}
+
+public machine site_edge(
+    id: u64
+) -> WorkChargeSite {
+    WorkChargeSite { kind: SITE_EDGE, id: id }
+}
+
+public machine site_is_valid(
+    site: WorkChargeSite
+) -> bool {
+    (site.kind == SITE_OPERATION || site.kind == SITE_EDGE) && site.id > 0u64
+}
+
+public machine site_eq(
+    a: WorkChargeSite,
+    b: WorkChargeSite
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+// Canonical `Ord` order: `Operation(1..)` strictly precedes `Edge(1..)`.
+public machine site_lt(
+    a: WorkChargeSite,
+    b: WorkChargeSite
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        _ -> a.id < b.id
+    }
+}
+
+public machine attribution_zero(
+) -> WorkAttribution {
+    WorkAttribution { executions: 0u64, units: 0u64 }
+}
+
+public machine attribution_eq(
+    a: WorkAttribution,
+    b: WorkAttribution
+) -> bool {
+    a.executions == b.executions && a.units == b.units
+}

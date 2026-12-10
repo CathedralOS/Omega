@@ -1,0 +1,660 @@
+// Dense direct-indexed per-site work attribution table with sorted sparse overflow
+// and canonical `record_storage` wire serialization/deserialization.
+// Mirrors `WorkAttributionMap` in `source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs` 1:1.
+
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/writer.omg as rw;
+use {omega_record_storage}/reader.omg as rr;
+use schedule.omg as sch;
+
+// Self-host bounded dense/sparse capacities (production Rust uses 65_536 + growable Vec).
+public const DENSE_SITE_CAP: u64 = 128u64;
+public const SPARSE_SITE_CAP: u64 = 32u64;
+
+// Attribution insert/read status codes.
+public const ATTR_OK: u8 = 0u8;
+public const ATTR_ERR_DUPLICATE: u8 = 1u8;
+public const ATTR_ERR_ZERO_EXECUTIONS: u8 = 2u8;
+public const ATTR_ERR_INVALID_SITE: u8 = 3u8;
+public const ATTR_ERR_CAPACITY: u8 = 4u8;
+public const ATTR_ERR_RECORD: u8 = 5u8;
+
+public data SparseAttributionEntry [copy] {
+    id: u64;
+    row: |sch|::WorkAttribution;
+}
+
+public data WorkAttributionLookup [copy] {
+    found: bool;
+    row: |sch|::WorkAttribution;
+}
+
+public data WorkAttributionMap {
+    operations: [|sch|::WorkAttribution; 128];
+    op_len: u64;
+    edges: [|sch|::WorkAttribution; 128];
+    edge_len: u64;
+    sparse_ops: [SparseAttributionEntry; 32];
+    sparse_op_len: u64;
+    sparse_edges: [SparseAttributionEntry; 32];
+    sparse_edge_len: u64;
+    populated: u64;
+}
+
+public machine attr_map_init(
+    m: @mutable WorkAttributionMap
+)
+    terminates?
+{
+    m.op_len = 0u64;
+    m.edge_len = 0u64;
+    m.sparse_op_len = 0u64;
+    m.sparse_edge_len = 0u64;
+    m.populated = 0u64;
+}
+
+public machine attr_map_len(
+    m: @WorkAttributionMap
+) -> u64 {
+    m.populated
+}
+
+public machine attr_map_is_empty(
+    m: @WorkAttributionMap
+) -> bool {
+    m.populated == 0u64
+}
+
+machine sparse_lower_bound(
+    entries: @[SparseAttributionEntry],
+    len: u64,
+    id: u64
+) -> u64
+    requires len <= entries.length
+    terminates?
+{
+    search(entries, 0u64, len, id)
+
+    machine search(
+        entries: @[SparseAttributionEntry],
+        lo: u64,
+        hi: u64,
+        id: u64
+    ) -> u64
+        requires lo <= hi && hi <= entries.length
+        terminates?
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                transition entries[mid].id < id {
+                    true -> search(entries, mid + 1u64, hi, id),
+                    _ -> search(entries, lo, mid, id)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+public machine attr_map_get(
+    m: @WorkAttributionMap,
+    site: |sch|::WorkChargeSite
+) -> WorkAttributionLookup
+    terminates?
+{
+    transition !|sch|::site_is_valid(site) || site.id == 0u64 {
+        true -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() },
+        _ -> {
+            let raw: u64 = site.id - 1u64;
+            transition site.kind == |sch|::SITE_OPERATION {
+                true -> lookup_kind(@m.operations[..], m.op_len, @m.sparse_ops[..], m.sparse_op_len, site.id, raw),
+                _ -> lookup_kind(@m.edges[..], m.edge_len, @m.sparse_edges[..], m.sparse_edge_len, site.id, raw)
+            }
+        }
+    }
+
+    machine lookup_kind(
+        dense: @[|sch|::WorkAttribution],
+        dense_len: u64,
+        sparse: @[SparseAttributionEntry],
+        sparse_len: u64,
+        id: u64,
+        raw: u64
+    ) -> WorkAttributionLookup
+        terminates?
+    {
+        transition raw < DENSE_SITE_CAP {
+            true -> {
+                transition raw < dense_len && raw < dense.length && dense[raw].executions > 0u64 {
+                    true -> WorkAttributionLookup { found: true, row: dense[raw] },
+                    _ -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
+                }
+            },
+            _ -> {
+                transition sparse_len <= sparse.length {
+                    true -> {
+                        let slot: u64 = sparse_lower_bound(sparse, sparse_len, id);
+                        transition slot < sparse_len && sparse[slot].id == id {
+                            true -> WorkAttributionLookup { found: true, row: sparse[slot].row },
+                            _ -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
+                        }
+                    },
+                    _ -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
+                }
+            }
+        }
+    }
+}
+
+// Zero-initialize newly exposed dense slots `[old_len..new_len]`.
+public machine zero_dense_range(
+    slots: @mutable [|sch|::WorkAttribution],
+    i: u64,
+    end: u64
+)
+    requires i <= end && end <= slots.length
+    terminates?
+{
+    transition i < end {
+        true -> {
+            slots[i] = |sch|::attribution_zero();
+            zero_dense_range(slots, i + 1u64, end)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Shift `sparse[pos..len]` right by one slot to make room at `pos`.
+public machine sparse_shift_right(
+    sparse: @mutable [SparseAttributionEntry],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < sparse.length
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            sparse[cur] = sparse[cur - 1u64];
+            sparse_shift_right(sparse, pos, cur - 1u64)
+        },
+        _ -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Insert a unique `(site, row)` entry (`row.executions > 0`), using an O(1)
+// tail-append fast path for canonical ascending sparse IDs.
+public machine attr_map_insert_unique(
+    m: @mutable WorkAttributionMap,
+    site: |sch|::WorkChargeSite,
+    row: |sch|::WorkAttribution
+) -> u8
+    terminates?
+{
+    transition row.executions == 0u64 {
+        true -> ATTR_ERR_ZERO_EXECUTIONS,
+        _ -> {
+            transition !|sch|::site_is_valid(site) || site.id == 0u64 {
+                true -> ATTR_ERR_INVALID_SITE,
+                _ -> {
+                    transition m.populated >= 1000000u64 {
+                        true -> ATTR_ERR_CAPACITY,
+                        _ -> {
+                            let raw: u64 = site.id - 1u64;
+                            transition site.kind == |sch|::SITE_OPERATION {
+                                true -> insert_op(m, site.id, raw, row),
+                                _ -> insert_edge(m, site.id, raw, row)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_op(
+        m: @mutable WorkAttributionMap,
+        id: u64,
+        raw: u64,
+        row: |sch|::WorkAttribution
+    ) -> u8
+        requires m.populated < 1000000u64
+        terminates?
+    {
+        transition raw < DENSE_SITE_CAP {
+            true -> {
+                transition raw < m.op_len && m.operations[raw].executions > 0u64 {
+                    true -> ATTR_ERR_DUPLICATE,
+                    _ -> {
+                        let next_pop: u64 = m.populated + 1u64;
+                        _ = ensure_op_len(m, raw + 1u64);
+                        m.operations[raw] = row;
+                        m.populated = next_pop;
+                        ATTR_OK
+                    }
+                }
+            },
+            _ -> insert_sparse_op(m, id, row)
+        }
+    }
+
+    machine ensure_op_len(
+        m: @mutable WorkAttributionMap,
+        needed: u64
+    ) -> u8
+        requires needed <= DENSE_SITE_CAP
+        terminates?
+    {
+        transition m.op_len < needed {
+            true -> {
+                zero_dense_range(@mutable m.operations[..], m.op_len, needed);
+                m.op_len = needed;
+                0u8
+            },
+            _ -> 0u8
+        }
+    }
+
+    machine insert_sparse_op(
+        m: @mutable WorkAttributionMap,
+        id: u64,
+        row: |sch|::WorkAttribution
+    ) -> u8
+        requires m.populated < 1000000u64
+        terminates?
+    {
+        let len: u64 = m.sparse_op_len;
+        transition len > SPARSE_SITE_CAP {
+            true -> ATTR_ERR_CAPACITY,
+            _ -> {
+                // O(1) ascending append fast-path for canonical wire streams.
+                transition len > 0u64 && m.sparse_ops[len - 1u64].id < id {
+                    true -> {
+                        transition len >= SPARSE_SITE_CAP {
+                            true -> ATTR_ERR_CAPACITY,
+                            _ -> {
+                                m.sparse_ops[len] = SparseAttributionEntry { id: id, row: row };
+                                m.sparse_op_len = len + 1u64;
+                                m.populated = m.populated + 1u64;
+                                ATTR_OK
+                            }
+                        }
+                    },
+                    _ -> {
+                        let slot: u64 = sparse_lower_bound(@m.sparse_ops[..], len, id);
+                        transition slot > len {
+                            true -> ATTR_ERR_CAPACITY,
+                            _ -> {
+                                transition slot < len && m.sparse_ops[slot].id == id {
+                                    true -> ATTR_ERR_DUPLICATE,
+                                    _ -> {
+                                        transition len >= SPARSE_SITE_CAP {
+                                            true -> ATTR_ERR_CAPACITY,
+                                            _ -> {
+                                                sparse_shift_right(@mutable m.sparse_ops[..], slot, len);
+                                                m.sparse_ops[slot] = SparseAttributionEntry { id: id, row: row };
+                                                m.sparse_op_len = len + 1u64;
+                                                m.populated = m.populated + 1u64;
+                                                ATTR_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_edge(
+        m: @mutable WorkAttributionMap,
+        id: u64,
+        raw: u64,
+        row: |sch|::WorkAttribution
+    ) -> u8
+        requires m.populated < 1000000u64
+        terminates?
+    {
+        transition raw < DENSE_SITE_CAP {
+            true -> {
+                transition raw < m.edge_len && m.edges[raw].executions > 0u64 {
+                    true -> ATTR_ERR_DUPLICATE,
+                    _ -> {
+                        let next_pop: u64 = m.populated + 1u64;
+                        _ = ensure_edge_len(m, raw + 1u64);
+                        m.edges[raw] = row;
+                        m.populated = next_pop;
+                        ATTR_OK
+                    }
+                }
+            },
+            _ -> insert_sparse_edge(m, id, row)
+        }
+    }
+
+    machine ensure_edge_len(
+        m: @mutable WorkAttributionMap,
+        needed: u64
+    ) -> u8
+        requires needed <= DENSE_SITE_CAP
+        terminates?
+    {
+        transition m.edge_len < needed {
+            true -> {
+                zero_dense_range(@mutable m.edges[..], m.edge_len, needed);
+                m.edge_len = needed;
+                0u8
+            },
+            _ -> 0u8
+        }
+    }
+
+    machine insert_sparse_edge(
+        m: @mutable WorkAttributionMap,
+        id: u64,
+        row: |sch|::WorkAttribution
+    ) -> u8
+        requires m.populated < 1000000u64
+        terminates?
+    {
+        let len: u64 = m.sparse_edge_len;
+        transition len > SPARSE_SITE_CAP {
+            true -> ATTR_ERR_CAPACITY,
+            _ -> {
+                transition len > 0u64 && m.sparse_edges[len - 1u64].id < id {
+                    true -> {
+                        transition len >= SPARSE_SITE_CAP {
+                            true -> ATTR_ERR_CAPACITY,
+                            _ -> {
+                                m.sparse_edges[len] = SparseAttributionEntry { id: id, row: row };
+                                m.sparse_edge_len = len + 1u64;
+                                m.populated = m.populated + 1u64;
+                                ATTR_OK
+                            }
+                        }
+                    },
+                    _ -> {
+                        let slot: u64 = sparse_lower_bound(@m.sparse_edges[..], len, id);
+                        transition slot > len {
+                            true -> ATTR_ERR_CAPACITY,
+                            _ -> {
+                                transition slot < len && m.sparse_edges[slot].id == id {
+                                    true -> ATTR_ERR_DUPLICATE,
+                                    _ -> {
+                                        transition len >= SPARSE_SITE_CAP {
+                                            true -> ATTR_ERR_CAPACITY,
+                                            _ -> {
+                                                sparse_shift_right(@mutable m.sparse_edges[..], slot, len);
+                                                m.sparse_edges[slot] = SparseAttributionEntry { id: id, row: row };
+                                                m.sparse_edge_len = len + 1u64;
+                                                m.populated = m.populated + 1u64;
+                                                ATTR_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Structural equality matching `PartialEq for WorkAttributionMap`.
+public machine attr_map_eq(
+    a: @WorkAttributionMap,
+    b: @WorkAttributionMap
+) -> bool
+    terminates?
+{
+    transition a.populated != b.populated || a.sparse_op_len != b.sparse_op_len || a.sparse_edge_len != b.sparse_edge_len {
+        true -> false,
+        _ -> {
+            let d1: bool = dense_eq(@a.operations[..], a.op_len, @b.operations[..], b.op_len, 0u64);
+            let d2: bool = dense_eq(@a.edges[..], a.edge_len, @b.edges[..], b.edge_len, 0u64);
+            let s1: bool = sparse_eq(@a.sparse_ops[..], @b.sparse_ops[..], a.sparse_op_len, 0u64);
+            let s2: bool = sparse_eq(@a.sparse_edges[..], @b.sparse_edges[..], a.sparse_edge_len, 0u64);
+            d1 && d2 && s1 && s2
+        }
+    }
+
+    machine dense_eq(
+        xs: @[|sch|::WorkAttribution],
+        x_len: u64,
+        ys: @[|sch|::WorkAttribution],
+        y_len: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        let max_len: u64 = match x_len >= y_len {
+            true -> x_len,
+            _ -> y_len
+        };
+        transition i < max_len && i < xs.length && i < ys.length {
+            true -> {
+                let xv: |sch|::WorkAttribution = match i < x_len {
+                    true -> xs[i],
+                    _ -> |sch|::attribution_zero()
+                };
+                let yv: |sch|::WorkAttribution = match i < y_len {
+                    true -> ys[i],
+                    _ -> |sch|::attribution_zero()
+                };
+                transition !|sch|::attribution_eq(xv, yv) {
+                    true -> false,
+                    _ -> dense_eq(xs, x_len, ys, y_len, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine sparse_eq(
+        xs: @[SparseAttributionEntry],
+        ys: @[SparseAttributionEntry],
+        len: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < len && i < xs.length && i < ys.length {
+            true -> {
+                transition xs[i].id != ys[i].id || !|sch|::attribution_eq(xs[i].row, ys[i].row) {
+                    true -> false,
+                    _ -> sparse_eq(xs, ys, len, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Write one `(WorkChargeSite, WorkAttribution)` entry in canonical `record_storage` format.
+machine write_site_and_row(
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8],
+    site: |sch|::WorkChargeSite,
+    row: |sch|::WorkAttribution
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let s1: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, site.kind);
+    transition s1.code != |lim|::REC_OK {
+        true -> s1,
+        _ -> {
+            let s2: |lim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, site.id);
+            transition s2.code != |lim|::REC_OK {
+                true -> s2,
+                _ -> {
+                    let s3: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, row.executions);
+                    transition s3.code != |lim|::REC_OK {
+                        true -> s3,
+                        _ -> |rw|::rw_write_u64(w, out, row.units)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Serialize `WorkAttributionMap` in exact canonical `WorkChargeSite` order:
+// `Operation(1..)` (dense then sparse), followed by `Edge(1..)` (dense then sparse).
+public machine attr_map_write(
+    m: @WorkAttributionMap,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let sr: |lim|::RecordStatus = |rw|::rw_sequence(w, out, m.populated);
+    transition sr.code != |lim|::REC_OK {
+        true -> sr,
+        _ -> {
+            let s1: |lim|::RecordStatus = write_dense(@m.operations[..], m.op_len, |sch|::SITE_OPERATION, w, out, 0u64);
+            transition s1.code != |lim|::REC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: |lim|::RecordStatus = write_sparse(@m.sparse_ops[..], m.sparse_op_len, |sch|::SITE_OPERATION, w, out, 0u64);
+                    transition s2.code != |lim|::REC_OK {
+                        true -> s2,
+                        _ -> {
+                            let s3: |lim|::RecordStatus = write_dense(@m.edges[..], m.edge_len, |sch|::SITE_EDGE, w, out, 0u64);
+                            transition s3.code != |lim|::REC_OK {
+                                true -> s3,
+                                _ -> write_sparse(@m.sparse_edges[..], m.sparse_edge_len, |sch|::SITE_EDGE, w, out, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_dense(
+        slots: @[|sch|::WorkAttribution],
+        len: u64,
+        kind: u32,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        i: u64
+    ) -> |lim|::RecordStatus
+        terminates?
+    {
+        transition i < len && i < slots.length {
+            true -> {
+                transition slots[i].executions > 0u64 {
+                    true -> {
+                        let st: |lim|::RecordStatus = write_site_and_row(w, out, |sch|::WorkChargeSite { kind: kind, id: i + 1u64 }, slots[i]);
+                        transition st.code != |lim|::REC_OK {
+                            true -> st,
+                            _ -> write_dense(slots, len, kind, w, out, i + 1u64)
+                        }
+                    },
+                    _ -> write_dense(slots, len, kind, w, out, i + 1u64)
+                }
+            },
+            _ -> |lim|::status_ok(w.pos)
+        }
+    }
+
+    machine write_sparse(
+        entries: @[SparseAttributionEntry],
+        len: u64,
+        kind: u32,
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        i: u64
+    ) -> |lim|::RecordStatus
+        terminates?
+    {
+        transition i < len && i < entries.length {
+            true -> {
+                let st: |lim|::RecordStatus = write_site_and_row(w, out, |sch|::WorkChargeSite { kind: kind, id: entries[i].id }, entries[i].row);
+                transition st.code != |lim|::REC_OK {
+                    true -> st,
+                    _ -> write_sparse(entries, len, kind, w, out, i + 1u64)
+                }
+            },
+            _ -> |lim|::status_ok(w.pos)
+        }
+    }
+}
+
+// Deserialize `WorkAttributionMap` from `record_storage`, rejecting zero executions,
+// duplicate keys, unknown site tags, and zero site IDs.
+public machine attr_map_read(
+    m: @mutable WorkAttributionMap,
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8]
+) -> u8
+    terminates?
+{
+    attr_map_init(m);
+    let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 32u64);
+    transition seq.status.code != |lim|::REC_OK {
+        true -> ATTR_ERR_RECORD,
+        _ -> read_entries(m, r, bytes, 0u64, seq.value)
+    }
+
+    machine read_entries(
+        m: @mutable WorkAttributionMap,
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        i: u64,
+        total: u64
+    ) -> u8
+        requires i <= total
+        terminates?
+    {
+        transition i < total {
+            true -> {
+                let kind_r: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);
+                transition kind_r.status.code != |lim|::REC_OK {
+                    true -> ATTR_ERR_RECORD,
+                    _ -> {
+                        let id_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
+                        transition id_r.status.code != |lim|::REC_OK {
+                            true -> ATTR_ERR_RECORD,
+                            _ -> {
+                                let exec_r: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                transition exec_r.status.code != |lim|::REC_OK {
+                                    true -> ATTR_ERR_RECORD,
+                                    _ -> {
+                                        let units_r: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                        transition units_r.status.code != |lim|::REC_OK {
+                                            true -> ATTR_ERR_RECORD,
+                                            _ -> {
+                                                let st: u8 = attr_map_insert_unique(
+                                                    m,
+                                                    |sch|::WorkChargeSite { kind: kind_r.value, id: id_r.value },
+                                                    |sch|::WorkAttribution { executions: exec_r.value, units: units_r.value }
+                                                );
+                                                transition st != ATTR_OK {
+                                                    true -> st,
+                                                    _ -> read_entries(m, r, bytes, i + 1u64, total)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ATTR_OK
+        }
+    }
+}
