@@ -677,7 +677,7 @@ impl<'a> Printer<'a> {
         has_return_type: bool,
     ) {
         let first_parameter_index = self.scratch_items.len();
-        self.split_comma_list_into(open_paren_index + 1, close_paren_index);
+        self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
         let end_parameter_index = self.scratch_items.len();
         let has_parenthesis_comments = self.tokens[open_paren_index].has_trailing_comment()
             || self.tokens[close_paren_index].has_leading_comments()
@@ -941,7 +941,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) {
         let first_arm_index = self.scratch_items.len();
-        self.split_transition_arms_into(first_arm_token_index, arm_tokens_end_index);
+        self.collect_transition_arm_ranges(first_arm_token_index, arm_tokens_end_index);
         let end_arm_index = self.scratch_items.len();
         for arm_index in first_arm_index..end_arm_index {
             let (arm_start_index, arm_end_index, comma_token_index) = self.scratch_items[arm_index];
@@ -1646,7 +1646,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) {
         let first_item_index = self.scratch_items.len();
-        self.split_comma_list_into(open_bracket_index + 1, close_bracket_index);
+        self.collect_comma_separated_item_ranges(open_bracket_index + 1, close_bracket_index);
         let end_item_index = self.scratch_items.len();
         let item_count = end_item_index - first_item_index;
         let is_array_literal = item_count >= 2
@@ -1734,7 +1734,7 @@ impl<'a> Printer<'a> {
         }
 
         let first_item_index = self.scratch_items.len();
-        self.split_comma_list_into(open_brace_index + 1, close_brace_index);
+        self.collect_comma_separated_item_ranges(open_brace_index + 1, close_brace_index);
         let end_item_index = self.scratch_items.len();
         if end_item_index == first_item_index
             && !self.range_has_internal_comments(open_brace_index, close_brace_index + 1)
@@ -1812,7 +1812,7 @@ impl<'a> Printer<'a> {
         indent: usize,
     ) {
         let first_item_index = self.scratch_items.len();
-        self.split_comma_list_into(open_paren_index + 1, close_paren_index);
+        self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
         let end_item_index = self.scratch_items.len();
         let inline_width = self.measure_inline_width(open_paren_index, close_paren_index + 1);
         let has_comments =
@@ -2551,18 +2551,22 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// Split a comma-separated range into `(item_start, item_end, optional_comma_idx)` on `scratch_items`.
-    fn split_comma_list_into(&mut self, start: usize, end: usize) {
-        if start >= end {
+    /// Store each item token range and optional comma index in `scratch_items`.
+    fn collect_comma_separated_item_ranges(
+        &mut self,
+        list_start_token_index: usize,
+        list_limit_token_index: usize,
+    ) {
+        if list_start_token_index >= list_limit_token_index {
             return;
         }
-        let mut item_start = start;
-        let mut token_index = start;
+        let mut item_start_token_index = list_start_token_index;
+        let mut token_index = list_start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
         let mut generic_depth = 0usize;
-        while token_index < end {
+        while token_index < list_limit_token_index {
             let token_kind = self.tokens[token_index].kind;
             if parenthesis_depth == 0
                 && bracket_depth == 0
@@ -2570,11 +2574,14 @@ impl<'a> Printer<'a> {
                 && generic_depth == 0
             {
                 if token_kind == TokenKind::Punctuation(PunctuationKind::Comma) {
-                    if item_start < token_index {
-                        self.scratch_items
-                            .push((item_start, token_index, Some(token_index)));
+                    if item_start_token_index < token_index {
+                        self.scratch_items.push((
+                            item_start_token_index,
+                            token_index,
+                            Some(token_index),
+                        ));
                     }
-                    item_start = token_index + 1;
+                    item_start_token_index = token_index + 1;
                     token_index += 1;
                     continue;
                 }
@@ -2586,11 +2593,11 @@ impl<'a> Printer<'a> {
                             | PunctuationKind::LeftBrace
                     )
                 ) {
-                    let encoded_closing_index = self.matching_delimiter_indexes[token_index];
-                    if encoded_closing_index != 0 {
-                        let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < end {
-                            token_index = closing_index + 1;
+                    let one_based_closing_index = self.matching_delimiter_indexes[token_index];
+                    if one_based_closing_index != 0 {
+                        let closing_delimiter_index = (one_based_closing_index - 1) as usize;
+                        if closing_delimiter_index < list_limit_token_index {
+                            token_index = closing_delimiter_index + 1;
                             continue;
                         }
                     }
@@ -2623,53 +2630,64 @@ impl<'a> Printer<'a> {
             }
             token_index += 1;
         }
-        if item_start < end {
-            self.scratch_items.push((item_start, end, None));
+        if item_start_token_index < list_limit_token_index {
+            self.scratch_items
+                .push((item_start_token_index, list_limit_token_index, None));
         }
     }
 
-    fn split_transition_arms_into(&mut self, start: usize, end: usize) {
-        let mut arm_start = start;
-        while arm_start < end {
-            let Some(arrow_index) =
-                self.find_top_level_punctuation(arm_start, end, PunctuationKind::Arrow)
-            else {
-                self.scratch_items.push((arm_start, end, None));
+    fn collect_transition_arm_ranges(
+        &mut self,
+        arms_start_token_index: usize,
+        arms_limit_token_index: usize,
+    ) {
+        let mut arm_start_token_index = arms_start_token_index;
+        while arm_start_token_index < arms_limit_token_index {
+            let Some(arm_arrow_index) = self.find_top_level_punctuation(
+                arm_start_token_index,
+                arms_limit_token_index,
+                PunctuationKind::Arrow,
+            ) else {
+                self.scratch_items
+                    .push((arm_start_token_index, arms_limit_token_index, None));
                 break;
             };
             // Check if RHS begins directly with `{ ... }`.
-            if arrow_index + 1 < end
-                && self.tokens[arrow_index + 1].kind
+            if arm_arrow_index + 1 < arms_limit_token_index
+                && self.tokens[arm_arrow_index + 1].kind
                     == TokenKind::Punctuation(PunctuationKind::LeftBrace)
-                && let Some(closing_brace_index) =
-                    self.find_matching_closing_delimiter(arrow_index + 1, end)
+                && let Some(closing_brace_index) = self
+                    .find_matching_closing_delimiter(arm_arrow_index + 1, arms_limit_token_index)
             {
-                if closing_brace_index + 1 < end
+                if closing_brace_index + 1 < arms_limit_token_index
                     && self.tokens[closing_brace_index + 1].kind
                         == TokenKind::Punctuation(PunctuationKind::Comma)
                 {
                     self.scratch_items.push((
-                        arm_start,
+                        arm_start_token_index,
                         closing_brace_index + 1,
                         Some(closing_brace_index + 1),
                     ));
-                    arm_start = closing_brace_index + 2;
+                    arm_start_token_index = closing_brace_index + 2;
                 } else {
                     self.scratch_items
-                        .push((arm_start, closing_brace_index + 1, None));
-                    arm_start = closing_brace_index + 1;
+                        .push((arm_start_token_index, closing_brace_index + 1, None));
+                    arm_start_token_index = closing_brace_index + 1;
                 }
                 continue;
             }
             // Otherwise scan for top-level `,`.
-            if let Some(comma_index) =
-                self.find_top_level_punctuation(arrow_index + 1, end, PunctuationKind::Comma)
-            {
+            if let Some(comma_index) = self.find_top_level_punctuation(
+                arm_arrow_index + 1,
+                arms_limit_token_index,
+                PunctuationKind::Comma,
+            ) {
                 self.scratch_items
-                    .push((arm_start, comma_index, Some(comma_index)));
-                arm_start = comma_index + 1;
+                    .push((arm_start_token_index, comma_index, Some(comma_index)));
+                arm_start_token_index = comma_index + 1;
             } else {
-                self.scratch_items.push((arm_start, end, None));
+                self.scratch_items
+                    .push((arm_start_token_index, arms_limit_token_index, None));
                 break;
             }
         }
