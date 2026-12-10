@@ -1,0 +1,144 @@
+// Unit & parity tests for `storage.omg` and `source_selection.omg`.
+
+use source_selection.omg as sel;
+use storage.omg as stg;
+
+public data HierarchySelectionBufs {
+    rows: |stg|::SymbolRowsTable;
+    out_node: |stg|::SymbolNode;
+    backing: |sel|::SourceMapTable;
+    candidate: |sel|::SourceMapTable;
+    toolchain_ids: |sel|::SelectedToolchainList;
+}
+
+public trait HierarchySelectionTests {
+    machine run(
+        bufs: @mutable HierarchySelectionBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data HierarchySelectionTestFn = machine(bufs: @mutable HierarchySelectionBufs) crashes? Trap terminates?;
+
+public machine with_hierarchy_selection_bufs<const Test: HierarchySelectionTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: HierarchySelectionBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine insert_n_nodes(
+    tbl: @mutable |stg|::SymbolRowsTable,
+    remaining: u32
+) -> bool
+    terminates?
+{
+    transition remaining == 0u32 {
+        true -> true,
+        _ -> {
+            let h: |stg|::SymbolHandle = |stg|::sym_rows_insert(
+                tbl,
+                |stg|::SymbolNode {
+                    kind: 1u8,
+                    parent: |stg|::sym_handle_invalid(),
+                    children: |stg|::sym_span_empty(),
+                    name_id: remaining
+                }
+            );
+            transition |stg|::sym_handle_is_valid_shape(h) {
+                true -> insert_n_nodes(tbl, remaining - 1u32),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine test_symbol_rows_pages_and_contains_span(
+    bufs: @mutable HierarchySelectionBufs
+)
+    satisfies HierarchySelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    |stg|::sym_rows_init(@mutable bufs.rows);
+    // Insert 20 nodes -> crosses the 16-row page boundary into page 2 (pending = 4).
+    require_true(insert_n_nodes(@mutable bufs.rows, 20u32));
+    require_true(bufs.rows.len == 20u64);
+    require_true(bufs.rows.page_count == 2u64);
+    require_true(bufs.rows.pending == 4u64);
+
+    // O(1) endpoint-only validation accepts empty span and a span crossing the page boundary (14..=19).
+    require_true(|stg|::sym_rows_contains_span(@bufs.rows, |stg|::sym_span_empty()));
+    let cross_page: |stg|::HandleSpan = |stg|::HandleSpan {
+        start: |stg|::SymbolHandle { arena_index: 14u32, generation: 1u32 },
+        count: 6u32
+    };
+    require_true(|stg|::sym_rows_contains_span(@bufs.rows, cross_page));
+
+    // Valid read returns exact node.
+    require_true(|stg|::sym_rows_get(@bufs.rows, |stg|::SymbolHandle { arena_index: 1u32, generation: 1u32 }, @mutable bufs.out_node));
+    require_true(bufs.out_node.name_id == 20u32);
+
+    // Negative twins: span running past len (18..=21), stale generation (gen=2), and invalid handle 0 are refused.
+    let past_end: |stg|::HandleSpan = |stg|::HandleSpan {
+        start: |stg|::SymbolHandle { arena_index: 18u32, generation: 1u32 },
+        count: 4u32
+    };
+    let wrong_gen: |stg|::HandleSpan = |stg|::HandleSpan {
+        start: |stg|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
+        count: 2u32
+    };
+    require_true(!|stg|::sym_rows_contains_span(@bufs.rows, past_end));
+    require_true(!|stg|::sym_rows_contains_span(@bufs.rows, wrong_gen));
+    require_true(!|stg|::sym_rows_is_valid(@bufs.rows, |stg|::sym_handle_invalid()));
+}
+
+public machine test_source_selection_and_toolchain_identities(
+    bufs: @mutable HierarchySelectionBufs
+)
+    satisfies HierarchySelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
+    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, true));
+    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_USER, 0u64, 2002u64, true));
+    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 303u64, 3003u64, true));
+
+    // Candidate starts with explicit selection matching backing's prefix, omitting file 0 and adding file 3.
+    |sel|::source_map_init(@mutable bufs.candidate, |sel|::SEL_EXPLICIT);
+    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, false));
+    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_USER, 0u64, 2002u64, true));
+    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 303u64, 3003u64, true));
+    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 404u64, 4004u64, true));
+
+    require_true(|sel|::source_map_retains_prefix(@bufs.backing, @bufs.candidate));
+    |sel|::build_selected_toolchain_identities(@bufs.candidate, @mutable bufs.toolchain_ids);
+    require_true(bufs.toolchain_ids.len == 2u64);
+    require_true(bufs.toolchain_ids.entries[0u64].source_id == 2u32 && bufs.toolchain_ids.entries[0u64].digest_tag == 303u64);
+    require_true(bufs.toolchain_ids.entries[1u64].source_id == 3u32 && bufs.toolchain_ids.entries[1u64].digest_tag == 404u64);
+
+    // Negative twin: mutating a backing prefix entry invalidates prefix retention.
+    bufs.candidate.files[1u64].content_hash = 9999u64;
+    require_true(!|sel|::source_map_retains_prefix(@bufs.backing, @bufs.candidate));
+}

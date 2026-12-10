@@ -1,0 +1,190 @@
+// Source map selection, prefix retention, and selected toolchain identity collection,
+// ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs`.
+
+public const SRC_MAX_FILES: u64 = 64u64;
+
+public const SEL_ALL: u8 = 0u8;
+public const SEL_EXPLICIT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_DEPENDENCY: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN: u8 = 2u8;
+
+public data SourceFileRow [copy] {
+    source_id: u32;
+    origin: u8;
+    digest_tag: u64;
+    content_hash: u64;
+}
+
+public data SourceSelection {
+    kind: u8;
+    flag_len: u64;
+    flags: [bool; 64];
+}
+
+public data SourceMapTable {
+    file_len: u64;
+    files: [SourceFileRow; 64];
+    selection: SourceSelection;
+}
+
+public data SelectedToolchainEntry [copy] {
+    source_id: u32;
+    digest_tag: u64;
+}
+
+public data SelectedToolchainList {
+    len: u64;
+    entries: [SelectedToolchainEntry; 64];
+}
+
+public machine source_map_init(
+    map: @mutable SourceMapTable,
+    selection_kind: u8
+) {
+    map.file_len = 0u64;
+    map.selection.kind = selection_kind;
+    map.selection.flag_len = 0u64;
+}
+
+public machine source_selection_includes(
+    sel: @SourceSelection,
+    source_id: u32
+) -> bool {
+    match sel.kind == SEL_ALL {
+        true -> true,
+        _ -> {
+            let idx: u64 = source_id as u64;
+            match idx < sel.flag_len && idx < SRC_MAX_FILES {
+                true -> sel.flags[idx],
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine source_map_push_file(
+    map: @mutable SourceMapTable,
+    origin: u8,
+    digest_tag: u64,
+    content_hash: u64,
+    selected: bool
+) -> bool {
+    let idx: u64 = map.file_len;
+    match idx < SRC_MAX_FILES {
+        false -> false,
+        true -> {
+            map.files[idx] = SourceFileRow {
+                source_id: idx as u32,
+                origin: origin,
+                digest_tag: digest_tag,
+                content_hash: content_hash
+            };
+            map.file_len = idx + 1u64;
+            match map.selection.kind == SEL_EXPLICIT {
+                true -> {
+                    map.selection.flags[idx] = selected;
+                    map.selection.flag_len = idx + 1u64;
+                },
+                _ -> {
+                }
+            };
+            true
+        }
+    }
+}
+
+// Verifies that `candidate` retains `backing`'s file coordinate prefix (matching `retains_source_storage`).
+public machine source_map_retains_prefix(
+    backing: @SourceMapTable,
+    candidate: @SourceMapTable
+) -> bool
+    terminates?
+{
+    let b_len: u64 = match backing.file_len <= SRC_MAX_FILES {
+        true -> backing.file_len,
+        _ -> SRC_MAX_FILES
+    };
+    let c_len: u64 = match candidate.file_len <= SRC_MAX_FILES {
+        true -> candidate.file_len,
+        _ -> SRC_MAX_FILES
+    };
+    transition c_len >= b_len {
+        false -> false,
+        true -> check(backing, candidate, 0u64, b_len)
+    }
+
+    machine check(
+        b: @SourceMapTable,
+        c: @SourceMapTable,
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i <= lim && lim <= SRC_MAX_FILES
+        terminates?
+    {
+        transition i < lim {
+            true -> {
+                let bf: SourceFileRow = b.files[i];
+                let cf: SourceFileRow = c.files[i];
+                let same: bool = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
+                transition same {
+                    true -> check(b, c, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Collects selected toolchain file identities in ascending `source_id` order (already sorted
+// by construction since `files` are indexed by `source_id`, matching `build_selected_toolchain_identities`).
+public machine build_selected_toolchain_identities(
+    map: @SourceMapTable,
+    out: @mutable SelectedToolchainList
+)
+    terminates?
+{
+    out.len = 0u64;
+    let lim: u64 = match map.file_len <= SRC_MAX_FILES {
+        true -> map.file_len,
+        _ -> SRC_MAX_FILES
+    };
+    scan(map, 0u64, lim, out)
+
+    machine scan(
+        m: @SourceMapTable,
+        i: u64,
+        n: u64,
+        dst: @mutable SelectedToolchainList
+    )
+        requires i <= n && n <= SRC_MAX_FILES
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                let row: SourceFileRow = m.files[i];
+                match row.origin == ORIGIN_TOOLCHAIN && source_selection_includes(@m.selection, row.source_id) {
+                    true -> {
+                        let olen: u64 = dst.len;
+                        match olen < SRC_MAX_FILES {
+                            true -> {
+                                dst.entries[olen] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
+                                dst.len = olen + 1u64;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                scan(m, i + 1u64, n, dst)
+            },
+            _ -> {
+            }
+        }
+    }
+}
