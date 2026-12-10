@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use machine_code::{
@@ -266,6 +266,21 @@ pub fn call_site_stack_contract(
     })
 }
 
+fn function_writes_units(
+    function: &post_allocation_machine::PostAllocationMachineFunction,
+    units: &[RegisterUnitId],
+) -> bool {
+    function
+        .instructions()
+        .flat_map(|instruction| {
+            instruction
+                .unit_defs
+                .iter()
+                .chain(&instruction.unit_clobbers)
+        })
+        .any(|unit| units.contains(unit))
+}
+
 pub fn body_writes_link_register(
     environment: &ValidatedTargetRegisterEnvironment,
     function: &post_allocation_machine::PostAllocationMachineFunction,
@@ -280,15 +295,7 @@ pub fn body_writes_link_register(
         .model()
         .view_named(view)
         .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?;
-    Ok(function
-        .instructions()
-        .flat_map(|instruction| {
-            instruction
-                .unit_defs
-                .iter()
-                .chain(&instruction.unit_clobbers)
-        })
-        .any(|unit| link.units.contains(unit)))
+    Ok(function_writes_units(function, &link.units))
 }
 
 pub fn contains_call(function: &post_allocation_machine::PostAllocationMachineFunction) -> bool {
@@ -307,21 +314,24 @@ pub fn contains_call(function: &post_allocation_machine::PostAllocationMachineFu
 pub fn stable_address_loans(
     function: &post_allocation_machine::PostAllocationMachineFunction,
 ) -> Vec<LocalStorageSlotId> {
-    function
-        .instructions()
-        .filter_map(|instruction| {
-            let Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
-            }) = instruction.address()
-            else {
-                return None;
-            };
-            (!matches!(slot, LocalStorageSlotId::Spill { .. })).then_some(slot)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    let mut loans = Vec::new();
+    for instruction in function.instructions() {
+        let Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            ..
+        }) = instruction.address()
+        else {
+            continue;
+        };
+        if !matches!(slot, LocalStorageSlotId::Spill { .. }) {
+            loans.push(slot);
+        }
+    }
+    if loans.len() > 1 {
+        loans.sort_unstable();
+        loans.dedup();
+    }
+    loans
 }
 
 pub fn unwind_restores(
@@ -352,6 +362,47 @@ pub fn unwind_restores(
             }),
     );
     restores
+}
+
+fn unwind_restores_match(
+    return_address: ReturnAddressFrameCustody,
+    callee_save_slots: &[CalleeSaveFrameSlot],
+    actual: &[FrameUnwindRestore],
+) -> bool {
+    let saved_link = match return_address {
+        ReturnAddressFrameCustody::SavedLinkRegister {
+            view,
+            frame_offset_bytes,
+            size_bytes,
+        } => Some(FrameUnwindRestore {
+            view,
+            frame_offset_bytes,
+            size_bytes: u64::from(size_bytes),
+        }),
+        ReturnAddressFrameCustody::CallerActivationStack { .. }
+        | ReturnAddressFrameCustody::LiveLinkRegister { .. } => None,
+    };
+    let expected_len = callee_save_slots.len() + usize::from(saved_link.is_some());
+    if actual.len() != expected_len {
+        return false;
+    }
+    let rest = if let Some(expected_link) = saved_link {
+        if actual[0] != expected_link {
+            return false;
+        }
+        &actual[1..]
+    } else {
+        actual
+    };
+    callee_save_slots
+        .iter()
+        .rev()
+        .zip(rest)
+        .all(|(slot, restore)| {
+            restore.view == slot.storage_view
+                && restore.frame_offset_bytes == slot.frame_offset_bytes
+                && restore.size_bytes == slot.size_bytes
+        })
 }
 
 pub fn committed_extent(row: &FunctionTargetFrameLayout) -> Option<u64> {
@@ -494,6 +545,14 @@ fn reconstruct_storage_functions(
         .functions
         .iter()
         .map(|function| {
+            if function.modified_units.is_empty() {
+                return Ok(FunctionNonAuthoritativeCalleeSaveStorage {
+                    machine: function.machine,
+                    abstract_area_bytes: 0,
+                    abstract_area_alignment: 1,
+                    slots: Vec::new(),
+                });
+            }
             let mut modified = BTreeMap::<
                 PreservationStorageGroupId,
                 Vec<AllocatedCalleeSavedUnitRequirement>,
@@ -504,7 +563,7 @@ fn reconstruct_storage_functions(
                 )?;
                 modified.entry(group).or_default().push(requirement.clone());
             }
-            let mut slots = Vec::new();
+            let mut slots = Vec::with_capacity(modified.len());
             let mut extent = 0_u64;
             let mut max_alignment = 1_u64;
             for group in &catalog.catalog().groups {
@@ -613,6 +672,24 @@ pub fn prepare_frame_demands(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
+    let link_units: Option<&[RegisterUnitId]> = if machine.functions.is_empty() {
+        None
+    } else {
+        let policy = frame_unwind_policy(environment.target())
+            .ok_or(TargetFrameLayoutError::UnsupportedTarget)?;
+        match policy.continuation {
+            FrameContinuationCustody::LinkRegister { view, .. } => Some(
+                environment
+                    .physical()
+                    .model()
+                    .view_named(view)
+                    .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
+                    .units
+                    .as_slice(),
+            ),
+            FrameContinuationCustody::CallerActivationStack { .. } => None,
+        }
+    };
     Ok(MachineFrameDemands {
         plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),
@@ -628,7 +705,8 @@ pub fn prepare_frame_demands(
                 Ok(FunctionFrameDemands {
                     machine: function.machine,
                     contains_call: contains_call(function),
-                    writes_link_register: body_writes_link_register(environment, function)?,
+                    writes_link_register: link_units
+                        .is_some_and(|units| function_writes_units(function, units)),
                     stable_address_loans: stable_address_loans(function),
                     local_storage_slots: function.local_storage_slots.clone(),
                     outgoing_arguments: function.outgoing_arguments.clone(),
@@ -745,6 +823,35 @@ fn validate_frame_layout_plan(
     }
     let call_site =
         call_site_stack_contract(environment, required.abi).ok_or(Error::UnsupportedTarget)?;
+    if current.functions.is_empty() {
+        return Ok(());
+    }
+    let unwind = frame_unwind_policy(environment.target()).ok_or(Error::UnsupportedTarget)?;
+    if unwind.abi != required.abi {
+        return Err(Error::UnsupportedTarget);
+    }
+    let probe_interval =
+        stack_commit_granule_bytes(environment.target()).ok_or(Error::UnsupportedTarget)?;
+    let red_zone_capacity = u64::from(
+        selected_abi_preservation(environment)
+            .map_err(|_| Error::UnsupportedTarget)?
+            .convention
+            .red_zone_bytes,
+    );
+    let physical = environment.physical().model();
+    let stack = physical
+        .view_named(unwind.stack_pointer_view)
+        .ok_or(Error::MissingStackPointerView)?
+        .id;
+    let link_register = match unwind.continuation {
+        FrameContinuationCustody::LinkRegister { view, .. } => Some(
+            physical
+                .view_named(view)
+                .ok_or(Error::MissingLinkRegisterView)?
+                .id,
+        ),
+        FrameContinuationCustody::CallerActivationStack { .. } => None,
+    };
     for (((source, requirement), storage), row) in current
         .functions
         .iter()
@@ -800,10 +907,6 @@ fn validate_frame_layout_plan(
         }
         if row.local_storage_slots.len() != source.local_storage_slots.len() {
             return Err(Error::NonCanonicalLayout);
-        }
-        let unwind = frame_unwind_policy(environment.target()).ok_or(Error::UnsupportedTarget)?;
-        if unwind.abi != required.abi {
-            return Err(Error::UnsupportedTarget);
         }
         let preservation_alignment = storage
             .slots
@@ -930,23 +1033,14 @@ fn validate_frame_layout_plan(
         }
         let resident = row.red_zone_resident_bytes;
         let committed = committed_extent(row).ok_or(Error::NonCanonicalLayout)?;
-        if resident != 0 {
-            let capacity = u64::from(
-                selected_abi_preservation(environment)
-                    .map_err(|_| Error::UnsupportedTarget)?
-                    .convention
-                    .red_zone_bytes,
-            );
-            if required.abi != FrameAbiPreservationConvention::SystemVAMD64
+        if resident != 0
+            && (required.abi != FrameAbiPreservationConvention::SystemVAMD64
                 || calls
                 || !storage.slots.is_empty()
-                || row.frame_size_bytes > capacity
-            {
-                return Err(Error::NonCanonicalLayout);
-            }
+                || row.frame_size_bytes > red_zone_capacity)
+        {
+            return Err(Error::NonCanonicalLayout);
         }
-        let probe_interval =
-            stack_commit_granule_bytes(environment.target()).ok_or(Error::UnsupportedTarget)?;
         let touches = u64::from(row.stack_probe.touches);
         if row.stack_probe.interval_bytes != probe_interval
             || (touches == 0) != (committed <= probe_interval)
@@ -990,11 +1084,6 @@ fn validate_frame_layout_plan(
         {
             return Err(Error::NonCanonicalLayout);
         }
-        let physical = environment.physical().model();
-        let stack = physical
-            .view_named(unwind.stack_pointer_view)
-            .ok_or(Error::MissingStackPointerView)?
-            .id;
         if row.stack_pointer != stack || !unwind.continuation.admits(row.return_address) {
             return Err(Error::NonCanonicalLayout);
         }
@@ -1030,13 +1119,9 @@ fn validate_frame_layout_plan(
                 }
             }
             FrameContinuationCustody::LinkRegister {
-                view,
-                saved_size_bytes,
+                saved_size_bytes, ..
             } => {
-                let link = physical
-                    .view_named(view)
-                    .ok_or(Error::MissingLinkRegisterView)?
-                    .id;
+                let link = link_register.expect("link register resolved for LinkRegister custody");
                 let saved_size = u64::from(saved_size_bytes);
                 if saves_link {
                     let ReturnAddressFrameCustody::SavedLinkRegister {
@@ -1076,9 +1161,11 @@ fn validate_frame_layout_plan(
                 }
             }
         }
-        let restores = unwind_restores(row.return_address, &row.callee_save_slots);
-        if row.unwind.restores != restores
-            || row.unwind.released_bytes != committed
+        if !unwind_restores_match(
+            row.return_address,
+            &row.callee_save_slots,
+            &row.unwind.restores,
+        ) || row.unwind.released_bytes != committed
             || row.unwind.return_address != row.return_address
         {
             return Err(Error::NonCanonicalLayout);
@@ -1087,25 +1174,27 @@ fn validate_frame_layout_plan(
     Ok(())
 }
 
-pub fn minimal_aligned_extent(used: u64, extent: u64, alignment: u64, residue: u64) -> bool {
-    extent
-        .checked_sub(used)
-        .is_some_and(|padding| padding < alignment)
-        && extent % alignment == residue
+pub const fn minimal_aligned_extent(used: u64, extent: u64, alignment: u64, residue: u64) -> bool {
+    match extent.checked_sub(used) {
+        Some(padding) => padding < alignment && extent % alignment == residue,
+        None => false,
+    }
 }
 
-pub fn save_region_is_disjoint(
+pub const fn save_region_is_disjoint(
     offset: u64,
     size: u64,
     alignment: u64,
     outgoing: u64,
     end: u64,
 ) -> bool {
-    size != 0
-        && alignment != 0
-        && offset.is_multiple_of(alignment)
-        && offset >= outgoing
-        && offset.checked_add(size).is_some_and(|limit| limit <= end)
+    if size == 0 || alignment == 0 || !offset.is_multiple_of(alignment) || offset < outgoing {
+        return false;
+    }
+    match offset.checked_add(size) {
+        Some(limit) => limit <= end,
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -1276,5 +1365,46 @@ mod tests {
             assert_eq!(stack_commit_granule_bytes(target), None, "{target:?}");
             assert_eq!(frame_protocol_codec(target), None, "{target:?}");
         }
+    }
+
+    #[test]
+    fn zero_alloc_unwind_restores_match_and_const_geometry_helpers() {
+        use super::{
+            CalleeSaveFrameSlot, NonAuthoritativeCalleeSaveSlotId, ReturnAddressFrameCustody,
+            minimal_aligned_extent, save_region_is_disjoint, unwind_restores,
+            unwind_restores_match,
+        };
+        use register_model::RegisterViewId;
+
+        assert!(minimal_aligned_extent(16, 24, 16, 8));
+        assert!(!minimal_aligned_extent(16, 40, 16, 8));
+        assert!(save_region_is_disjoint(32, 8, 8, 32, 48));
+        assert!(!save_region_is_disjoint(36, 8, 8, 32, 48));
+
+        let ret = ReturnAddressFrameCustody::SavedLinkRegister {
+            view: RegisterViewId(30),
+            frame_offset_bytes: 16,
+            size_bytes: 8,
+        };
+        let slots = [
+            CalleeSaveFrameSlot {
+                abstract_slot: NonAuthoritativeCalleeSaveSlotId(0),
+                storage_view: RegisterViewId(19),
+                frame_offset_bytes: 0,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+            CalleeSaveFrameSlot {
+                abstract_slot: NonAuthoritativeCalleeSaveSlotId(1),
+                storage_view: RegisterViewId(20),
+                frame_offset_bytes: 8,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+        ];
+        let mut expected = unwind_restores(ret, &slots);
+        assert!(unwind_restores_match(ret, &slots, &expected));
+        expected.swap(1, 2);
+        assert!(!unwind_restores_match(ret, &slots, &expected));
     }
 }

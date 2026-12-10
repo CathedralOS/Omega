@@ -1,0 +1,755 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission/src/frame_layout.rs`.
+// Frame unwind policies, call-site stack contracts, minimal-aligned extent equations,
+// disjoint callee-save regions, red-zone eligibility, stack probes, zero-alloc unwind
+// restore verification, and callee-save storage work usage accounting.
+
+use frame_protocol.omg as fp;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+public const MAX_FRAME_BYTES: u64 = 2147483647u64; // i32::MAX
+
+// FrameContinuationCustody kinds.
+public const CUSTODY_CALLER_ACTIVATION_STACK: u8 = 0u8;
+public const CUSTODY_LINK_REGISTER: u8 = 1u8;
+
+// ReturnAddressFrameCustody kinds.
+public const RET_CALLER_ACTIVATION_STACK: u8 = 0u8;
+public const RET_LIVE_LINK_REGISTER: u8 = 1u8;
+public const RET_SAVED_LINK_REGISTER: u8 = 2u8;
+
+// FramePreservationPlacement kinds.
+public const PRESERVATION_ABOVE_LOCALS: u8 = 0u8;
+public const PRESERVATION_BELOW_LOCALS: u8 = 1u8;
+
+// Stack pointer / link register view tags.
+public const VIEW_RSP: u8 = 1u8;
+public const VIEW_SP: u8 = 2u8;
+public const VIEW_X30: u8 = 3u8;
+
+// TargetFrameLayoutError status codes.
+public const FRAME_OK: u8 = 0u8;
+public const FRAME_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const FRAME_ERR_GEOMETRY_OVERFLOW: u8 = 2u8;
+public const FRAME_ERR_NON_CANONICAL_LAYOUT: u8 = 3u8;
+public const FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT: u8 = 4u8;
+
+public data FrameUnwindPolicy [copy] {
+    abi: u8;
+    stack_pointer_view: u8;
+    continuation_kind: u8;
+    link_register_view: u8;
+    return_address_size_bytes: u16;
+    preservation: u8;
+}
+
+public data FrameUnwindPolicyResult [copy] {
+    supported: bool;
+    policy: FrameUnwindPolicy;
+}
+
+public data CallSiteStackContract [copy] {
+    stack_alignment_bytes: u16;
+    entry_residue_bytes: u64;
+}
+
+public data CallSiteStackContractResult [copy] {
+    supported: bool;
+    contract: CallSiteStackContract;
+}
+
+public data CommittedExtentResult [copy] {
+    valid: bool;
+    committed_bytes: u64;
+}
+
+public data CalleeSaveSlotSpec [copy] {
+    abstract_slot: u16;
+    storage_view: u32;
+    abstract_offset_bytes: u64;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+}
+
+public data UnwindRestoreSpec [copy] {
+    view: u32;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data ReturnAddressSpec [copy] {
+    kind: u8;
+    view: u32;
+    frame_offset_bytes: u64;
+    size_bytes: u16;
+}
+
+public data StorageWorkUsage [copy] {
+    ok: bool;
+    rule_evaluations: u64;
+    candidates: u64;
+    validation_steps: u64;
+    commits: u64;
+    iterations: u64;
+}
+
+public data FrameGeometrySpec [copy] {
+    target: |fp|::NativeTargetSpec;
+    contains_call: bool;
+    writes_link_register: bool;
+    canonical_saved_ret_policy: bool;
+    outgoing_bytes: u64;
+    local_area_bytes: u64;
+    callee_save_area_bytes: u64;
+    callee_save_alignment: u64;
+    callee_save_count: u64;
+    all_locals_are_spills: bool;
+    locals_need_aligned_activation: bool;
+    red_zone_resident_bytes: u64;
+    red_zone_capacity_bytes: u64;
+    frame_size_bytes: u64;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+    return_address: ReturnAddressSpec;
+}
+
+public machine is_power_of_two(
+    n: u64
+) -> bool
+    reaches none
+{
+    n > 0u64 && (n & (n - 1u64)) == 0u64
+}
+
+public machine continuation_admits(
+    continuation_kind: u8,
+    return_address_kind: u8
+) -> bool
+    reaches none
+{
+    transition {
+        continuation_kind == CUSTODY_CALLER_ACTIVATION_STACK -> (return_address_kind == RET_CALLER_ACTIVATION_STACK),
+        continuation_kind == CUSTODY_LINK_REGISTER -> (return_address_kind == RET_LIVE_LINK_REGISTER || return_address_kind == RET_SAVED_LINK_REGISTER),
+        _ -> false
+    }
+}
+
+public machine frame_unwind_policy(
+    target: |fp|::NativeTargetSpec
+) -> FrameUnwindPolicyResult
+    reaches none
+{
+    let empty: FrameUnwindPolicy = FrameUnwindPolicy {
+        abi: |fp|::ABI_NONE,
+        stack_pointer_view: 0u8,
+        continuation_kind: 0u8,
+        link_register_view: 0u8,
+        return_address_size_bytes: 0u16,
+        preservation: PRESERVATION_ABOVE_LOCALS
+    };
+    let abi: u8 = |fp|::frame_abi_preservation_convention(target);
+    transition abi == |fp|::ABI_NONE {
+        true -> FrameUnwindPolicyResult { supported: false, policy: empty },
+        _ -> {
+            let preservation: u8 = match abi == |fp|::ABI_DARWIN_AAPCS64 && target.object_format == |fp|::FMT_COFF {
+                true -> PRESERVATION_BELOW_LOCALS,
+                false -> PRESERVATION_ABOVE_LOCALS
+            };
+            transition abi == |fp|::ABI_SYSTEM_V_AMD64 || abi == |fp|::ABI_MICROSOFT_X64 {
+                true ->
+                    FrameUnwindPolicyResult {
+                        supported: true,
+                        policy: FrameUnwindPolicy {
+                            abi: abi,
+                            stack_pointer_view: VIEW_RSP,
+                            continuation_kind: CUSTODY_CALLER_ACTIVATION_STACK,
+                            link_register_view: 0u8,
+                            return_address_size_bytes: 8u16,
+                            preservation: preservation
+                        }
+                    },
+                _ ->
+                    FrameUnwindPolicyResult {
+                        supported: true,
+                        policy: FrameUnwindPolicy {
+                            abi: abi,
+                            stack_pointer_view: VIEW_SP,
+                            continuation_kind: CUSTODY_LINK_REGISTER,
+                            link_register_view: VIEW_X30,
+                            return_address_size_bytes: 8u16,
+                            preservation: preservation
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine call_site_stack_contract(
+    target: |fp|::NativeTargetSpec,
+    abi: u8
+) -> CallSiteStackContractResult
+    reaches none
+{
+    let empty: CallSiteStackContract = CallSiteStackContract { stack_alignment_bytes: 0u16, entry_residue_bytes: 0u64 };
+    let target_abi: u8 = |fp|::frame_abi_preservation_convention(target);
+    let pair_ok: bool = target_abi != |fp|::ABI_NONE && ((target.arch == |fp|::ARCH_X86_64 && (abi == |fp|::ABI_SYSTEM_V_AMD64 || abi == |fp|::ABI_MICROSOFT_X64))
+        || (target.arch == |fp|::ARCH_AARCH64 && (abi == |fp|::ABI_AAPCS64 || abi == |fp|::ABI_DARWIN_AAPCS64)));
+    transition pair_ok {
+        false -> CallSiteStackContractResult { supported: false, contract: empty },
+        true ->
+            CallSiteStackContractResult {
+                supported: true,
+                contract: CallSiteStackContract {
+                    stack_alignment_bytes: 16u16,
+                    entry_residue_bytes: |fp|::call_entry_stack_residue_bytes(target)
+                }
+            }
+    }
+}
+
+public machine minimal_aligned_extent(
+    used: u64,
+    extent: u64,
+    alignment: u64,
+    residue: u64
+) -> bool
+    reaches none
+{
+    transition alignment > 0u64 && extent >= used {
+        false -> false,
+        true -> {
+            let padding: u64 = extent - used;
+            padding < alignment && (extent % alignment) == residue
+        }
+    }
+}
+
+public machine save_region_is_disjoint(
+    offset: u64,
+    size: u64,
+    alignment: u64,
+    outgoing: u64,
+    end: u64
+) -> bool
+    reaches none
+{
+    transition size > 0u64 && alignment > 0u64 && offset >= outgoing && size <= U64_MAX - offset {
+        false -> false,
+        true -> ((offset % alignment) == 0u64 && (offset + size) <= end)
+    }
+}
+
+public machine committed_extent(
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    contains_call: bool,
+    callee_save_count: u64,
+    all_locals_are_spills: bool
+) -> CommittedExtentResult
+    reaches none
+{
+    transition red_zone_resident_bytes <= frame_size_bytes {
+        false -> CommittedExtentResult { valid: false, committed_bytes: 0u64 },
+        true -> {
+            let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
+            transition red_zone_resident_bytes == 0u64 {
+                true -> CommittedExtentResult { valid: true, committed_bytes: committed },
+                _ -> {
+                    let ok: bool = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills;
+                    CommittedExtentResult { valid: ok, committed_bytes: committed }
+                }
+            }
+        }
+    }
+}
+
+data CheckedMulU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> CheckedMulU64
+    reaches none
+{
+    let mask32: u64 = 4294967295u64;
+    let a_lo: u64 = a & mask32;
+    let a_hi: u64 = a >> 32u64;
+    let b_lo: u64 = b & mask32;
+    let b_hi: u64 = b >> 32u64;
+    transition a_hi > 0u64 && b_hi > 0u64 {
+        true -> CheckedMulU64 { ok: false, value: 0u64 },
+        _ -> {
+            let mid: u64 = match a_hi == 0u64 {
+                true -> a_lo * b_hi,
+                false -> a_hi * b_lo
+            };
+            transition mid > mask32 {
+                true -> CheckedMulU64 { ok: false, value: 0u64 },
+                _ -> {
+                    let lo_prod: u64 = a_lo * b_lo;
+                    let mid_shifted: u64 = mid << 32u64;
+                    transition lo_prod <= U64_MAX - mid_shifted {
+                        false -> CheckedMulU64 { ok: false, value: 0u64 },
+                        true -> CheckedMulU64 { ok: true, value: mid_shifted + lo_prod }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_stack_probe_plan(
+    committed: u64,
+    expected_interval: u64,
+    actual_interval: u64,
+    touches: u32
+) -> bool
+    reaches none
+{
+    let touches_u64: u64 = touches as u64;
+    transition expected_interval > 0u64 && actual_interval == expected_interval {
+        false -> false,
+        true -> {
+            transition touches_u64 == 0u64 {
+                true -> (committed <= expected_interval),
+                _ -> {
+                    transition committed <= expected_interval {
+                        true -> false,
+                        _ -> {
+                            let cov: CheckedMulU64 = checked_mul_u64(touches_u64, expected_interval);
+                            let prev_cov: CheckedMulU64 = checked_mul_u64(touches_u64 - 1u64, expected_interval);
+                            cov.ok && prev_cov.ok && cov.value >= committed && prev_cov.value < committed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_red_zone(
+    abi: u8,
+    contains_call: bool,
+    callee_save_count: u64,
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    red_zone_capacity_bytes: u64
+) -> bool
+    reaches none
+{
+    transition red_zone_resident_bytes == 0u64 {
+        true -> true,
+        _ -> (abi == |fp|::ABI_SYSTEM_V_AMD64 && !contains_call && callee_save_count == 0u64 && frame_size_bytes <= red_zone_capacity_bytes)
+    }
+}
+
+// Zero-allocation exact verifier matching `unwind_restores(return_address, callee_save_slots) == expected`.
+public machine unwind_restores_match(
+    return_address: ReturnAddressSpec,
+    callee_save_slots: @[CalleeSaveSlotSpec],
+    expected: @[UnwindRestoreSpec]
+) -> bool
+    reaches none
+{
+    let has_saved_link: bool = return_address.kind == RET_SAVED_LINK_REGISTER;
+    let extra: u64 = match has_saved_link {
+        true -> 1u64,
+        false -> 0u64
+    };
+    transition callee_save_slots.length <= U64_MAX - extra && expected.length == callee_save_slots.length + extra {
+        false -> false,
+        true -> {
+            let link_ok: bool = match has_saved_link {
+                false -> true,
+                true ->
+                    (expected[0].view == return_address.view && expected[0].frame_offset_bytes == return_address.frame_offset_bytes && expected[0].size_bytes == (return_address.size_bytes as u64))
+            };
+            transition link_ok {
+                false -> false,
+                true -> check_slots_rev(callee_save_slots, expected, extra, 0u64)
+            }
+        }
+    }
+
+    machine check_slots_rev(
+        slots: @[CalleeSaveSlotSpec],
+        expected: @[UnwindRestoreSpec],
+        base: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= slots.length, base <= expected.length, slots.length <= expected.length - base
+        reaches none
+        terminates by slots.length - idx
+    {
+        transition idx < slots.length {
+            false -> true,
+            true -> {
+                let rev_idx: u64 = (slots.length - 1u64) - idx;
+                let s: CalleeSaveSlotSpec = slots[rev_idx];
+                let e: UnwindRestoreSpec = expected[base + idx];
+                let matches: bool = e.view == s.storage_view && e.frame_offset_bytes == s.frame_offset_bytes && e.size_bytes == s.size_bytes;
+                transition matches {
+                    false -> false,
+                    true -> check_slots_rev(slots, expected, base, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data CheckedSum [copy] {
+    ok: bool;
+    value: u64;
+}
+
+// 1:1 port of `storage_usage` in `frame_layout.rs`.
+public machine compute_storage_work_usage(
+    f: u64,
+    g: u64,
+    u: u64,
+    m: u64,
+    w: u64,
+    s: u64
+) -> StorageWorkUsage
+    reaches none
+{
+    let zero: StorageWorkUsage = StorageWorkUsage {
+        ok: false,
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        validation_steps: 0u64,
+        commits: 0u64,
+        iterations: 0u64
+    };
+    let r1: CheckedSum = add3(1u64, f, m);
+    let c1: CheckedSum = add2(g, m);
+    let v1: CheckedSum = add7(1u64, g, u, f, m, w, s);
+    let cm1: CheckedSum = add5(1u64, f, s, m, w);
+    let it1: CheckedSum = add6(1u64, g, u, f, m, w);
+    transition r1.ok && c1.ok && v1.ok && cm1.ok && it1.ok {
+        false -> zero,
+        true ->
+            StorageWorkUsage {
+                ok: true,
+                rule_evaluations: r1.value,
+                candidates: c1.value,
+                validation_steps: v1.value,
+                commits: cm1.value,
+                iterations: it1.value
+            }
+    }
+
+    machine add2(
+        a: u64,
+        b: u64
+    ) -> CheckedSum
+        reaches none
+    {
+        transition b <= U64_MAX - a {
+            false -> CheckedSum { ok: false, value: 0u64 },
+            true -> CheckedSum { ok: true, value: a + b }
+        }
+    }
+
+    machine add3(
+        a: u64,
+        b: u64,
+        c: u64
+    ) -> CheckedSum
+        reaches none
+    {
+        let ab: CheckedSum = add2(a, b);
+        transition ab.ok {
+            false -> ab,
+            true -> add2(ab.value, c)
+        }
+    }
+
+    machine add5(
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+        e: u64
+    ) -> CheckedSum
+        reaches none
+    {
+        let s1: CheckedSum = add3(a, b, c);
+        let s2: CheckedSum = add2(d, e);
+        transition s1.ok && s2.ok {
+            false -> CheckedSum { ok: false, value: 0u64 },
+            true -> add2(s1.value, s2.value)
+        }
+    }
+
+    machine add6(
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+        e: u64,
+        k: u64
+    ) -> CheckedSum
+        reaches none
+    {
+        let s1: CheckedSum = add3(a, b, c);
+        let s2: CheckedSum = add3(d, e, k);
+        transition s1.ok && s2.ok {
+            false -> CheckedSum { ok: false, value: 0u64 },
+            true -> add2(s1.value, s2.value)
+        }
+    }
+
+    machine add7(
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+        e: u64,
+        k: u64,
+        l: u64
+    ) -> CheckedSum
+        reaches none
+    {
+        let s1: CheckedSum = add6(a, b, c, d, e, k);
+        transition s1.ok {
+            false -> s1,
+            true -> add2(s1.value, l)
+        }
+    }
+}
+
+machine align_up_checked(
+    value: u64,
+    alignment: u64
+) -> CheckedMulU64
+    reaches none
+{
+    transition alignment == 0u64 {
+        true -> CheckedMulU64 { ok: false, value: 0u64 },
+        _ -> {
+            let rem: u64 = value % alignment;
+            let pad: u64 = match rem == 0u64 || rem >= alignment {
+                true -> 0u64,
+                false -> alignment - rem
+            };
+            transition pad <= U64_MAX - value {
+                false -> CheckedMulU64 { ok: false, value: 0u64 },
+                true -> CheckedMulU64 { ok: true, value: value + pad }
+            }
+        }
+    }
+}
+
+// Validates core single-function frame geometry equations (AboveLocals & BelowLocals).
+public machine validate_function_frame_geometry(
+    spec: FrameGeometrySpec,
+    callee_save_slots: @[CalleeSaveSlotSpec],
+    expected_restores: @[UnwindRestoreSpec]
+) -> u8
+    reaches none
+{
+    let unwind_res: FrameUnwindPolicyResult = frame_unwind_policy(spec.target);
+    transition unwind_res.supported {
+        false -> FRAME_ERR_UNSUPPORTED_TARGET,
+        true -> {
+            let unwind: FrameUnwindPolicy = unwind_res.policy;
+            let contract_res: CallSiteStackContractResult = call_site_stack_contract(spec.target, unwind.abi);
+            transition contract_res.supported {
+                false -> FRAME_ERR_UNSUPPORTED_TARGET,
+                true -> {
+                    let contract: CallSiteStackContract = contract_res.contract;
+                    let shadow: u64 = match spec.contains_call && unwind.abi == |fp|::ABI_MICROSOFT_X64 {
+                        true -> 32u64,
+                        false -> 0u64
+                    };
+                    transition spec.outgoing_bytes < shadow || !is_power_of_two(spec.callee_save_alignment) || spec.callee_save_alignment < 8u64 {
+                        true -> FRAME_ERR_NON_CANONICAL_LAYOUT,
+                        _ -> validate_geometry_body(spec, unwind, contract, callee_save_slots, expected_restores)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_geometry_body(
+    spec: FrameGeometrySpec,
+    unwind: FrameUnwindPolicy,
+    contract: CallSiteStackContract,
+    callee_save_slots: @[CalleeSaveSlotSpec],
+    expected_restores: @[UnwindRestoreSpec]
+) -> u8
+    reaches none
+{
+    transition spec.frame_size_bytes > MAX_FRAME_BYTES {
+        true -> FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT,
+        _ -> {
+            let comm: CommittedExtentResult = committed_extent(
+                spec.frame_size_bytes,
+                spec.red_zone_resident_bytes,
+                spec.contains_call,
+                spec.callee_save_count,
+                spec.all_locals_are_spills
+            );
+            let rz_ok: bool = validate_red_zone(
+                unwind.abi,
+                spec.contains_call,
+                spec.callee_save_count,
+                spec.frame_size_bytes,
+                spec.red_zone_resident_bytes,
+                spec.red_zone_capacity_bytes
+            );
+            let granule: u64 = |fp|::stack_commit_granule_bytes(spec.target);
+            let probe_ok: bool = comm.valid && validate_stack_probe_plan(comm.committed_bytes, granule, spec.probe_interval_bytes, spec.probe_touches);
+            let cont_ok: bool = continuation_admits(unwind.continuation_kind, spec.return_address.kind);
+            let restores_ok: bool = unwind_restores_match(spec.return_address, callee_save_slots, expected_restores);
+            transition comm.valid && rz_ok && probe_ok && cont_ok && restores_ok {
+                false -> FRAME_ERR_NON_CANONICAL_LAYOUT,
+                true -> check_layout_regions(spec, unwind, contract, comm.committed_bytes)
+            }
+        }
+    }
+}
+
+machine check_layout_regions(
+    spec: FrameGeometrySpec,
+    unwind: FrameUnwindPolicy,
+    contract: CallSiteStackContract,
+    committed: u64
+) -> u8
+    reaches none
+{
+    let saves_link: bool = unwind.continuation_kind == CUSTODY_LINK_REGISTER && (spec.contains_call || spec.writes_link_register || spec.canonical_saved_ret_policy);
+
+    transition unwind.preservation == PRESERVATION_BELOW_LOCALS {
+        true -> {
+            // Windows ARM64: outgoing -> aligned preservation area -> saved link -> locals.
+            let pres_off_res: CheckedMulU64 = match spec.callee_save_count == 0u64 {
+                true -> CheckedMulU64 { ok: true, value: spec.outgoing_bytes },
+                false -> align_up_checked(spec.outgoing_bytes, spec.callee_save_alignment)
+            };
+            transition pres_off_res.ok && spec.callee_save_area_bytes <= U64_MAX - pres_off_res.value {
+                false -> FRAME_ERR_GEOMETRY_OVERFLOW,
+                true -> {
+                    let area_end: u64 = pres_off_res.value + spec.callee_save_area_bytes;
+                    let locals_start_res: CheckedMulU64 = match saves_link {
+                        false -> CheckedMulU64 { ok: true, value: area_end },
+                        true -> {
+                            let sz: u64 = unwind.return_address_size_bytes as u64;
+                            let al: CheckedMulU64 = align_up_checked(area_end, sz);
+                            match al.ok && sz <= U64_MAX - al.value {
+                                true -> CheckedMulU64 { ok: true, value: al.value + sz },
+                                false -> CheckedMulU64 { ok: false, value: 0u64 }
+                            }
+                        }
+                    };
+                    transition locals_start_res.ok && spec.local_area_bytes <= U64_MAX - locals_start_res.value {
+                        false -> FRAME_ERR_GEOMETRY_OVERFLOW,
+                        true -> {
+                            let frame_extent: u64 = locals_start_res.value + spec.local_area_bytes;
+                            check_link_or_stack_custody(spec, unwind, contract, area_end, frame_extent, committed, saves_link)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            // AboveLocals: outgoing -> locals -> aligned preservation area -> (saved link).
+            transition spec.local_area_bytes <= U64_MAX - spec.outgoing_bytes {
+                false -> FRAME_ERR_GEOMETRY_OVERFLOW,
+                true -> {
+                    let local_extent: u64 = spec.outgoing_bytes + spec.local_area_bytes;
+                    let pres_off_res: CheckedMulU64 = match spec.local_area_bytes == 0u64 && spec.callee_save_count == 0u64 {
+                        true -> CheckedMulU64 { ok: true, value: spec.outgoing_bytes },
+                        false -> align_up_checked(local_extent, spec.callee_save_alignment)
+                    };
+                    transition pres_off_res.ok && spec.callee_save_area_bytes <= U64_MAX - pres_off_res.value {
+                        false -> FRAME_ERR_GEOMETRY_OVERFLOW,
+                        true -> {
+                            let area_end: u64 = pres_off_res.value + spec.callee_save_area_bytes;
+                            check_link_or_stack_custody(spec, unwind, contract, area_end, area_end, committed, saves_link)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_link_or_stack_custody(
+    spec: FrameGeometrySpec,
+    unwind: FrameUnwindPolicy,
+    contract: CallSiteStackContract,
+    area: u64,
+    frame_extent: u64,
+    committed: u64,
+    saves_link: bool
+) -> u8
+    reaches none
+{
+    let stack_align: u64 = contract.stack_alignment_bytes as u64;
+    transition unwind.continuation_kind == CUSTODY_CALLER_ACTIVATION_STACK {
+        true -> {
+            let needs_full: bool = spec.contains_call || spec.locals_need_aligned_activation || (unwind.abi == |fp|::ABI_MICROSOFT_X64 && area != 0u64);
+            let align: u64 = match needs_full {
+                true -> stack_align,
+                false -> 8u64
+            };
+            let residue: u64 = match needs_full {
+                true -> contract.entry_residue_bytes,
+                false -> 0u64
+            };
+            let ok: bool = minimal_aligned_extent(area, spec.frame_size_bytes, align, residue) && spec.return_address.frame_offset_bytes == committed
+                && spec.return_address.size_bytes == unwind.return_address_size_bytes;
+            transition ok {
+                true -> FRAME_OK,
+                _ -> FRAME_ERR_NON_CANONICAL_LAYOUT
+            }
+        },
+        _ -> {
+            transition saves_link {
+                true -> {
+                    let saved_sz: u64 = unwind.return_address_size_bytes as u64;
+                    transition spec.return_address.kind == RET_SAVED_LINK_REGISTER && spec.return_address.size_bytes == unwind.return_address_size_bytes
+                            && saved_sz <= U64_MAX - spec.return_address.frame_offset_bytes {
+                        false -> FRAME_ERR_NON_CANONICAL_LAYOUT,
+                        true -> {
+                            let link_end: u64 = spec.return_address.frame_offset_bytes + saved_sz;
+                            let used: u64 = match link_end > frame_extent {
+                                true -> link_end,
+                                false -> frame_extent
+                            };
+                            let ok: bool = minimal_aligned_extent(area, spec.return_address.frame_offset_bytes, saved_sz, 0u64) && minimal_aligned_extent(
+                                used,
+                                spec.frame_size_bytes,
+                                stack_align,
+                                0u64
+                            );
+                            transition ok {
+                                true -> FRAME_OK,
+                                _ -> FRAME_ERR_NON_CANONICAL_LAYOUT
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let ok: bool = spec.return_address.kind == RET_LIVE_LINK_REGISTER && minimal_aligned_extent(
+                        frame_extent,
+                        spec.frame_size_bytes,
+                        stack_align,
+                        0u64
+                    );
+                    transition ok {
+                        true -> FRAME_OK,
+                        _ -> FRAME_ERR_NON_CANONICAL_LAYOUT
+                    }
+                }
+            }
+        }
+    }
+}

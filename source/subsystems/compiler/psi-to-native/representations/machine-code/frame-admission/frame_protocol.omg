@@ -1,0 +1,193 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission/src/frame_protocol.rs`
+// plus target ABI, granule, and call-entry stack residue queries.
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const FMT_ELF: u8 = 0u8;
+public const FMT_MACHO: u8 = 1u8;
+public const FMT_COFF: u8 = 2u8;
+public const FMT_WASM_MODULE: u8 = 3u8;
+public const FMT_WASM_COMPONENT: u8 = 4u8;
+
+public const ABI_NONE: u8 = 0u8;
+public const ABI_SYSTEM_V_AMD64: u8 = 1u8;
+public const ABI_MICROSOFT_X64: u8 = 2u8;
+public const ABI_AAPCS64: u8 = 3u8;
+public const ABI_DARWIN_AAPCS64: u8 = 4u8;
+
+public const CODEC_NONE: u8 = 0u8;
+public const CODEC_X86_64: u8 = 1u8;
+public const CODEC_AARCH64: u8 = 2u8;
+
+public data NativeTargetSpec [copy] {
+    arch: u8;
+    object_format: u8;
+    pointer_size: u8;
+    pointer_alignment: u8;
+}
+
+public machine target_linux_x64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_X86_64,
+        object_format: FMT_ELF,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_linux_arm64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_AARCH64,
+        object_format: FMT_ELF,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_macos_arm64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_AARCH64,
+        object_format: FMT_MACHO,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_macos_x64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_X86_64,
+        object_format: FMT_MACHO,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_windows_x64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_X86_64,
+        object_format: FMT_COFF,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_windows_arm64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_AARCH64,
+        object_format: FMT_COFF,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_uefi_x64(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_X86_64,
+        object_format: FMT_COFF,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine target_wasm32_wasi(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_WASM32,
+        object_format: FMT_WASM_MODULE,
+        pointer_size: 4u8,
+        pointer_alignment: 4u8
+    }
+}
+
+public machine target_wasm64_wasi(
+) -> NativeTargetSpec
+    reaches none
+{
+    NativeTargetSpec {
+        arch: ARCH_WASM64,
+        object_format: FMT_WASM_MODULE,
+        pointer_size: 8u8,
+        pointer_alignment: 8u8
+    }
+}
+
+public machine frame_abi_preservation_convention(
+    target: NativeTargetSpec
+) -> u8
+    reaches none
+{
+    transition {
+        target.arch == ARCH_X86_64 && (target.object_format == FMT_ELF || target.object_format == FMT_MACHO) -> ABI_SYSTEM_V_AMD64,
+        target.arch == ARCH_X86_64 && target.object_format == FMT_COFF -> ABI_MICROSOFT_X64,
+        target.arch == ARCH_AARCH64 && target.object_format == FMT_ELF -> ABI_AAPCS64,
+        target.arch == ARCH_AARCH64 && (target.object_format == FMT_MACHO || target.object_format == FMT_COFF) -> ABI_DARWIN_AAPCS64,
+        _ -> ABI_NONE
+    }
+}
+
+public machine frame_protocol_codec(
+    target: NativeTargetSpec
+) -> u8
+    reaches none
+{
+    let abi: u8 = frame_abi_preservation_convention(target);
+    transition {
+        abi == ABI_SYSTEM_V_AMD64 || abi == ABI_MICROSOFT_X64 -> CODEC_X86_64,
+        abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 -> CODEC_AARCH64,
+        _ -> CODEC_NONE
+    }
+}
+
+public machine stack_commit_granule_bytes(
+    target: NativeTargetSpec
+) -> u64
+    reaches none
+{
+    let abi: u8 = frame_abi_preservation_convention(target);
+    transition abi == ABI_NONE {
+        true -> 0u64,
+        _ -> {
+            transition target.arch == ARCH_AARCH64 && target.object_format == FMT_MACHO {
+                true -> 16384u64,
+                _ -> 4096u64
+            }
+        }
+    }
+}
+
+public machine call_entry_stack_residue_bytes(
+    target: NativeTargetSpec
+) -> u64
+    reaches none
+{
+    transition target.arch == ARCH_X86_64 {
+        true -> 8u64,
+        _ -> 0u64
+    }
+}
