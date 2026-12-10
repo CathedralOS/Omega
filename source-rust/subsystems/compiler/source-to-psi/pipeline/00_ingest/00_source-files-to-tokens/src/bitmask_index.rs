@@ -218,9 +218,14 @@ pub fn index_unit_bitmask_reusing<'source>(
     starts_masks.clear();
     starts_masks.reserve(num_chunks);
 
-    match scan_bitmask_chunks(source, |chunk_idx, mask| {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let scan_res = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    let scan_res = scan_bitmask_chunks(source, |chunk_idx, mask| {
         simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
-    }) {
+    });
+
+    match scan_res {
         Ok(token_count) => {
             simd::set_len_u64(&mut starts_masks, num_chunks);
             Ok(BitmaskTokenIndex {
@@ -235,6 +240,190 @@ pub fn index_unit_bitmask_reusing<'source>(
             Err(err)
         }
     }
+}
+
+/// Wave 5 AArch64 Stage-1 driver: runs the zero-call, zero-spill [`simd::scan_fast_run_aarch64`]
+/// loop across 64-byte chunks (handling clean chunks, `pmull` strings, and `//` line comments
+/// in-register) and bridges only rare cold chunks (`/*`, `#`, mixed `"` + `/`, floats, escapes,
+/// or errors) through [`process_masked_chunk`].
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn scan_bitmask_into_buf_aarch64(
+    source: &str,
+    starts_masks: &mut Vec<u64>,
+) -> Result<usize, LexError> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return Ok(0);
+    }
+
+    let full_chunks = len / 64;
+    let mut state = simd::FastScanState::default();
+    let mut pending_end: usize = 0;
+
+    while state.chunk_idx < full_chunks {
+        // Skip any chunks completely covered by a multi-chunk `/*...*/` block comment or string.
+        while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
+            simd::write_uninit_u64(starts_masks, state.chunk_idx, 0);
+            state.prev_cls = 0;
+            state.prev_byte = 0;
+            state.chunk_idx += 1;
+        }
+        if state.chunk_idx >= full_chunks {
+            break;
+        }
+
+        if pending_end <= state.chunk_idx * 64 {
+            if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
+                simd::scan_fast_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+                if state.chunk_idx >= full_chunks {
+                    break;
+                }
+            }
+            let before_special = state.chunk_idx;
+            simd::scan_special_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+            if state.chunk_idx >= full_chunks {
+                break;
+            }
+            // If the `pmull` string / `//` comment loop made progress and returned on a clean
+            // chunk, jump straight back into the zero-spill clean loop!
+            if state.chunk_idx > before_special
+                && (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0
+            {
+                continue;
+            }
+        }
+
+        // Cold chunk at `state.chunk_idx`: bridge any carried string / comment / slash state
+        // into `pending_end`, then resolve this single chunk via `process_masked_chunk`.
+        let chunk_idx = state.chunk_idx;
+        let chunk_start = chunk_idx * 64;
+        let chunk_end = chunk_start + 64;
+
+        if state.prev_in_string != 0 {
+            let start_scan = if state.prev_escaped != 0 {
+                chunk_start - 1
+            } else {
+                chunk_start
+            };
+            let mut sc = ByteScanner::at(source, start_scan);
+            sc.scan_quoted_validate(state.open_string_start)?;
+            pending_end = sc.offset;
+            state.prev_in_string = 0;
+            state.prev_escaped = 0;
+            state.prev_cls = 0;
+            state.prev_byte = 0;
+        } else if state.prev_in_line_comment != 0 {
+            let rest = &bytes[chunk_start..];
+            pending_end = chunk_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+            state.prev_in_line_comment = 0;
+            state.prev_cls = 0;
+            state.prev_byte = 0;
+        } else if state.prev_slash != 0 {
+            let prev_pos = chunk_start - 1;
+            let mut sc = ByteScanner::at(source, chunk_start);
+            let _ = sc.scan_token(prev_pos, b'/')?;
+            pending_end = sc.offset;
+            state.prev_slash = 0;
+            state.prev_cls = 0;
+            state.prev_byte = 0;
+        }
+
+        if pending_end >= chunk_end {
+            simd::write_uninit_u64(starts_masks, chunk_idx, 0);
+            state.prev_cls = 0;
+            state.prev_byte = 0;
+            state.chunk_idx += 1;
+            continue;
+        }
+
+        let chunk: &[u8; 64] = bytes[chunk_start..chunk_end]
+            .try_into()
+            .expect("aligned 64-byte chunk");
+        let m = simd::classify_chunk64_sol(chunk);
+        let prev_ws = (state.prev_cls & simd::CLS_WS) as u64;
+        let prev_ident = ((state.prev_cls & simd::CLS_IDENT) >> 1) as u64;
+        let prev_colon = ((state.prev_cls & simd::CLS_COLON) >> 2) as u64;
+        let prev_mm = ((state.prev_cls & simd::CLS_MM) >> 3) as u64;
+
+        let boundary_mm = (prev_mm & ((m.maybe_multi | m.ident_cont) & 1)) != 0
+            && (is_maybe_multi_non_colon(bytes[chunk_start])
+                || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
+        let boundary_float = (prev_ident & (m.maybe_multi & 1)) != 0
+            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
+
+        let (starts, n_ws, n_id, n_mm, n_col) = process_masked_chunk(
+            source,
+            chunk_start,
+            chunk,
+            m,
+            prev_ws,
+            prev_ident,
+            prev_colon,
+            boundary_mm,
+            boundary_float,
+            &mut pending_end,
+        )?;
+        simd::write_uninit_u64(starts_masks, chunk_idx, starts);
+        state.token_count += starts.count_ones() as usize;
+        if (n_ws | n_id | n_mm | n_col) != 0 {
+            let last_b = bytes[chunk_end - 1];
+            state.prev_byte = last_b;
+            state.prev_cls = simd::ascii_class_byte(last_b);
+        } else {
+            state.prev_byte = 0;
+            state.prev_cls = 0;
+        }
+        state.chunk_idx += 1;
+    }
+
+    // Bridge any active string/comment/slash carry at the boundary before the tail chunk (or EOF).
+    let tail_start = full_chunks * 64;
+    if state.prev_in_string != 0 {
+        let start_scan = if state.prev_escaped != 0 {
+            tail_start - 1
+        } else {
+            tail_start
+        };
+        let mut sc = ByteScanner::at(source, start_scan);
+        sc.scan_quoted_validate(state.open_string_start)?;
+        pending_end = sc.offset;
+        state.prev_cls = 0;
+        state.prev_byte = 0;
+    } else if state.prev_in_line_comment != 0 {
+        let rest = &bytes[tail_start..];
+        pending_end = tail_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+        state.prev_cls = 0;
+        state.prev_byte = 0;
+    } else if state.prev_slash != 0 {
+        let prev_pos = tail_start - 1;
+        let mut sc = ByteScanner::at(source, tail_start);
+        let _ = sc.scan_token(prev_pos, b'/')?;
+        pending_end = sc.offset;
+        state.prev_cls = 0;
+        state.prev_byte = 0;
+    }
+
+    if tail_start < len {
+        let prev_ws = (state.prev_cls & simd::CLS_WS) as u64;
+        let prev_ident = ((state.prev_cls & simd::CLS_IDENT) >> 1) as u64;
+        let prev_mm_or_col =
+            (((state.prev_cls & simd::CLS_MM) >> 3) | ((state.prev_cls & simd::CLS_COLON) >> 2))
+                as u64;
+        let (starts, _, _, _) = scan_tail_chunk(
+            source,
+            tail_start,
+            len,
+            prev_ws,
+            prev_ident,
+            prev_mm_or_col,
+            &mut pending_end,
+        )?;
+        state.token_count += starts.count_ones() as usize;
+        simd::write_uninit_u64(starts_masks, full_chunks, starts);
+    }
+
+    Ok(state.token_count)
 }
 
 /// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel using

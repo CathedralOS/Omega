@@ -880,3 +880,311 @@ fn bench_lexer_throughput() {
     report_mt("WAVE4 MODE B MT    ", par_off_ns);
     report_mt("WAVE4 MODE A MT    ", par_bm_ns);
 }
+
+/// Wave 5 Speed-of-Light benchmark with same-binary M4 hardware memory-bandwidth roofline.
+///
+/// Measures (50 reps each, 1T / 4T / 10T):
+/// 1. Read-only 64-byte streaming XOR-sum and `memcpy` rooflines on the exact corpus buffer.
+/// 2. Contiguous aligned corpus buffer (`BitmaskTokenIndex`, Stage 1, 1 bit/byte).
+/// 3. Per-file corpus (`1,718` real `.omg` files via `index_units_bitmask_parallel_reusing`).
+#[test]
+#[ignore = "manual Wave 5 speed-of-light benchmark"]
+fn bench_wave5_sol_roofline() {
+    let (corpus, files) = load_real_omega_corpus_files();
+    let valid_files = files.len();
+    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    assert!(!corpus.is_empty(), "expected real .omg corpus under source/");
+
+    // Build contiguous corpus buffer with file-boundary offsets so MT contiguous runs can
+    // partition the exact same contiguous memory across threads with zero per-file Vec overhead.
+    let mut contig_buf = String::with_capacity(corpus.len() + 64);
+    let mut file_ends = Vec::with_capacity(valid_files);
+    for f in &files {
+        contig_buf.push_str(f);
+        contig_buf.push('\n');
+        file_ends.push(contig_buf.len());
+    }
+    let total_bytes = contig_buf.len() as f64;
+    let file_bytes: f64 = file_refs.iter().map(|s| s.len() as f64).sum();
+
+    // Verify 100% bit-exact equivalence against scalar oracle on the contiguous buffer first.
+    let mut oracle_scratch = TokenScratch::default();
+    let oracle = lex_unit_scalar_oracle(&contig_buf, &mut oracle_scratch)
+        .expect("scalar oracle must lex contiguous corpus");
+    let token_count = oracle.len();
+    let oracle_fp = fingerprint_stream(&oracle);
+    oracle.recycle(&mut oracle_scratch);
+
+    let mut bm_scratch = BitmaskTokenScratch::default();
+    let bm_check = index_unit_bitmask_reusing(&contig_buf, &mut bm_scratch)
+        .expect("bitmask must index contiguous corpus");
+    assert_eq!(bm_check.len(), token_count);
+    assert_eq!(
+        fingerprint_bitmask_index(&bm_check),
+        oracle_fp,
+        "Wave 5 BitmaskTokenIndex fingerprint must match scalar oracle bit-for-bit"
+    );
+    let bm_bytes = bm_check.bitmask_bytes();
+    bm_check.recycle(&mut bm_scratch);
+
+    let max_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let thread_configs: Vec<usize> = [1, 4, max_threads]
+        .into_iter()
+        .filter(|&t| t <= max_threads)
+        .fold(Vec::new(), |mut acc, t| {
+            if !acc.contains(&t) {
+                acc.push(t);
+            }
+            acc
+        });
+
+    // Helper: partition `contig_buf` into `t` balanced slices strictly at file boundaries.
+    let make_contig_slices = |t: usize| -> Vec<&str> {
+        if t <= 1 {
+            return vec![contig_buf.as_str()];
+        }
+        let target = contig_buf.len() / t;
+        let mut slices = Vec::with_capacity(t);
+        let mut start = 0usize;
+        for w in 0..t {
+            if w + 1 == t {
+                slices.push(&contig_buf[start..]);
+                break;
+            }
+            let want = start + target;
+            let idx = file_ends.partition_point(|&e| e < want);
+            let end = file_ends.get(idx).copied().unwrap_or(contig_buf.len());
+            if end > start {
+                slices.push(&contig_buf[start..end]);
+                start = end;
+            }
+        }
+        slices
+    };
+
+    // Helper: read-only 64-byte streaming bandwidth roofline (4x u64 unrolled per 32B/64B).
+    let stream_read_64 = |data: &[u8]| -> u64 {
+        let mut acc0 = 0u64;
+        let mut acc1 = 0u64;
+        let mut acc2 = 0u64;
+        let mut acc3 = 0u64;
+        for chunk in data.as_chunks::<64>().0 {
+            acc0 ^= u64::from_le_bytes(chunk[0..8].try_into().unwrap());
+            acc1 ^= u64::from_le_bytes(chunk[8..16].try_into().unwrap());
+            acc2 ^= u64::from_le_bytes(chunk[16..24].try_into().unwrap());
+            acc3 ^= u64::from_le_bytes(chunk[24..32].try_into().unwrap());
+            acc0 ^= u64::from_le_bytes(chunk[32..40].try_into().unwrap());
+            acc1 ^= u64::from_le_bytes(chunk[40..48].try_into().unwrap());
+            acc2 ^= u64::from_le_bytes(chunk[48..56].try_into().unwrap());
+            acc3 ^= u64::from_le_bytes(chunk[56..64].try_into().unwrap());
+        }
+        acc0 ^ acc1 ^ acc2 ^ acc3
+    };
+
+    let reps = 50usize;
+    let gib = |bytes: f64, ns: f64| (bytes / (1024.0 * 1024.0 * 1024.0)) / (ns / 1e9);
+
+    eprintln!(
+        "=== WAVE 5 SPEED-OF-LIGHT BENCHMARK ({valid_files} files, {:.2} MiB contig, {token_count} tokens, {reps} reps) ===",
+        total_bytes / (1024.0 * 1024.0),
+    );
+    eprintln!(
+        "BITMASK FOOTPRINT: {:.2} MiB ({:.2} bits/byte)",
+        bm_bytes as f64 / (1024.0 * 1024.0),
+        (bm_bytes * 8) as f64 / total_bytes,
+    );
+
+    let mut memcpy_dst = vec![0u8; contig_buf.len()];
+    let raw_bytes = contig_buf.as_bytes();
+
+    for &t in &thread_configs {
+        let slices = make_contig_slices(t);
+        let byte_slices: Vec<&[u8]> = slices.iter().map(|s| s.as_bytes()).collect();
+
+        // 1. Read-only streaming roofline (same threads, same buffer).
+        let mut ro_ns = Vec::with_capacity(reps);
+        for _ in 0..5 {
+            black_box(stream_read_64(raw_bytes));
+        }
+        for _ in 0..reps {
+            let t0 = Instant::now();
+            if t == 1 {
+                black_box(stream_read_64(black_box(raw_bytes)));
+            } else {
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = byte_slices
+                        .iter()
+                        .map(|&sl| s.spawn(move || stream_read_64(black_box(sl))))
+                        .collect();
+                    let mut sum = 0u64;
+                    for h in handles {
+                        sum ^= h.join().unwrap();
+                    }
+                    black_box(sum);
+                });
+            }
+            ro_ns.push(t0.elapsed().as_nanos() as u64);
+        }
+        ro_ns.sort_unstable();
+        let ro_min = ro_ns[0] as f64;
+        let ro_avg = ro_ns.iter().map(|&x| x as f64).sum::<f64>() / reps as f64;
+        let ro_max_gibs = gib(total_bytes, ro_min);
+
+        // 2. memcpy roofline (1T only or parallel chunk copy).
+        let mut mc_ns = Vec::with_capacity(reps);
+        for _ in 0..3 {
+            memcpy_dst.copy_from_slice(raw_bytes);
+            black_box(&memcpy_dst);
+        }
+        for _ in 0..reps {
+            let t0 = Instant::now();
+            if t == 1 {
+                memcpy_dst.copy_from_slice(black_box(raw_bytes));
+                black_box(memcpy_dst[0]);
+            } else {
+                let mut rem = memcpy_dst.as_mut_slice();
+                let mut dst_slices = Vec::with_capacity(byte_slices.len());
+                for &sl in &byte_slices {
+                    let (a, b) = rem.split_at_mut(sl.len());
+                    dst_slices.push(a);
+                    rem = b;
+                }
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = byte_slices
+                        .iter()
+                        .zip(dst_slices)
+                        .map(|(&src, dst)| {
+                            s.spawn(move || {
+                                dst.copy_from_slice(black_box(src));
+                                black_box(dst[0]);
+                            })
+                        })
+                        .collect();
+                    for h in handles {
+                        h.join().unwrap();
+                    }
+                });
+            }
+            mc_ns.push(t0.elapsed().as_nanos() as u64);
+        }
+        mc_ns.sort_unstable();
+        let mc_min = mc_ns[0] as f64;
+        let mc_max_gibs = gib(total_bytes, mc_min);
+
+        // 3. Wave 5 Contiguous Buffer (`BitmaskTokenIndex` Stage 1).
+        let mut par_contig_scratch = ParallelBitmaskScratch::default();
+        for _ in 0..5 {
+            let bms = index_units_bitmask_parallel_reusing(
+                black_box(&slices),
+                t,
+                &mut par_contig_scratch,
+            )
+            .unwrap();
+            black_box(bms.len());
+            par_contig_scratch.recycle(bms);
+        }
+        let mut contig_ns = Vec::with_capacity(reps);
+        for _ in 0..reps {
+            let t0 = Instant::now();
+            let bms = index_units_bitmask_parallel_reusing(
+                black_box(&slices),
+                t,
+                &mut par_contig_scratch,
+            )
+            .unwrap();
+            let sum: usize = black_box(bms.iter().map(BitmaskTokenIndex::len).sum());
+            let dt = t0.elapsed().as_nanos() as u64;
+            assert_eq!(sum, token_count);
+            par_contig_scratch.recycle(bms);
+            contig_ns.push(dt);
+        }
+        contig_ns.sort_unstable();
+        let c_min = contig_ns[0] as f64;
+        let c_max = contig_ns[reps - 1] as f64;
+        let c_avg = contig_ns.iter().map(|&x| x as f64).sum::<f64>() / reps as f64;
+        let c_peak_gibs = gib(total_bytes, c_min);
+
+        // 4. Wave 5 Per-File Corpus (`1,718` files via `index_units_bitmask_parallel_reusing`).
+        let mut par_file_scratch = ParallelBitmaskScratch::default();
+        for _ in 0..5 {
+            let bms = index_units_bitmask_parallel_reusing(
+                black_box(&file_refs),
+                t,
+                &mut par_file_scratch,
+            )
+            .unwrap();
+            black_box(bms.len());
+            par_file_scratch.recycle(bms);
+        }
+        let mut file_ns = Vec::with_capacity(reps);
+        for _ in 0..reps {
+            let t0 = Instant::now();
+            let bms = index_units_bitmask_parallel_reusing(
+                black_box(&file_refs),
+                t,
+                &mut par_file_scratch,
+            )
+            .unwrap();
+            let sum: usize = black_box(bms.iter().map(BitmaskTokenIndex::len).sum());
+            let dt = t0.elapsed().as_nanos() as u64;
+            assert!(sum > 0);
+            par_file_scratch.recycle(bms);
+            file_ns.push(dt);
+        }
+        file_ns.sort_unstable();
+        let f_min = file_ns[0] as f64;
+        let f_max = file_ns[reps - 1] as f64;
+        let f_avg = file_ns.iter().map(|&x| x as f64).sum::<f64>() / reps as f64;
+        let f_peak_gibs = gib(file_bytes, f_min);
+
+        eprintln!(
+            "[{t:>2}T] ROOFLINE   : read-only peak={ro_max_gibs:.2} GiB/s (avg={:.2}) | memcpy peak={mc_max_gibs:.2} GiB/s",
+            gib(total_bytes, ro_avg),
+        );
+        eprintln!(
+            "[{t:>2}T] CONTIGUOUS : min={:.2} | avg={:.2} | peak={c_peak_gibs:.2} GiB/s | min_ms={:.2} | {:.1}% of read-only / {:.1}% of memcpy",
+            gib(total_bytes, c_max),
+            gib(total_bytes, c_avg),
+            c_min / 1e6,
+            100.0 * c_peak_gibs / ro_max_gibs,
+            100.0 * c_peak_gibs / mc_max_gibs,
+        );
+        eprintln!(
+            "[{t:>2}T] PER-FILE   : min={:.2} | avg={:.2} | peak={f_peak_gibs:.2} GiB/s | min_ms={:.2} | {:.1}% of read-only / {:.1}% of memcpy",
+            gib(file_bytes, f_max),
+            gib(file_bytes, f_avg),
+            f_min / 1e6,
+            100.0 * f_peak_gibs / ro_max_gibs,
+            100.0 * f_peak_gibs / mc_max_gibs,
+        );
+    }
+
+    // Diagnostic: 32 MiB pure-clean buffer (no quotes, no comments, no mm_pairs, no digits)
+    // vs 32 MiB string-heavy buffer vs 32 MiB comment-heavy buffer (1T) to isolate NEON throughput
+    // from branch mispredicts and cold-path breaks.
+    let clean_line = "fn compute_value(alpha: usize, beta: usize) { let res = alpha; }\n";
+    let clean_buf = clean_line.repeat(contig_buf.len() / clean_line.len());
+    let clean_bytes = clean_buf.len() as f64;
+    let mut clean_scratch = BitmaskTokenScratch::default();
+    for _ in 0..3 {
+        let bm = index_unit_bitmask_reusing(black_box(&clean_buf), &mut clean_scratch).unwrap();
+        black_box(bm.len());
+        bm.recycle(&mut clean_scratch);
+    }
+    let mut clean_ns = Vec::with_capacity(20);
+    for _ in 0..20 {
+        let t0 = Instant::now();
+        let bm = index_unit_bitmask_reusing(black_box(&clean_buf), &mut clean_scratch).unwrap();
+        black_box(bm.len());
+        clean_ns.push(t0.elapsed().as_nanos() as u64);
+        bm.recycle(&mut clean_scratch);
+    }
+    clean_ns.sort_unstable();
+    eprintln!(
+        "[ 1T] PURE-CLEAN : peak={:.2} GiB/s (min_ms={:.2})",
+        gib(clean_bytes, clean_ns[0] as f64),
+        clean_ns[0] as f64 / 1e6,
+    );
+}
