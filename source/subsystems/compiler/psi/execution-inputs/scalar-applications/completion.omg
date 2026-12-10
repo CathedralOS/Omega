@@ -1,0 +1,559 @@
+// Scalar application closure, scope completion, debt verification, and inherited scope restoration.
+// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/completion.rs` 1:1.
+
+use conditions.omg as cond;
+use observations.omg as obs;
+
+public const MAX_CLOSURE_SCOPES: u64 = 8u64;
+public const MAX_CATALOG_CONDITIONS: u64 = 32u64;
+
+public const CLOSURE_KIND_SOURCE: u8 = 0u8;
+public const CLOSURE_KIND_DEPLOYMENT: u8 = 1u8;
+public const CLOSURE_KIND_INVOCATION: u8 = 2u8;
+public const CLOSURE_KIND_ABI_STORAGE: u8 = 3u8;
+
+public const COMP_OK: u8 = 0u8;
+public const COMP_ERR_NOT_PRODUCT_FORMATION: u8 = 1u8;
+public const COMP_ERR_NOT_FRESH: u8 = 2u8;
+public const COMP_ERR_CUSTODY_MISMATCH: u8 = 3u8;
+public const COMP_ERR_NO_MATCHING_TARGET: u8 = 4u8;
+public const COMP_ERR_INPUTS_CHANGED: u8 = 5u8;
+public const COMP_ERR_ARTIFACT_MISMATCH: u8 = 6u8;
+public const COMP_ERR_SCOPE_KIND_MISMATCH: u8 = 7u8;
+public const COMP_ERR_UNREQUESTED_SCOPE: u8 = 8u8;
+public const COMP_ERR_DUPLICATE_SCOPE: u8 = 9u8;
+public const COMP_ERR_UNSELECTED_COMPLETION_DEBT: u8 = 10u8;
+public const COMP_ERR_INCOMPLETE_APPLICATION: u8 = 11u8;
+public const COMP_ERR_UNSELECTED_RANGE_DEBT: u8 = 12u8;
+public const COMP_ERR_UNSELECTED_PREDICATE_DEBT: u8 = 13u8;
+public const COMP_ERR_UNFINISHED_SCOPE: u8 = 14u8;
+public const COMP_ERR_RETAINED_UNCOVERED: u8 = 15u8;
+public const COMP_ERR_NO_PRIMARY_SCOPE: u8 = 16u8;
+public const COMP_ERR_CAPACITY: u8 = 17u8;
+
+public data CatalogConditionRef [copy] {
+    subject_kind: u8;
+    application_idx: u64;
+    present: bool;
+}
+
+public data ScalarClosureState [copy] {
+    artifact_hash: u64;
+    custody_hash: u64;
+    kind: u8;
+    primary_has_target: bool;
+    primary_target_hash: u64;
+    scope_count: u64;
+    scope_has_target: [bool; 8];
+    scope_target_hash: [u64; 8];
+    scope_done: [bool; 8];
+    range_count: u64;
+    ranges_done: [bool; 32];
+    predicate_count: u64;
+    predicates_done: [bool; 32];
+    completion_count: u64;
+    completions_done: [bool; 32];
+    has_primary_result: bool;
+    supplemental_count: u64;
+}
+
+public data FinishClosureResult [copy] {
+    status: u8;
+    product_formation: bool;
+    supplemental_count: u64;
+}
+
+public machine init_closure(
+    artifact_hash: u64,
+    custody_hash: u64,
+    kind: u8,
+    primary_has_target: bool,
+    primary_target_hash: u64,
+    range_count: u64,
+    predicate_count: u64,
+    completion_count: u64,
+    out: @mutable ScalarClosureState
+) -> u8
+    terminates?
+{
+    match range_count > MAX_CATALOG_CONDITIONS || predicate_count > MAX_CATALOG_CONDITIONS || completion_count > MAX_CATALOG_CONDITIONS {
+        true -> COMP_ERR_CAPACITY,
+        _ -> {
+            out.artifact_hash = artifact_hash;
+            out.custody_hash = custody_hash;
+            out.kind = kind;
+            out.primary_has_target = primary_has_target;
+            out.primary_target_hash = primary_target_hash;
+            out.scope_count = 1u64;
+            out.scope_has_target[0u64] = primary_has_target;
+            out.scope_target_hash[0u64] = primary_target_hash;
+            out.scope_done[0u64] = false;
+            out.range_count = range_count;
+            out.predicate_count = predicate_count;
+            out.completion_count = completion_count;
+            clear_flags(@mutable out.ranges_done[..], range_count, 0u64);
+            clear_flags(@mutable out.predicates_done[..], predicate_count, 0u64);
+            clear_flags(@mutable out.completions_done[..], completion_count, 0u64);
+            out.has_primary_result = false;
+            out.supplemental_count = 0u64;
+            COMP_OK
+        }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        n: u64,
+        i: u64
+    )
+        requires n <= flags.length && i <= n
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                flags[i] = false;
+                clear_flags(flags, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarApplicationClosure::with_deployment_scopes`.
+public machine add_deployment_scopes(
+    closure: @mutable ScalarClosureState,
+    extra_target_hashes: @[u64]
+) -> u8
+    terminates?
+{
+    match closure.kind == CLOSURE_KIND_INVOCATION || closure.kind == CLOSURE_KIND_ABI_STORAGE {
+        true -> {
+            closure.scope_count = 1u64;
+            closure.scope_has_target[0u64] = closure.primary_has_target;
+            closure.scope_target_hash[0u64] = closure.primary_target_hash;
+            closure.scope_done[0u64] = false;
+            closure.has_primary_result = false;
+            closure.supplemental_count = 0u64;
+        },
+        _ -> {
+        }
+    };
+    closure.kind = CLOSURE_KIND_DEPLOYMENT;
+    append_scopes(closure, extra_target_hashes, 0u64)
+
+    machine has_scope(
+        closure: @ScalarClosureState,
+        n: u64,
+        target_hash: u64,
+        j: u64
+    ) -> bool
+        requires n <= MAX_CLOSURE_SCOPES && j <= n
+        terminates?
+    {
+        transition j < n {
+            true ->
+                match closure.scope_has_target[j] && closure.scope_target_hash[j] == target_hash {
+                    true -> true,
+                    _ -> has_scope(closure, n, target_hash, j + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine append_scopes(
+        closure: @mutable ScalarClosureState,
+        extras: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= extras.length
+        terminates?
+    {
+        transition i < extras.length {
+            true -> {
+                let th: u64 = extras[i];
+                let cnt: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
+                    true -> closure.scope_count,
+                    _ -> MAX_CLOSURE_SCOPES
+                };
+                match has_scope(closure, cnt, th, 0u64) {
+                    true -> append_scopes(closure, extras, i + 1u64),
+                    _ ->
+                        match cnt < MAX_CLOSURE_SCOPES {
+                            false -> COMP_ERR_CAPACITY,
+                            _ -> {
+                                closure.scope_has_target[cnt] = true;
+                                closure.scope_target_hash[cnt] = th;
+                                closure.scope_done[cnt] = false;
+                                closure.scope_count = cnt + 1u64;
+                                append_scopes(closure, extras, i + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> COMP_OK
+        }
+    }
+}
+
+public machine closure_kind_matches_scope(
+    closure_kind: u8,
+    condition_scope: u8
+) -> bool {
+    (closure_kind == CLOSURE_KIND_SOURCE && condition_scope == |cond|::SCOPE_SOURCE) || (closure_kind == CLOSURE_KIND_DEPLOYMENT && condition_scope == |cond|::SCOPE_SOURCE_ROOTS)
+        || (closure_kind == CLOSURE_KIND_INVOCATION && condition_scope == |cond|::SCOPE_INVOCATION) || (closure_kind == CLOSURE_KIND_ABI_STORAGE
+        && condition_scope == |cond|::SCOPE_ABI_STORAGE)
+}
+
+// Mirrors `ScalarApplicationClosure::close_scope`: validates artifact/scope identity,
+// checks for unselected completion/range/predicate debt on completed applications using
+// binary search over sorted selections, verifies all selected completions ran, and records
+// discharged condition flags.
+public machine close_closure_scope(
+    closure: @mutable ScalarClosureState,
+    state: @|obs|::ScalarObservationsState,
+    catalog_completions: @[CatalogConditionRef],
+    catalog_ranges: @[CatalogConditionRef],
+    catalog_predicates: @[CatalogConditionRef],
+    selected_completions_sorted: @[u64],
+    selected_ranges_sorted: @[u64],
+    selected_predicates_sorted: @[u64]
+) -> u8
+    terminates?
+{
+    match state.artifact_hash != closure.artifact_hash {
+        true -> COMP_ERR_ARTIFACT_MISMATCH,
+        _ ->
+            match !closure_kind_matches_scope(closure.kind, state.condition_scope) {
+                true -> COMP_ERR_SCOPE_KIND_MISMATCH,
+                _ -> {
+                    let s_count: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
+                        true -> closure.scope_count,
+                        _ -> MAX_CLOSURE_SCOPES
+                    };
+                    let s_idx: u64 = find_scope(closure, s_count, state.has_target, state.target_hash, 0u64);
+                    match s_idx < s_count {
+                        false -> COMP_ERR_UNREQUESTED_SCOPE,
+                        _ ->
+                            match closure.scope_done[s_idx] {
+                                true -> COMP_ERR_DUPLICATE_SCOPE,
+                                _ -> {
+                                    let rc1: u8 = check_unselected_debt(
+                                        state,
+                                        catalog_completions,
+                                        selected_completions_sorted,
+                                        COMP_ERR_UNSELECTED_COMPLETION_DEBT,
+                                        0u64
+                                    );
+                                    match rc1 != COMP_OK {
+                                        true -> rc1,
+                                        _ -> {
+                                            let rc2: u8 = check_selected_completions_done(state, catalog_completions, selected_completions_sorted, 0u64);
+                                            match rc2 != COMP_OK {
+                                                true -> rc2,
+                                                _ -> {
+                                                    let rc3: u8 = check_unselected_debt(
+                                                        state,
+                                                        catalog_ranges,
+                                                        selected_ranges_sorted,
+                                                        COMP_ERR_UNSELECTED_RANGE_DEBT,
+                                                        0u64
+                                                    );
+                                                    match rc3 != COMP_OK {
+                                                        true -> rc3,
+                                                        _ -> {
+                                                            let rc4: u8 = check_unselected_debt(
+                                                                state,
+                                                                catalog_predicates,
+                                                                selected_predicates_sorted,
+                                                                COMP_ERR_UNSELECTED_PREDICATE_DEBT,
+                                                                0u64
+                                                            );
+                                                            match rc4 != COMP_OK {
+                                                                true -> rc4,
+                                                                _ -> {
+                                                                    mark_flags(@mutable closure.completions_done[..], selected_completions_sorted, 0u64);
+                                                                    mark_flags(@mutable closure.ranges_done[..], selected_ranges_sorted, 0u64);
+                                                                    mark_flags(@mutable closure.predicates_done[..], selected_predicates_sorted, 0u64);
+                                                                    let is_primary: bool = state.has_target == closure.primary_has_target && (!state.has_target
+                                                                        || state.target_hash == closure.primary_target_hash);
+                                                                    match is_primary {
+                                                                        true -> {
+                                                                            closure.has_primary_result = true;
+                                                                        },
+                                                                        _ -> {
+                                                                            match closure.supplemental_count < MAX_CLOSURE_SCOPES {
+                                                                                true -> {
+                                                                                    closure.supplemental_count = closure.supplemental_count + 1u64;
+                                                                                },
+                                                                                _ -> {
+                                                                                }
+                                                                            };
+                                                                        }
+                                                                    };
+                                                                    closure.scope_done[s_idx] = true;
+                                                                    COMP_OK
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine find_scope(
+        closure: @ScalarClosureState,
+        n: u64,
+        has_target: bool,
+        target_hash: u64,
+        i: u64
+    ) -> u64
+        requires n <= MAX_CLOSURE_SCOPES && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match closure.scope_has_target[i] == has_target && (!has_target || closure.scope_target_hash[i] == target_hash) {
+                    true -> i,
+                    _ -> find_scope(closure, n, has_target, target_hash, i + 1u64)
+                },
+            _ -> n
+        }
+    }
+
+    machine app_has_value(
+        state: @|obs|::ScalarObservationsState,
+        app_idx: u64
+    ) -> bool {
+        app_idx < state.app_count && app_idx < |obs|::MAX_APPLICATIONS && state.apps[app_idx].has_value
+    }
+
+    machine check_unselected_debt(
+        state: @|obs|::ScalarObservationsState,
+        catalog: @[CatalogConditionRef],
+        selected_sorted: @[u64],
+        err_code: u8,
+        i: u64
+    ) -> u8
+        requires i <= catalog.length
+        terminates?
+    {
+        transition i < catalog.length {
+            true -> {
+                let row: CatalogConditionRef = catalog[i];
+                match row.present && row.subject_kind == |cond|::SUBJECT_APPLICATION && app_has_value(state, row.application_idx) && !|cond|::contains_sorted_u64(
+                        selected_sorted,
+                        i
+                    ) {
+                    true -> err_code,
+                    _ -> check_unselected_debt(state, catalog, selected_sorted, err_code, i + 1u64)
+                }
+            },
+            _ -> COMP_OK
+        }
+    }
+
+    machine check_selected_completions_done(
+        state: @|obs|::ScalarObservationsState,
+        catalog: @[CatalogConditionRef],
+        selected: @[u64],
+        i: u64
+    ) -> u8
+        requires i <= selected.length
+        terminates?
+    {
+        transition i < selected.length {
+            true -> {
+                let pos: u64 = selected[i];
+                match pos < catalog.length && catalog[pos].present && app_has_value(state, catalog[pos].application_idx) {
+                    false -> COMP_ERR_INCOMPLETE_APPLICATION,
+                    _ -> check_selected_completions_done(state, catalog, selected, i + 1u64)
+                }
+            },
+            _ -> COMP_OK
+        }
+    }
+
+    machine mark_flags(
+        flags: @mutable [bool],
+        selected: @[u64],
+        i: u64
+    )
+        requires i <= selected.length
+        terminates?
+    {
+        transition i < selected.length {
+            true -> {
+                let pos: u64 = selected[i];
+                match pos < flags.length {
+                    true -> {
+                        flags[pos] = true;
+                    },
+                    _ -> {
+                    }
+                };
+                mark_flags(flags, selected, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `ScalarApplicationClosure::finish`.
+public machine finish_closure(
+    closure: @ScalarClosureState,
+    catalog_completions: @[CatalogConditionRef],
+    catalog_ranges: @[CatalogConditionRef],
+    catalog_predicates: @[CatalogConditionRef]
+) -> FinishClosureResult
+    terminates?
+{
+    let s_count: u64 = match closure.scope_count <= MAX_CLOSURE_SCOPES {
+        true -> closure.scope_count,
+        _ -> MAX_CLOSURE_SCOPES
+    };
+    match !all_scopes_done(closure, s_count, 0u64) {
+        true -> FinishClosureResult {
+                status: COMP_ERR_UNFINISHED_SCOPE,
+                product_formation: false,
+                supplemental_count: 0u64
+            },
+        _ -> {
+            let is_source: bool = closure.kind == CLOSURE_KIND_SOURCE;
+            let ok_c: bool = check_retained(catalog_completions, @closure.completions_done[..], is_source, 0u64);
+            let ok_r: bool = check_retained(catalog_ranges, @closure.ranges_done[..], is_source, 0u64);
+            let ok_p: bool = match is_source {
+                true -> check_retained(catalog_predicates, @closure.predicates_done[..], true, 0u64),
+                _ -> true
+            };
+            match !ok_c || !ok_r || !ok_p {
+                true -> FinishClosureResult {
+                        status: COMP_ERR_RETAINED_UNCOVERED,
+                        product_formation: false,
+                        supplemental_count: 0u64
+                    },
+                _ ->
+                    match !closure.has_primary_result {
+                        true -> FinishClosureResult {
+                                status: COMP_ERR_NO_PRIMARY_SCOPE,
+                                product_formation: false,
+                                supplemental_count: 0u64
+                            },
+                        _ ->
+                            FinishClosureResult {
+                                status: COMP_OK,
+                                product_formation: closure.kind != CLOSURE_KIND_INVOCATION && closure.kind != CLOSURE_KIND_ABI_STORAGE,
+                                supplemental_count: closure.supplemental_count
+                            }
+                    }
+            }
+        }
+    }
+
+    machine all_scopes_done(
+        closure: @ScalarClosureState,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= MAX_CLOSURE_SCOPES && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match closure.scope_done[i] {
+                    false -> false,
+                    _ -> all_scopes_done(closure, n, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine check_retained(
+        catalog: @[CatalogConditionRef],
+        done_flags: @[bool],
+        is_source: bool,
+        i: u64
+    ) -> bool
+        requires i <= catalog.length
+        terminates?
+    {
+        transition i < catalog.length {
+            true -> {
+                let row: CatalogConditionRef = catalog[i];
+                match !row.present {
+                    true -> false,
+                    _ ->
+                        match is_source && row.subject_kind != |cond|::SUBJECT_APPLICATION && (i >= done_flags.length || !done_flags[i]) {
+                            true -> false,
+                            _ -> check_retained(catalog, done_flags, is_source, i + 1u64)
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `AdmittedScalarApplications::restore_scope` admission preconditions.
+public machine can_restore_completed_scope(
+    product_formation: bool,
+    admitted_custody_hash: u64,
+    admitted_inputs_hash: u64,
+    obs_state: @|obs|::ScalarObservationsState,
+    obs_inputs_hash: u64,
+    has_matching_target: bool
+) -> u8
+    terminates?
+{
+    match !product_formation {
+        true -> COMP_ERR_NOT_PRODUCT_FORMATION,
+        _ -> {
+            let n_apps: u64 = match obs_state.app_count <= |obs|::MAX_APPLICATIONS {
+                true -> obs_state.app_count,
+                _ -> |obs|::MAX_APPLICATIONS
+            };
+            let is_subscope: bool = obs_state.condition_scope == |cond|::SCOPE_INVOCATION || obs_state.condition_scope == |cond|::SCOPE_ABI_STORAGE;
+            match obs_state.has_inherited || is_subscope || any_observed(obs_state, n_apps, 0u64) {
+                true -> COMP_ERR_NOT_FRESH,
+                _ ->
+                    match admitted_custody_hash != obs_state.custody_hash {
+                        true -> COMP_ERR_CUSTODY_MISMATCH,
+                        _ ->
+                            match !has_matching_target {
+                                true -> COMP_ERR_NO_MATCHING_TARGET,
+                                _ ->
+                                    match admitted_inputs_hash != obs_inputs_hash {
+                                        true -> COMP_ERR_INPUTS_CHANGED,
+                                        _ -> COMP_OK
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine any_observed(
+        obs_state: @|obs|::ScalarObservationsState,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= |obs|::MAX_APPLICATIONS && i <= n
+        terminates?
+    {
+        transition i < n {
+            true ->
+                match obs_state.apps[i].has_value || obs_state.apps[i].result_count > 0u64 {
+                    true -> true,
+                    _ -> any_observed(obs_state, n, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
