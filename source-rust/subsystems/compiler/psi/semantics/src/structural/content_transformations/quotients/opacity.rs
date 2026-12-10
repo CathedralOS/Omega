@@ -43,19 +43,17 @@ fn quotient_path_tip(
 
 fn contains_quotient_storage(types: &StructuralTypeIndex<'_>, root: StructuralTypeId) -> bool {
     use terminal_psi::{StructuralFieldType as F, StructuralTypeShape as S};
-    let children = |fields: &[terminal_psi::StructuralFieldDeclaration]| {
-        fields
-            .iter()
-            .filter(|field| !field.relevance.is_erased())
-            .filter_map(|field| {
-                if let F::Structural(child) = field.field_type {
-                    Some(child)
-                } else {
-                    None
+    let push_children =
+        |pending: &mut Vec<StructuralTypeId>,
+         fields: &[terminal_psi::StructuralFieldDeclaration]| {
+            for field in fields {
+                if !field.relevance.is_erased()
+                    && let F::Structural(child) = field.field_type
+                {
+                    pending.push(child);
                 }
-            })
-            .collect::<Vec<_>>()
-    };
+            }
+        };
     let mut pending = vec![root];
     let mut seen = Vec::new();
     while let Some(id) = pending.pop() {
@@ -71,16 +69,16 @@ fn contains_quotient_storage(types: &StructuralTypeIndex<'_>, root: StructuralTy
         }
         match &declaration.shape {
             S::TypeParameter => return true,
-            S::Record { fields, .. } => pending.extend(children(fields)),
+            S::Record { fields, .. } => push_children(&mut pending, fields),
             S::Sum { cases } => {
                 for case in cases {
-                    pending.extend(children(&case.fields));
+                    push_children(&mut pending, &case.fields);
                 }
             }
             S::Mixed { fields, cases } | S::TargetSum { fields, cases, .. } => {
-                pending.extend(children(fields));
+                push_children(&mut pending, fields);
                 for case in cases {
-                    pending.extend(children(&case.fields));
+                    push_children(&mut pending, &case.fields);
                 }
             }
             S::FixedArray { element, .. } => pending.push(*element),

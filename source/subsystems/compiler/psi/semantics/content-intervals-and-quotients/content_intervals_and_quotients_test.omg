@@ -1,0 +1,143 @@
+use interval_partition.omg as ip;
+use quotient_opacity_and_reps.omg as qor;
+
+public trait ContentIntervalsAndQuotientsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_interval_partition_conservation()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Single interval [0, 10) split into [0, 4), [4, 4) (empty), [4, 10) => conserved!
+    mutable ins: [|ip|::HalfOpenInterval; 1];
+    ins[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 10u64 };
+
+    mutable outs: [|ip|::HalfOpenInterval; 3];
+    outs[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 4u64 };
+    outs[1u64] = |ip|::HalfOpenInterval { start: 4u64, end: 4u64 };
+    outs[2u64] = |ip|::HalfOpenInterval { start: 4u64, end: 10u64 };
+    assert_true(|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+
+    // Gap: [0, 4) + [5, 10) != [0, 10)
+    outs[2u64] = |ip|::HalfOpenInterval { start: 5u64, end: 10u64 };
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+
+    // Overlap: [0, 6) + [4, 10) != [0, 10)
+    outs[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 6u64 };
+    outs[2u64] = |ip|::HalfOpenInterval { start: 4u64, end: 10u64 };
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+
+    // Unordered interval [8, 2) rejected immediately
+    outs[0u64] = |ip|::HalfOpenInterval { start: 8u64, end: 2u64 };
+    assert_true(|ip|::classify_interval(outs[0u64]) == 0u64);
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 1u64));
+}
+
+public machine test_quotient_opacity_and_storage_walk()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|qor|::quotient_transport_producer_allowed(0u64));
+    assert_true(|qor|::quotient_transport_producer_allowed(4u64));
+    assert_true(!|qor|::quotient_transport_producer_allowed(5u64));
+    assert_true(|qor|::quotient_transport_observer_allowed(5u64));
+    assert_true(!|qor|::quotient_transport_observer_allowed(2u64));
+    assert_true(!|qor|::quotient_transport_observer_allowed(10u64));
+
+    // Graph (1-based IDs):
+    // 1: Plain scalar leaf
+    // 2: Quotient leaf (has_quotient_carrier = true)
+    // 3: Record(child0=1, child1=2) -> reaches quotient 2!
+    // 4: Record(child0=1, child1=4) -> cyclic plain record (no quotient!)
+    mutable nodes: [|qor|::QuotientTypeNode; 4];
+    nodes[0u64] = |qor|::QuotientTypeNode {
+        exists: true,
+        has_quotient_carrier: false,
+        shape_kind: 0u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+    nodes[1u64] = |qor|::QuotientTypeNode {
+        exists: true,
+        has_quotient_carrier: true,
+        shape_kind: 0u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+    nodes[2u64] = |qor|::QuotientTypeNode {
+        exists: true,
+        has_quotient_carrier: false,
+        shape_kind: 2u64,
+        child0: 1u64,
+        child1: 2u64
+    };
+    nodes[3u64] = |qor|::QuotientTypeNode {
+        exists: true,
+        has_quotient_carrier: false,
+        shape_kind: 2u64,
+        child0: 1u64,
+        child1: 4u64
+    };
+
+    assert_true(!|qor|::contains_quotient_storage(@nodes[..], 4u64, 1u64));
+    assert_true(|qor|::contains_quotient_storage(@nodes[..], 4u64, 2u64));
+    assert_true(|qor|::contains_quotient_storage(@nodes[..], 4u64, 3u64));
+    assert_true(!|qor|::contains_quotient_storage(@nodes[..], 4u64, 4u64));
+}
+
+public machine test_quotient_representations_and_carriers()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_rep: |qor|::QuotientRepCheck = |qor|::QuotientRepCheck {
+        quotient_id: 10u64,
+        carrier_id: 20u64,
+        quotient_declared_carrier: 20u64,
+        has_formation_decl: true,
+        has_formation_relation: true,
+        same_shape: true,
+        same_scalar_restriction: true,
+        same_descriptor_cleanup: true,
+        same_owns_linear_claim: true,
+        same_no_code_affine_cleanup: true
+    };
+    let reflexive_rep: |qor|::QuotientRepCheck = |qor|::QuotientRepCheck {
+        quotient_id: 20u64,
+        carrier_id: 20u64,
+        quotient_declared_carrier: 20u64,
+        has_formation_decl: true,
+        has_formation_relation: true,
+        same_shape: true,
+        same_scalar_restriction: true,
+        same_descriptor_cleanup: true,
+        same_owns_linear_claim: true,
+        same_no_code_affine_cleanup: true
+    };
+    assert_true(|qor|::validate_quotient_rep_row(good_rep));
+    assert_true(!|qor|::validate_quotient_rep_row(reflexive_rep));
+
+    assert_true(|qor|::validate_quotient_carrier_node(false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(true, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, 1u64, true));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, 5u64, false));
+}

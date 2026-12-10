@@ -18,6 +18,7 @@ pub(crate) fn validate_quotient_representations(
             }
         }
     }
+    let mut active = Vec::new();
     for (index, row) in catalog.representations.iter().enumerate() {
         if row.quotient == row.carrier
             || catalog.representations[..index]
@@ -34,7 +35,8 @@ pub(crate) fn validate_quotient_representations(
             .iter()
             .find(|ty| ty.id == row.carrier)
             .ok_or("undeclared quotient carrier")?;
-        validate_carrier(declarations, row.carrier, &mut Vec::new())?;
+        active.clear();
+        validate_carrier(declarations, row.carrier, &mut active)?;
         if quotient.quotient_carrier != Some(row.carrier) {
             return Err("quotient formation targets an ordinary declaration");
         }
@@ -118,19 +120,26 @@ fn validate_carrier(
         return Err("quotient carrier owns a linear obligation");
     }
     active.push(id);
-    let mut children = Vec::new();
-    let mut custody_field = false;
-    let mut field = |field: &StructuralFieldDeclaration| {
-        custody_field |= matches!(field.field_type, F::Atomic(_))
-            || field
-                .field_type
-                .byte_sequence_carrier()
-                .is_some_and(|carrier| {
-                    !matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
-                });
-        if let F::Structural(child) = field.field_type {
-            children.push(child);
+    let has_custody = |fields: &[StructuralFieldDeclaration]| {
+        fields.iter().any(|field| {
+            matches!(field.field_type, F::Atomic(_))
+                || field
+                    .field_type
+                    .byte_sequence_carrier()
+                    .is_some_and(|carrier| {
+                        !matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+                    })
+        })
+    };
+    let check_children = |fields: &[StructuralFieldDeclaration],
+                          active: &mut Vec<StructuralTypeId>|
+     -> Result<(), &'static str> {
+        for field in fields {
+            if let F::Structural(child) = field.field_type {
+                validate_carrier(declarations, child, active)?;
+            }
         }
+        Ok(())
     };
     match &declaration.shape {
         S::TypeParameter => return Err("quotient carrier requires specialized storage"),
@@ -145,26 +154,31 @@ fn validate_carrier(
         ) => {
             return Err("quotient carrier contains reference or routed storage");
         }
-        S::Record { fields, .. } => fields.iter().for_each(&mut field),
+        S::Record { fields, .. } => {
+            if has_custody(fields) {
+                return Err("quotient carrier contains borrowed or atomic field storage");
+            }
+            check_children(fields, active)?;
+        }
         S::Sum { cases } => {
+            if cases.iter().any(|case| has_custody(&case.fields)) {
+                return Err("quotient carrier contains borrowed or atomic field storage");
+            }
             for case in cases {
-                case.fields.iter().for_each(&mut field);
+                check_children(&case.fields, active)?;
             }
         }
         S::Mixed { fields, cases } | S::TargetSum { fields, cases, .. } => {
-            fields.iter().for_each(&mut field);
+            if has_custody(fields) || cases.iter().any(|case| has_custody(&case.fields)) {
+                return Err("quotient carrier contains borrowed or atomic field storage");
+            }
+            check_children(fields, active)?;
             for case in cases {
-                case.fields.iter().for_each(&mut field);
+                check_children(&case.fields, active)?;
             }
         }
-        S::FixedArray { element, .. } => children.push(*element),
+        S::FixedArray { element, .. } => validate_carrier(declarations, *element, active)?,
         S::PrimitiveScalar(_) | S::ByteSequence(_) => {}
-    }
-    if custody_field {
-        return Err("quotient carrier contains borrowed or atomic field storage");
-    }
-    for child in children {
-        validate_carrier(declarations, child, active)?;
     }
     active.pop();
     Ok(())

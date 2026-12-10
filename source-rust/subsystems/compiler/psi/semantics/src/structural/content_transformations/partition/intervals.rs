@@ -108,6 +108,10 @@ impl Bounds {
         if let Some(order) = self.compare(a, b)? {
             return Ok(order != Ordering::Greater);
         }
+        self.ordered_by_known_differences(a, b)
+    }
+
+    fn ordered_by_known_differences(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
         let difference = Term::Subtract(Box::new(b.clone()), Box::new(a.clone()));
         for nonnegative in &self.nonnegative {
             if self.compare(&difference, nonnegative)? == Some(Ordering::Equal) {
@@ -124,14 +128,21 @@ impl Bounds {
     }
 
     fn nonempty<'a>(&self, intervals: &'a [Interval]) -> Result<Vec<&'a Interval>, Failure> {
-        let mut result = Vec::new();
+        let mut result = Vec::with_capacity(intervals.len());
         for interval @ (start, end) in intervals {
-            if !self.ordered(start, end)? {
-                return Err(Failure::Unproved("interval endpoints are not ordered"));
-            }
-            // An empty interval contributes no points, whatever its stored base.
-            if self.compare(start, end)? != Some(Ordering::Equal) {
-                result.push(interval);
+            match self.compare(start, end)? {
+                Some(Ordering::Less) => result.push(interval),
+                // An empty interval contributes no points, whatever its stored base.
+                Some(Ordering::Equal) => {}
+                Some(Ordering::Greater) => {
+                    return Err(Failure::Unproved("interval endpoints are not ordered"));
+                }
+                None => {
+                    if !self.ordered_by_known_differences(start, end)? {
+                        return Err(Failure::Unproved("interval endpoints are not ordered"));
+                    }
+                    result.push(interval);
+                }
             }
         }
         Ok(result)
@@ -173,11 +184,9 @@ impl Bounds {
             .iter()
             .map(|(start, _)| start)
             .chain(outputs.iter().map(|(_, end)| end));
-        let mut falls: Vec<_> = inputs
-            .iter()
-            .map(|(_, end)| end)
-            .chain(outputs.iter().map(|(start, _)| start))
-            .collect();
+        let mut falls = Vec::with_capacity(inputs.len() + outputs.len());
+        falls.extend(inputs.iter().map(|(_, end)| end));
+        falls.extend(outputs.iter().map(|(start, _)| start));
         let mut unmatched = false;
         for rise in rises {
             let mut matched = None;
