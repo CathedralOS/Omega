@@ -1,0 +1,385 @@
+use dead_compare_admission.omg as dca;
+
+public trait DeadCompareAdmissionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_count_published_flag_units()
+    satisfies DeadCompareAdmissionTests::run
+    crashes? Trap
+{
+    let defs: [u64; 3] = [10u64, 20u64, 10u64];
+    let clobs: [u64; 3] = [20u64, 30u64, 30u64];
+    let empty: [u64; 1] = [10u64];
+
+    // Distinct union of {10, 20, 10} and {20, 30, 30} is {10, 20, 30} -> 3.
+    require_true(|dca|::count_published_flag_units(@defs[..], @clobs[..]) == 3u64);
+    require_true(|dca|::count_published_flag_units(@empty[..], @empty[..]) == 1u64);
+}
+
+public machine test_audit_dead_unit_across_diamond_and_loop()
+    satisfies DeadCompareAdmissionTests::run
+    crashes? Trap
+{
+    // Block 0: inst 0 = compare (defines unit 1), inst 1 = nop -> succs {1, 2}
+    // Block 1: inst 2 = kills unit 1 (clobber) -> succ 3
+    // Block 2: inst 3 = kills unit 1 (redef) -> succ 3
+    // Block 3: inst 4 = uses unit 1 -> succ 1 (loop backedge)
+    let insts_dead: [|dca|::InstFlags; 5] = [
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 1u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 1u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        }
+    ];
+    // Same CFG, except Block 2 does NOT kill unit 1 -> reaches Block 3's use -> live!
+    let insts_live: [|dca|::InstFlags; 5] = [
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 1u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 1u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        }
+    ];
+    let blocks: [|dca|::CfgBlock; 4] = [
+        |dca|::CfgBlock {
+            inst_start: 0u64,
+            inst_count: 2u64,
+            succ0: 1u64,
+            succ1: 2u64,
+            succ_count: 2u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 0u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 2u64,
+            inst_count: 1u64,
+            succ0: 3u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 0u64,
+            pred1: 3u64,
+            pred_count: 2u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 3u64,
+            inst_count: 1u64,
+            succ0: 3u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 1u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 4u64,
+            inst_count: 1u64,
+            succ0: 1u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 1u64,
+            pred1: 2u64,
+            pred_count: 2u64,
+            incoming_param_vreg_mask: 0u64
+        }
+    ];
+
+    mutable fb: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable fs: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    require_true(|dca|::audit_dead_unit(@blocks[..], @insts_dead[..], 0u64, 0u64, 1u64, @mutable fb[..], @mutable fs[..]));
+    require_true(!|dca|::audit_dead_unit(@blocks[..], @insts_live[..], 0u64, 0u64, 1u64, @mutable fb[..], @mutable fs[..]));
+}
+
+public machine test_audit_stable_paths_clobber_and_block_param()
+    satisfies DeadCompareAdmissionTests::run
+    crashes? Trap
+{
+    // Block 0: inst 0 = unit_site (redefines vreg 2 at unit_site -> allowed because walk stops at unit_site),
+    //          inst 1 = pure op
+    // Block 1 (pred = 0): inst 2 = pure op (or clobbers vreg 2), inst 3 = shadowed compare
+    let insts_clean: [|dca|::InstFlags; 4] = [
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 4u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 8u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        }
+    ];
+    let insts_clobbered: [|dca|::InstFlags; 4] = [
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 4u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 4u64
+        },
+        |dca|::InstFlags {
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 1u64,
+            clobbers_mask: 0u64,
+            def_or_early_clobber_vreg_mask: 0u64
+        }
+    ];
+    let blocks_clean: [|dca|::CfgBlock; 2] = [
+        |dca|::CfgBlock {
+            inst_start: 0u64,
+            inst_count: 2u64,
+            succ0: 1u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 0u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 2u64,
+            inst_count: 2u64,
+            succ0: 0u64,
+            succ1: 0u64,
+            succ_count: 0u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 1u64,
+            incoming_param_vreg_mask: 0u64
+        }
+    ];
+    let blocks_param_rebind: [|dca|::CfgBlock; 2] = [
+        |dca|::CfgBlock {
+            inst_start: 0u64,
+            inst_count: 2u64,
+            succ0: 1u64,
+            succ1: 0u64,
+            succ_count: 1u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 0u64,
+            incoming_param_vreg_mask: 0u64
+        },
+        |dca|::CfgBlock {
+            inst_start: 2u64,
+            inst_count: 2u64,
+            succ0: 0u64,
+            succ1: 0u64,
+            succ_count: 0u64,
+            pred0: 0u64,
+            pred1: 0u64,
+            pred_count: 1u64,
+            incoming_param_vreg_mask: 4u64
+        }
+    ];
+    let unit_sites: [|dca|::EventSite; 1] = [|dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 }];
+
+    mutable visited: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable fb: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable fp: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // Audited vreg bit 4 (vreg 2) is stable on clean path, rejected when clobbered in Block 1,
+    // and rejected when rebound by incoming Block 1 parameter transfer.
+    require_true(|dca|::audit_stable_paths(
+        @blocks_clean[..],
+        @insts_clean[..],
+        1u64,
+        1u64,
+        @unit_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable fb[..],
+        @mutable fp[..]
+    ));
+    require_true(!|dca|::audit_stable_paths(
+        @blocks_clean[..],
+        @insts_clobbered[..],
+        1u64,
+        1u64,
+        @unit_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable fb[..],
+        @mutable fp[..]
+    ));
+    require_true(!|dca|::audit_stable_paths(
+        @blocks_param_rebind[..],
+        @insts_clean[..],
+        1u64,
+        1u64,
+        @unit_sites[..],
+        4u64,
+        @mutable visited[..],
+        @mutable fb[..],
+        @mutable fp[..]
+    ));
+}
