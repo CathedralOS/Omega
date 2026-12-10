@@ -1,0 +1,401 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/unchanged_scalar.rs`.
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_KNOWN: u8 = 1u8;
+public const ORIGIN_INCOMING: u8 = 2u8;
+
+public data ScalarOriginRow [copy] {
+    value_id: u32;
+    kind: u8;
+    identity: u64;
+    incoming_start: u64;
+    incoming_len: u64;
+}
+
+public data UnchangedIdentityResult [copy] {
+    found: bool;
+    identity: u64;
+}
+
+data DfsFrame [copy] {
+    value_id: u32;
+    next_idx: u64;
+    end_idx: u64;
+    has_first: bool;
+    first_id: u64;
+}
+
+data MemoEntry [copy] {
+    value_id: u32;
+    found: bool;
+    identity: u64;
+}
+
+machine find_origin_step(
+    rows: @[ScalarOriginRow],
+    idx: u64,
+    len: u64,
+    value_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition rows[idx].value_id == value_id {
+                true -> idx,
+                false -> find_origin_step(rows, idx + 1u64, len, value_id)
+            }
+        }
+    }
+}
+
+machine find_memo_step(
+    memo: @[MemoEntry],
+    idx: u64,
+    len: u64,
+    value_id: u32
+) -> u64
+    requires idx <= len
+    requires len <= memo.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition memo[idx].value_id == value_id {
+                true -> idx,
+                false -> find_memo_step(memo, idx + 1u64, len, value_id)
+            }
+        }
+    }
+}
+
+machine stack_contains_step(
+    frames: @[DfsFrame],
+    idx: u64,
+    sp: u64,
+    value_id: u32
+) -> bool
+    requires idx <= sp
+    requires sp <= frames.length
+    terminates?
+{
+    transition idx == sp {
+        true -> false,
+        false -> {
+            transition frames[idx].value_id == value_id {
+                true -> true,
+                false -> stack_contains_step(frames, idx + 1u64, sp, value_id)
+            }
+        }
+    }
+}
+
+machine record_memo(
+    memo: @mutable [MemoEntry],
+    memo_len: u64,
+    value_id: u32,
+    found: bool,
+    identity: u64
+) -> u64
+    requires memo_len <= memo.length
+    terminates?
+{
+    transition memo_len < memo.length {
+        false -> memo_len,
+        true -> {
+            memo[memo_len] = MemoEntry { value_id: value_id, found: found, identity: identity };
+            memo_len + 1u64
+        }
+    }
+}
+
+// Tail-recursive explicit-stack DFS matching `unchanged_scalar_identity`.
+// Returns immediately when `sp == 0` with `last_found`/`last_id`.
+machine dfs_loop(
+    rows: @[ScalarOriginRow],
+    rows_len: u64,
+    incoming_pool: @[u32],
+    frames: @mutable [DfsFrame],
+    sp: u64,
+    memo: @mutable [MemoEntry],
+    memo_len: u64,
+    has_child_result: bool,
+    child_found: bool,
+    child_id: u64,
+    fuel: u64
+) -> UnchangedIdentityResult
+    requires rows_len <= rows.length
+    requires sp <= frames.length
+    requires memo_len <= memo.length
+    terminates?
+{
+    transition fuel == 0u64 {
+        true -> UnchangedIdentityResult { found: false, identity: 0u64 },
+        false -> {
+            transition sp == 0u64 {
+                true -> UnchangedIdentityResult { found: child_found, identity: child_id },
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let top: DfsFrame = frames[top_idx];
+                    transition has_child_result {
+                        true -> {
+                            // Fold the child's result into `top`.
+                            let ok: bool = child_found && (!top.has_first || top.first_id == child_id);
+                            transition !ok {
+                                true -> {
+                                    let next_memo: u64 = record_memo(memo, memo_len, top.value_id, false, 0u64);
+                                    transition next_memo <= memo.length {
+                                        true -> dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, memo, next_memo, true, false, 0u64, fuel - 1u64),
+                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    frames[top_idx] = DfsFrame {
+                                        value_id: top.value_id,
+                                        next_idx: top.next_idx,
+                                        end_idx: top.end_idx,
+                                        has_first: true,
+                                        first_id: child_id
+                                    };
+                                    dfs_loop(rows, rows_len, incoming_pool, frames, sp, memo, memo_len, false, false, 0u64, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            // Advance to the next incoming child of `top`, or complete `top`.
+                            transition top.next_idx >= top.end_idx {
+                                true -> {
+                                    let done_found: bool = top.has_first;
+                                    let done_id: u64 = top.first_id;
+                                    let next_memo: u64 = record_memo(memo, memo_len, top.value_id, done_found, done_id);
+                                    transition next_memo <= memo.length {
+                                        true ->
+                                            dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, memo, next_memo, true, done_found, done_id, fuel - 1u64),
+                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    transition top.next_idx < incoming_pool.length {
+                                        false -> {
+                                            let next_memo: u64 = record_memo(memo, memo_len, top.value_id, false, 0u64);
+                                            transition next_memo <= memo.length {
+                                                true ->
+                                                    dfs_loop(rows, rows_len, incoming_pool, frames, top_idx, memo, next_memo, true, false, 0u64, fuel - 1u64),
+                                                false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                            }
+                                        },
+                                        true -> {
+                                            let next_val: u32 = incoming_pool[top.next_idx];
+                                            frames[top_idx] = DfsFrame {
+                                                value_id: top.value_id,
+                                                next_idx: top.next_idx + 1u64,
+                                                end_idx: top.end_idx,
+                                                has_first: top.has_first,
+                                                first_id: top.first_id
+                                            };
+                                            let mpos: u64 = find_memo_step(memo, 0u64, memo_len, next_val);
+                                            transition mpos < memo_len {
+                                                true -> {
+                                                    let m: MemoEntry = memo[mpos];
+                                                    dfs_loop(rows, rows_len, incoming_pool, frames, sp, memo, memo_len, true, m.found, m.identity, fuel - 1u64)
+                                                },
+                                                false -> {
+                                                    transition stack_contains_step(frames, 0u64, sp, next_val) {
+                                                        true ->
+                                                            dfs_loop(rows, rows_len, incoming_pool, frames, sp, memo, memo_len, true, false, 0u64, fuel - 1u64),
+                                                        false -> {
+                                                            let opos: u64 = find_origin_step(rows, 0u64, rows_len, next_val);
+                                                            transition opos < rows_len {
+                                                                false -> {
+                                                                    let next_memo: u64 = record_memo(memo, memo_len, next_val, false, 0u64);
+                                                                    transition next_memo <= memo.length {
+                                                                        true ->
+                                                                            dfs_loop(
+                                                                                rows,
+                                                                                rows_len,
+                                                                                incoming_pool,
+                                                                                frames,
+                                                                                sp,
+                                                                                memo,
+                                                                                next_memo,
+                                                                                true,
+                                                                                false,
+                                                                                0u64,
+                                                                                fuel - 1u64
+                                                                            ),
+                                                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                                                    }
+                                                                },
+                                                                true -> {
+                                                                    let row: ScalarOriginRow = rows[opos];
+                                                                    transition row.kind == ORIGIN_KNOWN {
+                                                                        true -> {
+                                                                            let next_memo: u64 = record_memo(memo, memo_len, next_val, true, row.identity);
+                                                                            transition next_memo <= memo.length {
+                                                                                true ->
+                                                                                    dfs_loop(
+                                                                                        rows,
+                                                                                        rows_len,
+                                                                                        incoming_pool,
+                                                                                        frames,
+                                                                                        sp,
+                                                                                        memo,
+                                                                                        next_memo,
+                                                                                        true,
+                                                                                        true,
+                                                                                        row.identity,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition row.kind == ORIGIN_INCOMING && row.incoming_len > 0u64 {
+                                                                                false -> {
+                                                                                    let next_memo: u64 = record_memo(memo, memo_len, next_val, false, 0u64);
+                                                                                    transition next_memo <= memo.length {
+                                                                                        true ->
+                                                                                            dfs_loop(
+                                                                                                rows,
+                                                                                                rows_len,
+                                                                                                incoming_pool,
+                                                                                                frames,
+                                                                                                sp,
+                                                                                                memo,
+                                                                                                next_memo,
+                                                                                                true,
+                                                                                                false,
+                                                                                                0u64,
+                                                                                                fuel - 1u64
+                                                                                            ),
+                                                                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 }
+                                                                                    }
+                                                                                },
+                                                                                true -> {
+                                                                                    transition sp < frames.length {
+                                                                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                                                                        true -> {
+                                                                                            transition row.incoming_start <= incoming_pool.length {
+                                                                                                false ->
+                                                                                                    UnchangedIdentityResult { found: false, identity: 0u64 },
+                                                                                                true -> {
+                                                                                                    transition row.incoming_len <= incoming_pool.length - row.incoming_start {
+                                                                                                        false ->
+                                                                                                            UnchangedIdentityResult {
+                                                                                                                found: false,
+                                                                                                                identity: 0u64
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            frames[sp] = DfsFrame {
+                                                                                                                value_id: next_val,
+                                                                                                                next_idx: row.incoming_start,
+                                                                                                                end_idx: row.incoming_start + row.incoming_len,
+                                                                                                                has_first: false,
+                                                                                                                first_id: 0u64
+                                                                                                            };
+                                                                                                            dfs_loop(
+                                                                                                                rows,
+                                                                                                                rows_len,
+                                                                                                                incoming_pool,
+                                                                                                                frames,
+                                                                                                                sp + 1u64,
+                                                                                                                memo,
+                                                                                                                memo_len,
+                                                                                                                false,
+                                                                                                                false,
+                                                                                                                0u64,
+                                                                                                                fuel - 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `unchanged_scalar_identity(value, origin)`.
+// Fast-paths direct `ORIGIN_NONE` / `ORIGIN_KNOWN` without touching DFS stacks.
+public machine unchanged_scalar_identity(
+    root_value_id: u32,
+    rows: @[ScalarOriginRow],
+    rows_len: u64,
+    incoming_pool: @[u32]
+) -> UnchangedIdentityResult
+    requires rows_len <= rows.length
+    terminates?
+{
+    let opos: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
+    transition opos < rows_len {
+        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+        true -> {
+            let root: ScalarOriginRow = rows[opos];
+            transition root.kind == ORIGIN_KNOWN {
+                true -> UnchangedIdentityResult { found: true, identity: root.identity },
+                false -> {
+                    transition root.kind == ORIGIN_INCOMING && root.incoming_len > 0u64 {
+                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                        true -> {
+                            transition root.incoming_start <= incoming_pool.length {
+                                false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                true -> {
+                                    transition root.incoming_len <= incoming_pool.length - root.incoming_start {
+                                        false -> UnchangedIdentityResult { found: false, identity: 0u64 },
+                                        true -> {
+                                            mutable frames: [DfsFrame; 32];
+                                            mutable memo: [MemoEntry; 64];
+                                            frames[0u64] = DfsFrame {
+                                                value_id: root_value_id,
+                                                next_idx: root.incoming_start,
+                                                end_idx: root.incoming_start + root.incoming_len,
+                                                has_first: false,
+                                                first_id: 0u64
+                                            };
+                                            dfs_loop(
+                                                rows,
+                                                rows_len,
+                                                incoming_pool,
+                                                @mutable frames[..],
+                                                1u64,
+                                                @mutable memo[..],
+                                                0u64,
+                                                false,
+                                                false,
+                                                0u64,
+                                                1024u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

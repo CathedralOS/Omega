@@ -39,5 +39,21 @@ pub fn unchanged_scalar_identity<Identity: Clone + Eq>(
         completed.push((value, result.clone()));
         result
     }
-    resolve(value, &mut origin, &mut Vec::new(), &mut Vec::new())
+    // Fast-path direct origins (`None`, `Known`, or empty `Incoming`) without
+    // allocating cycle-tracking or memoization tables.
+    let values = match origin(value)? {
+        UnchangedScalarOrigin::Known(identity) => return Some(identity),
+        UnchangedScalarOrigin::Incoming(values) => values,
+    };
+    let mut values = values.into_iter();
+    let first_incoming = values.next()?;
+    let mut active = vec![value];
+    let mut completed = Vec::new();
+    let first = resolve(first_incoming, &mut origin, &mut active, &mut completed)?;
+    for incoming in values {
+        if resolve(incoming, &mut origin, &mut active, &mut completed)? != first {
+            return None;
+        }
+    }
+    Some(first)
 }

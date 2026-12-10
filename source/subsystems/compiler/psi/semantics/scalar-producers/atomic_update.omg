@@ -1,0 +1,178 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/scalars/atomic_update.rs`.
+
+public const ATOMIC_FETCH_ADD: u8 = 0u8;
+public const ATOMIC_FETCH_SUB: u8 = 1u8;
+public const ATOMIC_FETCH_AND: u8 = 2u8;
+public const ATOMIC_FETCH_OR: u8 = 3u8;
+public const ATOMIC_FETCH_XOR: u8 = 4u8;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data AtomicScalarValue [copy] {
+    is_integer: bool;
+    is_address: bool;
+    is_signed: bool;
+    bit_width: u8;
+    bits: u64;
+}
+
+public data AtomicUpdateResult [copy] {
+    ok: bool;
+    value: AtomicScalarValue;
+}
+
+machine invalid_result(
+) -> AtomicUpdateResult
+    terminates?
+{
+    AtomicUpdateResult {
+        ok: false,
+        value: AtomicScalarValue {
+            is_integer: false,
+            is_address: false,
+            is_signed: false,
+            bit_width: 0u8,
+            bits: 0u64
+        }
+    }
+}
+
+machine width_mask(
+    bit_width: u8
+) -> u64
+    terminates?
+{
+    transition bit_width == 8u8 {
+        true -> 255u64,
+        false -> {
+            transition bit_width == 16u8 {
+                true -> 65535u64,
+                false -> {
+                    transition bit_width == 32u8 {
+                        true -> 4294967295u64,
+                        false -> MAX_U64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_supported_width(
+    bit_width: u8
+) -> bool
+    terminates?
+{
+    bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8 || bit_width == 64u8
+}
+
+machine wrapping_add_u64(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    let room: u64 = MAX_U64 - b;
+    transition a <= room {
+        true -> {
+            a + b
+        },
+        false -> {
+            let excess: u64 = a - room;
+            transition excess >= 1u64 {
+                true -> {
+                    excess - 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine wrapping_sub_u64(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    transition a >= b {
+        true -> {
+            a - b
+        },
+        false -> {
+            let diff: u64 = b - a;
+            let rem: u64 = MAX_U64 - diff;
+            transition rem < MAX_U64 {
+                true -> {
+                    rem + 1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine eval_atomic_op(
+    op: u8,
+    prior_bits: u64,
+    operand_bits: u64
+) -> u64
+    terminates?
+{
+    transition op == ATOMIC_FETCH_ADD {
+        true -> wrapping_add_u64(prior_bits, operand_bits),
+        false -> {
+            transition op == ATOMIC_FETCH_SUB {
+                true -> wrapping_sub_u64(prior_bits, operand_bits),
+                false -> {
+                    transition op == ATOMIC_FETCH_AND {
+                        true -> {
+                            prior_bits & operand_bits
+                        },
+                        false -> {
+                            transition op == ATOMIC_FETCH_OR {
+                                true -> {
+                                    prior_bits | operand_bits
+                                },
+                                false -> {
+                                    prior_bits ^ operand_bits
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `atomic_read_modify_write(operation, prior, operand)`.
+public machine atomic_read_modify_write(
+    op: u8,
+    prior: AtomicScalarValue,
+    operand: AtomicScalarValue
+) -> AtomicUpdateResult
+    terminates?
+{
+    let both_int: bool = prior.is_integer && operand.is_integer;
+    let same_type: bool = prior.is_address == operand.is_address && prior.is_signed == operand.is_signed && prior.bit_width == operand.bit_width;
+    let valid_op: bool = op <= ATOMIC_FETCH_XOR;
+    let valid_width: bool = is_supported_width(prior.bit_width);
+    transition both_int && same_type && !prior.is_address && valid_op && valid_width {
+        false -> invalid_result(),
+        true -> {
+            let mask: u64 = width_mask(prior.bit_width);
+            let raw: u64 = eval_atomic_op(op, prior.bits & mask, operand.bits & mask);
+            AtomicUpdateResult {
+                ok: true,
+                value: AtomicScalarValue {
+                    is_integer: true,
+                    is_address: false,
+                    is_signed: prior.is_signed,
+                    bit_width: prior.bit_width,
+                    bits: raw & mask
+                }
+            }
+        }
+    }
+}

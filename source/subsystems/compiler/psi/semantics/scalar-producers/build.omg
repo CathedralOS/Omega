@@ -1,0 +1,8 @@
+use scalar_producers_test.omg as sptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_scalar_producers" };
+    _ = builder.tests.group::<|sptest|::PsiSemanticsScalarProducersTests::run>();
+}
