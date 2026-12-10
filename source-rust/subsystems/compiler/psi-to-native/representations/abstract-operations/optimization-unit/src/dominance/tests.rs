@@ -1,43 +1,73 @@
 use super::*;
 use crate::dominators;
-use std::collections::{BTreeMap, BTreeSet};
 
 fn block(position: usize) -> BlockId {
     BlockId::new(101 + position as u64 * 3).unwrap()
 }
 
+fn sorted_insert(values: &mut Vec<BlockId>, value: BlockId) {
+    if let Err(slot) = values.binary_search(&value) {
+        values.insert(slot, value);
+    }
+}
+
+fn sorted_intersect(left: &[BlockId], right: &[BlockId]) -> Vec<BlockId> {
+    let mut out = Vec::with_capacity(left.len().min(right.len()));
+    let mut i = 0;
+    let mut j = 0;
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                out.push(left[i]);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out
+}
+
 fn direct_sets(
     entry: BlockId,
     blocks: &[BlockId],
-    predecessors: &BTreeMap<BlockId, BTreeSet<BlockId>>,
-) -> BTreeMap<BlockId, BTreeSet<BlockId>> {
-    let all: BTreeSet<_> = blocks.iter().copied().collect();
-    let mut result: BTreeMap<_, _> = all
+    predecessors: &[(BlockId, Vec<BlockId>)],
+) -> Vec<(BlockId, Vec<BlockId>)> {
+    let mut all = blocks.to_vec();
+    all.sort_unstable();
+    all.dedup();
+    let mut result: Vec<(BlockId, Vec<BlockId>)> = all
         .iter()
         .map(|&block| {
             (
                 block,
                 if block == entry {
-                    BTreeSet::from([entry])
+                    vec![entry]
                 } else {
                     all.clone()
                 },
             )
         })
         .collect();
+    let find_set = |rows: &[(BlockId, Vec<BlockId>)], target: BlockId| -> usize {
+        rows.binary_search_by_key(&target, |&(block, _)| block)
+            .unwrap()
+    };
     loop {
         let mut changed = false;
         for &block in all.iter().filter(|&&block| block != entry) {
-            let incoming = &predecessors[&block];
-            let mut next = incoming
-                .first()
-                .map_or_else(BTreeSet::new, |first| result[first].clone());
-            for predecessor in incoming.iter().skip(1) {
-                next = next.intersection(&result[predecessor]).copied().collect();
+            let incoming = &predecessors[find_set(predecessors, block)].1;
+            let mut next = incoming.first().map_or_else(Vec::new, |&first| {
+                result[find_set(&result, first)].1.clone()
+            });
+            for &predecessor in incoming.iter().skip(1) {
+                next = sorted_intersect(&next, &result[find_set(&result, predecessor)].1);
             }
-            next.insert(block);
-            if result[&block] != next {
-                result.insert(block, next);
+            sorted_insert(&mut next, block);
+            let slot = find_set(&result, block);
+            if result[slot].1 != next {
+                result[slot].1 = next;
                 changed = true;
             }
         }
@@ -52,17 +82,12 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
     for count in 1usize..=4 {
         let blocks: Vec<_> = (0..count).map(block).collect();
         for edges in 0..1usize << (count * count) {
-            let mut predecessors: BTreeMap<_, BTreeSet<_>> = blocks
-                .iter()
-                .map(|&block| (block, BTreeSet::new()))
-                .collect();
-            for source in 0..count {
-                for target in 0..count {
+            let mut predecessors: Vec<(BlockId, Vec<BlockId>)> =
+                blocks.iter().map(|&block| (block, Vec::new())).collect();
+            for (source, &source_block) in blocks.iter().enumerate() {
+                for (target, (_, target_preds)) in predecessors.iter_mut().enumerate() {
                     if edges & (1 << (source * count + target)) != 0 {
-                        predecessors
-                            .get_mut(&blocks[target])
-                            .unwrap()
-                            .insert(blocks[source]);
+                        sorted_insert(target_preds, source_block);
                     }
                 }
             }
@@ -73,18 +98,22 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
                 let packed = dominators(
                     entry,
                     blocks.iter().copied().rev().chain(blocks.iter().copied()),
-                    |block| {
+                    |target| {
                         predecessors
-                            .get(&block)
-                            .map(|set| set.iter().copied().collect())
+                            .binary_search_by_key(&target, |&(block, _)| block)
+                            .ok()
+                            .map(|slot| predecessors[slot].1.clone())
                     },
                 );
                 for target in &blocks {
                     let actual = packed.get(target).unwrap();
+                    let expected_slot = expected
+                        .binary_search_by_key(target, |&(block, _)| block)
+                        .unwrap();
                     for source in &blocks {
                         assert_eq!(
                             actual.contains(source),
-                            expected[target].contains(source),
+                            expected[expected_slot].1.binary_search(source).is_ok(),
                             "graph {count}/{edges}, entry {entry:?}, {source:?}->{target:?}"
                         );
                     }
@@ -96,13 +125,12 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
     }
     let empty = dominators(block(0), std::iter::empty(), |_| None);
     assert!(empty.get(&block(0)).is_none());
-    let ignored = BTreeMap::from([
-        (block(0), BTreeSet::from([block(9)])),
-        (block(8), BTreeSet::from([block(9)])),
-    ]);
+    let ignored = [(block(0), vec![block(9)]), (block(8), vec![block(9)])];
     assert!(
-        dominators(block(0), [block(0), block(0)].into_iter(), |block| {
-            ignored.get(&block).map(|set| set.iter().copied().collect())
+        dominators(block(0), [block(0), block(0)].into_iter(), |target| {
+            ignored
+                .iter()
+                .find_map(|(id, preds)| (*id == target).then(|| preds.clone()))
         })
         .get(&block(0))
         .unwrap()
@@ -114,7 +142,7 @@ fn packed_membership_matches_full_sets_for_every_small_graph() {
 fn reversed_chains_keep_exact_membership_across_word_boundaries() {
     for count in [63usize, 64, 65, 8192] {
         let blocks: Vec<_> = (0..count).map(block).collect();
-        let predecessors: BTreeMap<_, _> = blocks
+        let predecessors: Vec<(BlockId, Vec<BlockId>)> = blocks
             .iter()
             .enumerate()
             .map(|(position, &block)| {
@@ -124,10 +152,11 @@ fn reversed_chains_keep_exact_membership_across_word_boundaries() {
                 )
             })
             .collect();
-        let packed = dominators(blocks[count - 1], blocks.iter().copied(), |block| {
+        let packed = dominators(blocks[count - 1], blocks.iter().copied(), |target| {
             predecessors
-                .get(&block)
-                .map(|set: &BTreeSet<BlockId>| set.iter().copied().collect())
+                .binary_search_by_key(&target, |&(block, _)| block)
+                .ok()
+                .map(|slot| predecessors[slot].1.clone())
         });
         assert_eq!(packed.blocks.len(), count);
         assert_eq!(packed.word_count, count.div_ceil(64));

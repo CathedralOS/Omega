@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::BTreeSet;
 use super::{
     BlockLiveness, BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePoint,
     LivenessPosition, RegisterOperandAccess, SelectedBlockId,
@@ -179,10 +177,10 @@ pub(super) fn append_point(
 #[cfg(test)]
 pub(super) fn fragments_from_points(
     block: SelectedBlockId,
-    points: BTreeSet<LiveRangePoint>,
+    points: &[LiveRangePoint],
 ) -> Vec<LiveRangeFragment> {
     let mut fragments = Vec::new();
-    let mut iterator = points.into_iter();
+    let mut iterator = points.iter().copied();
     let Some(first) = iterator.next() else {
         return fragments;
     };

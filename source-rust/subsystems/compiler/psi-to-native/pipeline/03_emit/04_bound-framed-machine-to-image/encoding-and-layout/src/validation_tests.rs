@@ -66,16 +66,15 @@ mod tests {
         pre: &SelectedFormEncodingRow,
         physical: &register_model::ValidatedPhysicalRegisterModel,
         offset: u64,
-        offsets: &std::collections::BTreeMap<selected_instructions::SelectedBlockId, u64>,
+        offsets: &[(selected_instructions::SelectedBlockId, u64)],
         candidate: &crate::ResolvedSelectedFormRow,
         widened: bool,
         encoded: &machine_code::SelectedFormEncodedRowStore,
         short: bool,
     ) -> Result<(), crate::OptimizedResolvedSelectedFormLayoutError> {
         use encoding_admission::layout_requirements::*;
-        let block_offsets = encoding_admission::layout::geometry::BlockTable::from_entries(
-            offsets.iter().map(|(&id, &offset)| (id, offset)),
-        );
+        let block_offsets =
+            encoding_admission::layout::geometry::BlockTable::from_entries(offsets.iter().copied());
         super::validate_row(
             architecture,
             &prepare_block_control(block),
@@ -788,9 +787,7 @@ mod tests {
                 normalized_foreign_call_fixup: None,
                 image_address_fixup: None,
             };
-            let offsets = [(successor(1).block, 2), (successor(2).block, 3)]
-                .into_iter()
-                .collect();
+            let offsets = [(successor(1).block, 2), (successor(2).block, 3)];
             let encoded = machine_code::SelectedFormEncodedRowStore::new();
             let check = |row, allowed| {
                 validate_row(

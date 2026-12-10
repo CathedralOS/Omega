@@ -7,8 +7,6 @@ mod from_flow;
 mod function;
 mod interference;
 
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::{LiveRangeError, ValidatedLiveness};
