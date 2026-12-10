@@ -1,0 +1,184 @@
+// Live-range point arithmetic, block point domains, and per-block fragment construction.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses/src/dataflow/live_ranges/compute/fragments.rs` 1:1.
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const LR_OK: u8 = 0u8;
+public const LR_ERR_BLOCK_DOMAIN_MISMATCH: u8 = 1u8;
+public const LR_ERR_POINT_OVERFLOW: u8 = 2u8;
+public const LR_ERR_UNSUPPORTED_USE_DEF: u8 = 3u8;
+public const LR_ERR_CAPACITY: u8 = 4u8;
+
+public data PointResult [copy] {
+    status: u8;
+    point: u32;
+}
+
+public data BlockPointDomain [copy] {
+    status: u8;
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data LiveRangeFragment [copy] {
+    block: u32;
+    start: u32;
+    end: u32;
+}
+
+public data AppendResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public machine before_point(
+    position: u32
+) -> PointResult {
+    transition (position > 2147483647u32) {
+        true -> PointResult { status: LR_ERR_POINT_OVERFLOW, point: 0u32 },
+        false -> PointResult { status: LR_OK, point: position * 2u32 }
+    }
+}
+
+public machine after_point(
+    position: u32
+) -> PointResult {
+    transition (position > 2147483647u32) {
+        true -> PointResult { status: LR_ERR_POINT_OVERFLOW, point: 0u32 },
+        false -> PointResult { status: LR_OK, point: position * 2u32 + 1u32 }
+    }
+}
+
+public machine operand_point(
+    position: u32,
+    access: u8
+) -> PointResult {
+    transition (access == ACCESS_USE) {
+        true -> before_point(position),
+        false -> {
+            transition (access == ACCESS_DEF) {
+                true -> after_point(position),
+                false -> PointResult { status: LR_ERR_UNSUPPORTED_USE_DEF, point: 0u32 }
+            }
+        }
+    }
+}
+
+public machine compute_block_domain(
+    block: u32,
+    inst_count: u64,
+    first_position: u32,
+    last_position: u32
+) -> BlockPointDomain {
+    transition (inst_count == 0u64) {
+        true -> BlockPointDomain {
+                status: LR_ERR_BLOCK_DOMAIN_MISMATCH,
+                block: block,
+                start: 0u32,
+                end: 0u32
+            },
+        false -> {
+            let s: PointResult = before_point(first_position);
+            transition (s.status != LR_OK) {
+                true -> BlockPointDomain { status: s.status, block: block, start: 0u32, end: 0u32 },
+                false -> {
+                    let e: PointResult = after_point(last_position);
+                    transition (e.status != LR_OK || e.point == 4294967295u32) {
+                        true -> BlockPointDomain {
+                                status: LR_ERR_POINT_OVERFLOW,
+                                block: block,
+                                start: 0u32,
+                                end: 0u32
+                            },
+                        false -> BlockPointDomain {
+                                status: LR_OK,
+                                block: block,
+                                start: s.point,
+                                end: e.point + 1u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    transition (a > b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine append_point(
+    fragments: @mutable [LiveRangeFragment],
+    len: u64,
+    block: u32,
+    point: u32
+) -> AppendResult {
+    transition (point == 4294967295u32) {
+        true -> AppendResult { status: LR_ERR_POINT_OVERFLOW, len: len },
+        false -> {
+            let end_pt: u32 = point + 1u32;
+            transition (len > 0u64 && len - 1u64 < fragments.length) {
+                true -> {
+                    let last: LiveRangeFragment = fragments[len - 1u64];
+                    transition (last.block == block && point <= last.end) {
+                        true -> {
+                            fragments[len - 1u64] = LiveRangeFragment {
+                                block: last.block,
+                                start: last.start,
+                                end: max_u32(last.end, end_pt)
+                            };
+                            AppendResult { status: LR_OK, len: len }
+                        },
+                        false -> {
+                            transition (len >= fragments.length) {
+                                true -> AppendResult { status: LR_ERR_CAPACITY, len: len },
+                                false -> {
+                                    fragments[len] = LiveRangeFragment { block: block, start: point, end: end_pt };
+                                    AppendResult { status: LR_OK, len: len + 1u64 }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (len >= fragments.length) {
+                        true -> AppendResult { status: LR_ERR_CAPACITY, len: len },
+                        false -> {
+                            fragments[len] = LiveRangeFragment { block: block, start: point, end: end_pt };
+                            AppendResult { status: LR_OK, len: len + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reverse_fragments_range(
+    fragments: @mutable [LiveRangeFragment],
+    lo: u64,
+    hi: u64
+)
+    terminates?
+{
+    transition (hi <= lo || hi - lo <= 1u64 || hi > fragments.length) {
+        true -> {
+        },
+        false -> {
+            let right: u64 = hi - 1u64;
+            let tmp: LiveRangeFragment = fragments[lo];
+            fragments[lo] = fragments[right];
+            fragments[right] = tmp;
+            reverse_fragments_range(fragments, lo + 1u64, right)
+        }
+    }
+}

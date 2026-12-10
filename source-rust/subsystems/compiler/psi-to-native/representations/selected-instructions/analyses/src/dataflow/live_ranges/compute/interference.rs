@@ -426,7 +426,9 @@ pub(super) fn interference_with_domains(
             let hi = offsets[i + 1] as usize;
             if lo < hi {
                 let slice = &mut intervals[lo..hi];
-                slice.sort_unstable_by_key(|node| (node.start, node.row));
+                if slice.len() > 1 {
+                    slice.sort_unstable_by_key(|node| (node.start, node.row));
+                }
                 prepare(slice);
             }
         }
@@ -468,7 +470,9 @@ pub(super) fn interference_with_domains(
             }
         }
         for intervals in blocks.values_mut() {
-            intervals.sort_unstable_by_key(|node| (node.start, node.row));
+            if intervals.len() > 1 {
+                intervals.sort_unstable_by_key(|node| (node.start, node.row));
+            }
             prepare(intervals);
         }
         for (row, range) in rows.iter().enumerate() {
@@ -492,10 +496,7 @@ pub(super) fn interference_with_domains(
             pairs.sort_lower_tail(first_pair);
         }
     }
-    if !rows
-        .windows(2)
-        .all(|pair| pair[0].virtual_register < pair[1].virtual_register)
-    {
+    if !rows_sorted {
         pairs.sort_unstable_and_dedup();
     }
     pairs

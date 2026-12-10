@@ -50,6 +50,8 @@ pub(super) fn derive(
             }
         }
     }
-    rows.sort();
+    if rows.len() > 1 {
+        rows.sort_unstable();
+    }
     Ok(rows)
 }

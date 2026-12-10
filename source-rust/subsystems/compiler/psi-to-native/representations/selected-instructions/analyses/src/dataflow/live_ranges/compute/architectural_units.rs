@@ -356,6 +356,8 @@ pub(super) fn architectural_units(
             }
         }
     }
-    rows.sort_by_key(|row| row.unit);
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|row| row.unit);
+    }
     Ok(rows)
 }
