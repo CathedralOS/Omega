@@ -1,0 +1,191 @@
+// Parser-stage integer and float literal suffix validation, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/literals/numbers.rs`.
+
+public const LIT_MAX_BYTES: u64 = 32u64;
+
+public const LIT_OK: u8 = 0u8;
+public const LIT_ERR_EMPTY_EXPONENT: u8 = 1u8;
+public const LIT_ERR_RETIRED_REAL_SUFFIX: u8 = 2u8;
+public const LIT_ERR_UNKNOWN_FLOAT_SUFFIX: u8 = 3u8;
+public const LIT_ERR_UNKNOWN_INT_SUFFIX: u8 = 4u8;
+
+public const INT_CARRIER_NONE: u8 = 0u8;
+public const INT_CARRIER_SIGNED_UNBOUNDED: u8 = 1u8;
+public const INT_CARRIER_UNSIGNED_UNBOUNDED: u8 = 2u8;
+public const INT_CARRIER_SIGNED_FIXED: u8 = 3u8;
+public const INT_CARRIER_UNSIGNED_FIXED: u8 = 4u8;
+
+public data IntSuffixResult [copy] {
+    status: u8;
+    digits_end: u64;
+    carrier_kind: u8;
+    bit_width: u64;
+}
+
+machine ends_with_4(
+    text: @[u8; 32],
+    len: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> bool {
+    match len >= 4u64 && len <= LIT_MAX_BYTES {
+        true -> text[len - 4u64] == b0 && text[len - 3u64] == b1 && text[len - 2u64] == b2 && text[len - 1u64] == b3,
+        _ -> false
+    }
+}
+
+machine ends_with_3(
+    text: @[u8; 32],
+    len: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> bool {
+    match len >= 3u64 && len <= LIT_MAX_BYTES {
+        true -> text[len - 3u64] == b0 && text[len - 2u64] == b1 && text[len - 1u64] == b2,
+        _ -> false
+    }
+}
+
+// Validates a float literal token's suffix rules, short-circuiting immediately
+// when `has_suffix` is false.
+public machine validate_float_literal(
+    text: @[u8; 32],
+    len: u64,
+    empty_exponent: bool,
+    has_suffix: bool
+) -> u8 {
+    match empty_exponent {
+        true -> LIT_ERR_EMPTY_EXPONENT,
+        _ ->
+            match !has_suffix {
+                true -> LIT_OK,
+                _ ->
+                    // Retired `real` / `Real` suffix: 'r'=114, 'R'=82, 'e'=101, 'a'=97, 'l'=108
+                    match ends_with_4(text, len, 114u8, 101u8, 97u8, 108u8) || ends_with_4(text, len, 82u8, 101u8, 97u8, 108u8) {
+                        true -> LIT_ERR_RETIRED_REAL_SUFFIX,
+                        _ ->
+                            // Valid suffixes: `f32` (102, 51, 50) or `f64` (102, 54, 52)
+                            match ends_with_3(text, len, 102u8, 51u8, 50u8) || ends_with_3(text, len, 102u8, 54u8, 52u8) {
+                                true -> LIT_OK,
+                                _ -> LIT_ERR_UNKNOWN_FLOAT_SUFFIX
+                            }
+                    }
+            }
+    }
+}
+
+// Strips an integer carrier suffix (`i`, `u`, `i<W>`, `u<W>` with positive
+// non-leading-zero decimal bit width W) using an ASCII reverse byte scan.
+public machine strip_integer_suffix(
+    text: @[u8; 32],
+    len: u64
+) -> IntSuffixResult
+    terminates?
+{
+    let clamped: u64 = match len <= LIT_MAX_BYTES {
+        true -> len,
+        _ -> LIT_MAX_BYTES
+    };
+    let pos: u64 = rfind_sign(text, clamped);
+    transition pos < clamped {
+        false -> IntSuffixResult {
+                status: LIT_ERR_UNKNOWN_INT_SUFFIX,
+                digits_end: 0u64,
+                carrier_kind: INT_CARRIER_NONE,
+                bit_width: 0u64
+            },
+        _ -> {
+            let is_signed: bool = text[pos] == 105u8;
+            let width_start: u64 = pos + 1u64;
+            transition width_start == clamped {
+                true ->
+                    IntSuffixResult {
+                        status: LIT_OK,
+                        digits_end: pos,
+                        carrier_kind: match is_signed {
+                            true -> INT_CARRIER_SIGNED_UNBOUNDED,
+                            _ -> INT_CARRIER_UNSIGNED_UNBOUNDED
+                        },
+                        bit_width: 0u64
+                    },
+                _ -> {
+                    // Reject leading zero (`0` or `08`) and non-ASCII-digits (`usize`, `isize`, etc.).
+                    let first_digit: u8 = text[width_start];
+                    transition first_digit >= 49u8 && first_digit <= 57u8 {
+                        false -> IntSuffixResult {
+                                status: LIT_ERR_UNKNOWN_INT_SUFFIX,
+                                digits_end: 0u64,
+                                carrier_kind: INT_CARRIER_NONE,
+                                bit_width: 0u64
+                            },
+                        _ -> parse_width(text, width_start, clamped, pos, is_signed, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine rfind_sign(
+        text: @[u8; 32],
+        cursor: u64
+    ) -> u64
+        requires cursor <= LIT_MAX_BYTES
+        ensures result <= LIT_MAX_BYTES
+        terminates?
+    {
+        transition cursor > 0u64 {
+            true -> {
+                let idx: u64 = cursor - 1u64;
+                let b: u8 = text[idx];
+                transition b == 105u8 || b == 117u8 {
+                    true -> idx,
+                    _ -> rfind_sign(text, idx)
+                }
+            },
+            _ -> LIT_MAX_BYTES
+        }
+    }
+
+    machine parse_width(
+        text: @[u8; 32],
+        i: u64,
+        limit: u64,
+        sign_pos: u64,
+        is_signed: bool,
+        acc: u64
+    ) -> IntSuffixResult
+        requires limit <= LIT_MAX_BYTES && acc <= 1000000u64
+        terminates?
+    {
+        transition i < limit {
+            true -> {
+                let b: u8 = text[i];
+                transition b >= 48u8 && b <= 57u8 && acc <= 99999u64 {
+                    true -> {
+                        let d: u64 = (b - 48u8) as u64;
+                        parse_width(text, i + 1u64, limit, sign_pos, is_signed, acc * 10u64 + d)
+                    },
+                    _ -> IntSuffixResult {
+                            status: LIT_ERR_UNKNOWN_INT_SUFFIX,
+                            digits_end: 0u64,
+                            carrier_kind: INT_CARRIER_NONE,
+                            bit_width: 0u64
+                        }
+                }
+            },
+            _ ->
+                IntSuffixResult {
+                    status: LIT_OK,
+                    digits_end: sign_pos,
+                    carrier_kind: match is_signed {
+                        true -> INT_CARRIER_SIGNED_FIXED,
+                        _ -> INT_CARRIER_UNSIGNED_FIXED
+                    },
+                    bit_width: acc
+                }
+        }
+    }
+}

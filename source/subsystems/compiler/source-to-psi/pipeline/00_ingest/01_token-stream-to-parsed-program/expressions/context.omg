@@ -1,0 +1,77 @@
+// Expression parsing grammar context state machine, ported 1:1 from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/context.rs`.
+
+public const CTX_DEFAULT: u8 = 0u8;
+public const CTX_NO_STRUCT_LITERAL: u8 = 1u8;
+public const CTX_TYPE_EXPR_NO_STRUCT_LITERAL: u8 = 2u8;
+public const CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP: u8 = 3u8;
+public const CTX_PROOF_FACT: u8 = 4u8;
+public const CTX_GROUPED_PROOF_FACT: u8 = 5u8;
+public const CTX_LOGICAL_PROOF_FACT: u8 = 6u8;
+public const CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL: u8 = 7u8;
+public const CTX_LOGICAL_VALUE: u8 = 8u8;
+public const CTX_GROUPED_LOGICAL_PROOF_FACT: u8 = 9u8;
+public const CTX_COUNT: u8 = 10u8;
+
+public machine ctx_allows_struct_literal(
+    ctx: u8
+) -> bool {
+    ctx == CTX_DEFAULT || ctx == CTX_GROUPED_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_LOGICAL_VALUE
+}
+
+public machine ctx_allows_membership(
+    ctx: u8
+) -> bool {
+    ctx != CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP && ctx != CTX_PROOF_FACT && ctx != CTX_LOGICAL_PROOF_FACT
+}
+
+public machine ctx_allows_type_expression(
+    ctx: u8
+) -> bool {
+    ctx == CTX_PROOF_FACT || ctx == CTX_GROUPED_PROOF_FACT || ctx == CTX_LOGICAL_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_TYPE_EXPR_NO_STRUCT_LITERAL
+        || ctx == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL
+}
+
+public machine ctx_boolean(
+    ctx: u8
+) -> u8 {
+    match ctx {
+        0u8 -> CTX_GROUPED_PROOF_FACT,
+        1u8 -> CTX_TYPE_EXPR_NO_STRUCT_LITERAL,
+        3u8 -> CTX_PROOF_FACT,
+        8u8 -> CTX_GROUPED_LOGICAL_PROOF_FACT,
+        _ -> ctx
+    }
+}
+
+public machine ctx_allows_logical_subject(
+    ctx: u8
+) -> bool {
+    ctx == CTX_LOGICAL_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL || ctx == CTX_LOGICAL_VALUE
+}
+
+public machine ctx_value(
+    ctx: u8
+) -> u8 {
+    match ctx_allows_logical_subject(ctx) {
+        true -> CTX_LOGICAL_VALUE,
+        _ -> CTX_DEFAULT
+    }
+}
+
+public machine ctx_grouped(
+    ctx: u8
+) -> u8 {
+    match ctx == CTX_LOGICAL_VALUE {
+        true -> CTX_LOGICAL_VALUE,
+        _ ->
+            match ctx_allows_logical_subject(ctx) {
+                true -> CTX_GROUPED_LOGICAL_PROOF_FACT,
+                _ ->
+                    match ctx_allows_type_expression(ctx) {
+                        true -> CTX_GROUPED_PROOF_FACT,
+                        _ -> CTX_DEFAULT
+                    }
+            }
+    }
+}

@@ -183,35 +183,37 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         return Ok(None);
     }
     let starts_non_clause_call_target = |rest: Input<'_, '_>| -> bool {
-        if rest.at_punctuation(PunctuationKind::LeftParen) {
-            return starts_parenthesized_call(rest);
+        let Some(token) = rest.tokens.first() else {
+            return false;
+        };
+        match token.kind {
+            tokens::TokenKind::Punctuation(PunctuationKind::LeftParen) => {
+                starts_parenthesized_call(rest)
+            }
+            tokens::TokenKind::NumericLiteral(_)
+            | tokens::TokenKind::StringLiteral
+            | tokens::TokenKind::Punctuation(
+                PunctuationKind::Tilde
+                | PunctuationKind::Exclamation
+                | PunctuationKind::Dollar
+                | PunctuationKind::At
+                | PunctuationKind::Pipe,
+            ) => true,
+            tokens::TokenKind::Identifier => !matches!(
+                rest.spelling(token),
+                "requires"
+                    | "ensures"
+                    | "reaches"
+                    | "invokes"
+                    | "crashes"
+                    | "terminates"
+                    | "satisfies"
+                    | "suspends"
+                    | "blocks"
+            ),
+            tokens::TokenKind::Keyword(keyword) => keyword != tokens::KeywordKind::SelfValue,
+            _ => false,
         }
-        if matches!(
-            rest.tokens.first().map(|token| &token.kind),
-            Some(
-                tokens::TokenKind::NumericLiteral(_)
-                    | tokens::TokenKind::StringLiteral
-                    | tokens::TokenKind::Punctuation(
-                        PunctuationKind::Tilde
-                            | PunctuationKind::Exclamation
-                            | PunctuationKind::Dollar
-                            | PunctuationKind::At
-                            | PunctuationKind::Pipe
-                    )
-            )
-        ) {
-            return true;
-        }
-        rest.at_name_like()
-            && !rest.at_contextual("requires")
-            && !rest.at_contextual("ensures")
-            && !rest.at_contextual("reaches")
-            && !rest.at_contextual("invokes")
-            && !rest.at_contextual("crashes")
-            && !rest.at_contextual("terminates")
-            && !rest.at_contextual("satisfies")
-            && !rest.at_contextual("suspends")
-            && !rest.at_contextual("blocks")
     };
     fn strip_opt_q<'a, 'b>(rest: Input<'a, 'b>) -> Input<'a, 'b> {
         if rest.at_punctuation(PunctuationKind::Question) {

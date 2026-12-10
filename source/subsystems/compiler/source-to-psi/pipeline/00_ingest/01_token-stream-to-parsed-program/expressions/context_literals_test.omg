@@ -1,0 +1,128 @@
+// Unit & parity tests for `context.omg` and `literals.omg`.
+
+use context.omg as ctx;
+use literals.omg as lit;
+
+public data ContextLiteralsTestBufs {
+    buf: [u8; 32];
+}
+
+public trait ContextLiteralsTests {
+    machine run(
+        bufs: @mutable ContextLiteralsTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ContextLiteralsTestFn = machine(bufs: @mutable ContextLiteralsTestBufs) crashes? Trap terminates?;
+
+public machine with_context_literals_bufs<const Test: ContextLiteralsTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ContextLiteralsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_expression_context_transitions(
+    bufs: @mutable ContextLiteralsTestBufs
+)
+    satisfies ContextLiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.buf[0u64] = 0u8;
+    require_true(|ctx|::ctx_allows_struct_literal(|ctx|::CTX_DEFAULT));
+    require_true(!|ctx|::ctx_allows_struct_literal(|ctx|::CTX_NO_STRUCT_LITERAL));
+    require_true(|ctx|::ctx_allows_membership(|ctx|::CTX_DEFAULT));
+    require_true(!|ctx|::ctx_allows_membership(|ctx|::CTX_PROOF_FACT));
+    require_true(!|ctx|::ctx_allows_membership(|ctx|::CTX_LOGICAL_PROOF_FACT));
+    require_true(|ctx|::ctx_allows_type_expression(|ctx|::CTX_PROOF_FACT));
+    require_true(!|ctx|::ctx_allows_type_expression(|ctx|::CTX_LOGICAL_VALUE));
+
+    // Transitions preserve exact Rust `ExpressionContext` algebra.
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_DEFAULT) == |ctx|::CTX_GROUPED_PROOF_FACT);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_NO_STRUCT_LITERAL) == |ctx|::CTX_TYPE_EXPR_NO_STRUCT_LITERAL);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP) == |ctx|::CTX_PROOF_FACT);
+    require_true(|ctx|::ctx_boolean(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+    require_true(|ctx|::ctx_value(|ctx|::CTX_LOGICAL_PROOF_FACT) == |ctx|::CTX_LOGICAL_VALUE);
+    require_true(|ctx|::ctx_value(|ctx|::CTX_PROOF_FACT) == |ctx|::CTX_DEFAULT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_LOGICAL_VALUE) == |ctx|::CTX_LOGICAL_VALUE);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_LOGICAL_PROOF_FACT) == |ctx|::CTX_GROUPED_LOGICAL_PROOF_FACT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_PROOF_FACT) == |ctx|::CTX_GROUPED_PROOF_FACT);
+    require_true(|ctx|::ctx_grouped(|ctx|::CTX_NO_STRUCT_LITERAL) == |ctx|::CTX_DEFAULT);
+}
+
+public machine test_parser_literal_suffix_validation(
+    bufs: @mutable ContextLiteralsTestBufs
+)
+    satisfies ContextLiteralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // "3.0real" -> retired real suffix
+    bufs.buf[0u64] = 51u8;
+    bufs.buf[1u64] = 46u8;
+    bufs.buf[2u64] = 48u8;
+    bufs.buf[3u64] = 114u8;
+    bufs.buf[4u64] = 101u8;
+    bufs.buf[5u64] = 97u8;
+    bufs.buf[6u64] = 108u8;
+    require_true(|lit|::validate_float_literal(@bufs.buf, 7u64, false, true) == |lit|::LIT_ERR_RETIRED_REAL_SUFFIX);
+    require_true(|lit|::validate_float_literal(@bufs.buf, 3u64, false, false) == |lit|::LIT_OK);
+    require_true(|lit|::validate_float_literal(@bufs.buf, 3u64, true, false) == |lit|::LIT_ERR_EMPTY_EXPONENT);
+
+    // "3.0f64" -> OK; "3.0f16" -> unknown
+    bufs.buf[3u64] = 102u8;
+    bufs.buf[4u64] = 54u8;
+    bufs.buf[5u64] = 52u8;
+    require_true(|lit|::validate_float_literal(@bufs.buf, 6u64, false, true) == |lit|::LIT_OK);
+    bufs.buf[4u64] = 49u8;
+    bufs.buf[5u64] = 54u8;
+    require_true(|lit|::validate_float_literal(@bufs.buf, 6u64, false, true) == |lit|::LIT_ERR_UNKNOWN_FLOAT_SUFFIX);
+
+    // "7u257" -> unsigned fixed width 257; "7i" -> signed unbounded; "7u08" & "7usize" -> refused.
+    bufs.buf[0u64] = 55u8;
+    bufs.buf[1u64] = 117u8;
+    bufs.buf[2u64] = 50u8;
+    bufs.buf[3u64] = 53u8;
+    bufs.buf[4u64] = 55u8;
+    let r257: |lit|::IntSuffixResult = |lit|::strip_integer_suffix(@bufs.buf, 5u64);
+    require_true(r257.status == |lit|::LIT_OK && r257.digits_end == 1u64 && r257.carrier_kind == |lit|::INT_CARRIER_UNSIGNED_FIXED && r257.bit_width == 257u64);
+
+    bufs.buf[1u64] = 105u8;
+    let runb: |lit|::IntSuffixResult = |lit|::strip_integer_suffix(@bufs.buf, 2u64);
+    require_true(runb.status == |lit|::LIT_OK && runb.digits_end == 1u64 && runb.carrier_kind == |lit|::INT_CARRIER_SIGNED_UNBOUNDED);
+
+    // Leading zero "7u08" refused.
+    bufs.buf[1u64] = 117u8;
+    bufs.buf[2u64] = 48u8;
+    bufs.buf[3u64] = 56u8;
+    require_true(|lit|::strip_integer_suffix(@bufs.buf, 4u64).status == |lit|::LIT_ERR_UNKNOWN_INT_SUFFIX);
+
+    // "7usize" refused.
+    bufs.buf[2u64] = 115u8;
+    bufs.buf[3u64] = 105u8;
+    bufs.buf[4u64] = 122u8;
+    bufs.buf[5u64] = 101u8;
+    require_true(|lit|::strip_integer_suffix(@bufs.buf, 6u64).status == |lit|::LIT_ERR_UNKNOWN_INT_SUFFIX);
+}

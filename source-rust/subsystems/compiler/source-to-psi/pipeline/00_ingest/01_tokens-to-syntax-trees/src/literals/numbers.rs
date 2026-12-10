@@ -50,13 +50,15 @@ pub(crate) fn validate_float_literal(
     if kind.empty_exponent {
         return Err("invalid float literal");
     }
-    if text.ends_with("real") || text.ends_with("Real") {
-        return Err(
-            "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
-        );
-    }
     if kind.has_suffix {
-        strip_float_suffix(text)?;
+        if text.ends_with("real") || text.ends_with("Real") {
+            return Err(
+                "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
+            );
+        }
+        if !text.ends_with("f32") && !text.ends_with("f64") {
+            return Err("unknown float literal suffix");
+        }
     }
 
     Ok(())
@@ -67,7 +69,10 @@ fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'stati
         A carrier suffix is the carrier's own spelling: its sign
         letter, which no digit of any radix can be, and the width if finite.
     */
-    if let Some(start) = text.rfind(['i', 'u'])
+    if let Some(start) = text
+        .as_bytes()
+        .iter()
+        .rposition(|&b| b == b'i' || b == b'u')
         && let Some(carrier) = LandedIntegerType::from_name(&text[start..])
     {
         return Ok((&text[..start], carrier));
@@ -75,18 +80,6 @@ fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'stati
 
     Err("unknown integer literal suffix")
 }
-
-fn strip_float_suffix(text: &str) -> Result<&str, &'static str> {
-    for suffix in FLOAT_SUFFIXES {
-        if let Some(digits) = text.strip_suffix(suffix) {
-            return Ok(digits);
-        }
-    }
-
-    Err("unknown float literal suffix")
-}
-
-const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
 
 #[cfg(test)]
 mod tests;

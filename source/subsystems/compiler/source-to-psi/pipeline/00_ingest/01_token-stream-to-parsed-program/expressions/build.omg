@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use operators_test.omg as optest;
+use context_literals_test.omg as cltest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "source_parser_expressions" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../00_source-bytes-to-token-stream/compact" }));
     _ = builder.tests.group::<|optest|::OperatorsTests::run, |optest|::with_operators_bufs>();
+    _ = builder.tests.group::<|cltest|::ContextLiteralsTests::run, |cltest|::with_context_literals_bufs>();
 }

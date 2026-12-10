@@ -13,7 +13,7 @@ pub(crate) enum ExpressionContext {
 }
 
 impl ExpressionContext {
-    pub(crate) fn allows_struct_literal(self) -> bool {
+    pub(crate) const fn allows_struct_literal(self) -> bool {
         matches!(
             self,
             Self::Default
@@ -23,14 +23,14 @@ impl ExpressionContext {
         )
     }
 
-    pub(crate) fn allows_membership(self) -> bool {
+    pub(crate) const fn allows_membership(self) -> bool {
         !matches!(
             self,
             Self::NoStructLiteralOrMembership | Self::ProofFact | Self::LogicalProofFact
         )
     }
 
-    pub(crate) fn allows_type_expression(self) -> bool {
+    pub(crate) const fn allows_type_expression(self) -> bool {
         matches!(
             self,
             Self::ProofFact
@@ -42,7 +42,7 @@ impl ExpressionContext {
         )
     }
 
-    pub(crate) fn boolean(self) -> Self {
+    pub(crate) const fn boolean(self) -> Self {
         match self {
             Self::Default => Self::GroupedProofFact,
             Self::NoStructLiteral => Self::TypeExpressionNoStructLiteral,
@@ -52,7 +52,7 @@ impl ExpressionContext {
         }
     }
 
-    pub(crate) fn allows_logical_subject(self) -> bool {
+    pub(crate) const fn allows_logical_subject(self) -> bool {
         matches!(
             self,
             Self::LogicalProofFact
@@ -62,7 +62,7 @@ impl ExpressionContext {
         )
     }
 
-    pub(crate) fn value(self) -> Self {
+    pub(crate) const fn value(self) -> Self {
         if self.allows_logical_subject() {
             Self::LogicalValue
         } else {
@@ -70,8 +70,8 @@ impl ExpressionContext {
         }
     }
 
-    pub(crate) fn grouped(self) -> Self {
-        if self == Self::LogicalValue {
+    pub(crate) const fn grouped(self) -> Self {
+        if matches!(self, Self::LogicalValue) {
             Self::LogicalValue
         } else if self.allows_logical_subject() {
             Self::GroupedLogicalProofFact
