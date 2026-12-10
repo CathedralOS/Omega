@@ -32,10 +32,10 @@ public machine test_call_graph_tarjan_order_and_eligibility()
     // 3 <-> 4: mutual recursion cycle
     // 5: hardware entry (leaf, but hw_entry => ineligible)
     let edges: [|ipra|::CallEdge; 4] = [
-        |ipra|::CallEdge { caller: 0u32, callee: 1u32 },
-        |ipra|::CallEdge { caller: 2u32, callee: 2u32 },
-        |ipra|::CallEdge { caller: 3u32, callee: 4u32 },
-        |ipra|::CallEdge { caller: 4u32, callee: 3u32 }
+        |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: false },
+        |ipra|::CallEdge { caller: 2u32, callee: 2u32, is_tail: false },
+        |ipra|::CallEdge { caller: 3u32, callee: 4u32, is_tail: false },
+        |ipra|::CallEdge { caller: 4u32, callee: 3u32, is_tail: false }
     ];
     let leaf: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
         is_hw_entry: false,
@@ -72,6 +72,15 @@ public machine test_call_graph_tarjan_order_and_eligibility()
     functions[1u64] = caller;
     let non_leaf: u64 = |ipra|::compute_call_graph_order(6u64, @edges[..], @functions[..], @mutable out[..]);
     require_ok(non_leaf == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
+    functions[1u64] = leaf;
+    let tail_edges: [|ipra|::CallEdge; 4] = [
+        |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: true },
+        |ipra|::CallEdge { caller: 2u32, callee: 2u32, is_tail: false },
+        |ipra|::CallEdge { caller: 3u32, callee: 4u32, is_tail: false },
+        |ipra|::CallEdge { caller: 4u32, callee: 3u32, is_tail: false }
+    ];
+    let tail_only: u64 = |ipra|::compute_call_graph_order(6u64, @tail_edges[..], @functions[..], @mutable out[..]);
+    require_ok(tail_only == 6u64 && out[0u64].index == 1u32 && out[0u64].ipra_eligible && !out[0u64].preserve_arg_regs);
 }
 
 public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()

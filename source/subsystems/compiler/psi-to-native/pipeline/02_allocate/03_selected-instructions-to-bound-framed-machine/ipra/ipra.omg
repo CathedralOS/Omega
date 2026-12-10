@@ -79,6 +79,7 @@ public machine unit_mask_disjoint(
 public data CallEdge [copy] {
     caller: u32;
     callee: u32;
+    is_tail: bool;
 }
 
 public data CallGraphOrderEntry [copy] {
@@ -114,7 +115,13 @@ machine mark_graph_flags_loop(
                             has_self_loop[u] = true;
                         },
                         _ -> {
-                            has_direct_caller[v] = true;
+                            match !e.is_tail {
+                                true -> {
+                                    has_direct_caller[v] = true;
+                                },
+                                _ -> {
+                                }
+                            }
                         }
                     }
                 },
