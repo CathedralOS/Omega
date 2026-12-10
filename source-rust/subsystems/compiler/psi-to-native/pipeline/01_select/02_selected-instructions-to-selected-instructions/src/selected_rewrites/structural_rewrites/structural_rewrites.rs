@@ -354,7 +354,9 @@ fn execute(
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
     rewrite.apply(&mut functions, &input.contracts, environment)?;
-    functions.sort_by_key(|function| function.machine);
+    if !functions.is_sorted_by_key(|function| function.machine) {
+        functions.sort_by_key(|function| function.machine);
+    }
     Ok(SelectedInstructionPlan {
         contracts: Arc::clone(&input.contracts),
         psi: input.psi,
@@ -375,7 +377,12 @@ fn references_resolve(function: &SelectedFunction) -> Result<(), &'static str> {
         return Err("entry block is missing");
     }
     let registers = function.virtual_registers.len();
-    let mut defined = Vec::new();
+    let instruction_count: usize = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let mut defined = Vec::with_capacity(instruction_count);
     for instruction in function.instructions_and_terminators() {
         let index = instruction.id.0 as usize;
         if defined.len() <= index {
@@ -461,7 +468,9 @@ impl InputCallGraph {
             .enumerate()
             .map(|(index, function)| (function.machine, index))
             .collect();
-        positions.sort_unstable();
+        if !positions.is_sorted_by_key(|(machine, _)| *machine) {
+            positions.sort_unstable();
+        }
         Self {
             positions,
             targets: plan
@@ -483,6 +492,9 @@ impl InputCallGraph {
 /// Inlining copies callee bodies, so a caller may afterwards call what its
 /// callees called, but never a machine its input calls could not reach.
 fn calls_stay_within_reach(graph: &InputCallGraph, start: usize, after: &SelectedFunction) -> bool {
+    if call_targets(after).next().is_none() {
+        return true;
+    }
     let mut reached = vec![false; graph.targets.len()];
     let mut expanded = vec![false; graph.targets.len()];
     let mut other_targets: Vec<SelectedCallTarget> = Vec::new();
@@ -520,6 +532,9 @@ fn calls_stay_within_reach(graph: &InputCallGraph, start: usize, after: &Selecte
 fn calls_and_entry_unchanged(before: &SelectedFunction, after: &SelectedFunction) -> bool {
     if before.entry_block != after.entry_block {
         return false;
+    }
+    if call_targets(before).eq(call_targets(after)) {
+        return true;
     }
     let mut remaining: Vec<_> = call_targets(after).collect();
     for target in call_targets(before) {

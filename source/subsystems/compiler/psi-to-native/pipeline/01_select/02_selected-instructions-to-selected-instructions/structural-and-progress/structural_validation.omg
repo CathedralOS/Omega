@@ -1,0 +1,436 @@
+// 1:1 port of structural_rewrites/structural_rewrites.rs validation & postconditions.
+
+public const REF_OK: u8 = 0u8;
+public const REF_ERR_IDS_NOT_POSITIONS: u8 = 1u8;
+public const REF_ERR_MISSING_ENTRY: u8 = 2u8;
+public const REF_ERR_DUPLICATE_INST_ID: u8 = 3u8;
+public const REF_ERR_MISSING_REG: u8 = 4u8;
+public const REF_ERR_MISSING_SUCCESSOR: u8 = 5u8;
+public const REF_ERR_BAD_ORIGIN: u8 = 6u8;
+public const REF_ERR_MISSING_CALL_OR_MEM: u8 = 7u8;
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_INST: u8 = 1u8;
+public const ORIGIN_SPILL_ADDR: u8 = 2u8;
+public const ORIGIN_BLOCK_PARAM: u8 = 3u8;
+
+public data InstRefInfo [copy] {
+    id: u32;
+    operands_start: u32;
+    operands_len: u32;
+}
+
+public data VregOriginInfo [copy] {
+    kind: u8;
+    instruction_id: u32;
+    block_id: u32;
+    spilled_vreg: u32;
+}
+
+machine check_operands_in_range(
+    operand_vregs: @[u32],
+    idx: u64,
+    end: u64,
+    reg_count: u64
+) -> bool
+    requires idx <= end
+    requires end <= operand_vregs.length
+    terminates?
+{
+    transition idx >= end {
+        true -> true,
+        _ -> {
+            transition (operand_vregs[idx] as u64) >= reg_count {
+                true -> false,
+                _ -> check_operands_in_range(operand_vregs, idx + 1u64, end, reg_count)
+            }
+        }
+    }
+}
+
+machine mark_instructions_loop(
+    insts: @[InstRefInfo],
+    operand_vregs: @[u32],
+    reg_count: u64,
+    idx: u64,
+    defined: @mutable [bool]
+) -> u8
+    terminates?
+{
+    transition idx >= insts.length {
+        true -> REF_OK,
+        _ -> {
+            let inst: InstRefInfo = insts[idx];
+            let id_idx: u64 = inst.id as u64;
+            transition id_idx >= defined.length {
+                true -> REF_ERR_DUPLICATE_INST_ID,
+                _ -> {
+                    transition defined[id_idx] {
+                        true -> REF_ERR_DUPLICATE_INST_ID,
+                        _ -> {
+                            defined[id_idx] = true;
+                            let start: u64 = inst.operands_start as u64;
+                            let end: u64 = start + (inst.operands_len as u64);
+                            transition start > operand_vregs.length || end > operand_vregs.length {
+                                true -> REF_ERR_MISSING_REG,
+                                _ -> {
+                                    transition !check_operands_in_range(operand_vregs, start, end, reg_count) {
+                                        true -> REF_ERR_MISSING_REG,
+                                        _ -> mark_instructions_loop(insts, operand_vregs, reg_count, idx + 1u64, defined)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_u32_lt(
+    values: @[u32],
+    idx: u64,
+    limit: u64
+) -> bool
+    terminates?
+{
+    transition idx >= values.length {
+        true -> true,
+        _ -> {
+            transition (values[idx] as u64) >= limit {
+                true -> false,
+                _ -> all_u32_lt(values, idx + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine id_defined(
+    defined: @[bool],
+    inst_id: u32
+) -> bool {
+    let idx: u64 = inst_id as u64;
+    transition idx >= defined.length {
+        true -> false,
+        _ -> defined[idx]
+    }
+}
+
+machine all_inst_ids_defined(
+    ids: @[u32],
+    idx: u64,
+    defined: @[bool]
+) -> bool
+    terminates?
+{
+    transition idx >= ids.length {
+        true -> true,
+        _ -> {
+            transition !id_defined(defined, ids[idx]) {
+                true -> false,
+                _ -> all_inst_ids_defined(ids, idx + 1u64, defined)
+            }
+        }
+    }
+}
+
+machine check_origins_loop(
+    origins: @[VregOriginInfo],
+    idx: u64,
+    block_count: u64,
+    reg_count: u64,
+    defined: @[bool]
+) -> bool
+    terminates?
+{
+    transition idx >= origins.length {
+        true -> true,
+        _ -> {
+            let o: VregOriginInfo = origins[idx];
+            let ok: bool = origin_resolves(o, block_count, reg_count, defined);
+            transition !ok {
+                true -> false,
+                _ -> check_origins_loop(origins, idx + 1u64, block_count, reg_count, defined)
+            }
+        }
+    }
+}
+
+machine origin_resolves(
+    o: VregOriginInfo,
+    block_count: u64,
+    reg_count: u64,
+    defined: @[bool]
+) -> bool {
+    transition o.kind {
+        1u8 -> id_defined(defined, o.instruction_id),
+        2u8 -> {
+            id_defined(defined, o.instruction_id) && (o.spilled_vreg as u64) < reg_count
+        },
+        3u8 -> {
+            (o.block_id as u64) < block_count
+        },
+        _ -> true
+    }
+}
+
+public machine references_resolve(
+    ids_are_positions: bool,
+    block_count: u64,
+    entry_block: u32,
+    insts: @[InstRefInfo],
+    operand_vregs: @[u32],
+    successor_blocks: @[u32],
+    origins: @[VregOriginInfo],
+    call_and_mem_inst_ids: @[u32],
+    defined: @mutable [bool]
+) -> u8
+    terminates?
+{
+    transition !ids_are_positions {
+        true -> REF_ERR_IDS_NOT_POSITIONS,
+        _ -> {
+            transition (entry_block as u64) >= block_count {
+                true -> REF_ERR_MISSING_ENTRY,
+                _ -> {
+                    let reg_count: u64 = origins.length;
+                    let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, reg_count, 0u64, defined);
+                    transition mark_rc != REF_OK {
+                        true -> mark_rc,
+                        _ -> {
+                            transition !all_u32_lt(successor_blocks, 0u64, block_count) {
+                                true -> REF_ERR_MISSING_SUCCESSOR,
+                                _ -> {
+                                    transition !check_origins_loop(origins, 0u64, block_count, reg_count, defined) {
+                                        true -> REF_ERR_BAD_ORIGIN,
+                                        _ -> {
+                                            transition !all_inst_ids_defined(call_and_mem_inst_ids, 0u64, defined) {
+                                                true -> REF_ERR_MISSING_CALL_OR_MEM,
+                                                _ -> REF_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Call-graph reachability for AcyclicCallInlining postcondition.
+machine expand_callees_loop(
+    targets: @[u32],
+    t_idx: u64,
+    t_end: u64,
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32],
+    p_len: u64
+) -> u64
+    requires t_idx <= t_end
+    requires t_end <= targets.length
+    terminates?
+{
+    transition t_idx >= t_end {
+        true -> p_len,
+        _ -> {
+            let callee: u64 = targets[t_idx] as u64;
+            transition callee >= reached.length || callee >= expanded.length {
+                true -> expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len),
+                _ -> {
+                    reached[callee] = true;
+                    transition expanded[callee] || p_len >= pending.length {
+                        true -> expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len),
+                        _ -> {
+                            expanded[callee] = true;
+                            pending[p_len] = callee as u32;
+                            expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_graph_dfs(
+    target_starts: @[u32],
+    target_lens: @[u32],
+    targets: @[u32],
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32],
+    p_len: u64
+) -> bool
+    requires p_len <= pending.length
+    terminates?
+{
+    transition p_len == 0u64 {
+        true -> true,
+        _ -> {
+            let next_len: u64 = p_len - 1u64;
+            let caller: u64 = pending[next_len] as u64;
+            transition caller >= target_starts.length || caller >= target_lens.length {
+                true -> false,
+                _ -> {
+                    let s: u64 = target_starts[caller] as u64;
+                    let e: u64 = s + (target_lens[caller] as u64);
+                    transition s > targets.length || e > targets.length {
+                        true -> false,
+                        _ -> {
+                            let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                            transition pushed > pending.length {
+                                true -> false,
+                                _ -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_after_calls_reached(
+    after_calls: @[u32],
+    idx: u64,
+    reached: @[bool]
+) -> bool
+    terminates?
+{
+    transition idx >= after_calls.length {
+        true -> true,
+        _ -> {
+            let c: u64 = after_calls[idx] as u64;
+            transition c >= reached.length || !reached[c] {
+                true -> false,
+                _ -> all_after_calls_reached(after_calls, idx + 1u64, reached)
+            }
+        }
+    }
+}
+
+public machine calls_stay_within_reach(
+    target_starts: @[u32],
+    target_lens: @[u32],
+    targets: @[u32],
+    start_fn: u32,
+    after_calls: @[u32],
+    reached: @mutable [bool],
+    expanded: @mutable [bool],
+    pending: @mutable [u32]
+) -> bool
+    terminates?
+{
+    // Zero-work fast path when `after` makes no calls (mirrors backported Rust fast path).
+    transition after_calls.length == 0u64 {
+        true -> true,
+        _ -> {
+            let s: u64 = start_fn as u64;
+            transition s >= expanded.length || pending.length == 0u64 {
+                true -> false,
+                _ -> {
+                    expanded[s] = true;
+                    pending[0u64] = start_fn;
+                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64);
+                    transition !ok {
+                        true -> false,
+                        _ -> all_after_calls_reached(after_calls, 0u64, reached)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast-path lockstep + multiset fallback check for PackedVectorPromotion postcondition.
+machine slices_equal_u32(
+    a: @[u32],
+    b: @[u32],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    terminates?
+{
+    transition idx >= a.length {
+        true -> true,
+        _ -> {
+            transition a[idx] != b[idx] {
+                true -> false,
+                _ -> slices_equal_u32(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine mark_first_unmatched(
+    after_calls: @[u32],
+    needle: u32,
+    idx: u64,
+    used: @mutable [bool]
+) -> bool
+    requires after_calls.length <= used.length
+    terminates?
+{
+    transition idx >= after_calls.length {
+        true -> false,
+        _ -> {
+            transition !used[idx] && after_calls[idx] == needle {
+                true -> {
+                    used[idx] = true;
+                    true
+                },
+                _ -> mark_first_unmatched(after_calls, needle, idx + 1u64, used)
+            }
+        }
+    }
+}
+
+machine multiset_match_loop(
+    before_calls: @[u32],
+    after_calls: @[u32],
+    idx: u64,
+    used: @mutable [bool]
+) -> bool
+    requires after_calls.length <= used.length
+    terminates?
+{
+    transition idx >= before_calls.length {
+        true -> true,
+        _ -> {
+            transition !mark_first_unmatched(after_calls, before_calls[idx], 0u64, used) {
+                true -> false,
+                _ -> multiset_match_loop(before_calls, after_calls, idx + 1u64, used)
+            }
+        }
+    }
+}
+
+public machine calls_and_entry_unchanged(
+    before_entry: u32,
+    after_entry: u32,
+    before_calls: @[u32],
+    after_calls: @[u32],
+    used: @mutable [bool]
+) -> bool
+    terminates?
+{
+    transition before_entry != after_entry || before_calls.length != after_calls.length {
+        true -> false,
+        _ -> {
+            transition slices_equal_u32(before_calls, after_calls, 0u64) {
+                true -> true,
+                _ -> {
+                    transition after_calls.length > used.length {
+                        true -> false,
+                        _ -> multiset_match_loop(before_calls, after_calls, 0u64, used)
+                    }
+                }
+            }
+        }
+    }
+}

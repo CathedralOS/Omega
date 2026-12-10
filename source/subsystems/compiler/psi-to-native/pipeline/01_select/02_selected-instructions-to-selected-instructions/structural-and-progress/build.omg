@@ -1,0 +1,8 @@
+use structural_and_progress_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_structural_and_progress" };
+    _ = builder.tests.group::<|test|::StructuralAndProgressTests::run, |test|::with_bufs>();
+}
