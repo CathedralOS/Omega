@@ -826,7 +826,7 @@ fn walk_primitive_projection<'a>(
 }
 
 pub(crate) fn projection_storage_dependencies<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     dependencies: &mut impl Extend<StructuralTypeId>,
