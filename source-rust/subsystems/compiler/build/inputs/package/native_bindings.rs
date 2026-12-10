@@ -71,21 +71,33 @@ impl PackageBuildHandoff {
         if self.target() != profile {
             return Err("installed package belongs to a different target".into());
         }
+        if self.native_intents().is_empty() {
+            return Ok(());
+        }
+        let target_name = profile.target_name();
+        let mut resolved_evaluation = None;
         for intent in self
             .native_intents()
             .iter()
-            .filter(|intent| intent.target.canonical_name() == profile.target_name())
+            .filter(|intent| intent.target.canonical_name() == target_name)
         {
             // The checked handoff validates every declaration index and requires
             // the completed evaluation whenever the Build produced an intent.
             let declaration = &self.native_declarations()[intent.declaration as usize];
-            let evaluation = self
-                .native_evaluation()
-                .ok_or("installed native binding lost its completed Build evaluation")?;
+            let evaluation = match resolved_evaluation {
+                Some(evaluation) => evaluation,
+                None => {
+                    let evaluation = self
+                        .native_evaluation()
+                        .ok_or("installed native binding lost its completed Build evaluation")?;
+                    resolved_evaluation = Some(evaluation);
+                    evaluation
+                }
+            };
             bindings.push(build_model::receipts::NativeBindingMaterialization {
                 requirement_identity: declaration.requirement_identity.clone(),
                 service_declaration: declaration.service_declaration,
-                target: profile.target_name().to_owned(),
+                target: target_name.to_owned(),
                 producer_identity: declaration.source.producer.callable_identity.clone(),
                 supplier_package: self.package(),
                 source_occurrence_digest: declaration.source.source_occurrence_digest,
@@ -106,11 +118,17 @@ impl super::PackageCompilationInputs {
         Vec<source_compiler::compile_product::PackageNativeBindings<'_>>,
         Vec<diagnostics::Diagnostic>,
     > {
+        let mut verified_sources = super::provider_selections::VerifiedSourceTable::default();
         self.dependency_build_handoff_instances()
             .filter(|(scope, _)| *scope == crate::build_declarations::DependencyPurpose::Product)
             .map(|(_, handoff)| {
+                let declarations = if handoff.native_declarations().is_empty() {
+                    Vec::new()
+                } else {
+                    self.admit_package_native_declarations(handoff, &mut verified_sources)?
+                };
                 Ok(source_compiler::compile_product::PackageNativeBindings {
-                    declarations: self.admit_package_native_declarations(handoff)?,
+                    declarations,
                     intents: handoff.native_intents(),
                     evaluation: handoff.native_evaluation(),
                 })
@@ -121,8 +139,8 @@ impl super::PackageCompilationInputs {
     fn admit_package_native_declarations(
         &self,
         handoff: &PackageBuildHandoff,
+        verified_sources: &mut super::provider_selections::VerifiedSourceTable,
     ) -> Result<Vec<CapturedNativeDeclaration>, Vec<diagnostics::Diagnostic>> {
-        let mut verified_sources = super::provider_selections::VerifiedSourceTable::default();
         handoff
             .native_declarations()
             .iter()
@@ -131,7 +149,7 @@ impl super::PackageCompilationInputs {
                 admitted.requirement = self.admit_retained_product_declaration_indexed(
                     handoff,
                     &declaration.requirement,
-                    &mut verified_sources,
+                    verified_sources,
                 )?;
                 admitted.application = declaration
                     .application
@@ -140,7 +158,7 @@ impl super::PackageCompilationInputs {
                         self.admit_retained_product_application_indexed(
                             handoff,
                             application,
-                            &mut verified_sources,
+                            verified_sources,
                         )
                     })
                     .transpose()?;
