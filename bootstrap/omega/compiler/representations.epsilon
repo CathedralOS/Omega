@@ -267,12 +267,12 @@ data OmegaSourceUnit {
 data OmegaSourceSet {
     packages: [OmegaSourcePackage; 64];
     dependencies: [OmegaSourceDependency; 256];
-    units: [OmegaSourceUnit; 512];
+    units: [OmegaSourceUnit; 1024];
     package_count: i32;
     dependency_count: i32;
     unit_count: i32;
     demand_active: i32;
-    unit_demanded: [i32; 512];
+    unit_demanded: [i32; 1024];
 }
 
 data OmegaDeclarationKind {
