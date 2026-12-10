@@ -10,8 +10,6 @@
 // table binding) one external implementation contract to derive its
 // `TerminalMechanismIdentity` and optional Darwin clock review.
 
-use std::collections::BTreeMap;
-
 use crate::AdmittedTerminalMechanism;
 use crate::NativeCallbackArgumentProposal;
 use crate::terminal_authority_policy::TerminalAuthorityPolicyRow;
@@ -247,7 +245,13 @@ fn join_import_coverage_rows<'input>(
         ]);
     }
     let mut demanded: Vec<ImportCoverageRows<'input>> = Vec::new();
-    let mut callback_boundaries = native_callbacks
+    let mut callback_boundaries: Vec<(
+        (
+            semantic_vocabulary::MachineId,
+            semantic_vocabulary::OperationId,
+        ),
+        Option<(usize, semantic_vocabulary::BoundaryMachineId)>,
+    )> = native_callbacks
         .iter()
         .map(|callback| {
             (
@@ -255,7 +259,9 @@ fn join_import_coverage_rows<'input>(
                 None,
             )
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    callback_boundaries.sort_unstable_by_key(|(key, _)| *key);
+    callback_boundaries.dedup_by_key(|(key, _)| *key);
     for (machine, operation) in plan.functions.iter().flat_map(|function| {
         function
             .operations()
@@ -306,11 +312,13 @@ fn join_import_coverage_rows<'input>(
                 },
             );
         }
-        if let Some(matching) = site
-            .operation()
-            .and_then(|operation| callback_boundaries.get_mut(&(machine, operation)))
+        if let Some(operation) = site.operation()
+            && let Ok(cb_idx) =
+                callback_boundaries.binary_search_by_key(&(machine, operation), |(key, _)| *key)
         {
-            let (count, _) = matching.get_or_insert((0usize, *boundary));
+            let (count, _) = callback_boundaries[cb_idx]
+                .1
+                .get_or_insert((0usize, *boundary));
             *count += 1;
         }
     }
@@ -319,29 +327,24 @@ fn join_import_coverage_rows<'input>(
         return Ok(demanded);
     }
 
-    let mut by_expected_requirement: BTreeMap<&'input str, Vec<(usize, Option<u64>)>> =
-        BTreeMap::new();
+    let mut by_expected_requirement: Vec<(&'input str, usize, Option<u64>)> = Vec::new();
     for (index, rows) in demanded.iter().enumerate() {
         if let Some((expected_requirement, expected_plan_fingerprint)) =
             selected_plans.selected_requirement_target(rows.requirement)
         {
-            by_expected_requirement
-                .entry(expected_requirement)
-                .or_default()
-                .push((index, expected_plan_fingerprint));
+            by_expected_requirement.push((expected_requirement, index, expected_plan_fingerprint));
         }
     }
+    by_expected_requirement.sort_by_key(|(req, _, _)| *req);
 
     let mut selected_external_fingerprints = vec![0u64; demanded.len()];
     let mut has_external_demand = false;
     for (provider_plan, plan_fingerprint) in selected_plans.plans_with_report_fingerprints() {
         for row in &provider_plan.rows {
-            let Some(matches) = by_expected_requirement
-                .get(provider_plan.identities.text(row.requirement_identity))
-            else {
-                continue;
-            };
-            for &(index, expected_plan_fingerprint) in matches {
+            let req_text = provider_plan.identities.text(row.requirement_identity);
+            let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
+            let end = by_expected_requirement.partition_point(|(req, _, _)| *req <= req_text);
+            for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
                 if expected_plan_fingerprint.is_some_and(|expected| expected != plan_fingerprint) {
                     continue;
                 }
@@ -364,11 +367,10 @@ fn join_import_coverage_rows<'input>(
     }
     if has_external_demand {
         for external in external_binding_rows {
-            let Some(matches) = by_expected_requirement.get(external.requirement_identity.as_str())
-            else {
-                continue;
-            };
-            for &(index, expected_plan_fingerprint) in matches {
+            let req_text = external.requirement_identity.as_str();
+            let start = by_expected_requirement.partition_point(|(req, _, _)| *req < req_text);
+            let end = by_expected_requirement.partition_point(|(req, _, _)| *req <= req_text);
+            for &(_, index, expected_plan_fingerprint) in &by_expected_requirement[start..end] {
                 if demanded[index].selected_external.is_none() {
                     continue;
                 }
@@ -393,9 +395,12 @@ fn join_import_coverage_rows<'input>(
 
     for callback in native_callbacks {
         let matching = callback_boundaries
-            .get(&(callback.registrar_machine, callback.terminal_operation))
-            .copied()
-            .flatten();
+            .binary_search_by_key(
+                &(callback.registrar_machine, callback.terminal_operation),
+                |(key, _)| *key,
+            )
+            .ok()
+            .and_then(|idx| callback_boundaries[idx].1);
         let count = matching.map_or(0, |(count, _)| count);
         let Some((1, boundary)) = matching else {
             return Err(vec![Diagnostic::error(format!(

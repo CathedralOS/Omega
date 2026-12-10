@@ -54,18 +54,24 @@ pub(super) fn replay_installed_provider_calls(
     if installed.is_empty() {
         return Ok(Vec::new());
     }
-    let mut installed_by_boundary = std::collections::BTreeMap::new();
-    for row in installed {
-        installed_by_boundary.entry(row.boundary).or_insert(row);
-    }
-    let mut boundary_by_id = std::collections::BTreeMap::new();
-    for row in &plan.boundary_machines {
-        boundary_by_id.entry(row.id).or_insert(row);
-    }
-    let mut function_by_id = std::collections::BTreeMap::new();
-    for row in &plan.functions {
-        function_by_id.entry(row.machine).or_insert(row);
-    }
+    let mut installed_by_boundary: Vec<_> =
+        installed.iter().map(|row| (row.boundary, row)).collect();
+    installed_by_boundary.sort_by_key(|(id, _)| *id);
+    installed_by_boundary.dedup_by_key(|(id, _)| *id);
+    let mut boundary_by_id: Vec<_> = plan
+        .boundary_machines
+        .iter()
+        .map(|row| (row.id, row))
+        .collect();
+    boundary_by_id.sort_by_key(|(id, _)| *id);
+    boundary_by_id.dedup_by_key(|(id, _)| *id);
+    let mut function_by_id: Vec<_> = plan
+        .functions
+        .iter()
+        .map(|row| (row.machine, row))
+        .collect();
+    function_by_id.sort_by_key(|(id, _)| *id);
+    function_by_id.dedup_by_key(|(id, _)| *id);
     let mut calls = Vec::new();
     for caller in &plan.functions {
         for operation in caller.operations() {
@@ -79,9 +85,12 @@ pub(super) fn replay_installed_provider_calls(
                 frontier_lower_bound,
             } = operation
             {
-                let Some(&provider) = installed_by_boundary.get(boundary) else {
+                let Ok(provider_idx) =
+                    installed_by_boundary.binary_search_by_key(boundary, |(id, _)| *id)
+                else {
                     continue;
                 };
+                let provider = installed_by_boundary[provider_idx].1;
                 let invocation_site =
                     semantic_vocabulary::InvocationSite::ExternalCompletion(*psi_edge);
                 let malformed = || ProviderInstallationError::InstalledCallReplayMismatch {
@@ -90,8 +99,9 @@ pub(super) fn replay_installed_provider_calls(
                     boundary: *boundary,
                 };
                 let declaration = boundary_by_id
-                    .get(boundary)
-                    .copied()
+                    .binary_search_by_key(boundary, |(id, _)| *id)
+                    .ok()
+                    .map(|idx| boundary_by_id[idx].1)
                     .ok_or_else(malformed)?;
                 let candidate = module.machine(provider.candidate).ok_or_else(malformed)?;
                 let source = module.machine(caller.machine).ok_or_else(malformed)?;
@@ -175,21 +185,26 @@ pub(super) fn replay_installed_provider_calls(
             else {
                 continue;
             };
-            let Some(&provider) = installed_by_boundary.get(boundary) else {
+            let Ok(provider_idx) =
+                installed_by_boundary.binary_search_by_key(boundary, |(id, _)| *id)
+            else {
                 continue;
             };
+            let provider = installed_by_boundary[provider_idx].1;
             let malformed = || ProviderInstallationError::InstalledCallReplayMismatch {
                 caller: caller.machine,
                 invocation_site: (*psi_operation).into(),
                 boundary: *boundary,
             };
             let boundary_declaration = boundary_by_id
-                .get(boundary)
-                .copied()
+                .binary_search_by_key(boundary, |(id, _)| *id)
+                .ok()
+                .map(|idx| boundary_by_id[idx].1)
                 .ok_or_else(malformed)?;
             let candidate = function_by_id
-                .get(&provider.candidate)
-                .copied()
+                .binary_search_by_key(&provider.candidate, |(id, _)| *id)
+                .ok()
+                .map(|idx| function_by_id[idx].1)
                 .ok_or_else(malformed)?;
             let terminal_candidate = module.machine(provider.candidate).ok_or_else(malformed)?;
             let terminal_caller = module.machine(caller.machine).ok_or_else(malformed)?;
