@@ -2,7 +2,6 @@ use input.omg as input_packet;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use {wire}/codec.omg;
 
 machine read_byte() -> u8
 reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
@@ -35,7 +34,11 @@ terminates?
     let b1: u8 = blocks? read_byte();
     let b2: u8 = blocks? read_byte();
     let b3: u8 = blocks? read_byte();
-    |codec|::u32_from_le_bytes(b0, b1, b2, b3)
+    let w0: u32 = b0 as u32;
+    let w1: u32 = b1 as u32;
+    let w2: u32 = b2 as u32;
+    let w3: u32 = b3 as u32;
+    w0 + w1 * 256 + w2 * 65536 + w3 * 16777216
 }
 
 machine read_row(input: @|input_packet|::ConstructionInput, index: u64) -> u32 {

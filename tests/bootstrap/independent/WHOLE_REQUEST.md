@@ -88,7 +88,7 @@ interface. Use the construction packet for the stdin-based rebuild check below.
 
 To grant the construction application its authored process deployment, select an
 immutable Git commit. The adapter reads source blobs from that commit under the
-four configured package roots, encodes both the Product and Build rows, and
+configured package roots, encodes both the Product and Build rows, and
 embeds the approved frame and root list in the Epsilon entry. The constructor
 compares guest input against that frame before running the Builds. Dirty and
 untracked files in the checkout have no part in the deployment. Use the same

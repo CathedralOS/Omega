@@ -55,12 +55,36 @@ CONSTRUCTION_PACKAGES = (
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
 )
-CONSTRUCTION_DEPENDENCIES = {'omega_construction': ('wire', 'system')}
+CONSTRUCTION_DEPENDENCIES = 'tests/bootstrap/independent/construction.dependencies'
 
 
-def package_graph(product_cli):
-    packages = CLI_PACKAGES if product_cli else CONSTRUCTION_PACKAGES
-    dependencies = CLI_DEPENDENCIES if product_cli else CONSTRUCTION_DEPENDENCIES
+def construction_aliases(snapshot, revision):
+    # Read the explicit adapter inputs from the same revision as the sources.
+    # Deployments before this list existed registered wire and system.
+    if revision is None:
+        path = snapshot / CONSTRUCTION_DEPENDENCIES
+        contents = path.read_bytes() if path.is_file() else None
+    else:
+        entry = deployment_origins.git_object(snapshot, 'ls-tree', revision, '--', CONSTRUCTION_DEPENDENCIES)
+        contents = (deployment_origins.git_object(snapshot, 'cat-file', 'blob', entry.split()[2])
+                    if entry else None)
+    if contents is None:
+        return ('wire', 'system')
+    aliases = tuple(contents.decode('ascii').splitlines())
+    allowed = {name for name, _, _ in CONSTRUCTION_PACKAGES[1:-1]}
+    if len(set(aliases)) != len(aliases) or not set(aliases) <= allowed:
+        raise ValueError('unknown or duplicate construction dependency')
+    return aliases
+
+
+def package_graph(product_cli, *, snapshot=ROOT, revision=None):
+    if product_cli:
+        packages, dependencies = CLI_PACKAGES, CLI_DEPENDENCIES
+    else:
+        aliases = construction_aliases(snapshot, revision)
+        packages = [row for row in CONSTRUCTION_PACKAGES
+                    if row[0] in ('omega_construction', 'omega_language_core', *aliases)]
+        dependencies = {'omega_construction': aliases}
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
     edges = [(ordinals[owner], ordinals[alias], alias)
              for owner, aliases in dependencies.items() for alias in aliases]
@@ -171,7 +195,7 @@ def committed_sources(snapshot, revision, package):
 def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
-    package_specs, dependency_edges = package_graph(product_cli)
+    package_specs, dependency_edges = package_graph(product_cli, snapshot=snapshot, revision=revision)
     entry = package_specs[0][1] + '/main.omg'
     sources = []
     declarations = []

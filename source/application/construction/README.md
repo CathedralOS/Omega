@@ -7,8 +7,8 @@ edges, exact package-relative paths, authored Build source selections, and
 then compiles the entry unit into a deterministic executable Alpha bytecode
 tape written to stdout.
 
-`build.omg` binds `entry_start` to all five hosted targets (`linux_x86_64`,
-`linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`) as well as
+`build.omg` binds `entry_start` to all six hosted targets (`linux_x86_64`,
+`linux_arm64`, `macos_x86_64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`) as well as
 `alpha_bootstrap::ProgramEntry`, and connects the bundled `system` package with
 `StandardInput`, `StandardOutput`, and `ProcessExit` (selecting `AlphaConsole`
 and `NativeProcessExit` on `alpha_bootstrap`).
@@ -62,14 +62,18 @@ and one selection per requester before any output or compilation effects:
   stdout bytes.
 - A valid closed source set compiles the entry unit to a deterministic Alpha
   bytecode tape written to stdout and exits `0`.
-- A packet whose `buffer_length` exceeds the 128 KiB staging capacity exits
-  `252` with zero stdout bytes.
+- The reader streams up to 4 MiB of buffer data and retains up to 192 KiB
+  after dropping bundled source bodies. Exceeding either limit exits `252`
+  with zero stdout bytes.
 
 ## Construct the actual compiler
 
 The current limits are 64 packages, 256 direct dependencies, 512 Product units,
-512 Build files, a 128 KiB shared byte buffer, a 256 KiB Alpha tape buffer, and
-256 bytes per package name or alias.
+512 Build files, a 384 KiB Alpha tape buffer, and 256 bytes per package name
+or alias. The packet reader decodes its four-byte words directly so the
+compiler can rebuild from its complete ordinary package within the retained
+source limit. The standalone adapter selects its direct dependencies from
+`tests/bootstrap/independent/construction.dependencies` in the source revision.
 
 Build the native construction binary and run both the authored-Build native/Psi
 conformance suite and the `alpha_bootstrap` provider + Gen1 → Gen2 → Gen3

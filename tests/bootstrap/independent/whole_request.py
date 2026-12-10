@@ -71,8 +71,7 @@ def main():
         try:
             packet, manifest = construct.compiler_input(True, product_cli=args.product_cli,
                                                        revision=args.deployment_revision)
-            packages, _ = construct.package_graph(args.product_cli)
-            roots = b''.join(root.encode('ascii') + b'\0' for _, root, _ in packages)
+            roots = b''.join(row['root'].encode('ascii') + b'\0' for row in manifest['packages'])
         except (ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"{parser.prog}: {error}\n")
         write(work, "product.bin", packet)

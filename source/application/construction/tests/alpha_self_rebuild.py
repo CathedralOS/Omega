@@ -409,7 +409,7 @@ public machine combine(a: @First, b: @mutable Second) -> u64 {
         # Exercise nested machines (with colliding names across outer machines),
         # mutual tail-call jumps (200k iterations without call-stack growth),
         # integer-literal transition arms, and ByteRead::Eof via real
-        # wire/codec.omg + input.omg + input_reader.omg units.
+        # input.omg + input_reader.omg units.
         nested_src = b"""
 machine classify(x: u64) -> u64 {
     transition x {
@@ -465,10 +465,9 @@ public machine main() -> u8 {
         bs_res = subprocess.run([str(gen2_exe)], input=bad_scope_pkt, capture_output=True)
         assert bs_res.returncode == 248 and bs_res.stdout == b""
 
-        # Compile and run the real wire/codec.omg + input.omg + input_reader.omg
+        # Compile and run the real input.omg + input_reader.omg
         # units together on Alpha, feeding both a valid packet and a truncated one.
         constr_dir = Path(__file__).resolve().parents[1]
-        wire_codec = (constr_dir.parents[2] / "source/foundation/wire/codec.omg").read_bytes()
         input_omg = (constr_dir / "input.omg").read_bytes()
         input_reader_omg = (constr_dir / "input_reader.omg").read_bytes()
         reader_driver = b"""
@@ -481,13 +480,12 @@ public machine main() -> u8 {
 }
 """
         reader_pkt = encode_packet(
-            packages=[("app", 0), ("wire", 0)],
-            edges=[(0, 1, "wire")],
+            packages=[("app", 0)],
+            edges=[],
             units=[
                 (0, "main.omg", reader_driver),
                 (0, "input.omg", input_omg),
                 (0, "input_reader.omg", input_reader_omg),
-                (1, "codec.omg", wire_codec),
             ],
             entry_unit=0,
             entry_name="main",
@@ -512,7 +510,7 @@ public machine main() -> u8 {
         bad_code, bad_out = run_alpha_native(r_gen2.stdout, sample_in + b"\x00")
         assert bad_code == 253 and bad_out == b""
 
-        # Compile and run the real build_sources.omg alongside wire/codec.omg,
+        # Compile and run the real build_sources.omg alongside
         # input.omg, and input_reader.omg on Alpha, exercising @[u8] slices,
         # @input.bytes[start..end], @path[start..index], .length, indexing,
         # and string literals (".", "..", "build.omg", "defaults/build.omg").
@@ -534,14 +532,13 @@ public machine main() -> u8 {
 }
 """
         bs_pkt = encode_packet(
-            packages=[("app", 0), ("wire", 0)],
-            edges=[(0, 1, "wire")],
+            packages=[("app", 0)],
+            edges=[],
             units=[
                 (0, "main.omg", bs_driver),
                 (0, "input.omg", input_omg),
                 (0, "input_reader.omg", input_reader_omg),
                 (0, "build_sources.omg", build_sources_omg),
-                (1, "codec.omg", wire_codec),
             ],
             entry_unit=0,
             entry_name="main",
@@ -582,15 +579,15 @@ public machine main() -> u8 {
 
 
 def verify_full_multi_unit_self_compilation(binary: Path) -> None:
-    """Compile all seven authored units of source/application/construction/
+    """Compile all six authored units of source/application/construction/
     (main.omg, alpha_compiler.omg, alpha_compiler_core.omg, build_sources.omg,
-    input.omg, input_reader.omg, wire/codec.omg) with entry `entry_start` and
+    input.omg, input_reader.omg) with entry `entry_start` and
     verify a FullGen1 == FullGen2 == FullGen3 Alpha fixed point plus end-to-end
     Build validation and fresh compilation on FullGen2."""
     constr_dir = Path(__file__).resolve().parents[1]
     full_pkt = encode_packet(
-        packages=[("omega_construction", 0), ("wire", 0)],
-        edges=[(0, 1, "wire")],
+        packages=[("omega_construction", 0)],
+        edges=[],
         units=[
             (0, "main.omg", (constr_dir / "main.omg").read_bytes()),
             (0, "alpha_compiler.omg", (constr_dir / "alpha_compiler.omg").read_bytes()),
@@ -598,15 +595,13 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
             (0, "build_sources.omg", (constr_dir / "build_sources.omg").read_bytes()),
             (0, "input.omg", (constr_dir / "input.omg").read_bytes()),
             (0, "input_reader.omg", (constr_dir / "input_reader.omg").read_bytes()),
-            (1, "codec.omg", (ROOT / "source/foundation/wire/codec.omg").read_bytes()),
         ],
         entry_unit=0,
         entry_name="entry_start",
         build_sources=[
             (0, "build.omg", (constr_dir / "build.omg").read_bytes()),
-            (1, "build.omg", (ROOT / "source/foundation/wire/build.omg").read_bytes()),
         ],
-        build_entries=[(0, 0), (1, 1)],
+        build_entries=[(0, 0)],
     )
 
     r1 = subprocess.run([str(binary)], input=full_pkt, capture_output=True)
@@ -668,8 +663,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)})"
     )
 
-    # Also verify streaming compaction on the complete un-stubbed 4-package
-    # 272-unit (~2.8 MiB) construction closure from construct.py, plus a
+    # Verify streaming compaction on the complete construction closure, plus a
     # negative twin where retained authored bytes exceed 196,608 (exit 252).
     from independent import construct as construct_mod  # noqa: E402
 
