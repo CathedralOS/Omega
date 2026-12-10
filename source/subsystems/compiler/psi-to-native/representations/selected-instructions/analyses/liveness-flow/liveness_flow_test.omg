@@ -1,0 +1,207 @@
+use liveness_flow.omg as lf;
+
+public trait LivenessFlowTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+// 3-block loop (word_count = 3, registers > 128!):
+//   B0 -> B1 (edge sub: param v130 <- arg v1)
+//   B1 -> B1 (back-edge sub: param v130 <- arg v70), B1 -> B2 (plain)
+//   B2: uses v130, v150 (in word 2), unit 2
+//   B1: kills v70, uses v130 (word 2) and unit 1 (kills unit 2)
+//   B0: kills v150
+// Expected:
+//   B2 live-in: {v130, v150} (word 2 only -> lo=2, hi=3), unit_in = {2}
+//   B1 live-in: {v130, v150}
+//   B0 live-in: {v1}, unit_in = {1}
+public machine test_multiword_loop_and_edge_substitution()
+    satisfies LivenessFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let edge_offsets: [u32; 4] = [0u32, 1u32, 3u32, 3u32];
+    let edge_targets: [u32; 3] = [1u32, 1u32, 2u32];
+    let edge_sub_offsets: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
+    let edge_subs: [|lf|::EdgeSub; 2] = [
+        |lf|::EdgeSub { parameter: 130u32, argument: 1u32 },
+        |lf|::EdgeSub { parameter: 130u32, argument: 70u32 }
+    ];
+    // Sparse word uses: B0 none, B1 word 2 bit 2 (v130), B2 word 2 bits 2 & 22 (v130, v150)
+    let use_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let use_words: [|lf|::SparseWord; 2] = [
+        |lf|::SparseWord { word: 2u32, mask: 1u64 << 2u64 },
+        |lf|::SparseWord { word: 2u32, mask: (1u64 << 2u64) | (1u64 << 22u64) }
+    ];
+    // Sparse word kills: B0 kills v150 (word 2 bit 22), B1 kills v70 (word 1 bit 6), B2 none
+    let kill_offsets: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
+    let kill_words: [|lf|::SparseWord; 2] = [
+        |lf|::SparseWord { word: 2u32, mask: 1u64 << 22u64 },
+        |lf|::SparseWord { word: 1u32, mask: 1u64 << 6u64 }
+    ];
+    let use_lo: [u64; 3] = [3u64, 2u64, 2u64];
+    let use_hi: [u64; 3] = [0u64, 3u64, 3u64];
+    let unit_uses: [u64; 3] = [0u64, 2u64, 4u64];
+    let unit_kills: [u64; 3] = [0u64, 4u64, 0u64];
+    let valid_bits: [u64; 3] = [1u64 << 1u64, 1u64 << 6u64, (1u64 << 2u64) | (1u64 << 22u64)];
+
+    mutable pred_counts: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable pred_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable pred_cursors: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable pred_entries: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable entry_bits: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable entry_lo: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable entry_hi: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable unit_entry: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable unit_exit: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable scratch_exit: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable scratch_param: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable pending: [bool; 3] = [false, false, false];
+    mutable queue: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let res: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        3u64,
+        3u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @edge_sub_offsets[..],
+        @edge_subs[..],
+        @use_offsets[..],
+        @use_words[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        true,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        64u64
+    );
+
+    let b0_ok: bool = entry_lo[0] == 0u64 && entry_hi[0] == 1u64 && entry_bits[0] == (1u64 << 1u64) && entry_bits[1] == 0u64 && entry_bits[2] == 0u64;
+    let b1_ok: bool = entry_lo[1] == 2u64 && entry_hi[1] == 3u64 && entry_bits[3] == 0u64 && entry_bits[4] == 0u64 && entry_bits[5] == ((1u64 << 2u64) | (1u64 << 22u64));
+    let b2_ok: bool = entry_lo[2] == 2u64 && entry_hi[2] == 3u64 && entry_bits[8] == ((1u64 << 2u64) | (1u64 << 22u64));
+    let units_ok: bool = unit_entry[2] == 4u64 && unit_exit[1] == 6u64 && unit_entry[1] == 2u64 && unit_exit[0] == 2u64 && unit_entry[0] == 2u64;
+    require_ok(res.status == |lf|::FLOW_OK && res.iterations >= 3u64 && b0_ok && b1_ok && b2_ok && units_ok);
+}
+
+public machine test_invalid_live_register_rejected()
+    satisfies LivenessFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let edge_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let edge_targets: [u32; 1] = [1u32];
+    let edge_sub_offsets: [u32; 2] = [0u32, 0u32];
+    let edge_subs: [|lf|::EdgeSub; 1] = [|lf|::EdgeSub { parameter: 0u32, argument: 0u32 }];
+    let use_offsets: [u32; 3] = [0u32, 0u32, 1u32];
+    let use_words: [|lf|::SparseWord; 1] = [|lf|::SparseWord { word: 1u32, mask: 1u64 << 5u64 }];
+    let kill_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let kill_words: [|lf|::SparseWord; 1] = [|lf|::SparseWord { word: 0u32, mask: 0u64 }];
+    let use_lo: [u64; 2] = [2u64, 1u64];
+    let use_hi: [u64; 2] = [0u64, 2u64];
+    let unit_uses: [u64; 2] = [0u64, 0u64];
+    let unit_kills: [u64; 2] = [0u64, 0u64];
+    // Register 69 (word 1 bit 5) is NOT marked valid.
+    let valid_bits: [u64; 2] = [1u64, 0u64];
+
+    mutable pred_counts: [u32; 2] = [0u32, 0u32];
+    mutable pred_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable pred_cursors: [u32; 2] = [0u32, 0u32];
+    mutable pred_entries: [u32; 1] = [0u32];
+    mutable entry_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable entry_lo: [u64; 2] = [0u64, 0u64];
+    mutable entry_hi: [u64; 2] = [0u64, 0u64];
+    mutable unit_entry: [u64; 2] = [0u64, 0u64];
+    mutable unit_exit: [u64; 2] = [0u64, 0u64];
+    mutable scratch_exit: [u64; 2] = [0u64, 0u64];
+    mutable scratch_param: [u64; 2] = [0u64, 0u64];
+    mutable pending: [bool; 2] = [false, false];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+
+    let res: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        2u64,
+        2u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @edge_sub_offsets[..],
+        @edge_subs[..],
+        @use_offsets[..],
+        @use_words[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        true,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        32u64
+    );
+    require_ok(res.status == |lf|::FLOW_ERR_INVALID_LIVE_REGISTER && res.first_bad_block == 1u64);
+}
+
+public machine test_sorted_unit_union_diff_and_incoming_arg()
+    satisfies LivenessFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let exit_units: [u16; 4] = [10u16, 130u16, 140u16, 200u16];
+    let kills: [u16; 2] = [130u16, 190u16];
+    let uses: [u16; 3] = [5u16, 130u16, 200u16];
+    mutable out: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+    let n: u64 = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[..]);
+    // ( {10,130,140,200} \ {130,190} ) U {5,130,200} = {5, 10, 130, 140, 200}
+    let units_ok: bool = n == 5u64 && out[0] == 5u16 && out[1] == 10u16 && out[2] == 130u16 && out[3] == 140u16 && out[4] == 200u16;
+
+    let subs: [|lf|::EdgeSub; 3] = [
+        |lf|::EdgeSub { parameter: 4u32, argument: 40u32 },
+        |lf|::EdgeSub { parameter: 12u32, argument: 120u32 },
+        |lf|::EdgeSub { parameter: 99u32, argument: 990u32 }
+    ];
+    let arg_ok: bool = |lf|::incoming_argument(@subs[..], 3u64, 12u32) == 120u32 && |lf|::incoming_argument(@subs[..], 3u64, 99u32) == 990u32
+        && |lf|::incoming_argument(@subs[..], 3u64, 50u32) == 50u32;
+    require_ok(units_ok && arg_ok);
+}
