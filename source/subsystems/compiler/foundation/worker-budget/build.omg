@@ -1,0 +1,8 @@
+use worker_budget_test.omg as wbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "worker_budget" };
+    _ = builder.tests.group::<|wbtest|::WorkerBudgetTests::run, |wbtest|::with_budget_bufs>();
+}

@@ -57,14 +57,54 @@ impl<T: Send> SlotVec<T> {
     }
 }
 
-/// Disjoint mutable slice wrapper for `par_iter_mut`.
+impl<T: Send> SlotVec<Option<T>> {
+    fn into_flattened_options(self) -> Vec<T> {
+        let count = self
+            .slots
+            .iter()
+            .filter(|cell| {
+                // SAFETY: Exclusive ownership of `self` after parallel completion.
+                unsafe { (*cell.get()).as_ref().is_some_and(Option::is_some) }
+            })
+            .count();
+        let mut out = Vec::with_capacity(count);
+        for cell in self.slots {
+            if let Some(Some(item)) = cell.into_inner() {
+                out.push(item);
+            }
+        }
+        out
+    }
+}
+
+impl<T: Send> SlotVec<Vec<T>> {
+    fn into_flattened_vecs(self) -> Vec<T> {
+        let total_len: usize = self
+            .slots
+            .iter()
+            .map(|cell| {
+                // SAFETY: Exclusive ownership of `self` after parallel completion.
+                unsafe { (*cell.get()).as_ref().map_or(0, Vec::len) }
+            })
+            .sum();
+        let mut out = Vec::with_capacity(total_len);
+        for cell in self.slots {
+            if let Some(items) = cell.into_inner() {
+                out.extend(items);
+            }
+        }
+        out
+    }
+}
+
+/// Disjoint mutable slice wrapper for `par_iter_mut` and `par_chunks_mut`.
 struct MutSliceRef<'a, T> {
     ptr: *mut T,
     len: usize,
     _marker: PhantomData<&'a mut [T]>,
 }
 
-// SAFETY: Each index `0..len` is handed out mutably to at most one worker.
+// SAFETY: Each index or disjoint range within `0..len` is handed out mutably to at most one worker.
 unsafe impl<T: Send> Sync for MutSliceRef<'_, T> {}
 
 impl<'a, T: Send> MutSliceRef<'a, T> {
@@ -82,6 +122,14 @@ impl<'a, T: Send> MutSliceRef<'a, T> {
         debug_assert!(index < self.len);
         // SAFETY: Caller guarantees unique ownership of `index < self.len`.
         unsafe { &mut *self.ptr.add(index) }
+    }
+
+    #[inline]
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn range_mut(&self, lo: usize, hi: usize) -> &'a mut [T] {
+        debug_assert!(lo <= hi && hi <= self.len);
+        // SAFETY: Caller guarantees unique ownership of disjoint range `lo..hi <= self.len`.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.add(lo), hi - lo) }
     }
 }
 
@@ -200,8 +248,12 @@ pub trait ParallelIterator: Sized {
     }
 
     fn collect_into_vec(self, target: &mut Vec<Self::Item>) {
-        target.clear();
-        target.extend(self.collect_vec());
+        if target.capacity() == 0 {
+            *target = self.collect_vec();
+        } else {
+            target.clear();
+            target.extend(self.collect_vec());
+        }
     }
 
     fn sum<S>(self) -> S
@@ -242,6 +294,9 @@ pub trait ParallelIterator: Sized {
     {
         let items = self.collect_vec();
         let len = items.len();
+        if len == 0 {
+            return None;
+        }
         let slots = SlotVec::from_vec(items);
         let out: SlotVec<Option<R>> = SlotVec::empty(len);
         let earliest = std::sync::atomic::AtomicUsize::new(usize::MAX);
@@ -322,10 +377,19 @@ pub trait IndexedParallelIterator: ParallelIterator {
         1
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, Self::Item) + Sync;
+
+    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    where
+        Init: Fn() -> S + Sync,
+        F: Fn(&mut S, usize, Self::Item) + Sync,
+    {
+        let step = self.chunk_step();
+        self.drive_with_step(step, init, consumer);
+    }
 
     fn enumerate(self) -> Enumerate<Self> {
         Enumerate { base: self }
@@ -515,13 +579,15 @@ impl<T: Send> IndexedParallelIterator for ParVec<T> {
         self.items.len()
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, T) + Sync,
     {
         let len = self.items.len();
-        let step = self.chunk_step();
+        if len == 0 {
+            return;
+        }
         let slots = SlotVec::from_vec(self.items);
         execute_indexed(len, step, |next_idx, total, step| {
             let mut state = init();
@@ -614,13 +680,12 @@ impl<'a, T: Sync> IndexedParallelIterator for ParSlice<'a, T> {
         self.slice.len()
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a T) + Sync,
     {
         let slice = self.slice;
-        let step = self.chunk_step();
         execute_indexed(slice.len(), step, |next_idx, total, step| {
             let mut state = init();
             loop {
@@ -701,13 +766,12 @@ impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
         self.slice.len()
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a mut T) + Sync,
     {
         let len = self.slice.len();
-        let step = self.chunk_step();
         let shared = MutSliceRef::new(self.slice);
         execute_indexed(len, step, |next_idx, total, step| {
             let mut state = init();
@@ -760,14 +824,13 @@ impl IndexedParallelIterator for ParRange {
         self.range.end.saturating_sub(self.range.start)
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, usize) + Sync,
     {
         let start_val = self.range.start;
         let len = self.len();
-        let step = self.chunk_step();
         execute_indexed(len, step, |next_idx, total, step| {
             let mut state = init();
             loop {
@@ -809,7 +872,7 @@ impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
         self.slice.len().div_ceil(self.chunk_size)
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a [T]) + Sync,
@@ -817,7 +880,6 @@ impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
         let slice = self.slice;
         let chunk_size = self.chunk_size;
         let len = self.len();
-        let step = self.chunk_step();
         execute_indexed(len, step, |next_idx, total, step| {
             let mut state = init();
             loop {
@@ -861,13 +923,32 @@ impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
         self.slice.len().div_ceil(self.chunk_size)
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a mut [T]) + Sync,
     {
-        let chunks: Vec<&'a mut [T]> = self.slice.chunks_mut(self.chunk_size).collect();
-        ParVec { items: chunks }.drive_with_init(init, consumer);
+        let total_elems = self.slice.len();
+        let chunk_size = self.chunk_size;
+        let len = self.len();
+        let shared = MutSliceRef::new(self.slice);
+        execute_indexed(len, step, |next_idx, total, step| {
+            let mut state = init();
+            loop {
+                let start = next_idx.fetch_add(step, Ordering::Relaxed);
+                if start >= total {
+                    return;
+                }
+                let end = (start + step).min(total);
+                for idx in start..end {
+                    let lo = idx * chunk_size;
+                    let hi = (lo + chunk_size).min(total_elems);
+                    // SAFETY: Chunks `idx * chunk_size .. hi` are strictly disjoint across distinct `idx`.
+                    let chunk = unsafe { shared.range_mut(lo, hi) };
+                    consumer(&mut state, idx, chunk);
+                }
+            }
+        });
     }
 }
 
@@ -902,12 +983,12 @@ impl<I: IndexedParallelIterator> IndexedParallelIterator for WithChunk<I> {
         self.step
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, Self::Item) + Sync,
     {
-        self.base.drive_with_init(init, consumer);
+        self.base.drive_with_step(step, init, consumer);
     }
 }
 
@@ -939,13 +1020,14 @@ impl<I: IndexedParallelIterator> IndexedParallelIterator for Enumerate<I> {
         self.base.chunk_step()
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, (usize, I::Item)) + Sync,
     {
-        self.base
-            .drive_with_init(init, |state, idx, item| consumer(state, idx, (idx, item)));
+        self.base.drive_with_step(step, init, |state, idx, item| {
+            consumer(state, idx, (idx, item))
+        });
     }
 }
 
@@ -978,7 +1060,7 @@ impl<A: IndexedParallelIterator, B: IndexedParallelIterator> IndexedParallelIter
         self.left.len().min(self.right.len())
     }
 
-    fn drive_with_init<S, Init, F>(self, init: Init, consumer: F)
+    fn drive_with_step<S, Init, F>(self, step: usize, init: Init, consumer: F)
     where
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, (A::Item, B::Item)) + Sync,
@@ -989,7 +1071,7 @@ impl<A: IndexedParallelIterator, B: IndexedParallelIterator> IndexedParallelIter
             .into_iter()
             .zip(self.right.collect_vec())
             .collect();
-        ParVec { items: pairs }.drive_with_init(init, consumer);
+        ParVec { items: pairs }.drive_with_step(step, init, consumer);
     }
 }
 
@@ -1008,6 +1090,9 @@ where
 
     fn collect_vec(self) -> Vec<R> {
         let len = self.base.len();
+        if len == 0 {
+            return Vec::new();
+        }
         let out = SlotVec::empty(len);
         let f = &self.f;
         self.base.drive_with_init(
@@ -1044,14 +1129,14 @@ where
         self.base.chunk_step()
     }
 
-    fn drive_with_init<S, Init, C>(self, init: Init, consumer: C)
+    fn drive_with_step<S, Init, C>(self, step: usize, init: Init, consumer: C)
     where
         Init: Fn() -> S + Sync,
         C: Fn(&mut S, usize, R) + Sync,
     {
         let f = &self.f;
         self.base
-            .drive_with_init(init, |state, idx, item| consumer(state, idx, f(item)));
+            .drive_with_step(step, init, |state, idx, item| consumer(state, idx, f(item)));
     }
 }
 
@@ -1072,6 +1157,9 @@ where
 
     fn collect_vec(self) -> Vec<R> {
         let len = self.base.len();
+        if len == 0 {
+            return Vec::new();
+        }
         let out = SlotVec::empty(len);
         let f = &self.f;
         self.base.drive_with_init(self.init, |state, idx, item| {
@@ -1106,14 +1194,15 @@ where
         self.base.chunk_step()
     }
 
-    fn drive_with_init<S2, Init2, C>(self, init2: Init2, consumer: C)
+    fn drive_with_step<S2, Init2, C>(self, step: usize, init2: Init2, consumer: C)
     where
         Init2: Fn() -> S2 + Sync,
         C: Fn(&mut S2, usize, R) + Sync,
     {
         let init = &self.init;
         let f = &self.f;
-        self.base.drive_with_init(
+        self.base.drive_with_step(
+            step,
             || (init(), init2()),
             |(s1, s2), idx, item| consumer(s2, idx, f(s1, item)),
         );
@@ -1134,6 +1223,9 @@ where
 
     fn collect_vec(self) -> Vec<I::Item> {
         let len = self.base.len();
+        if len == 0 {
+            return Vec::new();
+        }
         let out = SlotVec::empty(len);
         let predicate = &self.predicate;
         self.base.drive_with_init(
@@ -1144,7 +1236,7 @@ where
                 unsafe { out.write(idx, keep) };
             },
         );
-        out.into_vec().into_iter().flatten().collect()
+        out.into_flattened_options()
     }
 }
 
@@ -1163,6 +1255,9 @@ where
 
     fn collect_vec(self) -> Vec<R> {
         let len = self.base.len();
+        if len == 0 {
+            return Vec::new();
+        }
         let out = SlotVec::empty(len);
         let f = &self.f;
         self.base.drive_with_init(
@@ -1172,7 +1267,7 @@ where
                 unsafe { out.write(idx, f(item)) };
             },
         );
-        out.into_vec().into_iter().flatten().collect()
+        out.into_flattened_options()
     }
 }
 
@@ -1191,6 +1286,9 @@ where
 
     fn collect_vec(self) -> Vec<Sub::Item> {
         let len = self.base.len();
+        if len == 0 {
+            return Vec::new();
+        }
         let out = SlotVec::empty(len);
         let f = &self.f;
         self.base.drive_with_init(
@@ -1201,7 +1299,7 @@ where
                 unsafe { out.write(idx, nested) };
             },
         );
-        out.into_vec().into_iter().flatten().collect()
+        out.into_flattened_vecs()
     }
 }
 
