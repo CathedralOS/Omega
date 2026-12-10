@@ -1,0 +1,23 @@
+// Keep the program's entry call tied to the exact artifact and provider that established it.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/entry_call.rs` 1:1.
+
+public data SelectedProgramEntryCall [copy] {
+    boundary_id: u32;
+    source_signature_digest: u64;
+    callee_machine_id: u32;
+    provider_plan_digest: u64;
+}
+
+public machine settled_entry_call(
+    boundary_id: u32,
+    source_signature_digest: u64,
+    callee_machine_id: u32,
+    provider_plan_digest: u64
+) -> SelectedProgramEntryCall {
+    SelectedProgramEntryCall {
+        boundary_id: boundary_id,
+        source_signature_digest: source_signature_digest,
+        callee_machine_id: callee_machine_id,
+        provider_plan_digest: provider_plan_digest
+    }
+}

@@ -1,12 +1,12 @@
 //! Issued target-bound execution and callable records produced by stage 01 and
 //! consumed by stage 02 and the native driver.
+use crate::issuer::TargetBindingIssuer;
 use crate::{
     NativeExecutionScope, ScopedProviderBindings, ScopedProviderSelection, SelectedProviderAdapter,
     builtins::SelectedCompilerBuiltin,
 };
 use diagnostics::Diagnostic;
 use std::collections::BTreeSet;
-use crate::issuer::TargetBindingIssuer;
 
 /// A native program whose reachable provider bindings stage 01 completed.
 /// Only stage 01 holds the issuer capability needed to construct it.

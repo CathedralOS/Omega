@@ -72,32 +72,48 @@ pub fn validate_native_program_entry_settlement(
             terminal_psi::TargetMachineCallable::Machine(checked_entry.terminal_entry()),
         )
         .map_err(|error| NativeProgramEntrySettlementError::TargetContext(error.to_string()))?;
-    let entry_count = module
-        .machines
-        .iter()
-        .filter(|machine| machine.id == checked_entry.terminal_entry())
-        .count();
+    let mut entry_count = 0usize;
+    let mut entry_machine = None;
+    for machine in &module.machines {
+        if machine.id == checked_entry.terminal_entry() {
+            entry_count += 1;
+            entry_machine = Some(machine);
+        }
+    }
     if entry_count != 1 {
         return Err(NativeProgramEntrySettlementError::TerminalEntryMultiplicity(entry_count));
     }
-    if module
-        .machine(checked_entry.terminal_entry())
-        .and_then(|machine| machine.declaration.as_ref())
+    let Some(entry_machine) = entry_machine else {
+        return Err(NativeProgramEntrySettlementError::SourceMachineSubstitution);
+    };
+    if entry_machine
+        .declaration
+        .as_ref()
         .is_none_or(|declaration| declaration.machine != *checked_entry.declaration())
     {
         return Err(NativeProgramEntrySettlementError::SourceMachineSubstitution);
     }
-    for machine in [checked_entry.terminal_entry(), entry] {
-        terminal_semantics::validate_empty_erased_invocation_inputs(module, machine).map_err(
-            |reason| NativeProgramEntrySettlementError::UnsuppliedErasedInputs { machine, reason },
+    terminal_semantics::validate_empty_erased_invocation_inputs(
+        module,
+        checked_entry.terminal_entry(),
+    )
+    .map_err(
+        |reason| NativeProgramEntrySettlementError::UnsuppliedErasedInputs {
+            machine: checked_entry.terminal_entry(),
+            reason,
+        },
+    )?;
+    if entry != checked_entry.terminal_entry() {
+        terminal_semantics::validate_empty_erased_invocation_inputs(module, entry).map_err(
+            |reason| NativeProgramEntrySettlementError::UnsuppliedErasedInputs {
+                machine: entry,
+                reason,
+            },
         )?;
     }
     let direct_physical_inbound_ordinals =
         if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
-            let body = module
-                .machine(checked_entry.terminal_entry())
-                .ok_or(NativeProgramEntrySettlementError::SourceMachineSubstitution)?;
-            let formals = body
+            let formals = entry_machine
                 .runtime_parameter_formals()
                 .map_err(|_| NativeProgramEntrySettlementError::CallingPlanPairingDrift)?;
             Some(formals)

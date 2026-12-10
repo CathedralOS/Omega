@@ -58,7 +58,7 @@ impl NativeRoot {
         }
     }
 
-    pub fn program(&self) -> Option<&ValidatedNativeProgramEntrySettlement> {
+    pub const fn program(&self) -> Option<&ValidatedNativeProgramEntrySettlement> {
         match self {
             Self::Program(entry) => Some(entry),
             Self::Component { .. } | Self::SharedLibrary { .. } => None,
@@ -315,9 +315,15 @@ impl<'a> NativeScopeBinding<'a> {
         mut assembly_hardware_entries: Vec<AssemblyHardwareEntryPlan>,
         mut prepared_workers: Vec<crate::PreparedWorker>,
     ) -> Result<NativeExecutionScope, String> {
-        assembly_returns.sort_unstable_by_key(|plan| plan.machine);
-        assembly_hardware_entries.sort_unstable_by_key(|plan| plan.machine);
-        prepared_workers.sort_unstable_by_key(|worker| worker.shape().selected.preparation);
+        if assembly_returns.len() > 1 {
+            assembly_returns.sort_unstable_by_key(|plan| plan.machine);
+        }
+        if assembly_hardware_entries.len() > 1 {
+            assembly_hardware_entries.sort_unstable_by_key(|plan| plan.machine);
+        }
+        if prepared_workers.len() > 1 {
+            prepared_workers.sort_unstable_by_key(|worker| worker.shape().selected.preparation);
+        }
         if prepared_workers.iter().any(|worker| {
             let selected = worker.shape().selected;
             !worker.matches(self.artifact.identity())
@@ -420,7 +426,7 @@ impl NativeExecutionScope {
         &self.source.callbacks
     }
 
-    pub fn reach(&self) -> &TargetBoundReach {
+    pub const fn reach(&self) -> &TargetBoundReach {
         &self.reach
     }
 
@@ -464,7 +470,7 @@ impl NativeExecutionScope {
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
             ]);
         }
-        if &self.source != source {
+        if !Arc::ptr_eq(&self.source, source) && &self.source != source {
             return Err(vec![
                 Diagnostic::error("native execution belongs to another checked proposal context")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),

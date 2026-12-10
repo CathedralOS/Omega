@@ -67,35 +67,32 @@ pub(crate) fn validate_paired_calling_plans(
         return Err("selected ProgramEntry calling policies drifted from their target slot".into());
     }
 
-    let semantic_shapes = semantic_plan
-        .plan()
-        .call
-        .parameters
-        .iter()
-        .map(|placement| placement.shape)
-        .collect::<Vec<_>>();
+    let semantic_shapes = || {
+        semantic_plan
+            .plan()
+            .call
+            .parameters
+            .iter()
+            .map(|placement| placement.shape)
+    };
     let semantic_source_pairing = match slot.schema {
         target::ProgramEntrySchema::ProgramStorageApplication
         | target::ProgramEntrySchema::LinuxCliApplication => {
             source.declared_type_signature()? == semantic_method.declared_type_signature
-                && semantic_shapes
-                    == source
-                        .visible_parameters()
-                        .iter()
-                        .map(|parameter| parameter.value_shape())
-                        .collect::<Vec<_>>()
+                && semantic_shapes().eq(source
+                    .visible_parameters()
+                    .iter()
+                    .map(|parameter| parameter.value_shape()))
                 && !semantic_method.has_result
                 && !semantic_method.result_type_identity.is_valid()
                 && semantic_plan.plan().call.result.is_none()
         }
         target::ProgramEntrySchema::UefiPhysicalImage => {
             source.declared_type_signature()? == physical_method.declared_type_signature
-                && semantic_shapes
-                    == source
-                        .visible_parameters()
-                        .iter()
-                        .map(|parameter| parameter.value_shape())
-                        .collect::<Vec<_>>()
+                && semantic_shapes().eq(source
+                    .visible_parameters()
+                    .iter()
+                    .map(|parameter| parameter.value_shape()))
                 && physical_method.has_result
                 && physical_method.result_type_identity.is_valid()
                 && physical_plan.plan().call.result.is_some()
@@ -115,7 +112,7 @@ pub(crate) fn validate_paired_calling_plans(
                     .parameter_type_identities
                     .iter()
                     .all(|identity| identity == &semantic_method.parameter_type_identities[0])
-                && semantic_shapes == [expected_extent_shape; 2]
+                && semantic_shapes().eq([expected_extent_shape; 2])
                 && has_internal_storage_signature(
                     &semantic.signature,
                     slot.owner.native_target().pointer_size,
@@ -272,13 +269,10 @@ fn join_application<'application>(
         || application.requirement_identity != schema.identity_text(method.requirement_identity)
         || schema
             .calling_application(&application.abi)
-            .map(|plan| plan.report_fingerprint)
-            != Some(application.report_fingerprint)
-        || schema
-            .calling_application(&application.abi)
-            .map(|plan| plan.commitment)
-            .map(|commitment| commitment.as_bytes())
-            != Some(application.commitment)
+            .is_none_or(|plan| {
+                plan.report_fingerprint != application.report_fingerprint
+                    || plan.commitment.as_bytes() != application.commitment
+            })
     {
         return Err(
             "selected ProgramEntry lost exact calling-application identity and custody".into(),

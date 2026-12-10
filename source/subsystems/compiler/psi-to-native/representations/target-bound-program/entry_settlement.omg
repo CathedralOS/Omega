@@ -1,0 +1,501 @@
+// Native ProgramEntry settlement, calling-plan pairing, physical entry admission,
+// and semantic entry call binding.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/entry_settlement/` 1:1.
+
+use entry_call.omg as ec;
+
+public const SETTLE_OK: u32 = 0u32;
+public const SETTLE_ERR_TARGET_DRIFT: u32 = 1u32;
+public const SETTLE_ERR_CALLING_PLAN_DRIFT: u32 = 2u32;
+public const SETTLE_ERR_SIGNATURE_SUBSTITUTION: u32 = 3u32;
+public const SETTLE_ERR_MACHINE_SUBSTITUTION: u32 = 4u32;
+public const SETTLE_ERR_PSI_SUBSTITUTION: u32 = 5u32;
+public const SETTLE_ERR_PHYSICAL_ENTRY_SUBSTITUTION: u32 = 6u32;
+public const SETTLE_ERR_ENTRY_MULTIPLICITY: u32 = 7u32;
+public const SETTLE_ERR_UNSUPPLIED_ERASED_INPUTS: u32 = 8u32;
+public const SETTLE_ERR_NO_PHYSICAL_ADAPTER: u32 = 9u32;
+public const SETTLE_ERR_UEFI_CONTRACT_CHANGED: u32 = 10u32;
+public const SETTLE_ERR_COMPETING_ENTRY_ROWS: u32 = 11u32;
+public const SETTLE_ERR_COMPETING_ENTRY_BINDINGS: u32 = 12u32;
+public const SETTLE_ERR_ENTRY_SHAPE_MISMATCH: u32 = 13u32;
+
+public const SCHEMA_HOSTED_APP: u8 = 0u8;
+public const SCHEMA_PROGRAM_STORAGE_APP: u8 = 1u8;
+public const SCHEMA_LINUX_CLI_APP: u8 = 2u8;
+public const SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 3u8;
+
+public data ServiceMethodRecord [copy] {
+    owner_id: u32;
+    name_id: u32;
+    requirement_identity_id: u32;
+    has_result: bool;
+}
+
+public data MethodSelectOutcome [copy] {
+    status: u32;
+    index: u64;
+}
+
+public data EntrySettlementInput [copy] {
+    slot_owner_target: u32;
+    slot_schema: u8;
+    declares_two_surfaces: bool;
+    has_paired_calling_plans: bool;
+    paired_calling_plans_valid: bool;
+    expected_target: u32;
+    checked_source_sig_digest: u64;
+    source_sig_digest: u64;
+    checked_decl_name_id: u32;
+    source_decl_name_id: u32;
+    artifact_view_psi: u64;
+    artifact_manifest_semantic: u64;
+    checked_terminal_psi: u64;
+    artifact_manifest_id: u64;
+    has_physical_adapter: bool;
+    physical_adapter_belongs: bool;
+    physical_adapter_machine: u32;
+    physical_adapter_psi: u64;
+    checked_terminal_entry: u32;
+    selected_entry_machine: u32;
+    entry_decl_matches: bool;
+    erased_inputs_ok: bool;
+    has_direct_physical_ordinals: bool;
+}
+
+public data ValidatedEntrySettlement [copy] {
+    artifact_manifest_id: u64;
+    checked_terminal_psi: u64;
+    checked_terminal_entry: u32;
+    target: u32;
+    slot_owner_profile: u32;
+    slot_schema: u8;
+    has_physical_adapter: bool;
+    physical_adapter_machine: u32;
+    physical_adapter_psi: u64;
+    has_direct_physical_ordinals: bool;
+    source_sig_digest: u64;
+}
+
+public data ValidateSettlementOutcome [copy] {
+    status: u32;
+    validated: ValidatedEntrySettlement;
+}
+
+public data AdmittedPhysicalEntryOutcome [copy] {
+    status: u32;
+    adapter_machine: u32;
+    semantic_entry: u32;
+}
+
+public data BindEntryCallOutcome [copy] {
+    status: u32;
+    has_call: bool;
+    call: |ec|::SelectedProgramEntryCall;
+}
+
+public data EntryIntrinsicRow [copy] {
+    plan_digest: u64;
+    requirement_id: u32;
+    is_compiler_intrinsic: bool;
+    is_program_storage_entry: bool;
+}
+
+public data ModuleBoundaryOccurrence [copy] {
+    boundary_id: u32;
+    requirement_id: u32;
+    abi_matches: bool;
+    scalar_params_len: u64;
+    structural_params_len: u64;
+    is_unit_result: bool;
+}
+
+machine find_method_iter(
+    methods: @[ServiceMethodRecord],
+    owner_id: u32,
+    name_id: u32,
+    idx: u64,
+    count: u64,
+    first_idx: u64
+) -> MethodSelectOutcome
+    requires idx <= methods.length
+    terminates?
+{
+    transition (idx >= methods.length) {
+        true -> {
+            transition (count == 1u64) {
+                true -> MethodSelectOutcome { status: SETTLE_OK, index: first_idx },
+                false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
+            }
+        },
+        false -> {
+            let m: ServiceMethodRecord = methods[idx];
+            let hit: bool = m.owner_id == owner_id && m.name_id == name_id;
+            transition (!hit) {
+                true -> find_method_iter(methods, owner_id, name_id, idx + 1u64, count, first_idx),
+                false -> {
+                    transition (count == 0u64) {
+                        true -> find_method_iter(methods, owner_id, name_id, idx + 1u64, 1u64, idx),
+                        false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_entry_method(
+    methods: @[ServiceMethodRecord],
+    owner_id: u32,
+    name_id: u32
+) -> MethodSelectOutcome
+    terminates?
+{
+    find_method_iter(methods, owner_id, name_id, 0u64, 0u64, 0u64)
+}
+
+machine count_machine_id_iter(
+    machine_ids: @[u32],
+    target: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= machine_ids.length && acc <= idx
+    terminates?
+{
+    transition (idx >= machine_ids.length) {
+        true -> acc,
+        false -> {
+            let hit: u64 = match (machine_ids[idx] == target) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_machine_id_iter(machine_ids, target, idx + 1u64, acc + hit)
+        }
+    }
+}
+
+public machine empty_validated_settlement(
+) -> ValidatedEntrySettlement {
+    ValidatedEntrySettlement {
+        artifact_manifest_id: 0u64,
+        checked_terminal_psi: 0u64,
+        checked_terminal_entry: 0u32,
+        target: 0u32,
+        slot_owner_profile: 0u32,
+        slot_schema: SCHEMA_HOSTED_APP,
+        has_physical_adapter: false,
+        physical_adapter_machine: 0u32,
+        physical_adapter_psi: 0u64,
+        has_direct_physical_ordinals: false,
+        source_sig_digest: 0u64
+    }
+}
+
+public machine validate_native_program_entry_settlement(
+    inp: EntrySettlementInput,
+    module_machine_ids: @[u32],
+    slot_owner_profile: u32
+) -> ValidateSettlementOutcome
+    terminates?
+{
+    transition (inp.slot_owner_target != inp.expected_target) {
+        true -> ValidateSettlementOutcome {
+                status: SETTLE_ERR_TARGET_DRIFT,
+                validated: empty_validated_settlement()
+            },
+        false -> {
+            let plans_ok: bool = (inp.declares_two_surfaces && inp.has_paired_calling_plans && inp.paired_calling_plans_valid) || (!inp.declares_two_surfaces
+                && !inp.has_paired_calling_plans);
+            transition (!plans_ok) {
+                true -> ValidateSettlementOutcome {
+                        status: SETTLE_ERR_CALLING_PLAN_DRIFT,
+                        validated: empty_validated_settlement()
+                    },
+                false -> {
+                    transition (inp.checked_source_sig_digest != inp.source_sig_digest) {
+                        true -> ValidateSettlementOutcome {
+                                status: SETTLE_ERR_SIGNATURE_SUBSTITUTION,
+                                validated: empty_validated_settlement()
+                            },
+                        false -> {
+                            transition (inp.checked_decl_name_id != inp.source_decl_name_id) {
+                                true -> ValidateSettlementOutcome {
+                                        status: SETTLE_ERR_MACHINE_SUBSTITUTION,
+                                        validated: empty_validated_settlement()
+                                    },
+                                false -> {
+                                    transition (inp.artifact_view_psi != inp.checked_terminal_psi || inp.artifact_manifest_semantic != inp.checked_terminal_psi) {
+                                        true -> ValidateSettlementOutcome {
+                                                status: SETTLE_ERR_PSI_SUBSTITUTION,
+                                                validated: empty_validated_settlement()
+                                            },
+                                        false -> {
+                                            transition (inp.has_physical_adapter && !inp.physical_adapter_belongs) {
+                                                true ->
+                                                    ValidateSettlementOutcome {
+                                                        status: SETTLE_ERR_PHYSICAL_ENTRY_SUBSTITUTION,
+                                                        validated: empty_validated_settlement()
+                                                    },
+                                                false -> {
+                                                    let cnt: u64 = count_machine_id_iter(module_machine_ids, inp.checked_terminal_entry, 0u64, 0u64);
+                                                    transition (cnt != 1u64) {
+                                                        true ->
+                                                            ValidateSettlementOutcome {
+                                                                status: SETTLE_ERR_ENTRY_MULTIPLICITY,
+                                                                validated: empty_validated_settlement()
+                                                            },
+                                                        false -> {
+                                                            transition (!inp.entry_decl_matches) {
+                                                                true ->
+                                                                    ValidateSettlementOutcome {
+                                                                        status: SETTLE_ERR_MACHINE_SUBSTITUTION,
+                                                                        validated: empty_validated_settlement()
+                                                                    },
+                                                                false -> {
+                                                                    transition (!inp.erased_inputs_ok) {
+                                                                        true ->
+                                                                            ValidateSettlementOutcome {
+                                                                                status: SETTLE_ERR_UNSUPPLIED_ERASED_INPUTS,
+                                                                                validated: empty_validated_settlement()
+                                                                            },
+                                                                        false ->
+                                                                            ValidateSettlementOutcome {
+                                                                                status: SETTLE_OK,
+                                                                                validated: ValidatedEntrySettlement {
+                                                                                    artifact_manifest_id: inp.artifact_manifest_id,
+                                                                                    checked_terminal_psi: inp.checked_terminal_psi,
+                                                                                    checked_terminal_entry: inp.checked_terminal_entry,
+                                                                                    target: inp.expected_target,
+                                                                                    slot_owner_profile: slot_owner_profile,
+                                                                                    slot_schema: inp.slot_schema,
+                                                                                    has_physical_adapter: inp.has_physical_adapter,
+                                                                                    physical_adapter_machine: inp.physical_adapter_machine,
+                                                                                    physical_adapter_psi: inp.physical_adapter_psi,
+                                                                                    has_direct_physical_ordinals: inp.has_direct_physical_ordinals,
+                                                                                    source_sig_digest: inp.source_sig_digest
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine admit_physical_entry(
+    settled: ValidatedEntrySettlement,
+    uefi_profile_id: u32,
+    admission_terminal_psi: u64,
+    admission_entry_machine: u32
+) -> AdmittedPhysicalEntryOutcome {
+    transition (settled.slot_owner_profile != uefi_profile_id || settled.checked_terminal_psi != admission_terminal_psi) {
+        true -> AdmittedPhysicalEntryOutcome {
+                status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
+                adapter_machine: 0u32,
+                semantic_entry: 0u32
+            },
+        false -> {
+            transition (settled.has_physical_adapter) {
+                true -> {
+                    transition (settled.physical_adapter_psi != admission_terminal_psi || settled.physical_adapter_machine != admission_entry_machine) {
+                        true -> AdmittedPhysicalEntryOutcome {
+                                status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
+                                adapter_machine: 0u32,
+                                semantic_entry: 0u32
+                            },
+                        false ->
+                            AdmittedPhysicalEntryOutcome {
+                                status: SETTLE_OK,
+                                adapter_machine: settled.physical_adapter_machine,
+                                semantic_entry: settled.checked_terminal_entry
+                            }
+                    }
+                },
+                false -> {
+                    transition (settled.slot_schema == SCHEMA_UEFI_PHYSICAL_IMAGE) {
+                        false -> AdmittedPhysicalEntryOutcome {
+                                status: SETTLE_ERR_NO_PHYSICAL_ADAPTER,
+                                adapter_machine: 0u32,
+                                semantic_entry: 0u32
+                            },
+                        true -> {
+                            transition (!settled.has_direct_physical_ordinals || settled.checked_terminal_entry != admission_entry_machine) {
+                                true -> AdmittedPhysicalEntryOutcome {
+                                        status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
+                                        adapter_machine: 0u32,
+                                        semantic_entry: 0u32
+                                    },
+                                false ->
+                                    AdmittedPhysicalEntryOutcome {
+                                        status: SETTLE_OK,
+                                        adapter_machine: settled.checked_terminal_entry,
+                                        semantic_entry: settled.checked_terminal_entry
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data MatchEntryRowOutcome [copy] {
+    count: u64;
+    plan_digest: u64;
+    requirement_id: u32;
+}
+
+machine find_entry_row_for_req_iter(
+    rows: @[EntryIntrinsicRow],
+    req_id: u32,
+    idx: u64,
+    count: u64,
+    plan_digest: u64
+) -> MatchEntryRowOutcome
+    requires idx <= rows.length
+    terminates?
+{
+    transition (idx >= rows.length) {
+        true -> MatchEntryRowOutcome {
+                count: count,
+                plan_digest: plan_digest,
+                requirement_id: req_id
+            },
+        false -> {
+            let r: EntryIntrinsicRow = rows[idx];
+            let hit: bool = r.is_program_storage_entry && r.is_compiler_intrinsic && r.requirement_id == req_id;
+            transition (!hit) {
+                true -> find_entry_row_for_req_iter(rows, req_id, idx + 1u64, count, plan_digest),
+                false -> {
+                    transition (count == 0u64) {
+                        true -> find_entry_row_for_req_iter(rows, req_id, idx + 1u64, 1u64, r.plan_digest),
+                        false -> MatchEntryRowOutcome {
+                                count: 2u64,
+                                plan_digest: plan_digest,
+                                requirement_id: req_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_entry_occurrences_iter(
+    rows: @[EntryIntrinsicRow],
+    occurrences: @[ModuleBoundaryOccurrence],
+    idx: u64,
+    has_sel: bool,
+    sel_idx: u64,
+    sel_plan_digest: u64
+) -> BindEntryCallOutcome
+    requires idx <= occurrences.length
+    terminates?
+{
+    transition (idx >= occurrences.length) {
+        true -> {
+            transition (!has_sel || sel_idx >= occurrences.length) {
+                true -> BindEntryCallOutcome {
+                        status: SETTLE_OK,
+                        has_call: false,
+                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+                    },
+                false -> {
+                    let occ: ModuleBoundaryOccurrence = occurrences[sel_idx];
+                    let shape_ok: bool = occ.abi_matches && occ.scalar_params_len == 0u64 && occ.structural_params_len == 2u64 && occ.is_unit_result;
+                    transition (!shape_ok) {
+                        true ->
+                            BindEntryCallOutcome {
+                                status: SETTLE_ERR_ENTRY_SHAPE_MISMATCH,
+                                has_call: false,
+                                call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+                            },
+                        false ->
+                            BindEntryCallOutcome {
+                                status: SETTLE_OK,
+                                has_call: true,
+                                call: |ec|::settled_entry_call(occ.boundary_id, 0u64, 0u32, sel_plan_digest)
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let occ: ModuleBoundaryOccurrence = occurrences[idx];
+            let m: MatchEntryRowOutcome = find_entry_row_for_req_iter(rows, occ.requirement_id, 0u64, 0u64, 0u64);
+            transition (m.count == 0u64) {
+                true -> scan_entry_occurrences_iter(rows, occurrences, idx + 1u64, has_sel, sel_idx, sel_plan_digest),
+                false -> {
+                    transition (m.count > 1u64) {
+                        true ->
+                            BindEntryCallOutcome {
+                                status: SETTLE_ERR_COMPETING_ENTRY_ROWS,
+                                has_call: false,
+                                call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+                            },
+                        false -> {
+                            transition (has_sel && sel_idx < occurrences.length && occurrences[sel_idx].boundary_id != occ.boundary_id) {
+                                true ->
+                                    BindEntryCallOutcome {
+                                        status: SETTLE_ERR_COMPETING_ENTRY_BINDINGS,
+                                        has_call: false,
+                                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+                                    },
+                                false -> scan_entry_occurrences_iter(rows, occurrences, idx + 1u64, true, idx, m.plan_digest)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_selected_program_entry_call(
+    settled: ValidatedEntrySettlement,
+    uefi_profile_id: u32,
+    rows: @[EntryIntrinsicRow],
+    occurrences: @[ModuleBoundaryOccurrence]
+) -> BindEntryCallOutcome
+    terminates?
+{
+    let scanned: BindEntryCallOutcome = scan_entry_occurrences_iter(rows, occurrences, 0u64, false, 0u64, 0u64);
+    transition (scanned.status != SETTLE_OK || !scanned.has_call) {
+        true -> scanned,
+        false -> {
+            let ok_env: bool = settled.slot_owner_profile == uefi_profile_id && settled.has_physical_adapter && settled.slot_schema == SCHEMA_PROGRAM_STORAGE_APP;
+            transition (!ok_env) {
+                true ->
+                    BindEntryCallOutcome {
+                        status: SETTLE_ERR_ENTRY_SHAPE_MISMATCH,
+                        has_call: false,
+                        call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64)
+                    },
+                false ->
+                    BindEntryCallOutcome {
+                        status: SETTLE_OK,
+                        has_call: true,
+                        call: |ec|::settled_entry_call(
+                            scanned.call.boundary_id,
+                            settled.source_sig_digest,
+                            settled.checked_terminal_entry,
+                            scanned.call.provider_plan_digest
+                        )
+                    }
+            }
+        }
+    }
+}

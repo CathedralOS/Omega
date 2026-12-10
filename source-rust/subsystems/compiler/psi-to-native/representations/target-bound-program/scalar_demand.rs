@@ -60,8 +60,10 @@ impl ScalarDemand<'_> {
                 demanded.push(application);
             }
         }
-        demanded.sort_unstable();
-        demanded.dedup();
+        if demanded.len() > 1 {
+            demanded.sort_unstable();
+            demanded.dedup();
+        }
         Ok(demanded)
     }
 }

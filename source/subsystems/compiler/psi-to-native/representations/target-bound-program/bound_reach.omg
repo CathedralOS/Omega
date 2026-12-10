@@ -1,0 +1,357 @@
+// TargetBoundReach, NativeExecutionScope, ScopedProviderSelection, and PreparedNativeExecution.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/{bound_reach.rs,native_execution_scope.rs,prepared_execution.rs}` 1:1.
+
+use entry_call.omg as ec;
+use execution_preparation.omg as ep;
+use provider_bindings.omg as pb;
+
+public const TBP_OK: u32 = 0u32;
+public const TBP_ERR_ARTIFACT_OR_TARGET: u32 = 1u32;
+public const TBP_ERR_OMITTED_ENTRY: u32 = 2u32;
+public const TBP_ERR_CANDIDATE_OUT_OF_RANGE: u32 = 3u32;
+public const TBP_ERR_PARENT_TARGET_MISMATCH: u32 = 4u32;
+public const TBP_ERR_ADAPTER_SELECTION_MISMATCH: u32 = 5u32;
+public const TBP_ERR_PHYSICAL_ENTRY_SELECTION_MISMATCH: u32 = 6u32;
+public const TBP_ERR_COMPONENT_SUPPLIER_MISMATCH: u32 = 7u32;
+public const TBP_ERR_COHORT_EXTRA_ROOTS_INVALID: u32 = 8u32;
+public const TBP_ERR_PREPARED_WORKER_INVALID: u32 = 9u32;
+public const TBP_ERR_COVERAGE_SCOPE_MISMATCH: u32 = 10u32;
+public const TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH: u32 = 11u32;
+
+public const ROOT_KIND_PROGRAM: u8 = 0u8;
+public const ROOT_KIND_COMPONENT: u8 = 1u8;
+public const ROOT_KIND_SHARED_LIBRARY: u8 = 2u8;
+
+public data TargetBindingIssuer [copy] {
+    token: u32;
+}
+
+public const STAGE_01_TARGET_BINDING_ISSUER: TargetBindingIssuer = TargetBindingIssuer { token: 1u32 };
+
+public data NativeRoot [copy] {
+    kind: u8;
+    target_profile: u32;
+    semantic_entry: u32;
+    program_artifact_manifest: u64;
+    program_has_physical_adapter: bool;
+    program_adapter_selection_digest: u64;
+    component_provider_psi: u64;
+}
+
+public data NativeScopeSource [copy] {
+    artifact_manifest: u64;
+    root: NativeRoot;
+    has_entry_call: bool;
+    entry_call: |ec|::SelectedProgramEntryCall;
+    selection_digest: u64;
+    adapters_header: |pb|::SelectedProviderAdaptersHeader;
+    native_bindings_digest: u64;
+}
+
+public data AdmitScopeSourceOutcome [copy] {
+    status: u32;
+    source: NativeScopeSource;
+}
+
+public data TargetBoundReachHeader [copy] {
+    target_context_psi: u64;
+    target_id: u32;
+    entry_machine: u32;
+    layouts_digest: u64;
+    demands_digest: u64;
+    emitted_machines_len: u64;
+}
+
+public data BindReachOutcome [copy] {
+    status: u32;
+    reach: TargetBoundReachHeader;
+}
+
+public data NativeExecutionScope [copy] {
+    reach: TargetBoundReachHeader;
+    source: NativeScopeSource;
+    program_entry: bool;
+    selected_provider_closure: u64;
+}
+
+public data PreparedNativeExecution [copy] {
+    authorization_manifest: u64;
+    scope: NativeExecutionScope;
+    selection_digest: u64;
+    coverage_demands_digest: u64;
+}
+
+public data PreparedExecutionOutcome [copy] {
+    status: u32;
+    execution: PreparedNativeExecution;
+}
+
+public machine empty_scope_source(
+) -> NativeScopeSource {
+    NativeScopeSource {
+        artifact_manifest: 0u64,
+        root: NativeRoot {
+            kind: ROOT_KIND_PROGRAM,
+            target_profile: 0u32,
+            semantic_entry: 0u32,
+            program_artifact_manifest: 0u64,
+            program_has_physical_adapter: false,
+            program_adapter_selection_digest: 0u64,
+            component_provider_psi: 0u64
+        },
+        has_entry_call: false,
+        entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+        selection_digest: 0u64,
+        adapters_header: |pb|::SelectedProviderAdaptersHeader { selection_digest: 0u64, rows_len: 0u64 },
+        native_bindings_digest: 0u64
+    }
+}
+
+public machine admit_native_scope_source(
+    authorization_manifest: u64,
+    artifact_view_psi: u64,
+    root: NativeRoot,
+    selection_digest: u64,
+    adapters: |pb|::SelectedProviderAdaptersHeader,
+    native_bindings_digest: u64,
+    has_entry_call: bool,
+    entry_call: |ec|::SelectedProgramEntryCall
+) -> AdmitScopeSourceOutcome {
+    let ad_st: u32 = |pb|::require_adapter_selection(adapters, selection_digest);
+    transition (ad_st != |pb|::PB_OK) {
+        true -> AdmitScopeSourceOutcome {
+                status: TBP_ERR_ADAPTER_SELECTION_MISMATCH,
+                source: empty_scope_source()
+            },
+        false -> {
+            transition (root.kind == ROOT_KIND_PROGRAM) {
+                true -> {
+                    transition (root.program_artifact_manifest != authorization_manifest) {
+                        true -> AdmitScopeSourceOutcome {
+                                status: TBP_ERR_ARTIFACT_OR_TARGET,
+                                source: empty_scope_source()
+                            },
+                        false -> {
+                            transition (root.program_has_physical_adapter && root.program_adapter_selection_digest != adapters.selection_digest) {
+                                true -> AdmitScopeSourceOutcome {
+                                        status: TBP_ERR_PHYSICAL_ENTRY_SELECTION_MISMATCH,
+                                        source: empty_scope_source()
+                                    },
+                                false ->
+                                    AdmitScopeSourceOutcome {
+                                        status: TBP_OK,
+                                        source: NativeScopeSource {
+                                            artifact_manifest: authorization_manifest,
+                                            root: root,
+                                            has_entry_call: has_entry_call,
+                                            entry_call: entry_call,
+                                            selection_digest: selection_digest,
+                                            adapters_header: adapters,
+                                            native_bindings_digest: native_bindings_digest
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (root.kind == ROOT_KIND_COMPONENT && root.component_provider_psi != artifact_view_psi) {
+                        true -> AdmitScopeSourceOutcome {
+                                status: TBP_ERR_COMPONENT_SUPPLIER_MISMATCH,
+                                source: empty_scope_source()
+                            },
+                        false ->
+                            AdmitScopeSourceOutcome {
+                                status: TBP_OK,
+                                source: NativeScopeSource {
+                                    artifact_manifest: authorization_manifest,
+                                    root: root,
+                                    has_entry_call: false,
+                                    entry_call: |ec|::settled_entry_call(0u32, 0u64, 0u32, 0u64),
+                                    selection_digest: selection_digest,
+                                    adapters_header: adapters,
+                                    native_bindings_digest: native_bindings_digest
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32_iter(
+    items: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates?
+{
+    transition (idx >= items.length) {
+        true -> false,
+        false -> {
+            transition (items[idx] == target) {
+                true -> true,
+                false -> contains_u32_iter(items, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine all_candidates_in_range_iter(
+    positions: @[u64],
+    catalog_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= positions.length
+    terminates?
+{
+    transition (idx >= positions.length) {
+        true -> true,
+        false -> {
+            transition (positions[idx] >= catalog_len) {
+                true -> false,
+                false -> all_candidates_in_range_iter(positions, catalog_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine bind_target_bound_reach(
+    artifact_psi: u64,
+    target_context_psi: u64,
+    target_context_target: u32,
+    profile_target: u32,
+    entry_machine: u32,
+    emitted_machines: @[u32],
+    selected_candidate_positions: @[u64],
+    provider_candidates_len: u64,
+    has_parent: bool,
+    parent_target_psi: u64,
+    parent_target_id: u32,
+    parent_layouts_digest: u64,
+    fresh_layouts_digest: u64,
+    demands_digest: u64
+) -> BindReachOutcome
+    terminates?
+{
+    let zero_reach: TargetBoundReachHeader = TargetBoundReachHeader {
+        target_context_psi: 0u64,
+        target_id: 0u32,
+        entry_machine: 0u32,
+        layouts_digest: 0u64,
+        demands_digest: 0u64,
+        emitted_machines_len: 0u64
+    };
+    transition (target_context_psi != artifact_psi || target_context_target != profile_target) {
+        true -> BindReachOutcome { status: TBP_ERR_ARTIFACT_OR_TARGET, reach: zero_reach },
+        false -> {
+            let has_entry: bool = contains_u32_iter(emitted_machines, entry_machine, 0u64);
+            transition (!has_entry) {
+                true -> BindReachOutcome { status: TBP_ERR_OMITTED_ENTRY, reach: zero_reach },
+                false -> {
+                    let cands_ok: bool = all_candidates_in_range_iter(selected_candidate_positions, provider_candidates_len, 0u64);
+                    transition (!cands_ok) {
+                        true -> BindReachOutcome { status: TBP_ERR_CANDIDATE_OUT_OF_RANGE, reach: zero_reach },
+                        false -> {
+                            transition (has_parent && (parent_target_psi != target_context_psi || parent_target_id != target_context_target)) {
+                                true -> BindReachOutcome { status: TBP_ERR_PARENT_TARGET_MISMATCH, reach: zero_reach },
+                                false -> {
+                                    let chosen_layouts: u64 = match has_parent {
+                                        true -> parent_layouts_digest,
+                                        false -> fresh_layouts_digest
+                                    };
+                                    BindReachOutcome {
+                                        status: TBP_OK,
+                                        reach: TargetBoundReachHeader {
+                                            target_context_psi: target_context_psi,
+                                            target_id: target_context_target,
+                                            entry_machine: entry_machine,
+                                            layouts_digest: chosen_layouts,
+                                            demands_digest: demands_digest,
+                                            emitted_machines_len: emitted_machines.length
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_prepared_workers_in_scope(
+    artifact_psi: u64,
+    emitted_machines: @[u32],
+    emitted_boundaries: @[u32],
+    workers: @[|ep|::PreparedWorkerRecord],
+    idx: u64
+) -> u32
+    requires idx <= workers.length
+    terminates?
+{
+    transition (idx >= workers.length) {
+        true -> TBP_OK,
+        false -> {
+            let w: |ep|::PreparedWorkerRecord = workers[idx];
+            transition (w.artifact_psi != artifact_psi) {
+                true -> TBP_ERR_PREPARED_WORKER_INVALID,
+                false -> {
+                    let has_b: bool = contains_u32_iter(emitted_boundaries, w.preparation_boundary_id, 0u64);
+                    let has_m: bool = contains_u32_iter(emitted_machines, w.entry_machine_id, 0u64);
+                    transition (!has_b || !has_m) {
+                        true -> TBP_ERR_PREPARED_WORKER_INVALID,
+                        false -> validate_prepared_workers_in_scope(artifact_psi, emitted_machines, emitted_boundaries, workers, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepared_native_execution_from_binding(
+    issuer: TargetBindingIssuer,
+    authorization_manifest: u64,
+    artifact_view_psi: u64,
+    scope: NativeExecutionScope,
+    selection_digest: u64,
+    coverage_demands_digest: u64,
+    has_evidence: bool,
+    evidence_module_psi: u64,
+    evidence_valid: bool
+) -> PreparedExecutionOutcome {
+    let _t: u32 = issuer.token;
+    let empty_exec: PreparedNativeExecution = PreparedNativeExecution {
+        authorization_manifest: 0u64,
+        scope: scope,
+        selection_digest: 0u64,
+        coverage_demands_digest: 0u64
+    };
+    transition (coverage_demands_digest != scope.reach.demands_digest) {
+        true -> PreparedExecutionOutcome {
+                status: TBP_ERR_COVERAGE_SCOPE_MISMATCH,
+                execution: empty_exec
+            },
+        false -> {
+            transition (has_evidence && (evidence_module_psi != artifact_view_psi || !evidence_valid)) {
+                true -> PreparedExecutionOutcome {
+                        status: TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH,
+                        execution: empty_exec
+                    },
+                false ->
+                    PreparedExecutionOutcome {
+                        status: TBP_OK,
+                        execution: PreparedNativeExecution {
+                            authorization_manifest: authorization_manifest,
+                            scope: scope,
+                            selection_digest: selection_digest,
+                            coverage_demands_digest: coverage_demands_digest
+                        }
+                    }
+            }
+        }
+    }
+}
