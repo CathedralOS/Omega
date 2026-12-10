@@ -1,0 +1,638 @@
+// Port of `source-rust/subsystems/compiler/psi/types/structural/portable_propositions.rs`.
+
+public const FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV1A_PRIME: u64 = 1099511628211u64;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_CASE: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+
+public const SCALAR_BOOLEAN: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_IEEE_FLOAT: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const TERM_INTEGER_LITERAL: u8 = 34u8;
+public const TERM_INTEGER_FIELD: u8 = 6u8;
+public const TERM_APPLICATION: u8 = 1u8;
+
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_ATOM: u8 = 2u8;
+public const PROP_LESS_THAN: u8 = 4u8;
+public const PROP_CASE_MEMBERSHIP: u8 = 11u8;
+public const PROP_UNIVERSAL: u8 = 23u8;
+
+public data IdentityText [copy] {
+    present: bool;
+    non_empty: bool;
+    digest: u64;
+}
+
+public data StructuralTypeEntry [copy] {
+    id: u64;
+    identity: u64;
+}
+
+public data StructuralFieldEntry [copy] {
+    id: u64;
+    owner_identity: u64;
+    has_case: bool;
+    case_identity: u64;
+    field_identity: u64;
+}
+
+public data StructuralCaseEntry [copy] {
+    id: u64;
+    owner_identity: u64;
+    case_identity: u64;
+}
+
+public data CanonicalPathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PortableScalarTerm [copy] {
+    kind: u8;
+    root_or_value: u64;
+    scalar_type_kind: u8;
+    scalar_type_detail: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data PortableProposition [copy] {
+    kind: u8;
+    primary: u64;
+    secondary: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data DigestResult [copy] {
+    ok: bool;
+    digest: u64;
+}
+
+machine mix_u64(
+    h: u64,
+    v: u64
+) -> u64 {
+    let x: u64 = h ^ v;
+    x *% FNV1A_PRIME
+}
+
+machine mix_byte(
+    h: u64,
+    b: u8
+) -> u64 {
+    mix_u64(h, b as u64)
+}
+
+machine id_is_nonempty(
+    identities: @[IdentityText],
+    id_len: u64,
+    idx: u64
+) -> bool
+    requires id_len <= identities.length
+{
+    transition idx < id_len {
+        false -> false,
+        true -> {
+            let e: IdentityText = identities[idx];
+            e.present && e.non_empty
+        }
+    }
+}
+
+machine id_digest(
+    identities: @[IdentityText],
+    id_len: u64,
+    idx: u64
+) -> u64
+    requires id_len <= identities.length
+{
+    transition idx < id_len {
+        false -> 0u64,
+        true -> identities[idx].digest
+    }
+}
+
+machine bump_match_count(
+    c: u64
+) -> u64 {
+    transition c == 0u64 {
+        true -> 1u64,
+        false -> 2u64
+    }
+}
+
+data TypeMatchAcc [copy] {
+    count: u64;
+    identity: u64;
+}
+
+machine scan_type_matches_step(
+    types: @[StructuralTypeEntry],
+    idx: u64,
+    len: u64,
+    target_id: u64,
+    acc: TypeMatchAcc
+) -> TypeMatchAcc
+    requires idx <= len
+    requires len <= types.length
+    terminates?
+{
+    transition idx == len || acc.count > 1u64 {
+        true -> acc,
+        false -> {
+            let row: StructuralTypeEntry = types[idx];
+            transition row.id == target_id {
+                false -> scan_type_matches_step(types, idx + 1u64, len, target_id, acc),
+                true -> {
+                    let next_count: u64 = bump_match_count(acc.count);
+                    scan_type_matches_step(types, idx + 1u64, len, target_id, TypeMatchAcc { count: next_count, identity: row.identity })
+                }
+            }
+        }
+    }
+}
+
+public machine encode_type_id(
+    h: u64,
+    types: @[StructuralTypeEntry],
+    types_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    target_id: u64
+) -> DigestResult
+    requires types_len <= types.length
+    requires id_len <= identities.length
+    terminates?
+{
+    let m: TypeMatchAcc = scan_type_matches_step(types, 0u64, types_len, target_id, TypeMatchAcc { count: 0u64, identity: 0u64 });
+    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.identity) {
+        true -> DigestResult {
+                ok: true,
+                digest: mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, m.identity))
+            },
+        false -> {
+            transition strict {
+                true -> DigestResult { ok: false, digest: 0u64 },
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+            }
+        }
+    }
+}
+
+data FieldMatchAcc [copy] {
+    count: u64;
+    owner_identity: u64;
+    has_case: bool;
+    case_identity: u64;
+    field_identity: u64;
+}
+
+machine scan_field_matches_step(
+    fields: @[StructuralFieldEntry],
+    idx: u64,
+    len: u64,
+    target_id: u64,
+    acc: FieldMatchAcc
+) -> FieldMatchAcc
+    requires idx <= len
+    requires len <= fields.length
+    terminates?
+{
+    transition idx == len || acc.count > 1u64 {
+        true -> acc,
+        false -> {
+            let row: StructuralFieldEntry = fields[idx];
+            transition row.id == target_id {
+                false -> scan_field_matches_step(fields, idx + 1u64, len, target_id, acc),
+                true -> {
+                    let next_count: u64 = bump_match_count(acc.count);
+                    scan_field_matches_step(
+                        fields,
+                        idx + 1u64,
+                        len,
+                        target_id,
+                        FieldMatchAcc {
+                            count: next_count,
+                            owner_identity: row.owner_identity,
+                            has_case: row.has_case,
+                            case_identity: row.case_identity,
+                            field_identity: row.field_identity
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine encode_field_id(
+    h: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    target_id: u64
+) -> DigestResult
+    requires fields_len <= fields.length
+    requires id_len <= identities.length
+    terminates?
+{
+    let init: FieldMatchAcc = FieldMatchAcc {
+        count: 0u64,
+        owner_identity: 0u64,
+        has_case: false,
+        case_identity: 0u64,
+        field_identity: 0u64
+    };
+    let m: FieldMatchAcc = scan_field_matches_step(fields, 0u64, fields_len, target_id, init);
+    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.owner_identity) && id_is_nonempty(identities, id_len, m.field_identity) {
+        true -> {
+            let owner_d: u64 = id_digest(identities, id_len, m.owner_identity);
+            let field_d: u64 = id_digest(identities, id_len, m.field_identity);
+            transition m.has_case {
+                false -> DigestResult {
+                        ok: true,
+                        digest: mix_u64(mix_u64(mix_byte(h, 1u8), owner_d), field_d)
+                    },
+                true -> {
+                    transition id_is_nonempty(identities, id_len, m.case_identity) {
+                        true ->
+                            DigestResult {
+                                ok: true,
+                                digest: mix_u64(mix_u64(mix_u64(mix_byte(h, 2u8), owner_d), id_digest(identities, id_len, m.case_identity)), field_d)
+                            },
+                        false -> {
+                            transition strict {
+                                true -> DigestResult { ok: false, digest: 0u64 },
+                                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition strict {
+                true -> DigestResult { ok: false, digest: 0u64 },
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+            }
+        }
+    }
+}
+
+data CaseMatchAcc [copy] {
+    count: u64;
+    owner_identity: u64;
+    case_identity: u64;
+}
+
+machine scan_case_matches_step(
+    cases: @[StructuralCaseEntry],
+    idx: u64,
+    len: u64,
+    target_id: u64,
+    acc: CaseMatchAcc
+) -> CaseMatchAcc
+    requires idx <= len
+    requires len <= cases.length
+    terminates?
+{
+    transition idx == len || acc.count > 1u64 {
+        true -> acc,
+        false -> {
+            let row: StructuralCaseEntry = cases[idx];
+            transition row.id == target_id {
+                false -> scan_case_matches_step(cases, idx + 1u64, len, target_id, acc),
+                true -> {
+                    let next_count: u64 = bump_match_count(acc.count);
+                    scan_case_matches_step(
+                        cases,
+                        idx + 1u64,
+                        len,
+                        target_id,
+                        CaseMatchAcc {
+                            count: next_count,
+                            owner_identity: row.owner_identity,
+                            case_identity: row.case_identity
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine encode_case_id(
+    h: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    target_id: u64
+) -> DigestResult
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    terminates?
+{
+    let init: CaseMatchAcc = CaseMatchAcc { count: 0u64, owner_identity: 0u64, case_identity: 0u64 };
+    let m: CaseMatchAcc = scan_case_matches_step(cases, 0u64, cases_len, target_id, init);
+    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.owner_identity) && id_is_nonempty(identities, id_len, m.case_identity) {
+        true ->
+            DigestResult {
+                ok: true,
+                digest: mix_u64(mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, m.owner_identity)), id_digest(identities, id_len, m.case_identity))
+            },
+        false -> {
+            transition strict {
+                true -> DigestResult { ok: false, digest: 0u64 },
+                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 0u8), target_id) }
+            }
+        }
+    }
+}
+
+machine encode_segment(
+    h: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    seg: CanonicalPathSegment
+) -> DigestResult
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    terminates?
+{
+    transition seg.kind == SEG_FIELD {
+        true -> encode_field_id(mix_byte(h, 0u8), fields, fields_len, identities, id_len, strict, seg.value),
+        false -> {
+            transition seg.kind == SEG_FIXED_INDEX {
+                true -> DigestResult { ok: true, digest: mix_u64(mix_byte(h, 1u8), seg.value) },
+                false -> {
+                    transition seg.kind == SEG_CASE {
+                        true -> encode_case_id(mix_byte(h, 2u8), cases, cases_len, identities, id_len, strict, seg.value),
+                        false -> DigestResult { ok: true, digest: mix_byte(h, 3u8) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode_path_step(
+    h: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    segments: @[CanonicalPathSegment],
+    idx: u64,
+    end: u64
+) -> DigestResult
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    requires idx <= end
+    requires end <= segments.length
+    terminates?
+{
+    transition idx == end {
+        true -> DigestResult { ok: true, digest: h },
+        false -> {
+            let res: DigestResult = encode_segment(h, fields, fields_len, cases, cases_len, identities, id_len, strict, segments[idx]);
+            transition res.ok {
+                false -> res,
+                true -> encode_path_step(res.digest, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine encode_path(
+    h: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    segments: @[CanonicalPathSegment],
+    start: u64,
+    len: u64
+) -> DigestResult
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    terminates?
+{
+    let h1: u64 = mix_u64(h, len);
+    transition start <= segments.length {
+        false -> DigestResult { ok: false, digest: 0u64 },
+        true -> {
+            transition len <= segments.length - start {
+                false -> DigestResult { ok: false, digest: 0u64 },
+                true -> encode_path_step(h1, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, start, start + len)
+            }
+        }
+    }
+}
+
+machine encode_scalar_term(
+    h: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    strict: bool,
+    segments: @[CanonicalPathSegment],
+    term: PortableScalarTerm
+) -> DigestResult
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    terminates?
+{
+    transition term.kind == TERM_APPLICATION {
+        true -> {
+            transition strict {
+                true -> DigestResult { ok: false, digest: 0u64 },
+                false -> DigestResult {
+                        ok: true,
+                        digest: mix_u64(mix_u64(mix_byte(h, 1u8), term.root_or_value), term.scalar_type_detail)
+                    }
+            }
+        },
+        false -> {
+            transition term.kind == TERM_INTEGER_LITERAL {
+                true -> DigestResult {
+                        ok: true,
+                        digest: mix_u64(mix_u64(mix_byte(h, 34u8), term.scalar_type_detail), term.root_or_value)
+                    },
+                false -> {
+                    let h1: u64 = mix_u64(mix_byte(h, 6u8), term.root_or_value);
+                    let path_res: DigestResult = encode_path(
+                        h1,
+                        fields,
+                        fields_len,
+                        cases,
+                        cases_len,
+                        identities,
+                        id_len,
+                        strict,
+                        segments,
+                        term.path_start,
+                        term.path_len
+                    );
+                    transition path_res.ok {
+                        false -> path_res,
+                        true -> DigestResult {
+                                ok: true,
+                                digest: mix_u64(path_res.digest, term.scalar_type_detail)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `portable_proposition_digest` (strict=true) and `hash_proposition_for_commitment` (strict=false).
+public machine portable_proposition_digest(
+    types: @[StructuralTypeEntry],
+    types_len: u64,
+    fields: @[StructuralFieldEntry],
+    fields_len: u64,
+    cases: @[StructuralCaseEntry],
+    cases_len: u64,
+    identities: @[IdentityText],
+    id_len: u64,
+    segments: @[CanonicalPathSegment],
+    terms: @[PortableScalarTerm],
+    strict: bool,
+    prop: PortableProposition
+) -> DigestResult
+    requires types_len <= types.length
+    requires fields_len <= fields.length
+    requires cases_len <= cases.length
+    requires id_len <= identities.length
+    terminates?
+{
+    let h0: u64 = FNV1A_OFFSET_BASIS;
+    transition prop.kind == PROP_TRUTH {
+        true -> DigestResult { ok: true, digest: mix_byte(h0, 0u8) },
+        false -> {
+            transition prop.kind == PROP_FALSEHOOD {
+                true -> DigestResult { ok: true, digest: mix_byte(h0, 1u8) },
+                false -> {
+                    transition prop.kind == PROP_ATOM {
+                        true -> {
+                            transition strict {
+                                true -> DigestResult { ok: false, digest: 0u64 },
+                                false -> DigestResult { ok: true, digest: mix_u64(mix_byte(h0, 2u8), prop.primary) }
+                            }
+                        },
+                        false -> {
+                            transition prop.kind == PROP_CASE_MEMBERSHIP {
+                                true -> {
+                                    let h1: u64 = mix_u64(mix_byte(h0, 11u8), prop.primary);
+                                    let pr: DigestResult = encode_path(
+                                        h1,
+                                        fields,
+                                        fields_len,
+                                        cases,
+                                        cases_len,
+                                        identities,
+                                        id_len,
+                                        strict,
+                                        segments,
+                                        prop.path_start,
+                                        prop.path_len
+                                    );
+                                    transition pr.ok {
+                                        false -> pr,
+                                        true -> encode_case_id(pr.digest, cases, cases_len, identities, id_len, strict, prop.secondary)
+                                    }
+                                },
+                                false -> {
+                                    transition prop.kind == PROP_UNIVERSAL {
+                                        true -> {
+                                            let tr: DigestResult = encode_type_id(
+                                                mix_byte(h0, 23u8),
+                                                types,
+                                                types_len,
+                                                identities,
+                                                id_len,
+                                                strict,
+                                                prop.primary
+                                            );
+                                            transition tr.ok {
+                                                false -> tr,
+                                                true -> DigestResult { ok: true, digest: mix_u64(tr.digest, prop.secondary) }
+                                            }
+                                        },
+                                        false -> {
+                                            transition prop.primary < terms.length && prop.secondary < terms.length {
+                                                false -> DigestResult { ok: false, digest: 0u64 },
+                                                true -> {
+                                                    let l_res: DigestResult = encode_scalar_term(
+                                                        mix_byte(h0, 4u8),
+                                                        fields,
+                                                        fields_len,
+                                                        cases,
+                                                        cases_len,
+                                                        identities,
+                                                        id_len,
+                                                        strict,
+                                                        segments,
+                                                        terms[prop.primary]
+                                                    );
+                                                    transition l_res.ok {
+                                                        false -> l_res,
+                                                        true ->
+                                                            encode_scalar_term(
+                                                                l_res.digest,
+                                                                fields,
+                                                                fields_len,
+                                                                cases,
+                                                                cases_len,
+                                                                identities,
+                                                                id_len,
+                                                                strict,
+                                                                segments,
+                                                                terms[prop.secondary]
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

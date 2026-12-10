@@ -1,0 +1,159 @@
+// Port of `source-rust/subsystems/compiler/psi/types/queries.rs`
+// and `source-rust/subsystems/compiler/psi/psi.rs` (`find_by_identity`, `operation_count`).
+
+public const SHAPE_OTHER: u8 = 0u8;
+public const SHAPE_BYTE_SEQUENCE: u8 = 1u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 2u8;
+
+public data IdRow [copy] {
+    id: u64;
+    shape_kind: u8;
+}
+
+public data StructuralReferentRow [copy] {
+    id: u64;
+    foreign_descriptor: bool;
+}
+
+public data BoolLookup [copy] {
+    found: bool;
+    value: bool;
+}
+
+machine partition_point_step(
+    rows: @[IdRow],
+    lo: u64,
+    hi: u64,
+    target_id: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates?
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition rows[mid].id < target_id {
+                true -> partition_point_step(rows, mid + 1u64, hi, target_id),
+                false -> partition_point_step(rows, lo, mid, target_id)
+            }
+        }
+    }
+}
+
+machine linear_scan_id_step(
+    rows: @[IdRow],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> u64
+    requires idx <= len
+    requires len <= rows.length
+    terminates?
+{
+    transition idx == len {
+        true -> len,
+        false -> {
+            transition rows[idx].id == target_id {
+                true -> idx,
+                false -> linear_scan_id_step(rows, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `psi.rs::find_by_identity`: partition_point fast path with linear fallback for unsorted tables.
+public machine find_by_identity(
+    rows: @[IdRow],
+    len: u64,
+    target_id: u64
+) -> u64
+    requires len <= rows.length
+    terminates?
+{
+    let pos: u64 = partition_point_step(rows, 0u64, len, target_id);
+    transition pos < len {
+        true -> {
+            transition rows[pos].id == target_id {
+                true -> pos,
+                false -> linear_scan_id_step(rows, 0u64, len, target_id)
+            }
+        },
+        false -> linear_scan_id_step(rows, 0u64, len, target_id)
+    }
+}
+
+machine scan_referent_step(
+    referents: @[StructuralReferentRow],
+    idx: u64,
+    len: u64,
+    target_id: u64
+) -> BoolLookup
+    requires idx <= len
+    requires len <= referents.length
+    terminates?
+{
+    transition idx == len {
+        true -> BoolLookup { found: false, value: false },
+        false -> {
+            let row: StructuralReferentRow = referents[idx];
+            transition row.id == target_id {
+                true -> BoolLookup { found: true, value: row.foreign_descriptor },
+                false -> scan_referent_step(referents, idx + 1u64, len, target_id)
+            }
+        }
+    }
+}
+
+// Mirrors `Psi::foreign_reference_descriptor`.
+public machine foreign_reference_descriptor(
+    types: @[IdRow],
+    types_len: u64,
+    referents: @[StructuralReferentRow],
+    referents_len: u64,
+    referent_id: u64
+) -> BoolLookup
+    requires types_len <= types.length
+    requires referents_len <= referents.length
+    terminates?
+{
+    let pos: u64 = find_by_identity(types, types_len, referent_id);
+    transition pos < types_len {
+        true -> {
+            let row: IdRow = types[pos];
+            BoolLookup {
+                found: true,
+                value: row.shape_kind == SHAPE_BYTE_SEQUENCE || row.shape_kind == SHAPE_ELEMENT_VIEW
+            }
+        },
+        false -> scan_referent_step(referents, 0u64, referents_len, referent_id)
+    }
+}
+
+machine sum_block_ops_step(
+    block_op_counts: @[u64],
+    idx: u64,
+    len: u64,
+    acc: u64
+) -> u64
+    requires idx <= len
+    requires len <= block_op_counts.length
+    terminates?
+{
+    transition idx == len {
+        true -> acc,
+        false -> sum_block_ops_step(block_op_counts, idx + 1u64, len, acc +% block_op_counts[idx])
+    }
+}
+
+// Mirrors `Psi::operation_count`.
+public machine module_operation_count(
+    block_op_counts: @[u64],
+    len: u64
+) -> u64
+    requires len <= block_op_counts.length
+    terminates?
+{
+    sum_block_ops_step(block_op_counts, 0u64, len, 0u64)
+}

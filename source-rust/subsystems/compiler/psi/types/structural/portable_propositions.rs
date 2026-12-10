@@ -34,18 +34,21 @@ impl Hasher for DigestHasher {
     }
 }
 
-struct PortableEncoder<'t, 'a> {
+struct PortableEncoder<'t, F> {
     structural_types: &'t [StructuralTypeDeclaration],
-    identity_text: &'a dyn Fn(TerminalIdentityIndex) -> Option<&'a str>,
+    identity_text: F,
     strict: bool,
     hasher: DigestHasher,
 }
 
-impl<'t, 'a> PortableEncoder<'t, 'a> {
+impl<'t, 'a, F> PortableEncoder<'t, F>
+where
+    F: Fn(TerminalIdentityIndex) -> Option<&'a str>,
+{
     fn new(
         domain: &[u8],
         structural_types: &'t [StructuralTypeDeclaration],
-        identity_text: &'a dyn Fn(TerminalIdentityIndex) -> Option<&'a str>,
+        identity_text: F,
         strict: bool,
     ) -> Self {
         Self {
@@ -73,9 +76,19 @@ impl<'t, 'a> PortableEncoder<'t, 'a> {
     }
 
     fn encode_type_id(&mut self, id: StructuralTypeId) -> bool {
-        let mut matches = self.structural_types.iter().filter(|decl| decl.id == id);
-        if let (Some(decl), None) = (matches.next(), matches.next())
-            && let Some(identity) = (self.identity_text)(decl.identity).filter(|s| !s.is_empty())
+        let mut found = None;
+        for decl in self.structural_types {
+            if decl.id == id {
+                if found.is_some() {
+                    found = None;
+                    break;
+                }
+                found = Some(decl.identity);
+            }
+        }
+        if let Some(identity_idx) = found
+            && identity_idx != TerminalIdentityIndex::ABSENT
+            && let Some(identity) = (self.identity_text)(identity_idx).filter(|s| !s.is_empty())
         {
             self.byte(1);
             self.string(identity);
@@ -993,11 +1006,10 @@ pub fn portable_proposition_digest(
     module: &TerminalModule,
     proposition: &Proposition,
 ) -> Option<[u8; 32]> {
-    let lookup = |index| module.identities.text(index);
     let mut encoder = PortableEncoder::new(
         PORTABLE_PROPOSITION_DOMAIN,
         &module.types.structural_types,
-        &lookup,
+        |index| module.identities.text(index),
         true,
     );
     encoder
