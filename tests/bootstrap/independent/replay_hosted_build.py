@@ -47,6 +47,23 @@ def observe(runner, directory, work, library):
     return [tuple(row.split('\t')) for row in output.read_text().splitlines()]
 
 
+def selected_imports(plan, revision, packages):
+    # The source roots normally exclude nested packages. The compiler's
+    # admitted source map tells us exactly which files crossed that boundary.
+    sources = {row[1].replace('installed/', 'source/library/', 1)
+               if row[1].startswith('installed/') else row[1] for row in plan if row[0] == 'source'}
+    imports = {}
+    for package in packages:
+        root = package['root'].encode('ascii')
+        ordinary = deployment_origins.package_blobs(construct.ROOT, revision, root)
+        prefix = package['root'] + '/'
+        selected = {path[len(prefix):].encode('ascii') for path in sources if path.startswith(prefix)}
+        nested = selected - ordinary.keys()
+        if nested:
+            imports[root] = nested
+    return imports
+
+
 def check_deployment(plan, packet, manifest):
     packages = manifest['packages']
     size = int.from_bytes(packet[32:36], 'little')
@@ -100,6 +117,12 @@ def main():
     library = reference / 'source/library'
     runner = args.plan_runner.resolve(strict=True)
     reference_plan = observe(runner, reference, work, library)
+    imported = selected_imports(reference_plan, args.revision, manifest['packages'])
+    observed = work / 'hosted-imports.sources'
+    observed.write_bytes(b''.join(root + b' ' + path + b'\n' for root, paths in sorted(imported.items())
+                                  for path in sorted(paths)))
+    if imported != deployment_origins.hosted_imports(construct.ROOT, args.revision):
+        raise ValueError(f'captured nested Product imports differ from evaluated selections; see {observed}')
     check_deployment(reference_plan, packet, manifest)
     frozen_plan = observe(runner, frozen, work, library)
     if reference_plan != frozen_plan:
