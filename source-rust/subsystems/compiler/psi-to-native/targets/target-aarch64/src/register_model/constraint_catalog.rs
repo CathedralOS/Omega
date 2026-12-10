@@ -1764,7 +1764,16 @@ pub fn aarch64_register_constraint_catalog(
             ],
         ),
     ] {
-        constraints.push(instruction_row(RegisterConstraintId(0), key, operands));
+        let mut row = instruction_row(RegisterConstraintId(0), key, operands);
+        if matches!(
+            key,
+            AARCH64_PACKED_ADD_F32X4_REG
+                | AARCH64_PACKED_SUB_F32X4_REG
+                | AARCH64_PACKED_MUL_F32X4_REG
+        ) {
+            row.implicit_uses = units(&["fpcr"]);
+        }
+        constraints.push(row);
     }
     let neon_q28_30_clobbers = sorted_units(
         ["q28", "q29", "q30"]
