@@ -236,6 +236,22 @@ def check_manifest_edits(work):
     again = invoke([BOOTSTRAP, "--delta", source, out])
     assert again.returncode and (out / "program.gamma").read_bytes() == before
 
+    # Exercise both SHA-256 padding paths and reads on either side of the
+    # launcher's 16 KiB input chunk. hashlib supplies independent digests.
+    for length in (0, 55, 56, 63, 64, 65, 16383, 16384, 16385):
+        data = (b"provenance " * (length // 11 + 1))[:length]
+        (members / "boundary.gamma").write_bytes(data)
+        row = f"member {'1' * 64} {length} {hashlib.sha256(data).hexdigest()} boundary.gamma"
+        out, error = build(f"boundary-{length}", header + "\n" + row)
+        assert b"beta_compiler.beta" in error and (out / "program.gamma").read_bytes() == b"; prefix" + data
+
+    # The member still has its declared length and valid Gamma source bytes.
+    (members / "z.gamma").write_bytes(b" X")
+    out, error = build("stale-digest", "\n".join((header, first, second)))
+    assert b"member SHA-256 mismatch" in error
+    assert not (out / "program.gamma").exists() and not (out / "beta-seed").exists()
+    (members / "z.gamma").write_bytes(b" Z")
+
     cases = [
         "bad-header\n" + first, header, header + "\n\n" + first,
         header + "\n" + first.replace(" 2 ", " 1 "),
