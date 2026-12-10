@@ -587,45 +587,72 @@ pub(crate) struct FastScanState {
     pub prev_slash: u64,
 }
 
-/// Runs the zero-call, zero-spill AArch64 Stage-1 clean-chunk inner loop starting at
-/// `state.chunk_idx` until either `full_chunks` is reached or a special/rare chunk is hit.
+/// Runs the AArch64 Stage-1 clean-chunk loop starting at
+/// `state.chunk_idx` until a clean run ends. Returns true when a radix literal needs rescanning.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 pub(crate) fn scan_fast_run_aarch64(
-    bytes: &[u8],
+    source: &str,
     full_chunks: usize,
     starts_masks: &mut Vec<u64>,
     state: &mut FastScanState,
-) {
-    assert!(full_chunks * 64 <= bytes.len());
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     let out_ptr = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe {
-        aarch64_impl::scan_fast_run_aarch64(bytes, full_chunks, out_ptr, state);
-    }
+    unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_ptr, state) }
 }
 
 /// Runs the branchless `pmull` (`vmull_p64`) string & `//` line-comment AArch64 Stage-1 loop
 /// starting at `state.chunk_idx`, returning as soon as it reaches a clean chunk or a rare cold
 /// chunk (`/*`, `#`, mixed `"` + `/`, escapes inside strings, raw newlines, or invalid bytes).
+/// Returns true when a radix literal needs rescanning.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 pub(crate) fn scan_special_run_aarch64(
-    bytes: &[u8],
+    source: &str,
     full_chunks: usize,
     starts_masks: &mut Vec<u64>,
     state: &mut FastScanState,
-) {
-    assert!(full_chunks * 64 <= bytes.len());
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
     assert!(full_chunks <= starts_masks.capacity());
     let out_ptr = starts_masks.as_mut_ptr();
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
-    unsafe {
-        aarch64_impl::scan_special_run_aarch64(bytes, full_chunks, out_ptr, state);
+    unsafe { aarch64_impl::scan_special_run_aarch64(source, full_chunks, out_ptr, state) }
+}
+
+/// Returns the 0-byte positions of binary and octal prefixes in a 64-byte window.
+#[inline(always)]
+pub(crate) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        // SAFETY: NEON is mandatory on AArch64. All loads fit in the window.
+        unsafe { aarch64_impl::short_radix_prefix_mask(bytes) }
     }
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    {
+        x86_64_impl::short_radix_prefix_mask(bytes)
+    }
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "x86_64", target_feature = "avx2"),
+    )))]
+    {
+        let mut mask = 0;
+        for (i, pair) in bytes.windows(2).enumerate() {
+            mask |= u64::from(is_short_radix_prefix(pair[0], pair[1])) << i;
+        }
+        mask
+    }
+}
+
+#[inline(always)]
+pub(crate) fn is_short_radix_prefix(first: u8, second: u8) -> bool {
+    first == b'0' && matches!(second | 0x20, b'b' | b'o')
 }
 
 /// Computes the 64-bit bitmask of complex bytes (`"`, `/`, `#`, or invalid bytes) in `chunk`.
@@ -766,19 +793,45 @@ mod aarch64_impl {
         POPCNT_LUT, SIMPLE_PUNCT_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS, find_escaped,
         prefix_xor_u64,
     };
-    use crate::{KEYWORD_HASH_TABLE, fast_multi_slot};
     use std::arch::aarch64::{
-        uint8x16_t, uint8x16x4_t, vaddq_u32, vandq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32, vextq_u8,
-        vget_high_u16, vget_low_u16, vgetq_lane_u8, vgetq_lane_u64, vld1_u8, vld1q_u8, vmaxvq_u8,
-        vminq_s8, vminq_u8, vminvq_s8, vminvq_u8, vmovl_u8, vmovl_u16, vorrq_u8, vpaddq_u8,
-        vqtbl1q_u8, vqtbl4q_u8, vreinterpretq_s8_u8, vreinterpretq_u64_u8, vshrq_n_u8, vst1q_u32,
-        vsubq_u8, vtstq_u8,
+        uint8x16_t, uint8x16x2_t, uint8x16x4_t, vaddq_u32, vandq_u8, vceqq_u8, vcombine_u8,
+        vdup_n_u8, vdupq_n_u8, vdupq_n_u32, vextq_u8, vget_high_u16, vget_low_u16, vgetq_lane_u8,
+        vgetq_lane_u64, vld1_u8, vld1q_u8, vmaxvq_u8, vminq_s8, vminq_u8, vminvq_s8, vminvq_u8,
+        vmovl_u8, vmovl_u16, vorrq_u8, vpaddq_u8, vqtbl1q_u8, vqtbl2q_u8, vqtbl4q_u8,
+        vreinterpretq_s8_u8, vreinterpretq_u64_u8, vsetq_lane_u8, vshrq_n_u8, vst1q_u32, vsubq_u8,
+        vtstq_u8,
     };
 
     const BIT_MASK: [u8; 16] = [
         0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40,
         0x80,
     ];
+
+    #[inline(always)]
+    pub(super) unsafe fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+        unsafe {
+            let ptr = bytes.as_ptr();
+            let zero = vdupq_n_u8(b'0');
+            let case = vdupq_n_u8(0x20);
+            let binary = vdupq_n_u8(b'b');
+            let octal = vdupq_n_u8(b'o');
+            let pair = |offset| {
+                let first = vld1q_u8(ptr.add(offset));
+                let next = vorrq_u8(vld1q_u8(ptr.add(offset + 1)), case);
+                vandq_u8(
+                    vceqq_u8(first, zero),
+                    vorrq_u8(vceqq_u8(next, binary), vceqq_u8(next, octal)),
+                )
+            };
+            let (p0, p1, p2, p3) = (pair(0), pair(16), pair(32), pair(48));
+            let any = vorrq_u8(vorrq_u8(p0, p1), vorrq_u8(p2, p3));
+            if vmaxvq_u8(any) == 0 {
+                0
+            } else {
+                movemask_bulk(p0, p1, p2, p3, vld1q_u8(BIT_MASK.as_ptr()))
+            }
+        }
+    }
 
     /// Pack four 16-byte comparison masks (each lane `0xFF` or `0x00`) into one `u64`.
     #[inline(always)]
@@ -1081,54 +1134,188 @@ mod aarch64_impl {
         }
     }
 
-    /// Zero-call inline `maybe_multi` pair merger used inside [`scan_fast_run_aarch64`] and
-    /// [`scan_special_run_aarch64`]. Returns `None` only when a 3-byte operator (`..=`, `<<%`,
-    /// `<<|`, `<<!`) starts at byte 62 and crosses into the next chunk.
-    #[inline(always)]
-    unsafe fn fixup_mm_pairs_fast(
-        bytes_ptr: *const u8,
-        len: usize,
-        chunk_start: usize,
-        mut pm: u64,
-        mut starts: u64,
-    ) -> Option<u64> {
-        while pm != 0 {
-            let p = pm.trailing_zeros() as usize;
-            let abs = chunk_start + p;
-            // SAFETY: `p <= 62` so `abs + 1 < chunk_start + 64 <= len`.
-            let w16 = unsafe { std::ptr::read_unaligned(bytes_ptr.add(abs).cast::<u16>()).to_le() };
-            let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
-            let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
-            if is_op2 {
-                starts &= !(1u64 << (p + 1));
-                pm &= !(1u64 << (p + 1));
-            } else if w16 == u16::from_le_bytes(*b"..") {
-                starts &= !(1u64 << (p + 1));
-                pm &= !(1u64 << (p + 1));
-                if abs + 2 < len && unsafe { *bytes_ptr.add(abs + 2) } == b'=' {
-                    if p + 2 < 64 {
-                        starts &= !(1u64 << (p + 2));
-                        pm &= !(1u64 << (p + 2));
-                    } else {
-                        return None;
-                    }
+    const OP_POLICY: u8 = 1 << 0;
+    const OP_EQUAL: u8 = 1 << 1;
+    const OP_ARROW: u8 = 1 << 2;
+    const OP_COLON: u8 = 1 << 3;
+    const OP_RANGE: u8 = 1 << 4;
+    const OP_SHIFT: u8 = 1 << 5;
+    const OP_AND: u8 = 1 << 6;
+    const OP_OR: u8 = 1 << 7;
+
+    /// The two lookups classify the first and second byte respectively.
+    /// An intersection identifies a canonical pair from PunctuationKind::matching_prefix.
+    /// All table entries fit in b' '..=b'?', with '|' handled separately.
+    const fn operator_table(first: bool) -> [u8; 32] {
+        let mut table = [0; 32];
+        let mut i = 0;
+        while i < table.len() {
+            let byte = b' ' + i as u8;
+            table[i] = if first {
+                match byte {
+                    b'+' | b'*' | b'/' | b'%' => OP_POLICY | OP_EQUAL,
+                    b'-' => OP_POLICY | OP_EQUAL | OP_ARROW,
+                    b'=' | b'!' | b'>' => OP_EQUAL,
+                    b'<' => OP_EQUAL | OP_SHIFT,
+                    b':' => OP_COLON,
+                    b'.' => OP_RANGE,
+                    b'&' => OP_AND,
+                    _ => 0,
                 }
-            } else if w16 == u16::from_le_bytes(*b"<<") {
-                starts &= !(1u64 << (p + 1));
-                pm &= !(1u64 << (p + 1));
-                if abs + 2 < len && matches!(unsafe { *bytes_ptr.add(abs + 2) }, b'%' | b'|' | b'!')
-                {
-                    if p + 2 < 64 {
-                        starts &= !(1u64 << (p + 2));
-                        pm &= !(1u64 << (p + 2));
-                    } else {
-                        return None;
-                    }
+            } else {
+                match byte {
+                    b'%' | b'!' => OP_POLICY,
+                    b'=' => OP_EQUAL,
+                    b'>' => OP_ARROW,
+                    b':' => OP_COLON,
+                    b'.' => OP_RANGE,
+                    b'<' => OP_SHIFT,
+                    b'&' => OP_AND,
+                    _ => 0,
                 }
-            }
-            pm &= pm - 1;
+            };
+            i += 1;
         }
-        Some(starts)
+        table
+    }
+
+    const OP_FIRST: [u8; 32] = operator_table(true);
+    const OP_SECOND: [u8; 32] = operator_table(false);
+
+    #[inline(always)]
+    unsafe fn operator_lookup(table: &[u8; 32]) -> uint8x16x2_t {
+        unsafe {
+            let p = table.as_ptr();
+            uint8x16x2_t(vld1q_u8(p), vld1q_u8(p.add(16)))
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn operator_second(bytes: uint8x16_t, table: uint8x16x2_t) -> uint8x16_t {
+        unsafe {
+            let ascii = vsubq_u8(bytes, vdupq_n_u8(b' '));
+            let pipe = vceqq_u8(bytes, vdupq_n_u8(b'|'));
+            vorrq_u8(
+                vqtbl2q_u8(table, ascii),
+                vandq_u8(pipe, vdupq_n_u8(OP_POLICY | OP_OR)),
+            )
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn operator_starts(
+        bytes: uint8x16_t,
+        second: uint8x16_t,
+        next_second: uint8x16_t,
+        first_table: uint8x16x2_t,
+    ) -> (uint8x16_t, uint8x16_t) {
+        unsafe {
+            let ascii = vsubq_u8(bytes, vdupq_n_u8(b' '));
+            let pipe = vceqq_u8(bytes, vdupq_n_u8(b'|'));
+            let first = vorrq_u8(
+                vqtbl2q_u8(first_table, ascii),
+                vandq_u8(pipe, vdupq_n_u8(OP_OR)),
+            );
+            let classes = vandq_u8(first, vextq_u8::<1>(second, next_second));
+            let third = vextq_u8::<2>(second, next_second);
+            let range = vandq_u8(
+                vtstq_u8(classes, vdupq_n_u8(OP_RANGE)),
+                vtstq_u8(third, vdupq_n_u8(OP_EQUAL)),
+            );
+            let shift = vandq_u8(
+                vtstq_u8(classes, vdupq_n_u8(OP_SHIFT)),
+                vtstq_u8(third, vdupq_n_u8(OP_POLICY)),
+            );
+            (vtstq_u8(classes, classes), vorrq_u8(range, shift))
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn operator_continuations(
+        [v0, v1, v2, v3]: [uint8x16_t; 4],
+        lookahead: uint8x16_t,
+        first: uint8x16x2_t,
+        second: uint8x16x2_t,
+    ) -> Option<[uint8x16_t; 4]> {
+        unsafe {
+            let s0 = operator_second(v0, second);
+            let s1 = operator_second(v1, second);
+            let s2 = operator_second(v2, second);
+            let s3 = operator_second(v3, second);
+            let s4 = operator_second(lookahead, second);
+            let (p0, t0) = operator_starts(v0, s0, s1, first);
+            let (p1, t1) = operator_starts(v1, s1, s2, first);
+            let (p2, t2) = operator_starts(v2, s2, s3, first);
+            let (p3, t3) = operator_starts(v3, s3, s4, first);
+
+            // Let the scalar bridge carry an operator that extends into the next chunk.
+            if (vgetq_lane_u8::<15>(p3) | vgetq_lane_u8::<14>(t3)) != 0 {
+                return None;
+            }
+            let zero = vdupq_n_u8(0);
+            let c0 = vorrq_u8(vextq_u8::<15>(zero, p0), vextq_u8::<14>(zero, t0));
+            let c1 = vorrq_u8(vextq_u8::<15>(p0, p1), vextq_u8::<14>(t0, t1));
+            let c2 = vorrq_u8(vextq_u8::<15>(p1, p2), vextq_u8::<14>(t1, t2));
+            let c3 = vorrq_u8(vextq_u8::<15>(p2, p3), vextq_u8::<14>(t2, t3));
+
+            // Only genuine overlapping candidates need longest-match resolution.
+            // The bridge visits those starts in byte order using canonical punctuation.
+            let overlap = vorrq_u8(
+                vorrq_u8(vandq_u8(p0, c0), vandq_u8(p1, c1)),
+                vorrq_u8(vandq_u8(p2, c2), vandq_u8(p3, c3)),
+            );
+            (vmaxvq_u8(overlap) == 0).then_some([c0, c1, c2, c3])
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn operator_lookahead(bytes: &[u8], end: usize) -> uint8x16_t {
+        unsafe {
+            if end + 16 <= bytes.len() {
+                vld1q_u8(bytes.as_ptr().add(end))
+            } else {
+                let first = bytes.get(end).copied().unwrap_or(0);
+                let second = bytes.get(end + 1).copied().unwrap_or(0);
+                vsetq_lane_u8::<1>(second, vdupq_n_u8(first))
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn active_operator_bytes(
+        bytes: uint8x16_t,
+        active: u16,
+        bits: uint8x16_t,
+    ) -> uint8x16_t {
+        unsafe {
+            let lanes = vcombine_u8(vdup_n_u8(active as u8), vdup_n_u8((active >> 8) as u8));
+            vandq_u8(bytes, vtstq_u8(lanes, bits))
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn masked_operator_continuations(
+        [v0, v1, v2, v3]: [uint8x16_t; 4],
+        active: u64,
+        lookahead: uint8x16_t,
+        first: uint8x16x2_t,
+        second: uint8x16x2_t,
+        bit_mask: uint8x16_t,
+    ) -> Option<u64> {
+        unsafe {
+            let [op0, op1, op2, op3] = operator_continuations(
+                [
+                    active_operator_bytes(v0, active as u16, bit_mask),
+                    active_operator_bytes(v1, (active >> 16) as u16, bit_mask),
+                    active_operator_bytes(v2, (active >> 32) as u16, bit_mask),
+                    active_operator_bytes(v3, (active >> 48) as u16, bit_mask),
+                ],
+                lookahead,
+                first,
+                second,
+            )?;
+            Some(movemask_bulk(op0, op1, op2, op3, bit_mask))
+        }
     }
 
     #[inline(always)]
@@ -1139,22 +1326,18 @@ mod aarch64_impl {
         }
     }
 
-    /// Ultra-lean, zero-call, zero-spill AArch64 Stage-1 clean-chunk inner loop (~55 instructions
-    /// per 64 bytes, 100% pinned NEON tables, ZERO stack spills).
-    ///
-    /// Handles clean chunks (including `::` in 0 extra ops and `mm..mm` via inline hash lookup)
-    /// and breaks immediately on special chunks (`"`, `/`, `#`, invalid) so
-    /// [`scan_special_run_aarch64`] handles `"..."` via hardware `pmull` and `//` via bitmask fill.
+    /// Builds token starts directly in NEON registers for clean chunks. Special
+    /// bytes, numerical punctuation and overlapping operators go to the bridge.
     #[inline(never)]
     pub(super) unsafe fn scan_fast_run_aarch64(
-        bytes: &[u8],
+        source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
         state: &mut FastScanState,
-    ) {
+    ) -> bool {
         unsafe {
+            let bytes = source.as_bytes();
             let bytes_ptr = bytes.as_ptr();
-            let len = bytes.len();
 
             let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
             let t_lo = uint8x16x4_t(
@@ -1171,11 +1354,13 @@ mod aarch64_impl {
                 vld1q_u8(t_hi_ptr.add(48)),
             );
             let v64 = vdupq_n_u8(64);
-            let v0f = vdupq_n_u8(0x0F);
+            let runs = vdupq_n_u8(CLS_WS | CLS_IDENT);
             let v13 = vdupq_n_u8(CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ);
             let zero = vdupq_n_u8(0);
             let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
 
+            let op_first = operator_lookup(&OP_FIRST);
+            let op_second = operator_lookup(&OP_SECOND);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
             let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
@@ -1208,27 +1393,11 @@ mod aarch64_impl {
                 let ext2 = vextq_u8::<15>(c1, c2);
                 let ext3 = vextq_u8::<15>(c2, c3);
 
-                let pair0 = vandq_u8(vandq_u8(c0, ext0), v0f);
-                let pair1 = vandq_u8(vandq_u8(c1, ext1), v0f);
-                let pair2 = vandq_u8(vandq_u8(c2, ext2), v0f);
-                let pair3 = vandq_u8(vandq_u8(c3, ext3), v0f);
-
-                // Branchless `starts` (automatically merges `ws..ws`, `ident..ident`, and `::`!).
-                let mut starts = movemask_bulk(
-                    vceqq_u8(pair0, zero),
-                    vceqq_u8(pair1, zero),
-                    vceqq_u8(pair2, zero),
-                    vceqq_u8(pair3, zero),
-                    bit_mask,
-                );
-
-                // Zero-branch `:::` triple-colon check + zero-branch float adjacency check
-                // (`(c >> 2) & ext & 0x10` | `(ext >> 2) & c & 0x10`, since `0x40 >> 2 == 0x10`!).
-                let tcol0 = vandq_u8(pair0, vextq_u8::<15>(zero, pair0));
-                let tcol1 = vandq_u8(pair1, vextq_u8::<15>(pair0, pair1));
-                let tcol2 = vandq_u8(pair2, vextq_u8::<15>(pair1, pair2));
-                let tcol3 = vandq_u8(pair3, vextq_u8::<15>(pair2, pair3));
-                let tcol_any = vorrq_u8(vorrq_u8(tcol0, tcol1), vorrq_u8(tcol2, tcol3));
+                let prev = vgetq_lane_u8::<15>(prev_cls_vec);
+                let first = vgetq_lane_u8::<0>(c0);
+                if (prev & first & (CLS_COLON | CLS_MM)) != 0 {
+                    break;
+                }
 
                 let flt0 = vorrq_u8(
                     vandq_u8(vshrq_n_u8::<2>(c0), ext0),
@@ -1248,39 +1417,8 @@ mod aarch64_impl {
                 );
                 let flt_any = vorrq_u8(vorrq_u8(flt0, flt1), vorrq_u8(flt2, flt3));
 
-                // Combined rare check: `:::` (bit 2 of tcol_any) OR digit/`_` adjacent to `.`/`+`/`-`
-                // (bit 4 of flt_any). Fires on < 2% of chunks!
-                let rare_or = or_lanes_u64(vorrq_u8(
-                    vandq_u8(tcol_any, vdupq_n_u8(CLS_COLON)),
-                    vandq_u8(flt_any, vdupq_n_u8(CLS_FLOAT_ADJ)),
-                ));
-                if rare_or != 0 {
+                if or_lanes_u64(vandq_u8(flt_any, vdupq_n_u8(CLS_FLOAT_ADJ))) != 0 {
                     break;
-                }
-
-                // Catch empty exponent `1e+` / `1e-` (no digit after `+`/`-`): only if chunk has
-                // both `e`/`E` immediately before `+`/`-`. Check `pair_any` for `mm..mm` too.
-                let pair_any = vorrq_u8(vorrq_u8(pair0, pair1), vorrq_u8(pair2, pair3));
-                let p_or = or_lanes_u64(pair_any);
-                if (p_or & 0x0808_0808_0808_0808) != 0 {
-                    let v08 = vdupq_n_u8(CLS_MM);
-                    let mm_pair_end = movemask_bulk(
-                        vceqq_u8(pair0, v08),
-                        vceqq_u8(pair1, v08),
-                        vceqq_u8(pair2, v08),
-                        vceqq_u8(pair3, v08),
-                        bit_mask,
-                    );
-                    if (mm_pair_end & 1) != 0 {
-                        break;
-                    }
-                    starts |= mm_pair_end;
-                    let Some(fixed) =
-                        fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair_end >> 1, starts)
-                    else {
-                        break;
-                    };
-                    starts = fixed;
                 }
 
                 let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
@@ -1313,6 +1451,37 @@ mod aarch64_impl {
                     }
                 }
 
+                let operator_classes = vdupq_n_u8(CLS_MM | CLS_COLON);
+                let adjacent = vorrq_u8(
+                    vorrq_u8(vandq_u8(c0, ext0), vandq_u8(c1, ext1)),
+                    vorrq_u8(vandq_u8(c2, ext2), vandq_u8(c3, ext3)),
+                );
+                let [op0, op1, op2, op3] = if vmaxvq_u8(vandq_u8(adjacent, operator_classes)) == 0 {
+                    [zero; 4]
+                } else if let Some(continuations) = operator_continuations(
+                    [v0, v1, v2, v3],
+                    operator_lookahead(bytes, chunk_start + 64),
+                    op_first,
+                    op_second,
+                ) {
+                    continuations
+                } else {
+                    break;
+                };
+                let starts = movemask_bulk(
+                    vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c0, ext0), runs), op0), zero),
+                    vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c1, ext1), runs), op1), zero),
+                    vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c2, ext2), runs), op2), zero),
+                    vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c3, ext3), runs), op3), zero),
+                    bit_mask,
+                );
+
+                if c_or & 0x1010_1010_1010_1010 != 0
+                    && crate::bitmask_index::has_split_radix_in_chunk(source, chunk_start, starts)
+                {
+                    return true;
+                }
+
                 *out_ptr.add(chunk_idx) = starts;
                 token_count += starts.count_ones() as usize;
                 prev_cls_vec = if (starts as i64) < 0 {
@@ -1331,6 +1500,7 @@ mod aarch64_impl {
             } else {
                 0
             };
+            false
         }
     }
 
@@ -1340,14 +1510,14 @@ mod aarch64_impl {
     /// cold chunk (`/*`, `#`, mixed `"` + `/`, escape inside string, raw newline, or invalid byte).
     #[inline(never)]
     pub(super) unsafe fn scan_special_run_aarch64(
-        bytes: &[u8],
+        source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
         state: &mut FastScanState,
-    ) {
+    ) -> bool {
         unsafe {
+            let bytes = source.as_bytes();
             let bytes_ptr = bytes.as_ptr();
-            let len = bytes.len();
 
             let t_lo_ptr = ASCII_CLASS_LO.0.as_ptr();
             let t_lo = uint8x16x4_t(
@@ -1369,6 +1539,8 @@ mod aarch64_impl {
             let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
             let v_nl = vdupq_n_u8(b'\n');
 
+            let op_first = operator_lookup(&OP_FIRST);
+            let op_second = operator_lookup(&OP_SECOND);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
             let mut prev_cls_vec = vdupq_n_u8(state.prev_cls);
@@ -1509,8 +1681,6 @@ mod aarch64_impl {
 
                     let v01 = vdupq_n_u8(CLS_WS);
                     let v02 = vdupq_n_u8(CLS_IDENT);
-                    let v04 = vdupq_n_u8(CLS_COLON);
-                    let v08 = vdupq_n_u8(CLS_MM);
                     let (ws_raw, id_raw) = movemask_pair(
                         vceqq_u8(c0, v01),
                         vceqq_u8(c1, v01),
@@ -1522,85 +1692,38 @@ mod aarch64_impl {
                         vceqq_u8(vandq_u8(c3, v02), v02),
                         bit_mask,
                     );
-                    let (mm_raw, col_raw) = movemask_pair(
-                        vceqq_u8(vandq_u8(c0, v08), v08),
-                        vceqq_u8(vandq_u8(c1, v08), v08),
-                        vceqq_u8(vandq_u8(c2, v08), v08),
-                        vceqq_u8(vandq_u8(c3, v08), v08),
-                        vceqq_u8(c0, v04),
-                        vceqq_u8(c1, v04),
-                        vceqq_u8(c2, v04),
-                        vceqq_u8(c3, v04),
-                        bit_mask,
-                    );
-
                     let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
                     let p_id_raw = ((prev_last & CLS_IDENT) >> 1) as u64;
                     if (string_starts & (((id_raw & active) << 1) | p_id_raw)) != 0 {
                         break;
                     }
-
                     let ws = ws_raw & active;
                     let id = id_raw & active;
-                    let mm = mm_raw & active;
-                    let col = col_raw & active;
-
                     if (active & 1) != 0 {
-                        if ((prev_last & CLS_MM) != 0) && (((mm | id) & 1) != 0) {
-                            break;
-                        }
-                        if ((prev_last & CLS_IDENT) != 0)
-                            && ((vgetq_lane_u8::<0>(c0) & CLS_FLOAT_PUNCT) != 0)
+                        let first = vgetq_lane_u8::<0>(c0);
+                        if ((prev_last & CLS_MM) != 0 && (first & (CLS_MM | CLS_IDENT)) != 0)
+                            || (prev_last & first & CLS_COLON) != 0
+                            || ((prev_last & CLS_IDENT) != 0 && (first & CLS_FLOAT_PUNCT) != 0)
                         {
                             break;
                         }
                     }
-
-                    let p_ws = if (active & 1) != 0 {
-                        (prev_last & CLS_WS) as u64
-                    } else {
-                        0
-                    };
-                    let p_id = if (active & 1) != 0 { p_id_raw } else { 0 };
-                    let p_col = if (active & 1) != 0 {
-                        ((prev_last & CLS_COLON) >> 2) as u64
-                    } else {
-                        0
-                    };
-
+                    let p_ws = (prev_last & CLS_WS) as u64;
                     let ws_starts = ws & !((ws << 1) | p_ws);
-                    let id_starts = id & !((id << 1) | p_id);
-                    let mut starts =
-                        ((ws_starts | id_starts | !(ws | id)) & active) | string_starts;
+                    let id_starts = id & !((id << 1) | p_id_raw);
 
-                    let col_merged_0 = p_col & (col & 1);
-                    starts &= !col_merged_0;
-                    let eff_colon = col & !col_merged_0;
-                    let cc = eff_colon & (eff_colon >> 1);
-                    if (cc & (cc >> 1)) == 0 {
-                        starts &= !(cc << 1);
-                    } else {
-                        let mut c_run = eff_colon;
-                        while c_run != 0 {
-                            let p = c_run.trailing_zeros() as usize;
-                            if p + 1 < 64 && ((c_run >> (p + 1)) & 1) != 0 {
-                                starts &= !(1u64 << (p + 1));
-                                c_run &= !(3u64 << p);
-                            } else {
-                                c_run &= c_run - 1;
-                            }
-                        }
-                    }
-
-                    let mm_pair = mm & (mm >> 1);
-                    if mm_pair != 0 {
-                        let Some(fixed) =
-                            fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair, starts)
-                        else {
-                            break;
-                        };
-                        starts = fixed;
-                    }
+                    let Some(continuations) = masked_operator_continuations(
+                        [v0, v1, v2, v3],
+                        active,
+                        operator_lookahead(bytes, chunk_start + 64),
+                        op_first,
+                        op_second,
+                        bit_mask,
+                    ) else {
+                        break;
+                    };
+                    let starts = ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                        | string_starts;
 
                     let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
                     let c_or = or_lanes_u64(c_any);
@@ -1633,6 +1756,16 @@ mod aarch64_impl {
                     } else {
                         vandq_u8(c3, v13)
                     };
+                    if c_or & 0x1010_1010_1010_1010 != 0
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
                     *out_ptr.add(chunk_idx) = starts;
                     token_count += starts.count_ones() as usize;
                     chunk_idx += 1;
@@ -1705,15 +1838,8 @@ mod aarch64_impl {
                                 if next_b == b'*' {
                                     bail = true;
                                     break;
-                                } else if matches!(next_b, b'%' | b'|' | b'!' | b'=') {
-                                    comment_starts |= 1u64 << p;
-                                    in_comment |= 3u64 << p;
-                                    rem_slash &= rem_slash - 1;
-                                } else {
-                                    comment_starts |= 1u64 << p;
-                                    in_comment |= 1u64 << p;
-                                    rem_slash &= rem_slash - 1;
                                 }
+                                rem_slash &= rem_slash - 1;
                             }
                         }
                     }
@@ -1746,8 +1872,6 @@ mod aarch64_impl {
 
                     let v01 = vdupq_n_u8(CLS_WS);
                     let v02 = vdupq_n_u8(CLS_IDENT);
-                    let v04 = vdupq_n_u8(CLS_COLON);
-                    let v08 = vdupq_n_u8(CLS_MM);
                     let (ws_raw, id_raw) = movemask_pair(
                         vceqq_u8(c0, v01),
                         vceqq_u8(c1, v01),
@@ -1759,84 +1883,35 @@ mod aarch64_impl {
                         vceqq_u8(vandq_u8(c3, v02), v02),
                         bit_mask,
                     );
-                    let (mm_raw, col_raw) = movemask_pair(
-                        vceqq_u8(vandq_u8(c0, v08), v08),
-                        vceqq_u8(vandq_u8(c1, v08), v08),
-                        vceqq_u8(vandq_u8(c2, v08), v08),
-                        vceqq_u8(vandq_u8(c3, v08), v08),
-                        vceqq_u8(c0, v04),
-                        vceqq_u8(c1, v04),
-                        vceqq_u8(c2, v04),
-                        vceqq_u8(c3, v04),
-                        bit_mask,
-                    );
-
+                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
+                    let p_id_raw = ((prev_last & CLS_IDENT) >> 1) as u64;
                     let ws = ws_raw & active;
                     let id = id_raw & active;
-                    let mm = mm_raw & active;
-                    let col = col_raw & active;
-
-                    let prev_last = vgetq_lane_u8::<15>(prev_cls_vec);
                     if (active & 1) != 0 {
-                        if ((prev_last & CLS_MM) != 0) && (((mm | id) & 1) != 0) {
-                            break;
-                        }
-                        if ((prev_last & CLS_IDENT) != 0)
-                            && ((vgetq_lane_u8::<0>(c0) & CLS_FLOAT_PUNCT) != 0)
+                        let first = vgetq_lane_u8::<0>(c0);
+                        if ((prev_last & CLS_MM) != 0 && (first & (CLS_MM | CLS_IDENT)) != 0)
+                            || (prev_last & first & CLS_COLON) != 0
+                            || ((prev_last & CLS_IDENT) != 0 && (first & CLS_FLOAT_PUNCT) != 0)
                         {
                             break;
                         }
                     }
-
-                    let p_ws = if (active & 1) != 0 {
-                        (prev_last & CLS_WS) as u64
-                    } else {
-                        0
-                    };
-                    let p_id = if (active & 1) != 0 {
-                        ((prev_last & CLS_IDENT) >> 1) as u64
-                    } else {
-                        0
-                    };
-                    let p_col = if (active & 1) != 0 {
-                        ((prev_last & CLS_COLON) >> 2) as u64
-                    } else {
-                        0
-                    };
-
+                    let p_ws = (prev_last & CLS_WS) as u64;
                     let ws_starts = ws & !((ws << 1) | p_ws);
-                    let id_starts = id & !((id << 1) | p_id);
-                    let mut starts =
-                        ((ws_starts | id_starts | !(ws | id)) & active) | comment_starts;
+                    let id_starts = id & !((id << 1) | p_id_raw);
 
-                    let col_merged_0 = p_col & (col & 1);
-                    starts &= !col_merged_0;
-                    let eff_colon = col & !col_merged_0;
-                    let cc = eff_colon & (eff_colon >> 1);
-                    if (cc & (cc >> 1)) == 0 {
-                        starts &= !(cc << 1);
-                    } else {
-                        let mut c_run = eff_colon;
-                        while c_run != 0 {
-                            let p = c_run.trailing_zeros() as usize;
-                            if p + 1 < 64 && ((c_run >> (p + 1)) & 1) != 0 {
-                                starts &= !(1u64 << (p + 1));
-                                c_run &= !(3u64 << p);
-                            } else {
-                                c_run &= c_run - 1;
-                            }
-                        }
-                    }
-
-                    let mm_pair = mm & (mm >> 1);
-                    if mm_pair != 0 {
-                        let Some(fixed) =
-                            fixup_mm_pairs_fast(bytes_ptr, len, chunk_start, mm_pair, starts)
-                        else {
-                            break;
-                        };
-                        starts = fixed;
-                    }
+                    let Some(continuations) = masked_operator_continuations(
+                        [v0, v1, v2, v3],
+                        active,
+                        operator_lookahead(bytes, chunk_start + 64),
+                        op_first,
+                        op_second,
+                        bit_mask,
+                    ) else {
+                        break;
+                    };
+                    let starts = ((ws_starts | id_starts | !(ws | id)) & active & !continuations)
+                        | comment_starts;
 
                     let c_any = vorrq_u8(vorrq_u8(c0, c1), vorrq_u8(c2, c3));
                     let c_or = or_lanes_u64(c_any);
@@ -1865,6 +1940,16 @@ mod aarch64_impl {
                     } else {
                         vandq_u8(c3, v13)
                     };
+                    if c_or & 0x1010_1010_1010_1010 != 0
+                        && crate::bitmask_index::has_split_radix_in_chunk(
+                            source,
+                            chunk_start,
+                            starts,
+                        )
+                    {
+                        return true;
+                    }
+
                     *out_ptr.add(chunk_idx) = starts;
                     token_count += starts.count_ones() as usize;
                     chunk_idx += 1;
@@ -1887,6 +1972,7 @@ mod aarch64_impl {
             state.open_string_start = open_string_start;
             state.prev_in_line_comment = prev_in_line_comment;
             state.prev_slash = prev_slash;
+            false
         }
     }
 
@@ -2398,6 +2484,33 @@ mod x86_64_impl {
                 colon,
                 amp,
             }
+        }
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub(super) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
+        // SAFETY: AVX2 is a compile-time target feature and the 65-byte window
+        // contains both overlapping loads for each of the two vectors.
+        unsafe {
+            let ptr = bytes.as_ptr();
+            let zero = _mm256_set1_epi8(b'0' as i8);
+            let case = _mm256_set1_epi8(0x20);
+            let binary = _mm256_set1_epi8(b'b' as i8);
+            let octal = _mm256_set1_epi8(b'o' as i8);
+            let pair = |offset| {
+                let first = _mm256_loadu_si256(ptr.add(offset).cast());
+                let next = _mm256_or_si256(_mm256_loadu_si256(ptr.add(offset + 1).cast()), case);
+                let starts = _mm256_and_si256(
+                    _mm256_cmpeq_epi8(first, zero),
+                    _mm256_or_si256(
+                        _mm256_cmpeq_epi8(next, binary),
+                        _mm256_cmpeq_epi8(next, octal),
+                    ),
+                );
+                _mm256_movemask_epi8(starts) as u32 as u64
+            };
+            pair(0) | (pair(32) << 32)
         }
     }
 

@@ -11,6 +11,7 @@
 //! escapes, raw newlines in strings) are validated during Stage 1 with the exact same `LexError`
 //! spans and messages as [`crate::lex_unit_scalar_oracle`].
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use source_text::Span;
@@ -225,6 +226,14 @@ pub fn index_unit_bitmask_reusing<'source>(
         simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
     });
 
+    let scan_res = match scan_res {
+        Ok(None) => scan_split_radix_chunks(source, |chunk_idx, mask| {
+            simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
+        }),
+        Ok(Some(count)) => Ok(count),
+        Err(error) => Err(error),
+    };
+
     match scan_res {
         Ok(token_count) => {
             simd::set_len_u64(&mut starts_masks, num_chunks);
@@ -242,19 +251,86 @@ pub fn index_unit_bitmask_reusing<'source>(
     }
 }
 
-/// Wave 5 AArch64 Stage-1 driver: runs the zero-call, zero-spill [`simd::scan_fast_run_aarch64`]
-/// loop across 64-byte chunks (handling clean chunks, `pmull` strings, and `//` line comments
-/// in-register) and bridges only rare cold chunks (`/*`, `#`, mixed `"` + `/`, floats, escapes,
-/// or errors) through [`process_masked_chunk`].
+/// A binary or octal scan can stop before an ASCII decimal digit. Test the
+/// candidate token starts with the scalar digit and suffix rules.
+#[inline]
+pub(crate) fn has_split_radix_in_chunk(source: &str, chunk_start: usize, starts: u64) -> bool {
+    let rest = &source.as_bytes()[chunk_start..];
+    let mut candidates = if let Some(block) = rest.first_chunk::<65>() {
+        starts & simd::short_radix_prefix_mask(block)
+    } else {
+        let mut candidates = 0;
+        for (offset, pair) in rest.windows(2).enumerate() {
+            if simd::is_short_radix_prefix(pair[0], pair[1]) {
+                candidates |= 1u64 << offset;
+            }
+        }
+        candidates & starts
+    };
+    while candidates != 0 {
+        let candidate = chunk_start + candidates.trailing_zeros() as usize;
+        let mut scanner = ByteScanner::at(source, candidate + 1);
+        scanner.scan_number(b'0');
+        if source
+            .as_bytes()
+            .get(scanner.offset)
+            .is_some_and(u8::is_ascii_digit)
+        {
+            return true;
+        }
+        candidates &= candidates - 1;
+    }
+    false
+}
+
+/// A radix digit can start a token in the middle of an identifier-class run. Scan
+/// such sources in token order so the split also takes effect across chunk boundaries
+/// and so later numeric suffixes and errors are resolved by the scalar scanner.
+#[cold]
+pub(crate) fn scan_split_radix_chunks(
+    source: &str,
+    mut emit_chunk: impl FnMut(usize, u64),
+) -> Result<usize, LexError> {
+    let bytes = source.as_bytes();
+    let mut scanner = ByteScanner::at(source, 0);
+    let mut chunk_idx = 0;
+    let mut starts = 0;
+    let mut count = 0;
+    while scanner.offset < bytes.len() {
+        let start = scanner.offset;
+        while chunk_idx < start / 64 {
+            emit_chunk(chunk_idx, starts);
+            chunk_idx += 1;
+            starts = 0;
+        }
+        starts |= 1u64 << (start % 64);
+        count += 1;
+        scanner.offset += 1;
+        if bytes[start] == b'"' {
+            scanner.scan_quoted_validate(start)?;
+        } else {
+            scanner.scan_token(start, bytes[start])?;
+        }
+    }
+    while chunk_idx < bytes.len().div_ceil(64) {
+        emit_chunk(chunk_idx, starts);
+        chunk_idx += 1;
+        starts = 0;
+    }
+    Ok(count)
+}
+
+/// Runs the AArch64 clean and special scanners over 64-byte chunks. The masked
+/// bridge handles boundary carry, overlapping operators and complex tokens.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 fn scan_bitmask_into_buf_aarch64(
     source: &str,
     starts_masks: &mut Vec<u64>,
-) -> Result<usize, LexError> {
+) -> Result<Option<usize>, LexError> {
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {
-        return Ok(0);
+        return Ok(Some(0));
     }
 
     let full_chunks = len / 64;
@@ -275,18 +351,22 @@ fn scan_bitmask_into_buf_aarch64(
 
         if pending_end <= state.chunk_idx * 64 {
             if (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0 {
-                simd::scan_fast_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+                if simd::scan_fast_run_aarch64(source, full_chunks, starts_masks, &mut state) {
+                    return Ok(None);
+                }
                 if state.chunk_idx >= full_chunks {
                     break;
                 }
             }
             let before_special = state.chunk_idx;
-            simd::scan_special_run_aarch64(bytes, full_chunks, starts_masks, &mut state);
+            if simd::scan_special_run_aarch64(source, full_chunks, starts_masks, &mut state) {
+                return Ok(None);
+            }
             if state.chunk_idx >= full_chunks {
                 break;
             }
             // If the `pmull` string / `//` comment loop made progress and returned on a clean
-            // chunk, jump straight back into the zero-spill clean loop!
+            // chunk, return to the clean loop.
             if state.chunk_idx > before_special
                 && (state.prev_in_string | state.prev_in_line_comment | state.prev_slash) == 0
             {
@@ -364,6 +444,9 @@ fn scan_bitmask_into_buf_aarch64(
             boundary_float,
             &mut pending_end,
         )?;
+        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
+            return Ok(None);
+        }
         simd::write_uninit_u64(starts_masks, chunk_idx, starts);
         state.token_count += starts.count_ones() as usize;
         if (n_ws | n_id | n_mm | n_col) != 0 {
@@ -407,9 +490,8 @@ fn scan_bitmask_into_buf_aarch64(
     if tail_start < len {
         let prev_ws = (state.prev_cls & simd::CLS_WS) as u64;
         let prev_ident = ((state.prev_cls & simd::CLS_IDENT) >> 1) as u64;
-        let prev_mm_or_col =
-            (((state.prev_cls & simd::CLS_MM) >> 3) | ((state.prev_cls & simd::CLS_COLON) >> 2))
-                as u64;
+        let prev_mm_or_col = (((state.prev_cls & simd::CLS_MM) >> 3)
+            | ((state.prev_cls & simd::CLS_COLON) >> 2)) as u64;
         let (starts, _, _, _) = scan_tail_chunk(
             source,
             tail_start,
@@ -423,12 +505,11 @@ fn scan_bitmask_into_buf_aarch64(
         simd::write_uninit_u64(starts_masks, full_chunks, starts);
     }
 
-    Ok(state.token_count)
+    Ok(Some(state.token_count))
 }
 
-/// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel using
-/// `std::thread::scope` (zero external dependencies), preserving exact input order and
-/// deterministic lowest-index error reporting.
+/// Builds Stage-1-only [`BitmaskTokenIndex`]es on the reusable Rayon pool, preserving
+/// input order and reporting the earliest failing file.
 ///
 /// Pass `threads == 0` to use `std::thread::available_parallelism()`.
 pub fn index_units_bitmask_parallel<'source>(
@@ -440,7 +521,8 @@ pub fn index_units_bitmask_parallel<'source>(
 }
 
 /// Builds Stage-1-only [`BitmaskTokenIndex`]es for a batch of sources in parallel, reusing
-/// pre-allocated scratch buffers with zero mutexes and byte-balanced static partitioning.
+/// pre-allocated per-file buffers. Idle workers take the next byte batch from a shared queue.
+/// The requested thread count bounds concurrent jobs on the Rayon pool.
 ///
 /// Pass `threads == 0` to use `std::thread::available_parallelism()`.
 pub fn index_units_bitmask_parallel_reusing<'source>(
@@ -453,7 +535,12 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
         return Ok(Vec::new());
     }
 
-    let worker_count = resolve_thread_count(threads, count);
+    let requested = resolve_thread_count(threads, count);
+    let worker_count = if requested == 1 {
+        1
+    } else {
+        requested.min(rayon_core::current_num_threads())
+    };
     if scratch.slots.len() < count {
         scratch
             .slots
@@ -466,7 +553,9 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
             match index_unit_bitmask_reusing(source, &mut scratch.slots[idx]) {
                 Ok(index) => out.push(index),
                 Err(err) => {
-                    scratch.recycle(out);
+                    for (index, slot) in out.into_iter().zip(&mut scratch.slots) {
+                        index.recycle(slot);
+                    }
                     return Err((idx, err));
                 }
             }
@@ -474,74 +563,82 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
         return Ok(out);
     }
 
-    let ranges = byte_balanced_ranges(sources, worker_count);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
+    // Claim about eight byte batches per worker so a worker that finishes early can
+    // take more files. A large file always forms a batch of at least one file.
+    let total_bytes: usize = sources.iter().map(|source| source.len().max(1)).sum();
+    let target_bytes = total_bytes.div_ceil(worker_count.saturating_mul(8));
+    let mut results = Vec::with_capacity(count);
+    results.resize_with(count, || None);
+    let remaining = Mutex::new((0, &mut scratch.slots[..count], results.as_mut_slice()));
+    let min_err_idx = AtomicUsize::new(count);
 
-    let per_worker: Vec<Result<Vec<BitmaskTokenIndex<'source>>, (usize, LexError)>> =
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(ranges.len());
-            let mut remaining_slots = &mut scratch.slots[..count];
-            for &(start, end) in &ranges {
-                let len = end - start;
-                let (worker_slots, rest) = remaining_slots.split_at_mut(len);
-                remaining_slots = rest;
-                let worker_sources = &sources[start..end];
-                let min_err_idx = &min_err_idx;
-                handles.push(scope.spawn(move || {
-                    let mut local = Vec::with_capacity(len);
-                    for (offset, (&src, slot)) in
-                        worker_sources.iter().zip(worker_slots.iter_mut()).enumerate()
-                    {
-                        let global_idx = start + offset;
-                        if global_idx >= min_err_idx.load(Ordering::Relaxed) {
+    // Batches are issued in input order. An error can stop later files while
+    // every in-flight file before it still gets a chance to report its error.
+    rayon_core::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|_| {
+                loop {
+                    let (start, slots, results) = {
+                        let mut remaining = remaining.lock().expect("bitmask work queue poisoned");
+                        let (start, slots, results) = &mut *remaining;
+                        if *start >= min_err_idx.load(Ordering::Relaxed) {
                             break;
                         }
-                        match index_unit_bitmask_reusing(src, slot) {
-                            Ok(index) => local.push(index),
-                            Err(err) => {
-                                min_err_idx.fetch_min(global_idx, Ordering::Relaxed);
-                                for (idx_out, slot_back) in
-                                    local.into_iter().zip(worker_slots.iter_mut())
-                                {
-                                    idx_out.recycle(slot_back);
-                                }
-                                return Err((global_idx, err));
+
+                        let mut bytes = 0;
+                        let mut end = *start;
+                        for source in &sources[*start..] {
+                            bytes += source.len().max(1);
+                            end += 1;
+                            if bytes >= target_bytes {
+                                break;
                             }
                         }
+                        let len = end - *start;
+                        let (batch_slots, remaining_slots) =
+                            std::mem::take(slots).split_at_mut(len);
+                        let (batch_results, remaining_results) =
+                            std::mem::take(results).split_at_mut(len);
+                        *slots = remaining_slots;
+                        *results = remaining_results;
+                        (std::mem::replace(start, end), batch_slots, batch_results)
+                    };
+
+                    for (offset, (slot, result)) in slots.iter_mut().zip(results).enumerate() {
+                        let index = start + offset;
+                        if index >= min_err_idx.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let scanned = index_unit_bitmask_reusing(sources[index], slot);
+                        if scanned.is_err() {
+                            min_err_idx.fetch_min(index, Ordering::Relaxed);
+                        }
+                        *result = Some(scanned);
                     }
-                    Ok(local)
-                }));
-            }
-            handles
-                .into_iter()
-                .map(|h| h.join().expect("bitmask indexer worker panicked"))
-                .collect()
-        });
-
-    let mut first_err: Option<(usize, LexError)> = None;
-    for res in &per_worker {
-        if let Err((idx, err)) = res
-            && first_err.as_ref().is_none_or(|(prev, _)| idx < prev)
-        {
-            first_err = Some((*idx, err.clone()));
-        }
-    }
-    if let Some(err) = first_err {
-        for (res, &(start, _end)) in per_worker.into_iter().zip(&ranges) {
-            if let Ok(batch) = res {
-                for (offset, index) in batch.into_iter().enumerate() {
-                    index.recycle(&mut scratch.slots[start + offset]);
                 }
+            });
+        }
+    });
+
+    let first_error = min_err_idx.into_inner();
+    if first_error < count {
+        let error = results[first_error].take().unwrap().unwrap_err();
+        for (result, slot) in results.into_iter().zip(&mut scratch.slots) {
+            if let Some(Ok(index)) = result {
+                index.recycle(slot);
             }
         }
-        return Err(err);
+        return Err((first_error, error));
     }
 
-    let mut out = Vec::with_capacity(count);
-    for res in per_worker {
-        out.extend(res.expect("checked no worker errors"));
-    }
-    Ok(out)
+    Ok(results
+        .into_iter()
+        .map(|result| {
+            result
+                .expect("every source indexed")
+                .expect("checked for errors")
+        })
+        .collect())
 }
 
 /// Splits `0..sources.len()` into up to `worker_count` non-empty contiguous ranges with balanced
@@ -585,16 +682,20 @@ pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec
 
 /// Core aligned 64-byte Stage-1-only scanner shared by Mode A (`BitmaskTokenIndex`) and
 /// Mode B (`SimdCompactOffsets`). Runs pure 4/cycle `vqtbl1q_u8` classification with branchless
-/// `::` resolution and zero `|:`/`u32:` false positives.
+/// `::` resolution and zero `|:`/`u32:` false positives. Returns `None` when the caller
+/// needs to discard the emitted masks and rescan with scalar radix boundaries.
 #[inline(always)]
-pub(crate) fn scan_bitmask_chunks<F>(source: &str, mut emit_chunk: F) -> Result<usize, LexError>
+pub(crate) fn scan_bitmask_chunks<F>(
+    source: &str,
+    mut emit_chunk: F,
+) -> Result<Option<usize>, LexError>
 where
     F: FnMut(usize, u64),
 {
     let bytes = source.as_bytes();
     let len = bytes.len();
     if len == 0 {
-        return Ok(0);
+        return Ok(Some(0));
     }
 
     let full_chunks = len / 64;
@@ -654,15 +755,20 @@ where
                 fixup_mm_pairs(bytes, chunk_start, mm_pair, &mut starts, &mut pending_end);
             }
 
-            if m.has_digit && (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
-                fixup_floats_in_chunk(
-                    source,
-                    chunk_start,
-                    m.ident_cont,
-                    m.maybe_multi,
-                    &mut starts,
-                    &mut pending_end,
-                );
+            if m.has_digit {
+                if (m.maybe_multi & ((m.ident_cont >> 1) | (m.ident_cont << 1))) != 0 {
+                    fixup_floats_in_chunk(
+                        source,
+                        chunk_start,
+                        m.ident_cont,
+                        m.maybe_multi,
+                        &mut starts,
+                        &mut pending_end,
+                    );
+                }
+                if has_split_radix_in_chunk(source, chunk_start, starts) {
+                    return Ok(None);
+                }
             }
 
             if pending_end > chunk_end {
@@ -701,6 +807,9 @@ where
         prev_ident = n_id;
         prev_mm = n_mm;
         prev_colon = n_col;
+        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
+            return Ok(None);
+        }
         token_count += starts.count_ones() as usize;
         emit_chunk(chunk_idx, starts);
         chunk_idx += 1;
@@ -722,7 +831,7 @@ where
         emit_chunk(full_chunks, starts);
     }
 
-    Ok(token_count)
+    Ok(Some(token_count))
 }
 
 #[cold]
@@ -883,7 +992,8 @@ fn process_masked_chunk(
                         let sc = ByteScanner::at(source, abs);
                         if let Some(raw_end) = sc.raw_quote_end() {
                             return Err(LexError::outside_lexical_profile(Span::new(
-                                abs - 1, raw_end,
+                                abs - 1,
+                                raw_end,
                             )));
                         }
                     }
@@ -1047,7 +1157,14 @@ fn fixup_floats_in_chunk(
                 let mut sc = ByteScanner::at(source, tok_start + 1);
                 sc.scan_number(bytes[tok_start]);
                 if sc.offset > abs {
-                    clear_range_in_chunk(chunk_start, chunk_end, abs, sc.offset, starts, pending_end);
+                    clear_range_in_chunk(
+                        chunk_start,
+                        chunk_end,
+                        abs,
+                        sc.offset,
+                        starts,
+                        pending_end,
+                    );
                     continue;
                 }
             }
@@ -1074,7 +1191,14 @@ fn fixup_floats_in_chunk(
                 let mut sc = ByteScanner::at(source, tok_start + 1);
                 sc.scan_number(bytes[tok_start]);
                 if sc.offset > abs {
-                    clear_range_in_chunk(chunk_start, chunk_end, abs, sc.offset, starts, pending_end);
+                    clear_range_in_chunk(
+                        chunk_start,
+                        chunk_end,
+                        abs,
+                        sc.offset,
+                        starts,
+                        pending_end,
+                    );
                 }
             }
         }
