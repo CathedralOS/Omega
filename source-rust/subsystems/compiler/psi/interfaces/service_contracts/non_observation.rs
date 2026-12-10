@@ -3,7 +3,6 @@ use crate::{
     ByteSequenceCarrier, StructuralAccess, StructuralTypeDeclaration, StructuralTypeShape,
 };
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 
 impl BoundaryMachineDeclaration {
     pub fn requires_checked_non_observation<'types>(
@@ -25,10 +24,11 @@ impl BoundaryMachineDeclaration {
             .iter()
             .map(|parameter| parameter.structural_type)
             .collect();
-        let mut visited = BTreeSet::new();
+        let mut visited = Vec::new();
         while let Some(current) = pending.pop() {
-            if !visited.insert(current) {
-                continue;
+            match visited.binary_search(&current) {
+                Ok(_) => continue,
+                Err(slot) => visited.insert(slot, current),
             }
             let Some(declaration) = lookup(current) else {
                 continue;

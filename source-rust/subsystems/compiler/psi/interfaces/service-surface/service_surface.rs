@@ -29,26 +29,84 @@ pub mod identities {
         }
     }
 
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    const fn hash_identity_text(text: &str) -> u64 {
+        let bytes = text.as_bytes();
+        let mut hash: u64 = 0xcbf29ce484222325;
+        let mut index = 0;
+        while index < bytes.len() {
+            hash ^= bytes[index] as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+            index += 1;
+        }
+        hash
+    }
+
+    #[derive(Debug, Clone, Default, Eq)]
     pub struct ProviderIdentityTable {
         texts: Vec<std::sync::Arc<str>>,
-        slots: std::collections::HashMap<std::sync::Arc<str>, ProviderIdentityId>,
+        // Open-addressed FNV-1a index over `texts`: 0 = empty, non-zero = 1-based `ProviderIdentityId`.
+        buckets: Vec<u32>,
+    }
+
+    impl PartialEq for ProviderIdentityTable {
+        fn eq(&self, other: &Self) -> bool {
+            self.texts == other.texts
+        }
     }
 
     impl ProviderIdentityTable {
+        fn probe_bucket(&self, text: &str) -> Option<ProviderIdentityId> {
+            let mask = self.buckets.len().checked_sub(1)?;
+            let mut slot = (hash_identity_text(text) as usize) & mask;
+            loop {
+                let raw = self.buckets[slot];
+                if raw == 0 {
+                    return None;
+                }
+                if self.texts[raw as usize - 1].as_ref() == text {
+                    return Some(ProviderIdentityId::from_index(raw));
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        fn insert_bucket(buckets: &mut [u32], text: &str, raw: u32) {
+            let mask = buckets.len() - 1;
+            let mut slot = (hash_identity_text(text) as usize) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = raw;
+        }
+
+        fn ensure_bucket_capacity(&mut self, next_len: usize) {
+            if self.buckets.len() * 7 >= next_len * 10 {
+                return;
+            }
+            let capacity = (next_len * 2).next_power_of_two().max(16);
+            let mut buckets = vec![0u32; capacity];
+            for (index, existing) in self.texts.iter().enumerate() {
+                Self::insert_bucket(&mut buckets, existing, index as u32 + 1);
+            }
+            self.buckets = buckets;
+        }
+
         pub fn intern(&mut self, text: &str) -> ProviderIdentityId {
-            if let Some(identity) = self.slots.get(text) {
-                return *identity;
+            if let Some(identity) = self.probe_bucket(text) {
+                return identity;
             }
             let identity = ProviderIdentityId::from_slot(self.texts.len());
-            let text: std::sync::Arc<str> = std::sync::Arc::from(text);
-            self.texts.push(std::sync::Arc::clone(&text));
-            self.slots.insert(text, identity);
+            self.texts.push(std::sync::Arc::from(text));
+            let previous_capacity = self.buckets.len();
+            self.ensure_bucket_capacity(self.texts.len());
+            if self.buckets.len() == previous_capacity {
+                Self::insert_bucket(&mut self.buckets, text, identity.index());
+            }
             identity
         }
 
         pub fn id_at(&self, text: &str) -> Option<ProviderIdentityId> {
-            self.slots.get(text).copied()
+            self.probe_bucket(text)
         }
 
         pub fn text(&self, identity: ProviderIdentityId) -> &str {
