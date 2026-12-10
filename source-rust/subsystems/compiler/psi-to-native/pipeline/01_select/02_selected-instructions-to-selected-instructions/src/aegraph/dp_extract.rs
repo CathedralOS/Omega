@@ -104,32 +104,39 @@ pub(crate) struct IsaCostTable {
 }
 
 impl IsaCostTable {
-    /// Calibrated for **Apple M4 / Arm Neoverse V2/N2** (AArch64):
-    /// - 24 allocatable GPR64, 24 allocatable V128 registers.
-    /// - 1-cycle integer ALU, shifted-ALU, `csel`, and `movi #0`.
-    /// - 3-cycle `mul`, `madd`, `msub` (fused `madd`/`msub` beats `mul`+`add/sub` 3 vs 4).
-    /// - 2-cycle NEON int ALU & narrow (`sqshrun` = 2 beats `sshr`+`sqxtun` = 4),
-    ///   3-cycle NEON int `mla`/`mls` (beats `mul`+`add/sub` = 5), 4-cycle `fmla`.
+    /// Calibrated for **Apple M4 / Arm Neoverse V2/N2** (AArch64) using the
+    /// empirical hardware cost calibrator (`src/aegraph/cost_calibrator.rs`):
+    /// - Measured on Apple M4 (~3.94 GHz P-core, 1-cyc `add` = 0.254 ns):
+    ///   - `alu`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
+    ///   - `shift_bitwise`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
+    ///   - `mul`: 3.00 cyc lat / 0.40 cyc rcp-tput (`3/2 q4`, 2 int mul pipes)
+    ///   - `madd`/`msub`: 3 cyc fused lat (beats `mul`+`add` = 4) / 0.54 cyc rcp-tput (`3/2 q4`)
+    ///   - `select` (`csel`): 1.00 cyc lat / 0.53 cyc rcp-tput (`1/2 q4`)
+    ///   - `simd_int_alu` (`add.8h`): 1.28–2 cyc lat / 0.25 cyc rcp-tput (`2/1 q4`, 4 NEON pipes)
+    ///   - `simd_int_mul` (`mul.8h`): 3.04 cyc lat (`3/2 q4`), `mla`/`mls` = 3 cyc (beats `mul`+`add` = 5)
+    ///   - `simd_fp_alu` (`fadd.4s`): 2.26 cyc lat / 0.38 cyc rcp-tput (`2/2 q4`)
+    ///   - `simd_fp_fma` (`fmla.4s`): 3.28 cyc lat / 0.48 cyc rcp-tput (`3/2 q4`)
+    ///   - L1D stack spill+reload round-trip: 6.22 cyc (`gpr_spill = 6`, `vec_spill = 7`)
     pub(crate) const AARCH64_M4_NEOVERSE: Self = Self {
         gpr_reg_budget: 24,
         vec_reg_budget: 24,
-        gpr_spill_penalty_per_reg: 5,
-        vec_spill_penalty_per_reg: 6,
+        gpr_spill_penalty_per_reg: 6,
+        vec_spill_penalty_per_reg: 7,
         alu: OpCost::new(1, 1),
         shift_bitwise: OpCost::new(1, 1),
         shifted_alu: OpCost::new(1, 2),
         lea_3op: OpCost::new(1, 2),
-        mul: OpCost::new(3, 4),
-        madd: OpCost::new(3, 4),
-        msub: OpCost::new(3, 4),
+        mul: OpCost::new(3, 2),
+        madd: OpCost::new(3, 2),
+        msub: OpCost::new(3, 2),
         select: OpCost::new(1, 2),
         vec_zero: OpCost::new(1, 1),
-        vec_int_alu: OpCost::new(2, 2),
+        vec_int_alu: OpCost::new(2, 1),
         vec_int_mul: OpCost::new(3, 2),
         vec_int_fma: OpCost::new(3, 2),
         vec_fp_alu: OpCost::new(2, 2),
         vec_fp_mul: OpCost::new(3, 2),
-        vec_fp_fma: OpCost::new(4, 2),
+        vec_fp_fma: OpCost::new(3, 2),
         vec_narrow: OpCost::new(2, 2),
     };
 
@@ -243,8 +250,11 @@ impl TargetCostModel {
             ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
             | ENode::VecSraI16x8(..)
+            | ENode::VecSatAddI16x8(..)
+            | ENode::VecSatSubI16x8(..)
             | ENode::VecAddU32x4(..)
             | ENode::VecSubI32x4(..)
+            | ENode::VecSraI32x4(..)
             | ENode::VecXorU64x2(..)
             | ENode::VecXorU32x4(..)
             | ENode::VecAndU32x4(..)
@@ -254,9 +264,19 @@ impl TargetCostModel {
             ENode::VecMulAddI16x8 { .. }
             | ENode::VecMulSubI16x8 { .. }
             | ENode::VecMulAddI32x4 { .. } => t.vec_int_fma,
-            ENode::VecNarrowI16x8ToU8x8Sat(_) | ENode::VecSraNarrowI16x8ToU8x8Sat(..) => {
-                t.vec_narrow
-            }
+            ENode::VecNarrowI16x8ToU8x8Sat(_)
+            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+            | ENode::VecWidenU8x8ToI16x8(_)
+            | ENode::VecWidenLowI16x8ToI32x4(_)
+            | ENode::VecWidenHighI16x8ToI32x4(_) => t.vec_narrow,
+            ENode::VecPackI32x4PairToI16x8Sat(..) => match self.arch {
+                // AArch64 emits `sqxtn.4h` + `sqxtn2.8h` (2 narrowing ops).
+                Architecture::Aarch64 => OpCost::new(
+                    t.vec_narrow.latency.saturating_mul(2),
+                    t.vec_narrow.recip_throughput_q4.saturating_mul(2),
+                ),
+                Architecture::X86_64 | Architecture::Wasm32 | Architecture::Wasm64 => t.vec_narrow,
+            },
             ENode::VecAddF32x4(..)
             | ENode::VecSubF32x4(..)
             | ENode::VecAddF64x2(..)
@@ -547,7 +567,12 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::AndMask(_, _)
         | ENode::Select { .. }
         | ENode::VecSraI16x8(..)
-        | ENode::VecNarrowI16x8ToU8x8Sat(_) => 3,
+        | ENode::VecNarrowI16x8ToU8x8Sat(_)
+        | ENode::VecWidenU8x8ToI16x8(_)
+        | ENode::VecWidenLowI16x8ToI32x4(_)
+        | ENode::VecWidenHighI16x8ToI32x4(_)
+        | ENode::VecPackI32x4PairToI16x8Sat(..)
+        | ENode::VecSraI32x4(..) => 3,
         ENode::Add(..)
         | ENode::Sub(..)
         | ENode::Mul(..)
@@ -560,6 +585,8 @@ const fn node_tie_rank(node: ENode) -> u8 {
         | ENode::VecAddI16x8(..)
         | ENode::VecSubI16x8(..)
         | ENode::VecMulI16x8(..)
+        | ENode::VecSatAddI16x8(..)
+        | ENode::VecSatSubI16x8(..)
         | ENode::VecAddU32x4(..)
         | ENode::VecSubI32x4(..)
         | ENode::VecMulI32x4(..)
