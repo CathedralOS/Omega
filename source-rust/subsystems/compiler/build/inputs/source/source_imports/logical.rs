@@ -174,53 +174,7 @@ impl LogicalSourceInventory {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| vec![error])?
         };
-        // `SourceInput` formats parse diagnostics against these private IDs.
-        // Private IDs never enter checked sources; adoption rebinds the cached
-        // parse to admitted coordinates first.
-        let mut parsed: Vec<Option<Arc<RetainedSourceParse>>> = loaded
-            .iter()
-            .map(|file| catalogue.lookup_cached_parse(&file.path, &file.source))
-            .collect();
-        let table_lookup_indices: Vec<usize> = parsed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, unit)| unit.is_none().then_some(i))
-            .collect();
-        if !table_lookup_indices.is_empty() {
-            let lookup_keys: Vec<(PathBuf, Arc<str>)> = table_lookup_indices
-                .iter()
-                .map(|&i| (loaded[i].path.clone(), Arc::clone(&loaded[i].source)))
-                .collect();
-            for (i, retained) in table_lookup_indices
-                .into_iter()
-                .zip(super::parsed_unit_table::lookup_parsed_units(&lookup_keys))
-            {
-                if let Some(unit) = retained {
-                    parsed[i] = Some(unit);
-                }
-            }
-        }
-        let missing: Vec<usize> = parsed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, unit)| unit.is_none().then_some(i))
-            .collect();
-        if !missing.is_empty() {
-            let inputs = missing.iter().map(|&i| loaded[i].clone()).collect();
-            let freshly_parsed = source_compiler::SourceInput(inputs)
-                .into_parsed_units(&mut CompileTimings::default())?;
-            let mut to_retain = Vec::with_capacity(missing.len());
-            for (i, unit) in missing.into_iter().zip(freshly_parsed) {
-                let unit = Arc::new(unit);
-                to_retain.push((
-                    loaded[i].path.clone(),
-                    Arc::clone(&loaded[i].source),
-                    Arc::clone(&unit),
-                ));
-                parsed[i] = Some(unit);
-            }
-            super::parsed_unit_table::retain_parsed_units(to_retain);
-        }
+        let parsed = catalogue.parsed_units(&loaded, &mut CompileTimings::default())?;
         let mut result = Self {
             filesystem: filesystem.clone(),
             excluded_paths: excluded_paths.to_vec(),
@@ -228,7 +182,6 @@ impl LogicalSourceInventory {
             by_path: Vec::new(),
         };
         for (path, unit) in paths.into_iter().zip(parsed) {
-            let unit = unit.expect("each logical source has its parsed unit");
             let declares_operator_family = unit.declares_operator_family();
             result.units.push(LogicalSourceUnit {
                 path,
@@ -340,6 +293,107 @@ mod tests {
             )
             .unwrap();
         filesystem
+    }
+
+    mod parsed_unit_table {
+        use super::*;
+        use source_admission::SourceOrigin;
+        use source_compiler::SourcePreparation;
+
+        const TEXT: &str = "public machine answer() -> u64 { 42u64 }";
+        const CHANGED_TEXT: &str = "public machine result() -> u64 { 42u64 }";
+
+        fn discover_dependency(
+            preparation: &SourcePreparation,
+            filesystem: &SourceFileSystem,
+            filename: &str,
+        ) -> Arc<RetainedSourceParse> {
+            // Each package assembles its own source selection, even when both
+            // packages depend on the same captured source.
+            let mut owners = Vec::new();
+            let mut catalogue = preparation.catalogue().unwrap();
+            let root = capture_root();
+            owner_inventory(&mut owners, &root, filesystem, vec![], &mut catalogue)
+                .unwrap()
+                .retained(&root.join(filename))
+                .unwrap()
+                .clone()
+        }
+
+        #[test]
+        fn two_packages_in_one_build_share_a_dependency_parse() {
+            let invocation = SourcePreparation::default();
+            let dependency = captured(&[("unit.omg", TEXT)]);
+            let first = discover_dependency(&invocation, &dependency, "unit.omg");
+            invocation.release_retained_frontends();
+            let second = discover_dependency(&invocation.clone(), &dependency, "unit.omg");
+            assert!(Arc::ptr_eq(&first, &second));
+        }
+
+        #[test]
+        fn two_builds_in_one_process_parse_the_same_dependency_separately() {
+            let dependency = captured(&[("unit.omg", TEXT)]);
+            let first = discover_dependency(&SourcePreparation::default(), &dependency, "unit.omg");
+            let second =
+                discover_dependency(&SourcePreparation::default(), &dependency, "unit.omg");
+            assert!(!Arc::ptr_eq(&first, &second));
+        }
+
+        #[test]
+        fn changed_bytes_miss_at_the_same_path() {
+            let invocation = SourcePreparation::default();
+            let first =
+                discover_dependency(&invocation, &captured(&[("unit.omg", TEXT)]), "unit.omg");
+            let second = discover_dependency(
+                &invocation,
+                &captured(&[("unit.omg", CHANGED_TEXT)]),
+                "unit.omg",
+            );
+            assert!(!Arc::ptr_eq(&first, &second));
+            assert_eq!(second.free_machines("result").count(), 1);
+        }
+
+        #[test]
+        fn changed_path_misses_with_identical_bytes() {
+            let invocation = SourcePreparation::default();
+            let first =
+                discover_dependency(&invocation, &captured(&[("first.omg", TEXT)]), "first.omg");
+            let second = discover_dependency(
+                &invocation,
+                &captured(&[("second.omg", TEXT)]),
+                "second.omg",
+            );
+            assert!(!Arc::ptr_eq(&first, &second));
+        }
+
+        #[test]
+        fn changed_parser_origin_misses_with_identical_path_and_bytes() {
+            let mut catalogue = CompilationSources::default();
+            let toolchain = LoadedSource {
+                path: capture_root().join("unit.omg"),
+                source: Arc::from(TEXT),
+                origin: Some(SourceOrigin::Toolchain),
+                ..Default::default()
+            };
+            let first = catalogue
+                .toolchain_parsed_units(
+                    std::slice::from_ref(&toolchain),
+                    &mut CompileTimings::default(),
+                )
+                .unwrap()
+                .pop()
+                .flatten()
+                .unwrap();
+            let authored = LoadedSource {
+                origin: Some(SourceOrigin::User),
+                ..toolchain
+            };
+            assert!(catalogue.lookup_cached_parse(&authored).is_none());
+            let second = catalogue
+                .parsed_units(&[authored], &mut CompileTimings::default())
+                .unwrap();
+            assert!(!Arc::ptr_eq(&first, &second[0]));
+        }
     }
 
     fn owner_with_build_file(file: &str) -> Vec<RegisteredPackageRoot> {

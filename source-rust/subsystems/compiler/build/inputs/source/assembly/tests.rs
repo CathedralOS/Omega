@@ -451,7 +451,9 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
             .selected_files()
             .any(|file| file.path == root.join("helper.omg"))
     );
-    let subject = storage.product_subject_sources().unwrap();
+    let subject = storage
+        .product_subject_sources(&mut Default::default())
+        .unwrap();
     assert!(!subject.contains(&initial));
     assert!(!subject.contains(&next));
     assert!(subject.contains(&main));
@@ -636,7 +638,10 @@ fn product_subject_sources_excludes_unregistered_nested_packages() {
         &mut Default::default(),
     )
     .unwrap();
-    let subject = checkpoint.source_storage.product_subject_sources().unwrap();
+    let subject = checkpoint
+        .source_storage
+        .product_subject_sources(&mut Default::default())
+        .unwrap();
     assert!(!subject.contains(&build));
     assert!(subject.contains(&main));
     assert!(subject.contains(&helper));

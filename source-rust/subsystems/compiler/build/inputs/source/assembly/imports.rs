@@ -196,15 +196,8 @@ pub(super) fn parse_admitted(
             && entry.path == file.path
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
-        } else if let Some(unit) = catalogue.take_parse(&file.path, &file.source) {
-            *slot = Some(unit);
-        } else if let Some(unit) =
-            crate::source::source_imports::parsed_unit_table::lookup_parsed_unit(
-                &file.path,
-                &file.source,
-            )
-        {
-            *slot = Some(unit);
+        } else {
+            *slot = catalogue.lookup_cached_parse(file);
         }
     }
     SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)

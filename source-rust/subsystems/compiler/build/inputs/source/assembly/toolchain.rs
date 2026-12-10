@@ -1,12 +1,11 @@
 //! Seed the selected core Build, prelude and language vocabulary from captured source.
 
 use super::BuildSourceSelection;
-use super::imports::{SourceRouting, load_source_frontiers};
+use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
 use crate::source::source_imports::{ImportQueue, SourceStorage};
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_admission::{SourceContents, SourceOrigin, SourceResolutionStratum};
-use source_compiler::SourceInput;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,8 +48,12 @@ pub(super) fn append_default_build(
     if storage.source_roots.is_empty() {
         storage.syntax_trees.set_primary_source(admitted.source_id);
     }
-    let parsed =
-        SourceInput([admitted].into_iter().collect()).append(&mut storage.syntax_trees, timings)?;
+    let parsed = parse_admitted(
+        storage,
+        [admitted].into_iter().collect(),
+        timings,
+        catalogue,
+    )?;
     let [unit] = parsed.sources.span_or_empty(parsed.batch) else {
         return Err(vec![
             Diagnostic::error("parser lost the core default Build source")
@@ -134,47 +137,7 @@ pub(super) fn append_build_prelude(
         namespaces.push((namespace, admitted.source_id));
         units.push(admitted);
     }
-    let lookup_keys: Vec<(PathBuf, Arc<str>)> = units
-        .iter()
-        .map(|unit| (unit.path.clone(), Arc::clone(&unit.source)))
-        .collect();
-    let mut retained_units =
-        crate::source::source_imports::parsed_unit_table::lookup_parsed_units(&lookup_keys);
-    let missing: Vec<usize> = retained_units
-        .iter()
-        .enumerate()
-        .filter_map(|(i, slot)| slot.is_none().then_some(i))
-        .collect();
-    if !missing.is_empty() {
-        let to_parse: source_admission::LoadedSources = missing
-            .iter()
-            .enumerate()
-            .map(|(offset, &i)| source_admission::LoadedSource {
-                source_id: source_text::SourceId(usize::MAX - offset),
-                path: units[i].path.clone(),
-                source: Arc::clone(&units[i].source),
-                origin: units[i].origin,
-                scope: units[i].scope,
-            })
-            .collect();
-        let freshly_parsed = SourceInput(to_parse).into_parsed_units(timings)?;
-        let mut to_retain = Vec::with_capacity(missing.len());
-        for (i, parsed_unit) in missing.into_iter().zip(freshly_parsed) {
-            let parsed_unit = Arc::new(parsed_unit);
-            to_retain.push((
-                units[i].path.clone(),
-                Arc::clone(&units[i].source),
-                Arc::clone(&parsed_unit),
-            ));
-            retained_units[i] = Some(parsed_unit);
-        }
-        crate::source::source_imports::parsed_unit_table::retain_parsed_units(to_retain);
-    }
-    let parsed = SourceInput(units.into_iter().collect()).append_reusing_arcs(
-        &mut storage.syntax_trees,
-        timings,
-        retained_units,
-    )?;
+    let parsed = parse_admitted(storage, units.into_iter().collect(), timings, catalogue)?;
     let mut package_requests = Vec::new();
     let discovered = routing.discover(&parsed, storage, &mut package_requests)?;
     storage.attach_parsed(parsed);

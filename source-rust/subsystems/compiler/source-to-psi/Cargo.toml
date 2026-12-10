@@ -57,6 +57,7 @@ bignum = { path = "../../../foundation/bignum" }
 arena = { path = "../../../foundation/arena" }
 record-storage = { path = "../../../foundation/record-storage" }
 diagnostics = { path = "../../../foundation/diagnostics" }
+wire = { path = "../../../foundation/wire" }
 worker-budget = { path = "../foundation/worker-budget" }
 language-core = { path = "../foundation/language-core" }
 layout-plans = { path = "../psi/layouts/geometry" }

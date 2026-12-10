@@ -202,7 +202,11 @@ impl SourceStorage {
         &self.default_package_root
     }
 
-    fn nested_package_roots(&self, root: &Path) -> Vec<PathBuf> {
+    fn nested_package_roots(
+        &self,
+        root: &Path,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Vec<PathBuf> {
         let parent = self
             .package_roots
             .iter()
@@ -235,7 +239,7 @@ impl SourceStorage {
                     && let Some(package_dir) = path.parent()
                     && package_dir != root
                     && !nested.iter().any(|existing| existing == package_dir)
-                    && self.is_nested_build_entry(&path)
+                    && self.is_nested_build_entry(&path, catalogue)
                 {
                     nested.push(package_dir.to_path_buf());
                 }
@@ -244,42 +248,37 @@ impl SourceStorage {
         nested
     }
 
-    fn is_nested_build_entry(&self, path: &Path) -> bool {
+    fn is_nested_build_entry(
+        &self,
+        path: &Path,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> bool {
         let Ok(source) = self.filesystem.read_to_string(path) else {
             return false;
         };
-        if let Some(retained) = super::parsed_unit_table::lookup_parsed_unit(path, &source) {
-            return retained.free_machines("build").next().is_some();
-        }
         let unit = source_admission::LoadedSource {
-            source_id: source_text::SourceId(usize::MAX),
             path: path.to_path_buf(),
-            source: std::sync::Arc::clone(&source),
-            origin: None,
-            scope: source_provenance::DependencyScope::Build,
-        };
-        let Some(parsed) = source_compiler::SourceInput([unit].into_iter().collect())
-            .into_parsed_units(&mut artifacts::compile_timings::CompileTimings::default())
-            .ok()
-            .and_then(|mut units| units.pop())
-        else {
-            return false;
-        };
-        let is_entry = parsed.free_machines("build").next().is_some();
-        super::parsed_unit_table::retain_parsed_units(vec![(
-            path.to_path_buf(),
             source,
-            std::sync::Arc::new(parsed),
-        )]);
-        is_entry
+            scope: source_provenance::DependencyScope::Build,
+            ..Default::default()
+        };
+        catalogue
+            .parsed_units(
+                &[unit],
+                &mut artifacts::compile_timings::CompileTimings::default(),
+            )
+            .is_ok_and(|units| units[0].free_machines("build").next().is_some())
     }
 
     /// A named Product checks every declaration owned by its subject, including
     /// modules that no entry imports. Units already checked under Build authority
     /// enter Product scope only through its normal entry and import requests.
-    pub(crate) fn product_subject_sources(&self) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+    pub(crate) fn product_subject_sources(
+        &self,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         let root = &self.default_package_root;
-        let nested_packages = self.nested_package_roots(root);
+        let nested_packages = self.nested_package_roots(root, catalogue);
         let build_units = self
             .sources
             .selected_files()
@@ -335,7 +334,7 @@ impl SourceStorage {
             }
             let excluded = nested_by_root
                 .entry(root.clone())
-                .or_insert_with(|| self.nested_package_roots(&root))
+                .or_insert_with(|| self.nested_package_roots(&root, catalogue))
                 .clone();
             let paths = self.package_roots.operator_family_sources(
                 &root,

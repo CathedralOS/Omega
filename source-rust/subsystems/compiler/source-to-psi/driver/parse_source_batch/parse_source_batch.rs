@@ -4,6 +4,7 @@
 mod batch;
 mod import_advisories;
 mod parsed_files;
+mod parsed_unit_table;
 mod toolchain_store;
 pub use import_advisories::FileImportAdvisories;
 pub use parsed_files::{
@@ -22,200 +23,50 @@ use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 #[derive(Default)]
 pub struct CompilationSources {
     pub admission: crate::source_inputs::SourceCatalogue,
-    parsed: std::collections::HashMap<std::path::PathBuf, std::sync::Arc<RetainedSourceParse>>,
+    parsed: parsed_unit_table::ParsedUnitTable,
 }
 
 impl CompilationSources {
-    /// Drop cached per-file syntax trees once assembled into `AssembledSyntax`.
-    pub fn clear_parsed(&mut self) {
-        self.parsed.clear();
-        self.parsed.shrink_to_fit();
-    }
-
-    pub fn retain_parse(
-        &mut self,
-        path: &std::path::Path,
-        unit: &std::sync::Arc<RetainedSourceParse>,
-    ) {
-        self.parsed.insert(path.to_owned(), unit.clone());
-    }
-
-    /// Look up an already-cached parse for `path` without populating the cache.
     pub fn lookup_cached_parse(
         &self,
-        path: &std::path::Path,
-        expected_source: &str,
+        file: &LoadedSource,
     ) -> Option<std::sync::Arc<RetainedSourceParse>> {
-        self.parsed
-            .get(path)
-            .filter(|unit| unit.source().as_ref() == expected_source)
-            .cloned()
+        self.parsed.cached_parse(file)
     }
 
-    /// Remove and return a cached parse for `path` when its bytes match `expected_source`,
-    /// enabling zero-copy in-place relocation when the caller is the sole owner.
-    pub fn take_parse(
-        &mut self,
-        path: &std::path::Path,
-        expected_source: &str,
-    ) -> Option<std::sync::Arc<RetainedSourceParse>> {
-        let matches = self
-            .parsed
-            .get(path)
-            .is_some_and(|unit| unit.source().as_ref() == expected_source);
-        if matches {
-            self.parsed.remove(path)
-        } else {
-            None
-        }
-    }
-
-    /// Resolve retained parses for `SourceOrigin::Toolchain` files (reusing or populating
-    /// the toolchain parse store) while leaving non-toolchain slots as `None` so callers
-    /// can move uniquely owned units or parse fresh user files directly into shared pages.
+    /// Parse toolchain files through this invocation's table, leaving other
+    /// slots available for direct parsing or reuse from package discovery.
     pub fn toolchain_parsed_units(
         &mut self,
         files: &[LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<Option<std::sync::Arc<RetainedSourceParse>>>, Vec<Diagnostic>> {
-        let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = files
+        let (positions, toolchain): (Vec<_>, Vec<_>) = files
             .iter()
-            .map(|file| {
-                if file
-                    .origin
+            .enumerate()
+            .filter(|(_, file)| {
+                file.origin
                     .is_some_and(source_files::SourceOrigin::is_toolchain)
-                {
-                    self.parsed
-                        .get(&file.path)
-                        .filter(|unit| {
-                            std::sync::Arc::ptr_eq(unit.source(), &file.source)
-                                || unit.source() == &file.source
-                        })
-                        .cloned()
-                } else {
-                    None
-                }
             })
-            .collect();
-        let lookup_requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
-            .iter()
-            .enumerate()
-            .filter(|(i, file)| {
-                units[*i].is_none()
-                    && file
-                        .origin
-                        .is_some_and(source_files::SourceOrigin::is_toolchain)
-            })
-            .map(|(i, file)| (i, file.origin, file.source.as_ref()))
-            .collect();
-        if !lookup_requests.is_empty() {
-            toolchain_store::load_retained_parses(&lookup_requests, &mut units);
-            for &(i, _, _) in &lookup_requests {
-                if let Some(unit) = &units[i] {
-                    self.parsed
-                        .insert(files[i].path.clone(), std::sync::Arc::clone(unit));
-                }
-            }
-        }
-        let missing: Vec<usize> = files
-            .iter()
-            .enumerate()
-            .filter_map(|(i, file)| {
-                (units[i].is_none()
-                    && file
-                        .origin
-                        .is_some_and(source_files::SourceOrigin::is_toolchain))
-                .then_some(i)
-            })
-            .collect();
-        if !missing.is_empty() {
-            let inputs = missing
-                .iter()
-                .map(|&i| LoadedSource {
-                    source_id: source_text::SourceId(usize::MAX - i),
-                    ..files[i].clone()
-                })
-                .collect();
-            let parsed_missing: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing
-                .into_iter()
-                .zip(SourceInput(inputs).into_parsed_units(timings)?)
-                .map(|(i, unit)| (i, std::sync::Arc::new(unit)))
-                .collect();
-            let to_store: Vec<(
-                Option<source_files::SourceOrigin>,
-                &str,
-                &std::sync::Arc<RetainedSourceParse>,
-            )> = parsed_missing
-                .iter()
-                .map(|(i, unit)| (files[*i].origin, files[*i].source.as_ref(), unit))
-                .collect();
-            toolchain_store::store_retained_parses(&to_store);
-            for (i, unit) in parsed_missing {
-                self.parsed.insert(files[i].path.clone(), unit.clone());
-                units[i] = Some(unit);
-            }
+            .unzip();
+        let mut units = vec![None; files.len()];
+        for (index, unit) in positions
+            .into_iter()
+            .zip(self.parsed.parse(&toolchain, timings)?)
+        {
+            units[index] = Some(unit);
         }
         Ok(units)
     }
 
-    /// Different stages supply their own origins, roots and bindings. Only a
-    /// file's syntax can move between them on the strength of identical bytes.
+    /// Retain independent syntax for later use by another stage or package.
     pub fn parsed_units(
         &mut self,
         files: &[LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<std::sync::Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        let mut units: Vec<_> = files
-            .iter()
-            .map(|file| {
-                self.parsed
-                    .get(&file.path)
-                    .filter(|unit| unit.source() == &file.source)
-                    .cloned()
-            })
-            .collect();
-        let lookup_requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
-            .iter()
-            .enumerate()
-            .map(|(i, file)| (i, file.origin, file.source.as_ref()))
-            .collect();
-        toolchain_store::load_retained_parses(&lookup_requests, &mut units);
-        let missing: Vec<_> = units
-            .iter()
-            .enumerate()
-            .filter_map(|(i, unit)| unit.is_none().then_some(i))
-            .collect();
-        if !missing.is_empty() {
-            let inputs = missing
-                .iter()
-                .map(|&i| LoadedSource {
-                    source_id: source_text::SourceId(usize::MAX - i),
-                    ..files[i].clone()
-                })
-                .collect();
-            let parsed_missing: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing
-                .into_iter()
-                .zip(SourceInput(inputs).into_parsed_units(timings)?)
-                .map(|(i, unit)| (i, std::sync::Arc::new(unit)))
-                .collect();
-            let to_store: Vec<(
-                Option<source_files::SourceOrigin>,
-                &str,
-                &std::sync::Arc<RetainedSourceParse>,
-            )> = parsed_missing
-                .iter()
-                .map(|(i, unit)| (files[*i].origin, files[*i].source.as_ref(), unit))
-                .collect();
-            toolchain_store::store_retained_parses(&to_store);
-            for (i, unit) in parsed_missing {
-                self.parsed.insert(files[i].path.clone(), unit.clone());
-                units[i] = Some(unit);
-            }
-        }
-        Ok(units
-            .into_iter()
-            .map(|unit| unit.expect("each source has its parsed unit"))
-            .collect())
+        self.parsed
+            .parse(&files.iter().collect::<Vec<_>>(), timings)
     }
 }
 

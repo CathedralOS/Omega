@@ -3,7 +3,7 @@
 use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
-use crate::{CompileTimings, SourceInput, SourceSyntax};
+use crate::{CompilationSources, CompileTimings, SourceInput, SourceSyntax};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
 use source_text::SourceId;
@@ -24,6 +24,35 @@ impl ParsedStageSources {
         roots: Vec<SourceId>,
         imports: Vec<SourceScopedTopLevelBinding>,
     ) -> Result<Self, Vec<Diagnostic>> {
+        Self::parse_using(files, roots, imports, |input, syntax, timings| {
+            input.append_with_toolchain_store(syntax, timings)
+        })
+    }
+
+    /// Parse a new source selection with the current invocation's toolchain units.
+    pub fn parse_in_compilation(
+        files: Arc<SourceMap>,
+        roots: Vec<SourceId>,
+        imports: Vec<SourceScopedTopLevelBinding>,
+        catalogue: &mut CompilationSources,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::parse_using(files, roots, imports, |input, syntax, timings| {
+            let files = input.0.sources.span_or_empty(input.0.batch);
+            let retained = catalogue.toolchain_parsed_units(files, timings)?;
+            input.append_reusing_arcs(syntax, timings, retained)
+        })
+    }
+
+    fn parse_using(
+        files: Arc<SourceMap>,
+        roots: Vec<SourceId>,
+        imports: Vec<SourceScopedTopLevelBinding>,
+        append: impl FnOnce(
+            SourceInput,
+            &mut SourceSyntax,
+            &mut CompileTimings,
+        ) -> Result<crate::ParsedSourceBatch, Vec<Diagnostic>>,
+    ) -> Result<Self, Vec<Diagnostic>> {
         let primary = roots.first().copied().ok_or_else(|| {
             vec![
                 Diagnostic::error("stage has no root source")
@@ -41,8 +70,11 @@ impl ParsedStageSources {
             })
             .collect();
         let mut syntax = SourceSyntax::new(primary);
-        SourceInput(loaded)
-            .append_with_toolchain_store(&mut syntax, &mut CompileTimings::default())?;
+        append(
+            SourceInput(loaded),
+            &mut syntax,
+            &mut CompileTimings::default(),
+        )?;
         Ok(Self {
             syntax,
             files,
