@@ -1,0 +1,176 @@
+// Unit & parity tests for `indices.omg`.
+
+use indices.omg as idx;
+use owner_rows.omg as osr;
+
+public data IndicesModulesBufs {
+    pairs: [|idx|::ModuleMemberPair; 64];
+    roster: |idx|::ModuleChildRoster;
+    files: [|idx|::ImportCandidateFile; 64];
+}
+
+public trait IndicesModulesTests {
+    machine run(
+        bufs: @mutable IndicesModulesBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data IndicesModulesTestFn = machine(bufs: @mutable IndicesModulesBufs) crashes? Trap terminates?;
+
+public machine with_indices_modules_bufs<const Test: IndicesModulesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: IndicesModulesBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_module_child_roster_grouping_and_lookup(
+    bufs: @mutable IndicesModulesBufs
+)
+    satisfies IndicesModulesTests::run
+    crashes? Trap
+    terminates?
+{
+    let m1: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 };
+    let m2: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 5u32, generation: 1u32 };
+    let m2_gen2: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 5u32, generation: 2u32 };
+    let missing: |osr|::OwnerKey = |osr|::OwnerKey { arena_index: 9u32, generation: 1u32 };
+
+    // Interleaved out-of-order pairs: m2->10, m1->20, m2->11, m2_gen2->30, m1->21.
+    bufs.pairs[0u64] = |idx|::ModuleMemberPair {
+        module_key: m2,
+        member_key: |osr|::OwnerKey { arena_index: 10u32, generation: 1u32 }
+    };
+    bufs.pairs[1u64] = |idx|::ModuleMemberPair {
+        module_key: m1,
+        member_key: |osr|::OwnerKey { arena_index: 20u32, generation: 1u32 }
+    };
+    bufs.pairs[2u64] = |idx|::ModuleMemberPair {
+        module_key: m2,
+        member_key: |osr|::OwnerKey { arena_index: 11u32, generation: 1u32 }
+    };
+    bufs.pairs[3u64] = |idx|::ModuleMemberPair {
+        module_key: m2_gen2,
+        member_key: |osr|::OwnerKey { arena_index: 30u32, generation: 1u32 }
+    };
+    bufs.pairs[4u64] = |idx|::ModuleMemberPair {
+        module_key: m1,
+        member_key: |osr|::OwnerKey { arena_index: 21u32, generation: 1u32 }
+    };
+
+    |idx|::mcr_from_members(@mutable bufs.pairs, 5u64, @mutable bufs.roster);
+    require_true(bufs.roster.module_len == 3u64);
+    require_true(bufs.roster.child_len == 5u64);
+
+    // m1 preserves exact roster order [20, 21].
+    let r1: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m1);
+    require_true(r1.start == 0u64 && r1.end == 2u64);
+    require_true(bufs.roster.children[0u64].arena_index == 20u32 && bufs.roster.children[1u64].arena_index == 21u32);
+
+    // m2 preserves exact roster order [10, 11], distinct from m2_gen2 [30].
+    let r2: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m2);
+    require_true(r2.start == 2u64 && r2.end == 4u64);
+    require_true(bufs.roster.children[2u64].arena_index == 10u32 && bufs.roster.children[3u64].arena_index == 11u32);
+
+    let r2g: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m2_gen2);
+    require_true(r2g.start == 4u64 && r2g.end == 5u64);
+    require_true(bufs.roster.children[4u64].arena_index == 30u32);
+
+    // Negative twin: absent module returns empty range.
+    let rm: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, missing);
+    require_true(rm.start == rm.end);
+}
+
+public machine test_file_import_single_pass_selection(
+    bufs: @mutable IndicesModulesBufs
+)
+    satisfies IndicesModulesTests::run
+    crashes? Trap
+    terminates?
+{
+    // File 0: package 7, scope 1, hash 500 (selected)
+    // File 1: package 7, scope 2, hash 500 (selected — different scope)
+    // File 2: package 7, scope 2, hash 600 (selected — unique cross-scope)
+    // File 3: package 7, scope 2, hash 700 (selected — duplicate cross-scope A)
+    // File 4: package 7, scope 3, hash 700 (selected — duplicate cross-scope B)
+    bufs.files[0u64] = |idx|::ImportCandidateFile {
+        source_id: 10u32,
+        selected: true,
+        owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+        package_id: 7u64,
+        dependency_scope: 1u8,
+        logical_name_hash: 500u64,
+        is_package_root: false
+    };
+    bufs.files[1u64] = |idx|::ImportCandidateFile {
+        source_id: 11u32,
+        selected: true,
+        owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+        package_id: 7u64,
+        dependency_scope: 2u8,
+        logical_name_hash: 500u64,
+        is_package_root: false
+    };
+    bufs.files[2u64] = |idx|::ImportCandidateFile {
+        source_id: 12u32,
+        selected: true,
+        owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+        package_id: 7u64,
+        dependency_scope: 2u8,
+        logical_name_hash: 600u64,
+        is_package_root: false
+    };
+    bufs.files[3u64] = |idx|::ImportCandidateFile {
+        source_id: 13u32,
+        selected: true,
+        owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+        package_id: 7u64,
+        dependency_scope: 2u8,
+        logical_name_hash: 700u64,
+        is_package_root: false
+    };
+    bufs.files[4u64] = |idx|::ImportCandidateFile {
+        source_id: 14u32,
+        selected: true,
+        owner_kind: |idx|::IMPORT_OWNER_PACKAGE,
+        package_id: 7u64,
+        dependency_scope: 3u8,
+        logical_name_hash: 700u64,
+        is_package_root: false
+    };
+
+    // Unique same-scope tie-break wins over another scope's match.
+    let hit_same: |idx|::ImportSelectResult = |idx|::select_file_import_target(@bufs.files, 5u64, |idx|::IMPORT_OWNER_PACKAGE, 7u64, 1u8, 500u64);
+    require_true(hit_same.found && hit_same.source_id == 10u32);
+
+    // Unique cross-scope match succeeds when same-scope has 0 candidates.
+    let hit_cross: |idx|::ImportSelectResult = |idx|::select_file_import_target(@bufs.files, 5u64, |idx|::IMPORT_OWNER_PACKAGE, 7u64, 1u8, 600u64);
+    require_true(hit_cross.found && hit_cross.source_id == 12u32);
+
+    // Negative twins: 2 cross-scope candidates with 0 same-scope is ambiguous; absent hash fails.
+    let ambig: |idx|::ImportSelectResult = |idx|::select_file_import_target(@bufs.files, 5u64, |idx|::IMPORT_OWNER_PACKAGE, 7u64, 1u8, 700u64);
+    let miss: |idx|::ImportSelectResult = |idx|::select_file_import_target(@bufs.files, 5u64, |idx|::IMPORT_OWNER_PACKAGE, 7u64, 1u8, 999u64);
+    require_true(!ambig.found);
+    require_true(!miss.found);
+}
