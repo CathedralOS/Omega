@@ -56,23 +56,21 @@ public machine package_key_zero(
 
 public machine package_key_is_valid(
     key: PackageKeyIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     any_nonzero(key.digest, 0u64)
 
     machine any_nonzero(
-        d: [u8; 32],
-        i: u64
+        digest_bytes: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match d[i] != 0u8 {
+                match digest_bytes[byte_index] != 0u8 {
                     true -> true,
-                    _ -> any_nonzero(d, i + 1u64)
+                    _ -> any_nonzero(digest_bytes, byte_index + 1u64)
                 },
             _ -> false
         }
@@ -82,23 +80,21 @@ public machine package_key_is_valid(
 public machine package_key_eq(
     a: PackageKeyIdentity,
     b: PackageKeyIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     cmp_loop(a.digest, b.digest, 0u64)
 
     machine cmp_loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp_loop(a, b, i + 1u64),
+                match left[byte_index] == right[byte_index] {
+                    true -> cmp_loop(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -110,27 +106,25 @@ public machine package_key_eq(
 public machine package_key_cmp(
     a: PackageKeyIdentity,
     b: PackageKeyIdentity
-) -> i8
-    terminates?
-{
+) -> i8 {
     cmp_loop(a.digest, b.digest, 0u64)
 
     machine cmp_loop(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
     ) -> i8
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] < b[i] {
+                match left[byte_index] < right[byte_index] {
                     true -> -1i8,
                     _ ->
-                        match a[i] > b[i] {
+                        match left[byte_index] > right[byte_index] {
                             true -> 1i8,
-                            _ -> cmp_loop(a, b, i + 1u64)
+                            _ -> cmp_loop(left, right, byte_index + 1u64)
                         }
                 },
             _ -> 0i8
@@ -140,9 +134,7 @@ public machine package_key_cmp(
 
 public machine canonical_component_valid(
     component: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match component.length == 0u64 {
         true -> false,
         _ ->
@@ -157,18 +149,18 @@ public machine canonical_component_valid(
     }
 
     machine no_separators(
-        s: @[u8],
-        i: u64
+        component_bytes: @[u8],
+        byte_index: u64
     ) -> bool
-        requires i <= s.length
-        terminates?
+        requires byte_index <= component_bytes.length
+        terminates by component_bytes.length - byte_index
     {
-        transition i < s.length {
+        transition byte_index < component_bytes.length {
             true -> {
-                let b: u8 = s[i];
-                match b == 47u8 || b == 92u8 {
+                let byte_val: u8 = component_bytes[byte_index];
+                match byte_val == 47u8 || byte_val == 92u8 {
                     true -> false,
-                    _ -> no_separators(s, i + 1u64)
+                    _ -> no_separators(component_bytes, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -182,9 +174,7 @@ public machine validate_consumed_unit(
     has_namespace: bool,
     namespace_len: u64,
     comp_lens: @[u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let coords_status: u8 = match kind {
         0u8 ->
             match has_package && !has_namespace {
@@ -229,16 +219,16 @@ public machine validate_consumed_unit(
 
     machine check_nonempty(
         lens: @[u64],
-        i: u64
+        component_index: u64
     ) -> u8
-        requires i <= lens.length
-        terminates?
+        requires component_index <= lens.length
+        terminates by lens.length - component_index
     {
-        transition i < lens.length {
+        transition component_index < lens.length {
             true ->
-                match lens[i] == 0u64 {
+                match lens[component_index] == 0u64 {
                     true -> UNIT_ERR_NONCANONICAL_PATH,
-                    _ -> check_nonempty(lens, i + 1u64)
+                    _ -> check_nonempty(lens, component_index + 1u64)
                 },
             _ -> UNIT_OK
         }
@@ -249,9 +239,7 @@ machine write_field(
     out: @mutable [u8],
     pos: u64,
     src: @[u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, src.length);
     match r1.ok {
         true -> |cb|::write_bytes(out, r1.next_pos, src),
@@ -275,7 +263,6 @@ public machine append_canonical_consumed_unit(
 ) -> ConsumedUnitEncodeResult
     requires start_pos <= out.length
     requires comp_starts.length == comp_lens.length
-    terminates?
 {
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
     match valid != UNIT_OK {
@@ -336,9 +323,7 @@ public machine append_canonical_consumed_unit(
         pos: u64,
         has_pkg: bool,
         pkg: PackageKeyIdentity
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         match has_pkg {
             true -> {
                 let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
@@ -356,9 +341,7 @@ public machine append_canonical_consumed_unit(
         pos: u64,
         has_ns: bool,
         ns: @[u8]
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         match has_ns {
             true -> {
                 let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
@@ -377,21 +360,21 @@ public machine append_canonical_consumed_unit(
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
-        i: u64
+        component_index: u64
     ) -> |cb|::WriteResult
-        requires i <= starts.length && starts.length == lens.length
-        terminates?
+        requires component_index <= starts.length && starts.length == lens.length
+        terminates by starts.length - component_index
     {
-        transition i < starts.length {
+        transition component_index < starts.length {
             true -> {
-                let s: u64 = starts[i];
-                let l: u64 = lens[i];
-                match s <= 1048576u64 && l <= 1048576u64 && s + l <= pool.length {
+                let comp_start: u64 = starts[component_index];
+                let comp_len: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
                     true -> {
-                        let e: u64 = s + l;
-                        let wr: |cb|::WriteResult = write_field(out, pos, @pool[s..e]);
+                        let comp_end: u64 = comp_start + comp_len;
+                        let wr: |cb|::WriteResult = write_field(out, pos, @pool[comp_start..comp_end]);
                         match wr.ok {
-                            true -> write_comps(out, wr.next_pos, pool, starts, lens, i + 1u64),
+                            true -> write_comps(out, wr.next_pos, pool, starts, lens, component_index + 1u64),
                             _ -> wr
                         }
                     },
@@ -406,18 +389,14 @@ public machine append_canonical_consumed_unit(
 public machine source_content_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     source: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_content(enc, @SOURCE_CONTENT_DOMAIN[..], source)
 }
 
 public machine toolchain_source_revision_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     custody_entry: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_content(enc, @TOOLCHAIN_REVISION_DOMAIN[..], custody_entry)
 }
 
@@ -430,7 +409,6 @@ public machine toolchain_owned_identity_digest(
     source: @[u8]
 ) -> DigestResult
     requires comp_starts.length == comp_lens.length
-    terminates?
 {
     match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
         true -> DigestResult { ok: false, digest: zero_digest() },
@@ -466,21 +444,21 @@ public machine toolchain_owned_identity_digest(
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
-        i: u64,
+        component_index: u64,
         acc: u64
     ) -> u64
-        requires i <= starts.length && starts.length == lens.length && acc <= 1048576u64
-        terminates?
+        requires component_index <= starts.length && starts.length == lens.length && acc <= 1048576u64
+        terminates by starts.length - component_index
     {
-        transition i < starts.length {
+        transition component_index < starts.length {
             true -> {
-                let s: u64 = starts[i];
-                let l: u64 = lens[i];
-                match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length && acc + 8u64 + l <= 1048576u64 {
+                let comp_start: u64 = starts[component_index];
+                let comp_len: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && comp_len <= 65536u64 && comp_start + comp_len <= pool.length && acc + 8u64 + comp_len <= 1048576u64 {
                     true -> {
-                        let e: u64 = s + l;
-                        match canonical_component_valid(@pool[s..e]) {
-                            true -> validate_and_sum_comps(pool, starts, lens, i + 1u64, acc + 8u64 + l),
+                        let comp_end: u64 = comp_start + comp_len;
+                        match canonical_component_valid(@pool[comp_start..comp_end]) {
+                            true -> validate_and_sum_comps(pool, starts, lens, component_index + 1u64, acc + 8u64 + comp_len),
                             _ -> 0u64
                         }
                     },
@@ -496,20 +474,20 @@ public machine toolchain_owned_identity_digest(
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
-        i: u64
+        component_index: u64
     )
-        requires i <= starts.length && starts.length == lens.length
-        terminates?
+        requires component_index <= starts.length && starts.length == lens.length
+        terminates by starts.length - component_index
     {
-        transition i < starts.length {
+        transition component_index < starts.length {
             true -> {
-                let s: u64 = starts[i];
-                let l: u64 = lens[i];
-                match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length {
+                let comp_start: u64 = starts[component_index];
+                let comp_len: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && comp_len <= 65536u64 && comp_start + comp_len <= pool.length {
                     true -> {
-                        let e: u64 = s + l;
-                        |dde|::dde_bytes(enc, @pool[s..e]);
-                        hash_comps(enc, pool, starts, lens, i + 1u64)
+                        let comp_end: u64 = comp_start + comp_len;
+                        |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
+                        hash_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
                     _ -> {
                     }
@@ -526,9 +504,7 @@ public machine entry_contract_digest(
     manifest: @[u8],
     relative_source: @[u8],
     source: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let empty_domain: [u8; 0] = [];
     |dde|::dde_init(enc, @empty_domain[..]);
     |dde|::dde_bytes(enc, @ENTRY_CONTRACT_DOMAIN[..]);
