@@ -1753,48 +1753,54 @@ impl Denotation {
     }
 }
 
-fn closed_opaque_binary_op_value(op: IntegerOperation, lv: BigInt, rv: BigInt) -> Option<BigInt> {
-    let scalar = match op {
+fn closed_opaque_binary_op_value(
+    operation: IntegerOperation,
+    left_value: BigInt,
+    right_value: BigInt,
+) -> Option<BigInt> {
+    let operation_term = match operation {
         IntegerOperation::Arith(
             policy @ (ArithPolicy::Wrapping | ArithPolicy::Saturating),
             kind @ (ArithKind::Add | ArithKind::Sub | ArithKind::Mul),
-            ty,
+            integer_type,
         ) => {
-            let l = Box::new(ScalarTerm::integer_literal(ty, lv).ok()?);
-            let r = Box::new(ScalarTerm::integer_literal(ty, rv).ok()?);
+            let left_operand =
+                Box::new(ScalarTerm::integer_literal(integer_type, left_value).ok()?);
+            let right_operand =
+                Box::new(ScalarTerm::integer_literal(integer_type, right_value).ok()?);
             match (policy, kind) {
                 (ArithPolicy::Wrapping, ArithKind::Add) => ScalarTerm::WrappingIntegerAdd {
-                    scalar_type: ty,
-                    left: l,
-                    right: r,
+                    scalar_type: integer_type,
+                    left: left_operand,
+                    right: right_operand,
                 },
                 (ArithPolicy::Wrapping, ArithKind::Sub) => ScalarTerm::WrappingIntegerSubtract {
-                    scalar_type: ty,
-                    left: l,
-                    right: r,
+                    scalar_type: integer_type,
+                    left: left_operand,
+                    right: right_operand,
                 },
                 (ArithPolicy::Wrapping, ArithKind::Mul) => ScalarTerm::WrappingIntegerMultiply {
-                    scalar_type: ty,
-                    left: l,
-                    right: r,
+                    scalar_type: integer_type,
+                    left: left_operand,
+                    right: right_operand,
                 },
                 (ArithPolicy::Saturating, ArithKind::Add) => ScalarTerm::SaturatingIntegerAdd {
-                    scalar_type: ty,
-                    left: l,
-                    right: r,
+                    scalar_type: integer_type,
+                    left: left_operand,
+                    right: right_operand,
                 },
                 (ArithPolicy::Saturating, ArithKind::Sub) => {
                     ScalarTerm::SaturatingIntegerSubtract {
-                        scalar_type: ty,
-                        left: l,
-                        right: r,
+                        scalar_type: integer_type,
+                        left: left_operand,
+                        right: right_operand,
                     }
                 }
                 (ArithPolicy::Saturating, ArithKind::Mul) => {
                     ScalarTerm::SaturatingIntegerMultiply {
-                        scalar_type: ty,
-                        left: l,
-                        right: r,
+                        scalar_type: integer_type,
+                        left: left_operand,
+                        right: right_operand,
                     }
                 }
                 _ => return None,
@@ -1802,34 +1808,38 @@ fn closed_opaque_binary_op_value(op: IntegerOperation, lv: BigInt, rv: BigInt) -
         }
         IntegerOperation::Shift(
             shift @ (ShiftOp::WrapShl | ShiftOp::WrapShr | ShiftOp::ExactShr),
-            vt,
-            ct,
+            shift_value_type,
+            shift_count_type,
         ) => {
-            let v = Box::new(ScalarTerm::integer_literal(vt, lv).ok()?);
-            let c = Box::new(ScalarTerm::integer_literal(ct, rv).ok()?);
+            let value_operand =
+                Box::new(ScalarTerm::integer_literal(shift_value_type, left_value).ok()?);
+            let count_operand =
+                Box::new(ScalarTerm::integer_literal(shift_count_type, right_value).ok()?);
             match shift {
                 ShiftOp::WrapShl => ScalarTerm::WrappingIntegerShiftLeft {
-                    value_type: vt,
-                    count_type: ct,
-                    value: v,
-                    count: c,
+                    value_type: shift_value_type,
+                    count_type: shift_count_type,
+                    value: value_operand,
+                    count: count_operand,
                 },
                 ShiftOp::WrapShr => ScalarTerm::WrappingIntegerShiftRight {
-                    value_type: vt,
-                    count_type: ct,
-                    value: v,
-                    count: c,
+                    value_type: shift_value_type,
+                    count_type: shift_count_type,
+                    value: value_operand,
+                    count: count_operand,
                 },
                 ShiftOp::ExactShr => ScalarTerm::ExactIntegerShiftRight {
-                    value_type: vt,
-                    count_type: ct,
-                    value: v,
-                    count: c,
+                    value_type: shift_value_type,
+                    count_type: shift_count_type,
+                    value: value_operand,
+                    count: count_operand,
                 },
                 ShiftOp::ExactShl => return None,
             }
         }
         _ => return None,
     };
-    scalar.integer_big().map(|(_, v)| v)
+    operation_term
+        .integer_big()
+        .map(|(_, integer_value)| integer_value)
 }
