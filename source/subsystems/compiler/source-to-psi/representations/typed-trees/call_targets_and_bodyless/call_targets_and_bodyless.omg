@@ -1,0 +1,269 @@
+// Pure-Omega port of typed-trees applied call-target selection, retained
+// static application argument ordering, and bodyless declaration invocation
+// authentication invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/selection/call_targets.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/selection/declaration_invocations.rs`
+
+public const INVALID_SYM: u32 = 0u32;
+
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_MACHINE: u8 = 1u8;
+public const KIND_STATE: u8 = 2u8;
+public const KIND_MACHINE_PARAMETER: u8 = 3u8;
+
+public const TARGET_NONE: u8 = 0u8;
+public const TARGET_RESOLVED: u8 = 1u8;
+public const TARGET_ERROR: u8 = 2u8;
+
+public const BINDING_STATIC: u8 = 0u8;
+public const BINDING_RUNTIME_VALUE: u8 = 1u8;
+
+public data CallTargetPacket [copy] {
+    parameter: u32;
+    parameter_kind: u8;
+    has_provider: bool;
+    provider_target: u32;
+    has_supplied: bool;
+    supplied_target: u32;
+    supplied_has_name: bool;
+    supplied_has_app: bool;
+    has_type_ref: bool;
+    type_ref_is_named: bool;
+    type_ref_target: u32;
+    selected_kind: u8;
+    machine_entry_state: u32;
+    attached_data_symbol: u32;
+    attached_data_has_name: bool;
+}
+
+public data CallTargetResolution [copy] {
+    status: u8;
+    target: u32;
+    attached_data: u32;
+}
+
+public data SelectedAppArityPacket [copy] {
+    owner_valid: bool;
+    configured_has_member: bool;
+    explicit_arg_count: u64;
+    local_arg_count: u64;
+    declared_type_param_count: u64;
+    declared_bound_count: u64;
+    explicit_lifetime_count: u64;
+    declared_lifetime_count: u64;
+}
+
+public data RetainedBindingRow [copy] {
+    parameter: u32;
+    kind: u8;
+    payload: u32;
+}
+
+public data BodylessMatchPacket [copy] {
+    declaration_matches: bool;
+    application_matches: bool;
+    lexical_owner_valid_and_matches: bool;
+    binding_count: u64;
+    actual_binding_count: u64;
+    invocation_binding_count: u64;
+    source_type_param_count: u64;
+    arg_count: u64;
+    actual_arg_count: u64;
+    invocation_arg_count: u64;
+    lifetime_count: u64;
+    invocation_lifetime_count: u64;
+    signature_matches_source_or_template: bool;
+    lifetimes_equal: bool;
+    bindings_equal: bool;
+    source_equal: bool;
+    argument_identities_equal: bool;
+}
+
+// 1:1 port of `CallableApplication::selected_call_target`:
+// selects provider > supplied > named type reference, authenticates SymbolKind,
+// skips no-op self-parameter bindings without an explicit application, resolves
+// Machine symbols to their entry state, and validates attached-data names.
+public machine resolve_call_target_selection(
+    p: CallTargetPacket
+) -> CallTargetResolution
+    reaches none
+{
+    let none_res: CallTargetResolution = CallTargetResolution {
+        status: TARGET_NONE,
+        target: INVALID_SYM,
+        attached_data: INVALID_SYM
+    };
+    let err_res: CallTargetResolution = CallTargetResolution {
+        status: TARGET_ERROR,
+        target: INVALID_SYM,
+        attached_data: INVALID_SYM
+    };
+    match p.parameter != INVALID_SYM && p.parameter_kind == KIND_MACHINE_PARAMETER {
+        false -> none_res,
+        true -> {
+            let selected: u32 = match p.has_provider {
+                true -> p.provider_target,
+                false ->
+                    match p.has_supplied {
+                        true ->
+                            match p.supplied_has_name {
+                                true -> p.supplied_target,
+                                false -> INVALID_SYM
+                            },
+                        false ->
+                            match p.has_type_ref {
+                                false -> INVALID_SYM,
+                                true ->
+                                    match p.type_ref_is_named {
+                                        true -> p.type_ref_target,
+                                        false -> INVALID_SYM
+                                    }
+                            }
+                    }
+            };
+            let is_absent: bool = !p.has_provider && !p.has_supplied && !p.has_type_ref;
+            match is_absent {
+                true -> none_res,
+                false -> {
+                    let valid_kind: bool = p.selected_kind == KIND_MACHINE || p.selected_kind == KIND_STATE || p.selected_kind == KIND_MACHINE_PARAMETER;
+                    match selected != INVALID_SYM && valid_kind {
+                        false -> err_res,
+                        true ->
+                            match selected == p.parameter && (!p.has_supplied || !p.supplied_has_app) {
+                                true -> none_res,
+                                false -> {
+                                    let resolved_target: u32 = match p.selected_kind == KIND_MACHINE {
+                                        true -> p.machine_entry_state,
+                                        false -> selected
+                                    };
+                                    match resolved_target == INVALID_SYM {
+                                        true -> err_res,
+                                        false ->
+                                            match p.attached_data_symbol != INVALID_SYM && !p.attached_data_has_name {
+                                                true -> err_res,
+                                                false ->
+                                                    CallTargetResolution {
+                                                        status: TARGET_RESOLVED,
+                                                        target: resolved_target,
+                                                        attached_data: p.attached_data_symbol
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the upfront validation rules in
+// `CallableApplication::retain_selected_call_application`.
+public machine validate_selected_call_arity(
+    p: SelectedAppArityPacket
+) -> bool
+    reaches none
+{
+    let has_explicit: bool = p.explicit_arg_count > 0u64;
+    let has_local: bool = p.local_arg_count > 0u64;
+    match p.owner_valid && !p.configured_has_member && !(has_explicit && has_local) {
+        false -> false,
+        true -> {
+            let effective_args: u64 = match has_explicit {
+                true -> p.explicit_arg_count,
+                false -> p.local_arg_count
+            };
+            let lifetimes_ok: bool = p.explicit_lifetime_count == 0u64 || p.explicit_lifetime_count == p.declared_lifetime_count;
+            p.declared_type_param_count <= 1000000000u64 && p.declared_bound_count <= 1000000000u64 && effective_args == p.declared_type_param_count + p.declared_bound_count
+                && lifetimes_ok
+        }
+    }
+}
+
+// 1:1 port of `CallableApplication::retained_application_arguments`:
+// aligns declared parameter symbols with retained bindings (O(1) fast path at
+// matching index, fallback linear scan) and fails closed on missing parameters
+// or unclosed runtime values.
+public machine collect_ordered_retained_arguments(
+    declared_parameters: @[u32],
+    bindings: @[RetainedBindingRow],
+    out_payloads: @mutable [u32]
+) -> bool
+    reaches none
+{
+    match declared_parameters.length == out_payloads.length && bindings.length >= declared_parameters.length {
+        false -> false,
+        true -> fill(declared_parameters, bindings, out_payloads, 0u64)
+    }
+
+    machine find_binding(
+        bs: @[RetainedBindingRow],
+        param: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= bs.length
+        reaches none
+        terminates by bs.length - idx
+    {
+        match idx < bs.length {
+            false -> bs.length,
+            true ->
+                match bs[idx].parameter == param {
+                    true -> idx,
+                    false -> find_binding(bs, param, idx + 1u64)
+                }
+        }
+    }
+
+    machine fill(
+        params: @[u32],
+        bs: @[RetainedBindingRow],
+        dst: @mutable [u32],
+        idx: u64
+    ) -> bool
+        requires params.length == dst.length
+        requires idx <= params.length
+        reaches none
+        terminates by params.length - idx
+    {
+        match idx < params.length {
+            false -> true,
+            true -> {
+                let param: u32 = params[idx];
+                let slot: u64 = match idx < bs.length && bs[idx].parameter == param {
+                    true -> idx,
+                    false -> find_binding(bs, param, 0u64)
+                };
+                match slot < bs.length {
+                    false -> false,
+                    true -> {
+                        let row: RetainedBindingRow = bs[slot];
+                        match row.kind == BINDING_RUNTIME_VALUE {
+                            true -> false,
+                            false -> {
+                                dst[idx] = row.payload;
+                                fill(params, bs, dst, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::bodyless_application_matches` with cheap-first
+// structural checks ordered before deep source/identity equality.
+public machine bodyless_application_matches(
+    p: BodylessMatchPacket
+) -> bool
+    reaches none
+{
+    p.declaration_matches && p.application_matches && p.lexical_owner_valid_and_matches && p.binding_count == p.actual_binding_count && p.invocation_binding_count == p.actual_binding_count
+        && p.source_type_param_count == p.actual_binding_count && p.invocation_arg_count == p.actual_arg_count && p.arg_count == p.actual_arg_count
+        && p.invocation_lifetime_count == p.lifetime_count && p.signature_matches_source_or_template && p.lifetimes_equal && p.bindings_equal
+        && p.source_equal && p.argument_identities_equal
+}

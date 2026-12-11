@@ -54,10 +54,11 @@ pub(crate) mod applications {
                 application.lifetime_arguments.as_ref()
             });
             let (declaration, parameters, evidence, lifetime_parameters) = if let Some(machine) =
-                program
-                    .machine_holding_state(target)
-                    .or_else(|| program.machine_by_symbol(target))
-            {
+                match target.is_valid().then(|| program.symbols.get(target).kind) {
+                    Some(symbols::SymbolKind::State) => program.machine_holding_state(target),
+                    Some(symbols::SymbolKind::Machine) => program.machine_by_symbol(target),
+                    _ => None,
+                } {
                 let params = program.machine_type_parameters(machine);
                 if arguments.len() != params.len() + machine.conformance_bounds.len() {
                     return Err("selected contract helper needs its complete configured arguments");
@@ -69,8 +70,16 @@ pub(crate) mod applications {
                 }
                 (
                     machine.symbol,
-                    params.to_vec(),
-                    machine.conformance_bounds.clone(),
+                    if params.is_empty() {
+                        Vec::new()
+                    } else {
+                        params.to_vec()
+                    },
+                    if machine.conformance_bounds.is_empty() {
+                        Vec::new()
+                    } else {
+                        machine.conformance_bounds.clone()
+                    },
                     if explicit_lifetimes.is_empty() {
                         Vec::new()
                     } else {
@@ -89,8 +98,16 @@ pub(crate) mod applications {
                 }
                 (
                     signature.symbol,
-                    params.to_vec(),
-                    signature.conformance_bounds.clone(),
+                    if params.is_empty() {
+                        Vec::new()
+                    } else {
+                        params.to_vec()
+                    },
+                    if signature.conformance_bounds.is_empty() {
+                        Vec::new()
+                    } else {
+                        signature.conformance_bounds.clone()
+                    },
                     if explicit_lifetimes.is_empty() {
                         Vec::new()
                     } else {
@@ -268,34 +285,35 @@ pub(crate) mod applications {
                 .static_machine_application(application)
                 .binding_declaration;
             let bindings = program.static_machine_application_bindings(application);
-            let declared_parameters = if let Some(machine) = program.machine_by_symbol(declaration)
+            let (type_params, bounds) = if let Some(machine) =
+                program.machine_by_symbol(declaration)
             {
-                let type_params = program.machine_type_parameters(machine);
-                let mut params =
-                    Vec::with_capacity(type_params.len() + machine.conformance_bounds.len());
-                params.extend(type_params.iter().map(|parameter| parameter.symbol));
-                params.extend(machine.conformance_bounds.iter().map(|bound| bound.binder));
-                params
+                (
+                    program.machine_type_parameters(machine),
+                    machine.conformance_bounds.as_slice(),
+                )
             } else if let Some((_, signature)) = program.machine_parameter_signature(declaration) {
-                let type_params = program.state_signature_type_parameters(signature);
-                let mut params =
-                    Vec::with_capacity(type_params.len() + signature.conformance_bounds.len());
-                params.extend(type_params.iter().map(|parameter| parameter.symbol));
-                params.extend(
-                    signature
-                        .conformance_bounds
-                        .iter()
-                        .map(|bound| bound.binder),
-                );
-                params
+                (
+                    program.state_signature_type_parameters(signature),
+                    signature.conformance_bounds.as_slice(),
+                )
             } else {
                 return Err("prepared contract helper lost its receiving declaration");
             };
-            if bindings.len() < declared_parameters.len() {
+            let total = type_params.len() + bounds.len();
+            if total == 0 {
+                return Ok(Vec::new());
+            }
+            if bindings.len() < total {
                 return Err("prepared contract helper lost one configured parameter");
             }
-            let mut arguments = Vec::with_capacity(declared_parameters.len());
-            for (index, parameter) in declared_parameters.into_iter().enumerate() {
+            let mut arguments = Vec::with_capacity(total);
+            for (index, parameter) in type_params
+                .iter()
+                .map(|parameter| parameter.symbol)
+                .chain(bounds.iter().map(|bound| bound.binder))
+                .enumerate()
+            {
                 let binding = bindings
                     .get(index)
                     .filter(|binding| binding.parameter == parameter)
@@ -384,20 +402,25 @@ impl CallableApplication {
             };
             (*symbol, name.clone())
         };
-        if !selected.is_valid()
-            || !matches!(
-                program.symbols.get(selected).kind,
-                SymbolKind::Machine | SymbolKind::State | SymbolKind::MachineParameter
-            )
-        {
+        if !selected.is_valid() {
+            return Err("applied contract call lost its selected callable declaration");
+        }
+        let selected_kind = program.symbols.get(selected).kind;
+        if !matches!(
+            selected_kind,
+            SymbolKind::Machine | SymbolKind::State | SymbolKind::MachineParameter
+        ) {
             return Err("applied contract call lost its selected callable declaration");
         }
         if selected == parameter && supplied.is_none_or(|argument| argument.application.is_none()) {
             return Ok(None);
         }
-        let machine = program
-            .machine_by_symbol(selected)
-            .or_else(|| program.machine_holding_state(selected));
+        let machine = match selected_kind {
+            SymbolKind::Machine => program.machine_by_symbol(selected),
+            SymbolKind::State => program.machine_holding_state(selected),
+            SymbolKind::MachineParameter => None,
+            _ => unreachable!(),
+        };
         let target = if let Some(machine) = machine
             && machine.symbol == selected
         {

@@ -55,23 +55,31 @@ impl TypedTrees {
             // An unchanged read must not mint new type or region rows.
             return Ok(true);
         }
-        let parameters = self.state_signature_type_parameters(&source).to_vec();
-        if parameters.iter().any(|parameter| {
-            !matches!(
-                parameter.kind,
-                crate::source_state::data::TypeParameterKind::Type
-                    | crate::source_state::data::TypeParameterKind::Const { .. }
-            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
-        }) || !source.conformance_bounds.is_empty()
         {
-            return Err("bodyless call needs its static value, evidence or eligibility judgment");
+            let parameters_slice = self.state_signature_type_parameters(&source);
+            if parameters_slice.iter().any(|parameter| {
+                !matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Type
+                        | crate::source_state::data::TypeParameterKind::Const { .. }
+                ) || parameter.bounds != crate::source_state::data::DataProperties::default()
+            }) || !source.conformance_bounds.is_empty()
+            {
+                return Err(
+                    "bodyless call needs its static value, evidence or eligibility judgment",
+                );
+            }
+            let arguments_slice = self.static_machine_application_arguments(application);
+            if arguments_slice.len() != parameters_slice.len()
+                || invocation_arguments_len != arguments_slice.len()
+            {
+                return Err("bodyless call needs exactly one argument per declared type parameter");
+            }
         }
+        let parameters = self.state_signature_type_parameters(&source).to_vec();
         let arguments = self
             .static_machine_application_arguments(application)
             .to_vec();
-        if arguments.len() != parameters.len() || invocation_arguments_len != arguments.len() {
-            return Err("bodyless call needs exactly one argument per declared type parameter");
-        }
         let mut bindings = Vec::with_capacity(parameters.len());
         let mut types = Vec::with_capacity(parameters.len());
         for (parameter, argument) in parameters.iter().zip(&arguments) {
@@ -169,26 +177,31 @@ impl TypedTrees {
                     .ok_or("bodyless call argument has no complete declared identity")
                 })
                 .collect::<Result<Vec<_>, &'static str>>()?;
-        let lifetime_rows = self
-            .static_application_lifetimes_for_declaration(application, declaration)?
-            .to_vec();
-        let lifetimes = lifetime_rows
-            .iter()
-            .map(|binding| {
-                let region = crate::source_state::type_identity::lifetime_parameter_identity(
-                    self,
-                    lexical_owner,
-                    binding.argument.as_str(),
-                )
-                .ok_or("bodyless call lifetime has no exact supplying declaration")?;
-                Ok(CallableLifetimeBinding {
-                    parameter: binding.parameter.clone(),
-                    argument: binding.argument.clone(),
-                    region,
-                    origin: CallableLifetimeOrigin::Lexical,
+        let lifetime_rows_slice =
+            self.static_application_lifetimes_for_declaration(application, declaration)?;
+        let (lifetime_rows, lifetimes) = if lifetime_rows_slice.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let lifetime_rows = lifetime_rows_slice.to_vec();
+            let lifetimes = lifetime_rows
+                .iter()
+                .map(|binding| {
+                    let region = crate::source_state::type_identity::lifetime_parameter_identity(
+                        self,
+                        lexical_owner,
+                        binding.argument.as_str(),
+                    )
+                    .ok_or("bodyless call lifetime has no exact supplying declaration")?;
+                    Ok(CallableLifetimeBinding {
+                        parameter: binding.parameter.clone(),
+                        argument: binding.argument.clone(),
+                        region,
+                        origin: CallableLifetimeOrigin::Lexical,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, &'static str>>()?;
+                .collect::<Result<Vec<_>, &'static str>>()?;
+            (lifetime_rows, lifetimes)
+        };
         let mut existing = self
             .applied_callable_signatures
             .declaration_rows(application, lexical_owner);
@@ -307,16 +320,14 @@ impl TypedTrees {
                     .then_some(bound.signature)
             })
             .ok_or("selected public application lost its applied source header")?;
-        if self.state_signature_type_parameters(source_ref).is_empty() {
+        let required_slice = self.state_signature_type_parameters(source_ref);
+        if required_slice.is_empty() {
             return Ok(());
         }
-        let source = source_ref.clone();
-        let environment = bound.application.environment();
-        let required = self.state_signature_type_parameters(&source).to_vec();
         let (_, declaration) = self
-            .trait_machine_signature(source.symbol)
+            .trait_machine_signature(source_ref.symbol)
             .ok_or("selected public application lost its authored requirement")?;
-        let authored = self.state_signature_type_parameters(declaration).to_vec();
+        let authored_slice = self.state_signature_type_parameters(declaration);
         let provider = self
             .machine_by_symbol(binding_declaration)
             .ok_or("selected public application lost its binding declaration")?;
@@ -325,14 +336,18 @@ impl TypedTrees {
         }
         let supplied = self.machine_callable_parameters(provider);
         let raw_bindings = self.static_machine_application_bindings(application);
-        if required.len() != authored.len()
-            || required.len() != supplied.len()
+        if required_slice.len() != authored_slice.len()
+            || required_slice.len() != supplied.len()
             || supplied.len() != raw_bindings.len()
-            || !source.lifetime_parameters.is_empty()
+            || !source_ref.lifetime_parameters.is_empty()
             || !lifetimes_empty
         {
             return Err("selected public application needs its complete invocation telescope");
         }
+        let source = source_ref.clone();
+        let environment = bound.application.environment();
+        let required = required_slice.to_vec();
+        let authored = authored_slice.to_vec();
         let mut bindings = raw_bindings.to_vec();
         if bindings.len() > 1 {
             bindings.sort_unstable_by_key(|binding| {
@@ -591,18 +606,18 @@ impl TypedTrees {
             return false;
         };
         invocation.lifetime_bindings.len() == known_lifetimes.len()
-            && source == actual_source
             && (prepared.signature.symbol == source.symbol
                 || self
                     .closed_requirement_application(prepared.signature.symbol)
                     .is_some_and(|closed| closed.template == source.symbol))
+            && known_lifetimes
+                .iter()
+                .eq(self.static_machine_application_lifetimes(actual_application))
             && self
                 .expression_table
                 .static_machine_binding_snapshot(*bindings)
                 == actual_bindings
-            && known_lifetimes
-                .iter()
-                .eq(self.static_machine_application_lifetimes(actual_application))
+            && source == actual_source
             && known_arguments
                 .iter()
                 .zip(actual_arguments)
@@ -622,6 +637,17 @@ impl TypedTrees {
                 })
     }
 
+    fn bodyless_target_machine(
+        &self,
+        target: SymbolHandle,
+    ) -> Option<&crate::source_state::machine::Machine> {
+        match self.symbols.get(target).kind {
+            symbols::SymbolKind::Machine => self.machine_by_symbol(target),
+            symbols::SymbolKind::State => self.machine_holding_state(target),
+            _ => None,
+        }
+    }
+
     pub fn bodyless_declaration(
         &self,
         target: SymbolHandle,
@@ -629,10 +655,7 @@ impl TypedTrees {
         if !self.symbols.symbols().nodes().is_valid(target) {
             return Err("bodyless call target has no live declaration");
         }
-        let Some(machine) = self
-            .machine_by_symbol(target)
-            .or_else(|| self.machine_holding_state(target))
-        else {
+        let Some(machine) = self.bodyless_target_machine(target) else {
             return Ok(None);
         };
         if machine.supply_mode != source_declarations::MachineSupplyMode::Boundary
@@ -654,10 +677,7 @@ impl TypedTrees {
         if !self.symbols.symbols().nodes().is_valid(target) {
             return Err("bodyless call target has no live declaration");
         }
-        let Some(machine) = self
-            .machine_by_symbol(target)
-            .or_else(|| self.machine_holding_state(target))
-        else {
+        let Some(machine) = self.bodyless_target_machine(target) else {
             return Ok(None);
         };
         if !machine.has_bodyless_signature() {
@@ -701,10 +721,7 @@ impl TypedTrees {
         if !self.symbols.symbols().nodes().is_valid(target) {
             return Err("bodyless call target has no live declaration");
         }
-        let Some(machine) = self
-            .machine_by_symbol(target)
-            .or_else(|| self.machine_holding_state(target))
-        else {
+        let Some(machine) = self.bodyless_target_machine(target) else {
             return Ok(None);
         };
         if !machine.has_bodyless_signature() {
