@@ -1,0 +1,267 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/native-worker/src/runtime/pointer_links.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/src/runtime/provider_references.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/native_worker.rs
+//
+// Dense 1-based home/occurrence indexing, home pointer alignment/bounds validation,
+// incarnation-checked pointer-link & returned-pointer verification, and provider
+// reference occurrence read/release lifecycle.
+
+public const DENSE_INDEX_ABSENT: u64 = 18446744073709551615u64;
+
+public const LINK_STATUS_OK: u8 = 0u8;
+public const LINK_STATUS_FAULTED_OR_WRONG_ERA: u8 = 1u8;
+public const LINK_STATUS_INVALID_SLOT: u8 = 2u8;
+public const LINK_STATUS_INVALID_TARGET: u8 = 3u8;
+public const LINK_STATUS_INVALID_WORD_WIDTH: u8 = 4u8;
+
+public const REF_STATUS_OK: u8 = 0u8;
+public const REF_STATUS_FAULTED_OR_WRONG_ERA: u8 = 1u8;
+public const REF_STATUS_ABSENT_OR_RETIRED: u8 = 2u8;
+public const REF_STATUS_ADAPTER_MISMATCH: u8 = 3u8;
+public const REF_STATUS_INVALID_READ_RANGE: u8 = 4u8;
+
+public data HomeDescriptor [copy] {
+    byte_extent: u64;
+}
+
+public data PointerSlotRequest [copy] {
+    home_era: u64;
+    home_ordinal: u64;
+    byte_offset: u64;
+}
+
+public data PointerTargetRequest [copy] {
+    home_era: u64;
+    home_ordinal: u64;
+    byte_offset: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data ProviderReferenceSlot [copy] {
+    is_live: bool;
+    adapter_ordinal: u64;
+    referent_byte_size: u64;
+}
+
+public data ProviderReferenceHandle [copy] {
+    era: u64;
+    adapter_ordinal: u64;
+    occurrence_ordinal: u64;
+}
+
+public machine is_power_of_two(
+    value: u64
+) -> bool
+    terminates?
+{
+    match value == 0u64 {
+        true -> false,
+        false -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+// Convert a 1-based dense ordinal (home or provider-reference occurrence)
+// into a 0-based flat table index, matching dense Vec indexing in Rust.
+public machine one_based_ordinal_to_dense_index(
+    ordinal: u64,
+    table_length: u64
+) -> u64
+    terminates?
+{
+    match ordinal == 0u64 {
+        true -> DENSE_INDEX_ABSENT,
+        false -> {
+            let dense_index: u64 = ordinal - 1u64;
+            match dense_index < table_length {
+                true -> dense_index,
+                false -> DENSE_INDEX_ABSENT
+            }
+        }
+    }
+}
+
+public machine validate_home_pointer_range(
+    home_extent: u64,
+    byte_offset: u64,
+    byte_size: u64,
+    alignment: u64
+) -> bool
+    terminates?
+{
+    match alignment == 0u64 {
+        true -> false,
+        false -> {
+            let alignment_mask: u64 = alignment - 1u64;
+            ((alignment & alignment_mask) == 0u64) && ((byte_offset & alignment_mask) == 0u64) && (byte_offset <= home_extent) && (byte_size <= (home_extent - byte_offset))
+        }
+    }
+}
+
+public machine validate_pointer_link_request(
+    process_era: u64,
+    is_faulted: bool,
+    homes: @[HomeDescriptor],
+    home_count: u64,
+    slot: PointerSlotRequest,
+    target: PointerTargetRequest
+) -> u8
+    terminates?
+{
+    match is_faulted || slot.home_era != process_era || target.home_era != process_era {
+        true -> LINK_STATUS_FAULTED_OR_WRONG_ERA,
+        false ->
+            match home_count > homes.length {
+                true -> LINK_STATUS_INVALID_SLOT,
+                false -> {
+                    let slot_index: u64 = one_based_ordinal_to_dense_index(slot.home_ordinal, home_count);
+                    match slot_index == DENSE_INDEX_ABSENT || slot_index >= home_count {
+                        true -> LINK_STATUS_INVALID_SLOT,
+                        false -> {
+                            let slot_ok: bool = validate_home_pointer_range(homes[slot_index].byte_extent, slot.byte_offset, 8u64, 8u64);
+                            match slot_ok {
+                                false -> LINK_STATUS_INVALID_SLOT,
+                                true -> {
+                                    let target_index: u64 = one_based_ordinal_to_dense_index(target.home_ordinal, home_count);
+                                    match target_index == DENSE_INDEX_ABSENT || target_index >= home_count {
+                                        true -> LINK_STATUS_INVALID_TARGET,
+                                        false ->
+                                            match validate_home_pointer_range(
+                                                    homes[target_index].byte_extent,
+                                                    target.byte_offset,
+                                                    target.byte_size,
+                                                    target.alignment
+                                                ) {
+                                                true -> LINK_STATUS_OK,
+                                                false -> LINK_STATUS_INVALID_TARGET
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_returned_pointer_request(
+    process_era: u64,
+    is_faulted: bool,
+    returned_word_byte_length: u64,
+    homes: @[HomeDescriptor],
+    home_count: u64,
+    target: PointerTargetRequest
+) -> u8
+    terminates?
+{
+    match returned_word_byte_length != 8u64 {
+        true -> LINK_STATUS_INVALID_WORD_WIDTH,
+        false ->
+            match is_faulted || target.home_era != process_era {
+                true -> LINK_STATUS_FAULTED_OR_WRONG_ERA,
+                false ->
+                    match home_count > homes.length {
+                        true -> LINK_STATUS_INVALID_TARGET,
+                        false -> {
+                            let target_index: u64 = one_based_ordinal_to_dense_index(target.home_ordinal, home_count);
+                            match target_index == DENSE_INDEX_ABSENT || target_index >= home_count {
+                                true -> LINK_STATUS_INVALID_TARGET,
+                                false ->
+                                    match validate_home_pointer_range(homes[target_index].byte_extent, target.byte_offset, target.byte_size, target.alignment) {
+                                        true -> LINK_STATUS_OK,
+                                        false -> LINK_STATUS_INVALID_TARGET
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_provider_reference_read(
+    process_era: u64,
+    is_faulted: bool,
+    slots: @[ProviderReferenceSlot],
+    slot_count: u64,
+    reference: ProviderReferenceHandle,
+    read_offset: u64,
+    read_byte_length: u64
+) -> u8
+    terminates?
+{
+    match is_faulted || reference.era != process_era {
+        true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
+        false ->
+            match slot_count > slots.length {
+                true -> REF_STATUS_ABSENT_OR_RETIRED,
+                false -> {
+                    let dense_index: u64 = one_based_ordinal_to_dense_index(reference.occurrence_ordinal, slot_count);
+                    match dense_index == DENSE_INDEX_ABSENT || dense_index >= slot_count {
+                        true -> REF_STATUS_ABSENT_OR_RETIRED,
+                        false -> {
+                            let slot: ProviderReferenceSlot = slots[dense_index];
+                            match slot.is_live {
+                                false -> REF_STATUS_ABSENT_OR_RETIRED,
+                                true ->
+                                    match slot.adapter_ordinal == reference.adapter_ordinal {
+                                        false -> REF_STATUS_ADAPTER_MISMATCH,
+                                        true -> {
+                                            let valid_range: bool = (read_byte_length > 0u64) && (read_offset <= slot.referent_byte_size) && (read_byte_length <= (slot.referent_byte_size - read_offset));
+                                            match valid_range {
+                                                true -> REF_STATUS_OK,
+                                                false -> REF_STATUS_INVALID_READ_RANGE
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine retire_provider_reference_occurrence(
+    process_era: u64,
+    is_faulted: bool,
+    slots: @mutable [ProviderReferenceSlot],
+    slot_count: u64,
+    reference: ProviderReferenceHandle
+) -> u8
+    terminates?
+{
+    match is_faulted || reference.era != process_era {
+        true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
+        false ->
+            match slot_count > slots.length {
+                true -> REF_STATUS_ABSENT_OR_RETIRED,
+                false -> {
+                    let dense_index: u64 = one_based_ordinal_to_dense_index(reference.occurrence_ordinal, slot_count);
+                    match dense_index == DENSE_INDEX_ABSENT || dense_index >= slot_count {
+                        true -> REF_STATUS_ABSENT_OR_RETIRED,
+                        false -> {
+                            let slot: ProviderReferenceSlot = slots[dense_index];
+                            match slot.is_live {
+                                false -> REF_STATUS_ABSENT_OR_RETIRED,
+                                true ->
+                                    match slot.adapter_ordinal == reference.adapter_ordinal {
+                                        false -> REF_STATUS_ADAPTER_MISMATCH,
+                                        true -> {
+                                            slots[dense_index] = ProviderReferenceSlot {
+                                                is_live: false,
+                                                adapter_ordinal: slot.adapter_ordinal,
+                                                referent_byte_size: slot.referent_byte_size
+                                            };
+                                            REF_STATUS_OK
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

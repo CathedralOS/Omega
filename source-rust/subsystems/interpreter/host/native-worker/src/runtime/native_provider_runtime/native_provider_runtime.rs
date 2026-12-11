@@ -21,7 +21,7 @@ after reaping it.
 */
 
 use crate::{
-    provider_references::{NativeResultStorage, ProviderReferenceResult},
+    provider_references::{NativeResultStorage, ProviderReferenceResult, occurrence_index},
     shared_backing::SharedBacking,
     wire::{self, BorrowGeometry, Geometry, Packet, invalid},
     worker,
@@ -31,7 +31,6 @@ use calling_conventions::PublishedForeignAdapterIdentity;
 use calling_conventions::{ValueClass, ValueShape};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
     io,
     path::Path,
     process::{Command, ExitStatus},
@@ -161,7 +160,7 @@ impl NativeProviderCommand {
 pub struct NativeProviderProcess {
     child: Option<BoundedProcessChild>,
     session: Box<dyn NativeProviderSession>,
-    pub(crate) homes: BTreeMap<u64, SharedBacking>,
+    pub(crate) homes: Vec<SharedBacking>,
     pub(crate) era: u64,
     pub(crate) adapters: Vec<NativeResultStorage>,
     pub(crate) provider_references: Vec<Option<ProviderReferenceResult>>,
@@ -198,13 +197,23 @@ impl NativeProviderProcess {
         Ok(Self {
             child: Some(child),
             session,
-            homes: BTreeMap::new(),
+            homes: Vec::new(),
             era,
             adapters: Vec::new(),
             provider_references: Vec::new(),
             timeout,
             faulted: false,
         })
+    }
+
+    pub(crate) fn home(&self, ordinal: u64) -> Option<&SharedBacking> {
+        let index = occurrence_index(ordinal).ok()?;
+        self.homes.get(index)
+    }
+
+    pub(crate) fn home_mut(&mut self, ordinal: u64) -> Option<&mut SharedBacking> {
+        let index = occurrence_index(ordinal).ok()?;
+        self.homes.get_mut(index)
     }
 
     /// Result storage comes from the host's complete admitted boundary
@@ -315,8 +324,8 @@ impl NativeProviderProcess {
             std::fs::remove_file(path)?;
             return Err(error.into());
         }
-        self.homes.insert(ordinal, home);
-        let mut packet = Packet::new(2);
+        self.homes.push(home);
+        let mut packet = Packet::with_capacity(2, 16);
         packet.number(ordinal);
         packet.number(extent as u64);
         self.exchange(packet)?;
@@ -338,8 +347,7 @@ impl NativeProviderProcess {
             )
             .into());
         }
-        self.homes
-            .get(&home.ordinal)
+        self.home(home.ordinal)
             .ok_or_else(|| invalid("native home is absent"))?
             .read(offset, output)?;
         Ok(())
@@ -356,8 +364,7 @@ impl NativeProviderProcess {
             )
             .into());
         }
-        self.homes
-            .get_mut(&home.ordinal)
+        self.home_mut(home.ordinal)
             .ok_or_else(|| invalid("native home is absent"))?
             .write(offset, input)?;
         Ok(())
@@ -401,7 +408,7 @@ impl NativeProviderProcess {
         arguments: &[NativeArgument<'_>],
     ) -> Result<Packet, NativeProviderError> {
         self.installed_result_storage(adapter)?;
-        let mut packet = Packet::new(3);
+        let mut packet = Packet::with_capacity(3, 16 + arguments.len() * 17);
         packet.number(adapter.ordinal);
         packet.number(arguments.len() as u64);
         for argument in arguments {
@@ -411,7 +418,7 @@ impl NativeProviderProcess {
                     packet.bytes(value)?;
                 }
                 NativeArgument::Borrowed { home, offset } => {
-                    if home.era != self.era || !self.homes.contains_key(&home.ordinal) {
+                    if home.era != self.era || self.home(home.ordinal).is_none() {
                         return Err(invalid(
                             "native loan belongs to a different or absent original home",
                         )
@@ -426,7 +433,7 @@ impl NativeProviderProcess {
                     offset,
                     length,
                 } => {
-                    if home.era != self.era || !self.homes.contains_key(&home.ordinal) {
+                    if home.era != self.era || self.home(home.ordinal).is_none() {
                         return Err(invalid(
                             "native byte view belongs to another or absent original home",
                         )
@@ -443,7 +450,7 @@ impl NativeProviderProcess {
     }
 
     pub fn close(mut self) -> Result<(), NativeProviderError> {
-        self.exchange(Packet::new(4))?;
+        self.exchange(Packet::with_capacity(4, 0))?;
         let deadline = Instant::now() + self.timeout;
         let status = loop {
             let child = self
@@ -565,7 +572,7 @@ pub struct NativeProviderQuarantine {
 struct QuarantinedProvider {
     child: BoundedProcessChild,
     session: Box<dyn NativeProviderSession>,
-    homes: BTreeMap<u64, SharedBacking>,
+    homes: Vec<SharedBacking>,
 }
 
 thread_local! {
@@ -582,7 +589,7 @@ fn quarantine_summary(quarantined: &[QuarantinedProvider]) -> NativeProviderQuar
         incarnations: quarantined.len(),
         retained_bytes: quarantined
             .iter()
-            .flat_map(|provider| provider.homes.values())
+            .flat_map(|provider| provider.homes.iter())
             .map(|home| home.extent() as u64)
             .sum(),
     }

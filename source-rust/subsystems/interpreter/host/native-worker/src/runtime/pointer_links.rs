@@ -62,8 +62,7 @@ impl NativeProviderProcess {
         if value.len() != 8 || self.faulted || target.home.era != self.era {
             return Err(invalid("returned pointer has no current native incarnation").into());
         }
-        self.homes
-            .get(&target.home.ordinal)
+        self.home(target.home.ordinal)
             .ok_or_else(|| invalid("returned pointer target has no home"))?
             .pointer(target.offset, target.byte_size, target.alignment)?;
         let mut packet = Packet::with_capacity(7, 48);
@@ -93,12 +92,10 @@ impl NativeProviderProcess {
                 invalid("native pointer link belongs to another or faulted incarnation").into(),
             );
         }
-        self.homes
-            .get(&slot.home.ordinal)
+        self.home(slot.home.ordinal)
             .ok_or_else(|| invalid("native pointer slot has no home"))?
             .pointer(slot.offset, 8, 8)?;
-        self.homes
-            .get(&target.home.ordinal)
+        self.home(target.home.ordinal)
             .ok_or_else(|| invalid("native pointer target has no home"))?
             .pointer(target.offset, target.byte_size, target.alignment)?;
         let mut packet = Packet::with_capacity(tag, 48);
@@ -128,8 +125,7 @@ impl Worker {
         let alignment = cursor.usize()?;
         cursor.finish()?;
         let target = self
-            .homes
-            .get(&home)
+            .home(home)
             .ok_or_else(|| invalid("returned pointer target has no mapped home"))?
             .pointer(offset, extent, alignment)?;
         Ok(vec![u8::from(actual == (target as u64).to_le_bytes())])
@@ -148,13 +144,11 @@ impl Worker {
         let alignment = cursor.usize()?;
         cursor.finish()?;
         let target = self
-            .homes
-            .get(&target_id)
+            .home(target_id)
             .ok_or_else(|| invalid("native pointer target has no mapped home"))?
             .pointer(target_offset, extent, alignment)?;
         let slot = self
-            .homes
-            .get_mut(&slot_id)
+            .home_mut(slot_id)
             .ok_or_else(|| invalid("native pointer slot has no mapped home"))?;
         slot.pointer(slot_offset, 8, 8)?;
         let bytes = (target as u64).to_le_bytes();
