@@ -1,0 +1,600 @@
+// Build source checking, rejoined constant settlement, provisional-owner
+// unbinding, and pre-effect Build program admission guards.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/admission/`:
+// - `checking.rs`
+// - `admission.rs`
+// `BuildSubjectValidation` tags (`checking.rs`).
+public const SUBJECT_VAL_CHECKED: u8 = 0u8;
+public const SUBJECT_VAL_NEEDS_OWNER_CHECK: u8 = 1u8;
+public const SUBJECT_VAL_ENTRY_ONLY: u8 = 2u8;
+
+// Status codes for checking and Build program admission.
+public const CHECK_OK: u8 = 0u8;
+public const CHECK_OK_NOOP: u8 = 1u8;
+public const CHECK_OK_SETTLE: u8 = 2u8;
+public const CHECK_ERR_FOLDED_UNDER_PROVIDERS: u8 = 3u8;
+public const CHECK_ERR_UNREJOINABLE_CONSTANTS: u8 = 4u8;
+public const CHECK_ERR_MISSING_DECL: u8 = 5u8;
+public const CHECK_ERR_MISSING_VALUE: u8 = 6u8;
+public const CHECK_ERR_REJOIN_FAILED: u8 = 7u8;
+public const CHECK_ERR_CONSTANT_DIFFERS: u8 = 8u8;
+public const CHECK_ERR_UNHELD_SOURCE: u8 = 9u8;
+public const CHECK_ERR_CONFLICTING_CUSTODY: u8 = 10u8;
+public const CHECK_ERR_ENTRY_SOURCE_MISMATCH: u8 = 11u8;
+public const CHECK_ERR_MISSING_SELECTIONS: u8 = 12u8;
+public const CHECK_ERR_SELECTIONS_REFUSED: u8 = 13u8;
+public const CHECK_ERR_ARTIFACT_ONLY_CONTRACT: u8 = 14u8;
+public const CHECK_ERR_CAPACITY: u8 = 15u8;
+
+// ---------------------------------------------------------------------------
+// 1. Rejoined Build constant settlement (`checking.rs`)
+// ---------------------------------------------------------------------------
+
+public data ConstantReadRow [copy] {
+    has_declaration: bool;
+    has_value: bool;
+    path_key: u64;
+    span_start: u64;
+    span_end: u64;
+    value_hash: u64;
+}
+
+public data ConstDeclFamilyRow [copy] {
+    path_key: u64;
+    span_start: u64;
+    span_end: u64;
+    symbol_index: u32;
+    symbol_gen: u32;
+}
+
+public data ResolvedConstantValue [copy] {
+    symbol_index: u32;
+    symbol_gen: u32;
+    value_hash: u64;
+}
+
+public data SettlePrecheckOutcome [copy] {
+    status: u8;
+    refusal_count: u64;
+    check_subject: bool;
+}
+
+// Mirrors `checking.rs::settle_rejoined_build_slice` pre-checks.
+public machine precheck_rejoined_build_slice(
+    folded_under_providers: bool,
+    subject_validation: u8,
+    reads: @[ConstantReadRow]
+) -> SettlePrecheckOutcome {
+    match folded_under_providers {
+        true -> SettlePrecheckOutcome {
+                status: CHECK_ERR_FOLDED_UNDER_PROVIDERS,
+                refusal_count: 1u64,
+                check_subject: false
+            },
+        _ ->
+            match reads.length == 0u64 && subject_validation != SUBJECT_VAL_NEEDS_OWNER_CHECK {
+                true -> SettlePrecheckOutcome {
+                        status: CHECK_OK_NOOP,
+                        refusal_count: 0u64,
+                        check_subject: false
+                    },
+                _ -> {
+                    let bad: u64 = count_bad_reads(reads, 0u64, 0u64);
+                    match bad > 0u64 {
+                        true -> SettlePrecheckOutcome {
+                                status: CHECK_ERR_UNREJOINABLE_CONSTANTS,
+                                refusal_count: bad,
+                                check_subject: false
+                            },
+                        _ -> SettlePrecheckOutcome {
+                                status: CHECK_OK_SETTLE,
+                                refusal_count: 0u64,
+                                check_subject: subject_validation != SUBJECT_VAL_ENTRY_ONLY
+                            }
+                    }
+                }
+            }
+    }
+
+    machine count_bad_reads(
+        rs: @[ConstantReadRow],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= rs.length && acc <= idx
+        terminates by rs.length - idx
+    {
+        transition idx < rs.length {
+            true -> {
+                let r: ConstantReadRow = rs[idx];
+                let next_acc: u64 = match !r.has_declaration || !r.has_value {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_bad_reads(rs, idx + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine family_key_cmp(
+    row: ConstDeclFamilyRow,
+    path_key: u64,
+    span_start: u64,
+    span_end: u64
+) -> i8 {
+    match row.path_key < path_key {
+        true -> -1i8,
+        _ ->
+            match row.path_key > path_key {
+                true -> 1i8,
+                _ ->
+                    match row.span_start < span_start {
+                        true -> -1i8,
+                        _ ->
+                            match row.span_start > span_start {
+                                true -> 1i8,
+                                _ ->
+                                    match row.span_end < span_end {
+                                        true -> -1i8,
+                                        _ ->
+                                            match row.span_end > span_end {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine partition_family(
+    family: @[ConstDeclFamilyRow],
+    path_key: u64,
+    span_start: u64,
+    span_end: u64,
+    strict: bool,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= family.length && span <= family.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= family.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let c: i8 = family_key_cmp(family[mid], path_key, span_start, span_end);
+                            let go_right: bool = match strict {
+                                true -> c < 0i8,
+                                _ -> c <= 0i8
+                            };
+                            match go_right {
+                                true -> partition_family(family, path_key, span_start, span_end, strict, mid + 1u64, rem - 1u64),
+                                _ -> partition_family(family, path_key, span_start, span_end, strict, lo, half)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine resolved_key_less(
+    a: ResolvedConstantValue,
+    b: ResolvedConstantValue
+) -> bool {
+    match a.symbol_index < b.symbol_index {
+        true -> true,
+        _ ->
+            match a.symbol_index > b.symbol_index {
+                true -> false,
+                _ ->
+                    match a.symbol_gen < b.symbol_gen {
+                        true -> true,
+                        _ ->
+                            match a.symbol_gen > b.symbol_gen {
+                                true -> false,
+                                _ -> a.value_hash < b.value_hash
+                            }
+                    }
+            }
+    }
+}
+
+machine resolved_eq(
+    a: ResolvedConstantValue,
+    b: ResolvedConstantValue
+) -> bool {
+    a.symbol_index == b.symbol_index && a.symbol_gen == b.symbol_gen && a.value_hash == b.value_hash
+}
+
+machine sort_resolved(
+    rows: @mutable [ResolvedConstantValue],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_val(rows, i);
+            sort_resolved(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_val(
+        rs: @mutable [ResolvedConstantValue],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match resolved_key_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: ResolvedConstantValue = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_val(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine dedup_resolved(
+    rows: @mutable [ResolvedConstantValue],
+    n: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    ensures result <= rows.length
+    terminates by n - read_idx
+{
+    transition read_idx < n {
+        true -> {
+            let cur: ResolvedConstantValue = rows[read_idx];
+            match write_len == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    dedup_resolved(rows, n, read_idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = write_len - 1u64;
+                    match resolved_eq(rows[prev_idx], cur) {
+                        true -> dedup_resolved(rows, n, read_idx + 1u64, write_len),
+                        _ -> {
+                            rows[write_len] = cur;
+                            dedup_resolved(rows, n, read_idx + 1u64, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> write_len
+    }
+}
+
+data ResolveSliceOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine resolve_reads_slice(
+    family: @[ConstDeclFamilyRow],
+    reads: @[ConstantReadRow],
+    out: @mutable [ResolvedConstantValue]
+) -> ResolveSliceOutcome
+    ensures result.count <= out.length
+{
+    match reads.length > out.length {
+        true -> ResolveSliceOutcome { status: CHECK_ERR_CAPACITY, count: 0u64 },
+        _ -> {
+            let st: u8 = walk(family, reads, out, 0u64);
+            match st != CHECK_OK {
+                true -> ResolveSliceOutcome { status: st, count: 0u64 },
+                _ -> {
+                    sort_resolved(out, reads.length, 0u64);
+                    let unique: u64 = dedup_resolved(out, reads.length, 0u64, 0u64);
+                    ResolveSliceOutcome { status: CHECK_OK, count: unique }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        fam: @[ConstDeclFamilyRow],
+        rs: @[ConstantReadRow],
+        dst: @mutable [ResolvedConstantValue],
+        idx: u64
+    ) -> u8
+        requires idx <= rs.length && rs.length <= dst.length
+        terminates by rs.length - idx
+    {
+        transition idx < rs.length {
+            true -> {
+                let r: ConstantReadRow = rs[idx];
+                match !r.has_declaration {
+                    true -> CHECK_ERR_MISSING_DECL,
+                    _ -> {
+                        let start: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, true, 0u64, fam.length);
+                        let end: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, false, 0u64, fam.length);
+                        match start < fam.length && end > start && (end - start) == 1u64 {
+                            true ->
+                                match !r.has_value {
+                                    true -> CHECK_ERR_MISSING_VALUE,
+                                    _ -> {
+                                        let hit: ConstDeclFamilyRow = fam[start];
+                                        dst[idx] = ResolvedConstantValue {
+                                            symbol_index: hit.symbol_index,
+                                            symbol_gen: hit.symbol_gen,
+                                            value_hash: r.value_hash
+                                        };
+                                        walk(fam, rs, dst, idx + 1u64)
+                                    }
+                                },
+                            _ -> CHECK_ERR_REJOIN_FAILED
+                        }
+                    }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+}
+
+machine resolved_slices_equal(
+    a: @[ResolvedConstantValue],
+    b: @[ResolvedConstantValue],
+    n: u64,
+    idx: u64
+) -> bool
+    requires idx <= n && n <= a.length && n <= b.length
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match resolved_eq(a[idx], b[idx]) {
+                true -> resolved_slices_equal(a, b, n, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+// Mirrors `checking.rs::compare_rejoined_constants`: resolves original and
+// current constant reads against the sorted constant-declaration family via
+// binary search, sorts + deduplicates each set, and requires exact equality.
+public machine compare_rejoined_constants(
+    family: @[ConstDeclFamilyRow],
+    original_reads: @[ConstantReadRow],
+    current_reads: @[ConstantReadRow],
+    orig_scratch: @mutable [ResolvedConstantValue],
+    curr_scratch: @mutable [ResolvedConstantValue]
+) -> u8 {
+    let r1: ResolveSliceOutcome = resolve_reads_slice(family, original_reads, orig_scratch);
+    match r1.status != CHECK_OK {
+        true -> r1.status,
+        _ -> {
+            let r2: ResolveSliceOutcome = resolve_reads_slice(family, current_reads, curr_scratch);
+            match r2.status != CHECK_OK {
+                true -> r2.status,
+                _ ->
+                    match r1.count != r2.count {
+                        true -> CHECK_ERR_CONSTANT_DIFFERS,
+                        _ ->
+                            match resolved_slices_equal(@orig_scratch[..], @curr_scratch[..], r1.count, 0u64) {
+                                true -> CHECK_OK,
+                                _ -> CHECK_ERR_CONSTANT_DIFFERS
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Provisional owner unbinding & admission guards (`checking.rs`, `admission.rs`)
+// ---------------------------------------------------------------------------
+
+public data SourceRejoinEdge [copy] {
+    original_id: u32;
+    selected_id: u32;
+}
+
+public data SourceIdentityRow [copy] {
+    source_id: u32;
+    content_hash: u64;
+    has_package_owner: bool;
+    package_owner_id: u64;
+}
+
+machine find_rejoined_original(
+    rejoins: @[SourceRejoinEdge],
+    selected_id: u32,
+    idx: u64
+) -> u32
+    requires idx <= rejoins.length
+    terminates by rejoins.length - idx
+{
+    transition idx < rejoins.length {
+        true ->
+            match rejoins[idx].selected_id == selected_id {
+                true -> rejoins[idx].original_id,
+                _ -> find_rejoined_original(rejoins, selected_id, idx + 1u64)
+            },
+        _ -> 0u32
+    }
+}
+
+machine find_source_row(
+    sources: @[SourceIdentityRow],
+    source_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    transition idx < sources.length {
+        true ->
+            match sources[idx].source_id == source_id {
+                true -> idx,
+                _ -> find_source_row(sources, source_id, idx + 1u64)
+            },
+        _ -> sources.length
+    }
+}
+
+// Mirrors `checking.rs::unbind_provisional_owner`: anchors a check-only
+// constant read back onto the unowned executed source, allowing ONLY the
+// provisional owner (and rejoined source_id when identical) to differ.
+public machine check_unbind_provisional_owner(
+    has_declaration: bool,
+    checked_source: SourceIdentityRow,
+    rejoins: @[SourceRejoinEdge],
+    check_only_sources: @[SourceIdentityRow],
+    unowned_sources: @[SourceIdentityRow],
+    provisional_owner_id: u64
+) -> u8 {
+    match !has_declaration {
+        true -> CHECK_OK,
+        _ -> {
+            let orig: u32 = find_rejoined_original(rejoins, checked_source.source_id, 0u64);
+            let rejoined: bool = orig != 0u32;
+            let target_id: u32 = match rejoined {
+                true -> orig,
+                _ -> checked_source.source_id
+            };
+            let uidx: u64 = find_source_row(unowned_sources, target_id, 0u64);
+            match uidx < unowned_sources.length {
+                true -> {
+                    let unowned: SourceIdentityRow = unowned_sources[uidx];
+                    let check_orig_idx: u64 = find_source_row(check_only_sources, target_id, 0u64);
+                    let check_orig_matches: bool = check_orig_idx < check_only_sources.length && check_only_sources[check_orig_idx].source_id == unowned.source_id
+                        && check_only_sources[check_orig_idx].content_hash == unowned.content_hash && check_only_sources[check_orig_idx].has_package_owner == unowned.has_package_owner
+                        && check_only_sources[check_orig_idx].package_owner_id == unowned.package_owner_id;
+                    let eff_source_id: u32 = match rejoined && check_orig_matches {
+                        true -> unowned.source_id,
+                        _ -> checked_source.source_id
+                    };
+                    let strip_owner: bool = checked_source.has_package_owner && checked_source.package_owner_id == provisional_owner_id && !unowned.has_package_owner;
+                    let eff_has_owner: bool = match strip_owner {
+                        true -> false,
+                        _ -> checked_source.has_package_owner
+                    };
+                    let eff_owner_id: u64 = match strip_owner {
+                        true -> 0u64,
+                        _ -> checked_source.package_owner_id
+                    };
+                    let equal: bool = unowned.source_id == eff_source_id && unowned.content_hash == checked_source.content_hash && unowned.has_package_owner == eff_has_owner
+                        && unowned.package_owner_id == eff_owner_id;
+                    match equal {
+                        true -> CHECK_OK,
+                        _ -> CHECK_ERR_UNHELD_SOURCE
+                    }
+                },
+                _ -> CHECK_ERR_UNHELD_SOURCE
+            }
+        }
+    }
+}
+
+public data PrepareScopeVerdict [copy] {
+    status: u8;
+    has_owner: bool;
+    owner_id: u64;
+    has_subject: bool;
+}
+
+// Mirrors `checking.rs::prepare_admitted_build` custody & owner resolution.
+public machine validate_prepare_admitted_build_scope(
+    has_packages: bool,
+    packages_root_id: u64,
+    has_anonymous_source: bool,
+    anonymous_acquired_for_typed: bool,
+    anonymous_has_owner: bool,
+    anonymous_owner_id: u64,
+    check_subject: bool
+) -> PrepareScopeVerdict {
+    match has_packages && has_anonymous_source {
+        true -> PrepareScopeVerdict {
+                status: CHECK_ERR_CONFLICTING_CUSTODY,
+                has_owner: false,
+                owner_id: 0u64,
+                has_subject: false
+            },
+        _ ->
+            match has_packages {
+                true -> PrepareScopeVerdict {
+                        status: CHECK_OK,
+                        has_owner: true,
+                        owner_id: packages_root_id,
+                        has_subject: check_subject
+                    },
+                _ -> {
+                    let anon_ok: bool = has_anonymous_source && anonymous_acquired_for_typed && anonymous_has_owner;
+                    PrepareScopeVerdict {
+                        status: CHECK_OK,
+                        has_owner: anon_ok,
+                        owner_id: match anon_ok {
+                            true -> anonymous_owner_id,
+                            _ -> 0u64
+                        },
+                        has_subject: check_subject
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `admission.rs::admit_build_program` entry, selection, and artifact_only checks.
+public machine validate_admit_build_program_guards(
+    has_entry_span: bool,
+    entry_span_source_id: u32,
+    selected_source_id: u32,
+    has_source_selections: bool,
+    selections_admitted: bool,
+    artifact_only: bool,
+    required_output_count: u64,
+    has_executable_roots_or_providers: bool
+) -> u8 {
+    match !has_entry_span || entry_span_source_id != selected_source_id {
+        true -> CHECK_ERR_ENTRY_SOURCE_MISMATCH,
+        _ ->
+            match !has_source_selections {
+                true -> CHECK_ERR_MISSING_SELECTIONS,
+                _ ->
+                    match !selections_admitted {
+                        true -> CHECK_ERR_SELECTIONS_REFUSED,
+                        _ ->
+                            match artifact_only && (required_output_count == 0u64 || has_executable_roots_or_providers) {
+                                true -> CHECK_ERR_ARTIFACT_ONLY_CONTRACT,
+                                _ -> CHECK_OK
+                            }
+                    }
+            }
+    }
+}

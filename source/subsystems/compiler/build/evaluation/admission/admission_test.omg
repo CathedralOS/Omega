@@ -1,3 +1,4 @@
+use checking_and_admission.omg;
 use provider_execution.omg;
 use program_admission.omg;
 
@@ -161,4 +162,125 @@ public machine test_program_launch_admission()
         true
     );
     require_true(inconsistent.status == |program_admission|::PROGRAM_ADMISSION_INCONSISTENT_RESULT_SHAPE);
+}
+
+public machine test_rejoined_constant_settlement_provisional_owner_and_admission_guards()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Pre-checks for `settle_rejoined_build_slice` (`checking.rs::tests`).
+    let empty_reads: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
+    let noop: |checking_and_admission|::SettlePrecheckOutcome = |checking_and_admission|::precheck_rejoined_build_slice(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @empty_reads[0u64..0u64]
+    );
+    require_true(noop.status == |checking_and_admission|::CHECK_OK_NOOP);
+
+    // NeedsOwnerCheck still owes settlement even with zero constant reads.
+    let needs_owner: |checking_and_admission|::SettlePrecheckOutcome = |checking_and_admission|::precheck_rejoined_build_slice(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK,
+        @empty_reads[0u64..0u64]
+    );
+    require_true(needs_owner.status == |checking_and_admission|::CHECK_OK_SETTLE && needs_owner.check_subject);
+
+    // Folded under providers refused even with zero recorded reads.
+    require_true(|checking_and_admission|::precheck_rejoined_build_slice(true, |checking_and_admission|::SUBJECT_VAL_CHECKED, @empty_reads[0u64..0u64]).status == |checking_and_admission|::CHECK_ERR_FOLDED_UNDER_PROVIDERS);
+
+    // Unrejoinable reads counted and refused.
+    let bad_reads: [|checking_and_admission|::ConstantReadRow; 2] = [
+        |checking_and_admission|::ConstantReadRow {
+            has_declaration: false,
+            has_value: false,
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            value_hash: 0u64
+        },
+        |checking_and_admission|::ConstantReadRow {
+            has_declaration: false,
+            has_value: true,
+            path_key: 1u64,
+            span_start: 10u64,
+            span_end: 15u64,
+            value_hash: 1u64
+        }
+    ];
+    let bad_pre: |checking_and_admission|::SettlePrecheckOutcome = |checking_and_admission|::precheck_rejoined_build_slice(
+        false,
+        |checking_and_admission|::SUBJECT_VAL_CHECKED,
+        @bad_reads[..]
+    );
+    require_true(bad_pre.status == |checking_and_admission|::CHECK_ERR_UNREJOINABLE_CONSTANTS && bad_pre.refusal_count == 2u64);
+
+    // 2. Rejoined constant comparison with dedup across stages (`compare_rejoined_constants`).
+    let family: [|checking_and_admission|::ConstDeclFamilyRow; 2] = [
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            symbol_index: 10u32,
+            symbol_gen: 1u32
+        },
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 20u64,
+            span_end: 25u64,
+            symbol_index: 20u32,
+            symbol_gen: 1u32
+        }
+    ];
+    let orig_staged: [|checking_and_admission|::ConstantReadRow; 2] = [empty_reads[0u64], empty_reads[0u64]];
+    let curr_whole: [|checking_and_admission|::ConstantReadRow; 1] = [empty_reads[0u64]];
+    mutable orig_buf: [|checking_and_admission|::ResolvedConstantValue; 4];
+    mutable curr_buf: [|checking_and_admission|::ResolvedConstantValue; 4];
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @family[..],
+        @orig_staged[..],
+        @curr_whole[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    ) == |checking_and_admission|::CHECK_OK);
+
+    // Differing value hash must be refused.
+    let curr_wrong: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 99u64 }];
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @family[..],
+        @orig_staged[..],
+        @curr_wrong[..],
+        @mutable orig_buf[..],
+        @mutable curr_buf[..]
+    ) == |checking_and_admission|::CHECK_ERR_CONSTANT_DIFFERS);
+
+    // 3. Provisional owner unbinding (`unbind_provisional_owner`).
+    let checked_src: |checking_and_admission|::SourceIdentityRow = |checking_and_admission|::SourceIdentityRow {
+        source_id: 2u32,
+        content_hash: 777u64,
+        has_package_owner: true,
+        package_owner_id: 50u64
+    };
+    let unowned_src: [|checking_and_admission|::SourceIdentityRow; 1] = [|checking_and_admission|::SourceIdentityRow { source_id: 1u32, content_hash: 777u64, has_package_owner: false, package_owner_id: 0u64 }];
+    let rejoins: [|checking_and_admission|::SourceRejoinEdge; 1] = [|checking_and_admission|::SourceRejoinEdge { original_id: 1u32, selected_id: 2u32 }];
+    require_true(|checking_and_admission|::check_unbind_provisional_owner(true, checked_src, @rejoins[..], @unowned_src[..], @unowned_src[..], 50u64) == |checking_and_admission|::CHECK_OK);
+    // Different owner cannot be stripped.
+    require_true(|checking_and_admission|::check_unbind_provisional_owner(true, checked_src, @rejoins[..], @unowned_src[..], @unowned_src[..], 99u64) == |checking_and_admission|::CHECK_ERR_UNHELD_SOURCE);
+
+    // 4. `prepare_admitted_build` custody & `admit_build_program` guards (`checking.rs`, `admission.rs`).
+    require_true(|checking_and_admission|::validate_prepare_admitted_build_scope(true, 1u64, true, true, true, 2u64, true).status == |checking_and_admission|::CHECK_ERR_CONFLICTING_CUSTODY);
+    let scope_ok: |checking_and_admission|::PrepareScopeVerdict = |checking_and_admission|::validate_prepare_admitted_build_scope(
+        false,
+        0u64,
+        true,
+        true,
+        true,
+        77u64,
+        true
+    );
+    require_true(scope_ok.status == |checking_and_admission|::CHECK_OK && scope_ok.has_owner && scope_ok.owner_id == 77u64 && scope_ok.has_subject);
+
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, true, true, true, 1u64, false) == |checking_and_admission|::CHECK_OK);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 4u32, 5u32, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_ENTRY_SOURCE_MISMATCH);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, false, false, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_MISSING_SELECTIONS);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, true, true, true, 0u64, false) == |checking_and_admission|::CHECK_ERR_ARTIFACT_ONLY_CONTRACT);
 }
