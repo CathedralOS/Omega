@@ -1,0 +1,120 @@
+use structural_signature_wire.omg as ssig;
+
+public trait StructuralSignatureWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_execution_tags_and_sub_ops_round_trip()
+    satisfies StructuralSignatureWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Unit tags (release, relocation, interrupt arrival frame) do not alias.
+    let e_rel: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_EMPTY_RUN_RELEASE,
+        sub_op: 0u8,
+        id_payload: 0u64
+    };
+    let w0: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 0u64, e_rel);
+    assert_true(w0.code == |ssig|::OK && w0.offset == 1u64 && buf[0u64] == 4u8);
+    let d0: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 0u64);
+    assert_true(d0.code == |ssig|::OK && d0.offset == 1u64 && d0.value.tag == |ssig|::TAG_EXEC_EMPTY_RUN_RELEASE);
+
+    let e_arr: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME,
+        sub_op: 0u8,
+        id_payload: 0u64
+    };
+    let w1: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 1u64, e_arr);
+    assert_true(w1.code == |ssig|::OK && w1.offset == 2u64 && buf[1u64] == 17u8);
+    let d1: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 1u64);
+    assert_true(d1.code == |ssig|::OK && d1.value.tag == 17u8);
+
+    // 2-byte sub-op executions: RunPartition::Merge (14, 1), ByteRun::RetirePlainRun (16, 2), OwnedActivation::StepSplitProgress (13, 13).
+    let e_part: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_RUN_PARTITION,
+        sub_op: |ssig|::TAG_RUN_PARTITION_MERGE,
+        id_payload: 0u64
+    };
+    let w2: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 2u64, e_part);
+    assert_true(w2.code == |ssig|::OK && w2.offset == 4u64 && buf[2u64] == 14u8 && buf[3u64] == 1u8);
+    let d2: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 2u64);
+    assert_true(d2.code == |ssig|::OK && d2.value.tag == 14u8 && d2.value.sub_op == 1u8);
+
+    // ActivationOp tag 1 is unassigned and refused both on encode and decode.
+    let e_bad_act: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_OWNED_ACTIVATION,
+        sub_op: 1u8,
+        id_payload: 0u64
+    };
+    let w_bad: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 4u64, e_bad_act);
+    assert_true(w_bad.code == |ssig|::ERR_INVALID_TAG && w_bad.offset == 4u64);
+
+    // HostedPrimitive encodes [10, 0, u64(req_id)] and rejects zero id.
+    let e_hosted: |ssig|::ExecutionRecord = |ssig|::ExecutionRecord {
+        tag: |ssig|::TAG_EXEC_HOSTED_PRIMITIVE,
+        sub_op: |ssig|::TAG_HOSTED_OP_PROCESS_EXIT,
+        id_payload: 42u64
+    };
+    let w3: |ssig|::WireCursor = |ssig|::encode_execution(@mutable buf[..], 8u64, e_hosted);
+    assert_true(w3.code == |ssig|::OK && w3.offset == 18u64);
+    let d3: |ssig|::DecodeExecution = |ssig|::decode_execution(@buf[..], 8u64);
+    assert_true(d3.code == |ssig|::OK && d3.offset == 18u64 && d3.value.id_payload == 42u64);
+}
+
+public machine test_completion_access_origin_root_and_fail_fast_numeric()
+    satisfies StructuralSignatureWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 32];
+
+    // Completion tags 0 and 1 round-trip; tag 2 rejects.
+    let wc: |ssig|::WireCursor = |ssig|::encode_completion(@mutable buf[..], 0u64, |ssig|::TAG_COMPLETION_PROCESS_EXIT);
+    assert_true(wc.code == |ssig|::OK);
+    let dc: |ssig|::ReadU8 = |ssig|::decode_completion(@buf[..], 0u64);
+    assert_true(dc.code == |ssig|::OK && dc.value == |ssig|::TAG_COMPLETION_PROCESS_EXIT);
+    assert_true(|ssig|::encode_completion(@mutable buf[..], 1u64, 2u8).code == |ssig|::ERR_INVALID_TAG);
+
+    // Optional structural access: 0 => None, 1..=4 => Some, 5 => InvalidTag.
+    _ = |ssig|::write_u8(@mutable buf[..], 2u64, 0u8);
+    _ = |ssig|::write_u8(@mutable buf[..], 3u64, |ssig|::TAG_ACCESS_WRITE_ONLY_BORROW);
+    _ = |ssig|::write_u8(@mutable buf[..], 4u64, 5u8);
+    let a0: |ssig|::OptionalAccessDecoded = |ssig|::decode_optional_structural_access(@buf[..], 2u64);
+    assert_true(a0.code == |ssig|::OK && !a0.has_access);
+    let a1: |ssig|::OptionalAccessDecoded = |ssig|::decode_optional_structural_access(@buf[..], 3u64);
+    assert_true(a1.code == |ssig|::OK && a1.has_access && a1.access_tag == 4u8);
+    let a2: |ssig|::OptionalAccessDecoded = |ssig|::decode_optional_structural_access(@buf[..], 4u64);
+    assert_true(a2.code == |ssig|::ERR_INVALID_TAG);
+
+    // OriginRoot parameter round-trip.
+    let root: |ssig|::OriginRootRecord = |ssig|::OriginRootRecord {
+        tag: |ssig|::TAG_ORIGIN_ROOT_PARAMETER,
+        position: 2u32,
+        identity: 17u32
+    };
+    let wr: |ssig|::WireCursor = |ssig|::encode_origin_root(@mutable buf[..], 8u64, root);
+    assert_true(wr.code == |ssig|::OK && wr.offset == 17u64);
+    let dr: |ssig|::DecodeOriginRoot = |ssig|::decode_origin_root(@buf[..], 8u64);
+    assert_true(dr.code == |ssig|::OK && dr.offset == 17u64 && dr.value.position == 2u32 && dr.value.identity == 17u32);
+
+    // Unsupported numeric intrinsic fails BEFORE writing any presence byte.
+    _ = |ssig|::write_u8(@mutable buf[..], 20u64, 99u8);
+    let wn_bad: |ssig|::WireCursor = |ssig|::encode_optional_numeric_intrinsic_flag(@mutable buf[..], 20u64, true, false);
+    assert_true(wn_bad.code == |ssig|::ERR_UNSUPPORTED_NUMERIC_INTRINSIC && wn_bad.offset == 20u64 && buf[20u64] == 99u8);
+}

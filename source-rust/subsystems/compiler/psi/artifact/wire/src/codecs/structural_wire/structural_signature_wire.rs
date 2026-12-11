@@ -212,14 +212,16 @@ impl Field<Option<numerics::intrinsics::NumericIntrinsic>> for NumericIntrinsic 
         writer: &mut Writer,
         value: &Option<numerics::intrinsics::NumericIntrinsic>,
     ) -> Result<(), CodecError> {
-        writer.boolean(value.is_some());
-        if let Some(meaning) = value {
-            let bytes =
-                meaning
-                    .canonical_encoding()
-                    .ok_or(CodecError::MalformedStructuralFoundation(
-                        "unsupported numeric intrinsic meaning",
-                    ))?;
+        // Validate canonical encoding before writing the presence flag so
+        // unsupported intrinsics fail without emitting partial wire bytes.
+        let encoded = match value {
+            None => None,
+            Some(meaning) => Some(meaning.canonical_encoding().ok_or(
+                CodecError::MalformedStructuralFoundation("unsupported numeric intrinsic meaning"),
+            )?),
+        };
+        writer.boolean(encoded.is_some());
+        if let Some(bytes) = encoded {
             writer.bytes(&bytes);
         }
         Ok(())
