@@ -5,15 +5,13 @@ use storage_access.omg as acc;
 
 public trait InterpreterMemoryPrimitivesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine test_sorted_id_tables()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     mutable map: [|sid|::SortedMapEntry; 6];
     let r1: |sid|::InsertMapResult = |sid|::sorted_map_insert(@mutable map[..], 0u64, 3u64, 30u64);
@@ -61,7 +58,6 @@ machine test_sorted_id_tables()
 machine test_storage_addresses_and_guest_memory()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     let path_a: [|sa|::Coordinate; 1] = [|sa|::Coordinate { kind: |sa|::COORD_FIELD, value: 2u64 }];
     let r_a: |sa|::ByteAddressRange = |sa|::ByteAddressRange {
@@ -119,7 +115,6 @@ machine test_storage_addresses_and_guest_memory()
 machine test_storage_access_authorization_and_restriction()
     satisfies InterpreterMemoryPrimitivesTests::run
     crashes? Trap
-    terminates?
 {
     let stable_rw: |acc|::FieldPermissions = |acc|::FieldPermissions {
         observation: |acc|::OBS_STABLE,

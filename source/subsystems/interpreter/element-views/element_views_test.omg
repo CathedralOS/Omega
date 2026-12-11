@@ -8,15 +8,13 @@ use typed_views.omg as tv;
 
 public trait InterpreterElementViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -30,7 +28,6 @@ machine assert_true(
 machine test_immutable_sequence_and_typed_selection()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
-    terminates?
 {
     let v0: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
         opaque_identity: 10u64,
@@ -95,7 +92,6 @@ machine test_immutable_sequence_and_typed_selection()
 machine test_representation_views_windows_and_leaves()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
-    terminates?
 {
     let l0: |rv|::RepLeaf = |rv|::RepLeaf {
         path_tag: 1u64,
@@ -137,7 +133,6 @@ machine test_representation_views_windows_and_leaves()
 machine test_element_view_subslice_custody_and_relocation()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
-    terminates?
 {
     let base: |ev|::ElementViewMeta = |ev|::ElementViewMeta {
         backing_kind: |ev|::BACKING_STRUCTURAL,

@@ -30,7 +30,7 @@ machine scan_place_overlap_loop(
     has_desc: bool
 ) -> PlaceOverlapScan
     requires count <= |af|::MAX_FRONTIER && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> PlaceOverlapScan { has_ancestor: false, has_descendant: has_desc },
@@ -60,7 +60,7 @@ machine count_place_siblings_loop(
     acc: u64
 ) -> u64
     requires count <= |af|::MAX_FRONTIER && idx <= count && acc <= idx
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> acc,
@@ -88,9 +88,7 @@ public machine restore_store_frontier(
     is_owned_affine: bool,
     selected_path: |af|::PathKey,
     parent_expected_children: u64
-) -> RestoreStoreResult
-    terminates?
-{
+) -> RestoreStoreResult {
     let cnt: u64 = table.count;
     transition (has_referent_in_path || !is_owned_affine || cnt > |af|::MAX_FRONTIER) {
         true -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: cnt },

@@ -114,18 +114,32 @@ machine lower_bound_referent_loop(
     keys: [ReferentKey; 8],
     lo: u64,
     hi: u64,
+    remaining: u64,
     target: ReferentKey
 ) -> u64
     requires hi <= MAX_REFERENTS && lo <= hi
-    terminates?
+    terminates by remaining
 {
     transition (lo == hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             transition (key_lt(keys[mid], target)) {
-                true -> lower_bound_referent_loop(keys, mid + 1u64, hi, target),
-                false -> lower_bound_referent_loop(keys, lo, mid, target)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    let next_rem: u64 = hi - next_lo;
+                    transition (next_rem < remaining) {
+                        true -> lower_bound_referent_loop(keys, next_lo, hi, next_rem, target),
+                        false -> lo
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition (next_rem < remaining) {
+                        true -> lower_bound_referent_loop(keys, lo, mid, next_rem, target),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -140,7 +154,7 @@ machine count_prefix_from_loop(
     acc: u64
 ) -> u64
     requires count <= MAX_REFERENTS && idx <= count && acc <= idx
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> acc,
@@ -159,12 +173,11 @@ public machine count_resident_referents(
     carrier_prefix: ReferentKey
 ) -> u64
     requires key_count <= MAX_REFERENTS
-    terminates?
 {
     transition (key_count == 0u64) {
         true -> 0u64,
         false -> {
-            let start: u64 = lower_bound_referent_loop(sorted_keys, 0u64, key_count, carrier_prefix);
+            let start: u64 = lower_bound_referent_loop(sorted_keys, 0u64, key_count, key_count, carrier_prefix);
             transition (start > key_count) {
                 true -> 0u64,
                 false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)
@@ -184,7 +197,6 @@ public machine validate_return_counts(
     active_matched_count: u64
 ) -> ReturnValidationResult
     requires key_count <= MAX_REFERENTS
-    terminates?
 {
     let resident: u64 = count_resident_referents(sorted_keys, key_count, carrier_prefix);
     transition (declared_sources_len == 0u64) {
@@ -228,7 +240,7 @@ machine sum_source_cells_loop(
     acc: u64
 ) -> u64
     requires count <= MAX_REFERENTS && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> acc,
@@ -254,7 +266,6 @@ public machine entry_backing_cell_budget(
     structural_param_count: u64
 ) -> u64
     requires origin_count <= MAX_REFERENTS
-    terminates?
 {
     let base: u64 = sum_source_cells_loop(source_lens, origin_count, 0u64, 0u64);
     transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {

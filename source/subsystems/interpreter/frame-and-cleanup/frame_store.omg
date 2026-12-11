@@ -189,7 +189,7 @@ machine chain_contains_loop(
     fuel: u64
 ) -> bool
     requires len <= MAX_FRAMES
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64 || cursor >= len) {
         true -> false,
@@ -207,9 +207,7 @@ public machine park_frames(
     st: FrameStore,
     root: u64,
     leaf_tag: u64
-) -> ParkResult
-    terminates?
-{
+) -> ParkResult {
     let len: u64 = st.len;
     let cur: u64 = st.current;
     transition (len > MAX_FRAMES || root >= len || cur >= len) {

@@ -112,7 +112,7 @@ machine copy_out_loop(
     dst: [u8; 16]
 ) -> [u8; 16]
     requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx == len) {
         true -> dst,
@@ -132,7 +132,7 @@ machine copy_in_loop(
     idx: u64
 ) -> [u8; 16]
     requires offset <= MAX_BACKING_BYTES && len <= MAX_BACKING_BYTES && offset + len <= MAX_BACKING_BYTES && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx == len) {
         true -> dst,
@@ -149,9 +149,7 @@ public machine read_backing_slice(
     st: BackingState,
     offset: u64,
     length: u64
-) -> BackingReadResult
-    terminates?
-{
+) -> BackingReadResult {
     let slen: u64 = st.len;
     transition (st.retired || slen > MAX_BACKING_BYTES || offset > slen || length > slen - offset) {
         true -> BackingReadResult { ok: false, count: 0u64, bytes: zero_bytes16() },
@@ -168,9 +166,7 @@ public machine write_backing_slice(
     offset: u64,
     src: [u8; 16],
     length: u64
-) -> BackingWriteResult
-    terminates?
-{
+) -> BackingWriteResult {
     let slen: u64 = st.len;
     transition (st.retired || slen > MAX_BACKING_BYTES || offset > slen || length > slen - offset) {
         true -> BackingWriteResult { ok: false, state: st },

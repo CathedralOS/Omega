@@ -8,15 +8,13 @@ use reference_returns.omg as rr;
 
 public trait InterpreterMemoryReferencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -30,7 +28,6 @@ machine assert_true(
 machine test_aggregate_view_translation_and_fragments()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
-    terminates?
 {
     let region: |av|::AggregateViewRegion = |av|::AggregateViewRegion {
         structural_type: 10u64,
@@ -87,7 +84,6 @@ machine test_aggregate_view_translation_and_fragments()
 machine test_origin_backings_byte_index_and_region_window()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ob|::access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
     assert_true(!|ob|::access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
@@ -126,7 +122,6 @@ machine test_origin_backings_byte_index_and_region_window()
 machine test_reference_returns_prefix_range_and_budget()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap
-    terminates?
 {
     let k0: |rr|::ReferentKey = |rr|::ReferentKey {
         opaque_identity: 1u64,

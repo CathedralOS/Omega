@@ -37,7 +37,6 @@ use crate::declarations::dependencies::read::{
 };
 use crate::declarations::{AliasName, BuildDeclarationKind, PackageKey};
 use crate::resolution::source::PackageSourceNavigation;
-use encoding::encode_hex;
 
 pub(super) const SOURCE_CLOSURE_SUBJECT_MAGIC: &[u8] = b"OMEGA-SOURCE-CLOSURE-SUBJECT\0";
 pub(crate) const SOURCE_CLOSURE_SUBJECT_ENCODING_VERSION: u16 = 13;
@@ -174,7 +173,9 @@ impl CatalogObserver {
             Self::Workspace { lineage, .. } => lineage,
         }
     }
-    pub(crate) fn resolution(&self) -> &build_consent::source_acquisition::ImmutableSourceResolution {
+    pub(crate) fn resolution(
+        &self,
+    ) -> &build_consent::source_acquisition::ImmutableSourceResolution {
         match self {
             Self::Member { source, .. } => source.resolution(),
             Self::Workspace { resolution, .. } => resolution,
@@ -298,10 +299,6 @@ pub(crate) struct CanonicalSourceClosureSubjectFingerprint(pub(super) [u8; 32]);
 impl CanonicalSourceClosureSubjectFingerprint {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
-    }
-
-    pub fn to_hex(&self) -> String {
-        encode_hex(&self.0)
     }
 }
 

@@ -12,10 +12,6 @@ pub(in super::super) fn fingerprint(bytes: &[u8]) -> CanonicalSourceClosureSubje
     CanonicalSourceClosureSubjectFingerprint(digest.finish())
 }
 
-pub(crate) fn encode_hex(bytes: &[u8]) -> String {
-    crate::Hex(bytes).to_string()
-}
-
 pub(super) struct Encoder<'budget> {
     bytes: Vec<u8>,
     budget: &'budget mut Budget,

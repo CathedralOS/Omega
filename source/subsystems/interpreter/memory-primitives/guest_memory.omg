@@ -153,18 +153,32 @@ machine span_partition_point_loop(
     spans: @[GuestSpanRow],
     lo: u64,
     hi: u64,
+    remaining: u64,
     addr: u64
 ) -> u64
     requires lo <= hi && hi <= spans.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             transition (spans[mid].base <= addr) {
-                true -> span_partition_point_loop(spans, mid + 1u64, hi, addr),
-                false -> span_partition_point_loop(spans, lo, mid, addr)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    let next_rem: u64 = hi - next_lo;
+                    transition (next_rem < remaining) {
+                        true -> span_partition_point_loop(spans, next_lo, hi, next_rem, addr),
+                        false -> lo
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid - lo;
+                    transition (next_rem < remaining) {
+                        true -> span_partition_point_loop(spans, lo, mid, next_rem, addr),
+                        false -> lo
+                    }
+                }
             }
         }
     }
@@ -178,13 +192,12 @@ public machine find_guest_span(
     len: u64
 ) -> FindSpanResult
     requires count <= spans.length
-    terminates?
 {
     transition (address > 4294967295u64 || len > 4294967295u64 || address > 4294967295u64 - len) {
         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
         false -> {
             let end: u64 = address + len;
-            let idx: u64 = span_partition_point_loop(spans, 0u64, count, address);
+            let idx: u64 = span_partition_point_loop(spans, 0u64, count, count, address);
             transition (idx == 0u64 || idx > count) {
                 true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
                 false -> {
@@ -215,7 +228,8 @@ public machine encode_u64_le_loop(
     idx: u64,
     out: @mutable [u8]
 )
-    terminates?
+    requires idx <= out.length
+    terminates by out.length - idx
 {
     transition (idx >= byte_count || idx >= out.length) {
         true -> {
@@ -232,7 +246,7 @@ machine decode_u64_le_rev_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates?
+    terminates by remaining
 {
     transition (remaining == 0u64 || remaining > bytes.length || acc > 72057594037927935u64) {
         true -> acc,
@@ -247,9 +261,7 @@ machine decode_u64_le_rev_loop(
 public machine decode_u64_le(
     bytes: @[u8],
     byte_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = min_u64(min_u64(byte_count, 8u64), bytes.length);
     decode_u64_le_rev_loop(bytes, n, 0u64)
 }

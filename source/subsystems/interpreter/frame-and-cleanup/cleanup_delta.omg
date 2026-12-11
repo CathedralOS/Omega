@@ -27,7 +27,7 @@ machine bit_for_id(
     acc: u64
 ) -> u64
     requires id <= 62u64
-    terminates?
+    terminates by id
 {
     transition (id == 0u64) {
         true -> acc,
@@ -82,7 +82,6 @@ public machine delta_contains(
     id: u64
 ) -> bool
     requires id <= 62u64
-    terminates?
 {
     let bit: u64 = bit_for_id(id, 1u64);
     transition (mask_has(st.added_mask, bit)) {
@@ -105,7 +104,6 @@ public machine delta_add(
     id: u64
 ) -> DeltaEditResult
     requires id <= 62u64
-    terminates?
 {
     let bit: u64 = bit_for_id(id, 1u64);
     transition (mask_has(st.added_mask, bit)) {
@@ -146,7 +144,6 @@ public machine delta_discard(
     id: u64
 ) -> CleanupDeltaState
     requires id <= 62u64
-    terminates?
 {
     let bit: u64 = bit_for_id(id, 1u64);
     transition (mask_has(st.added_mask, bit)) {

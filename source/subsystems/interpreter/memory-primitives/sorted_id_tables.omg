@@ -30,14 +30,15 @@ public data InsertSetResult [copy] {
     inserted: bool;
 }
 
-public machine sorted_map_bsearch_loop(
+machine sorted_map_bsearch_inner(
     rows: @[SortedMapEntry],
     lo: u64,
     hi: u64,
+    remaining: u64,
     key: u64
 ) -> LookupResult
     requires lo <= hi && hi <= rows.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> LookupResult { found: false, index: lo, value: 0u64 },
@@ -48,13 +49,37 @@ public machine sorted_map_bsearch_loop(
                 true -> LookupResult { found: true, index: mid, value: rows[mid].value },
                 false -> {
                     transition (mid_key < key) {
-                        true -> sorted_map_bsearch_loop(rows, mid + 1u64, hi, key),
-                        false -> sorted_map_bsearch_loop(rows, lo, mid, key)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_rem: u64 = hi - next_lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_map_bsearch_inner(rows, next_lo, hi, next_rem, key),
+                                false -> LookupResult { found: false, index: lo, value: 0u64 }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_map_bsearch_inner(rows, lo, mid, next_rem, key),
+                                false -> LookupResult { found: false, index: lo, value: 0u64 }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+public machine sorted_map_bsearch_loop(
+    rows: @[SortedMapEntry],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> LookupResult
+    requires lo <= hi && hi <= rows.length
+{
+    sorted_map_bsearch_inner(rows, lo, hi, hi - lo, key)
 }
 
 public machine sorted_map_get(
@@ -63,7 +88,6 @@ public machine sorted_map_get(
     key: u64
 ) -> LookupResult
     requires len <= rows.length
-    terminates?
 {
     sorted_map_bsearch_loop(rows, 0u64, len, key)
 }
@@ -74,7 +98,7 @@ machine shift_map_right_loop(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < rows.length
-    terminates?
+    terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
         true -> {
@@ -96,7 +120,6 @@ public machine sorted_map_insert(
 ) -> InsertMapResult
     requires len <= rows.length
     ensures result.new_len <= rows.length
-    terminates?
 {
     transition (len == 0u64) {
         true -> {
@@ -158,7 +181,7 @@ machine shift_map_left_loop(
     last_dst: u64
 )
     requires idx <= last_dst && last_dst < rows.length
-    terminates?
+    terminates by last_dst - idx
 {
     transition (idx == last_dst) {
         true -> {
@@ -177,7 +200,6 @@ public machine sorted_map_remove(
 ) -> RemoveMapResult
     requires len <= rows.length
     ensures result.new_len <= rows.length
-    terminates?
 {
     let found: LookupResult = sorted_map_bsearch_loop(@rows[..], 0u64, len, key);
     transition (!found.found || len == 0u64 || found.index >= len) {
@@ -191,14 +213,15 @@ public machine sorted_map_remove(
     }
 }
 
-public machine sorted_set_bsearch_loop(
+machine sorted_set_bsearch_inner(
     rows: @[u64],
     lo: u64,
     hi: u64,
+    remaining: u64,
     key: u64
 ) -> LookupResult
     requires lo <= hi && hi <= rows.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> LookupResult { found: false, index: lo, value: 0u64 },
@@ -209,13 +232,37 @@ public machine sorted_set_bsearch_loop(
                 true -> LookupResult { found: true, index: mid, value: mid_key },
                 false -> {
                     transition (mid_key < key) {
-                        true -> sorted_set_bsearch_loop(rows, mid + 1u64, hi, key),
-                        false -> sorted_set_bsearch_loop(rows, lo, mid, key)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_rem: u64 = hi - next_lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_set_bsearch_inner(rows, next_lo, hi, next_rem, key),
+                                false -> LookupResult { found: false, index: lo, value: 0u64 }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - lo;
+                            transition (next_rem < remaining) {
+                                true -> sorted_set_bsearch_inner(rows, lo, mid, next_rem, key),
+                                false -> LookupResult { found: false, index: lo, value: 0u64 }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+public machine sorted_set_bsearch_loop(
+    rows: @[u64],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> LookupResult
+    requires lo <= hi && hi <= rows.length
+{
+    sorted_set_bsearch_inner(rows, lo, hi, hi - lo, key)
 }
 
 machine shift_set_right_loop(
@@ -224,7 +271,7 @@ machine shift_set_right_loop(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < rows.length
-    terminates?
+    terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
         true -> {
@@ -245,7 +292,6 @@ public machine sorted_set_insert(
 ) -> InsertSetResult
     requires len <= rows.length
     ensures result.new_len <= rows.length
-    terminates?
 {
     transition (len == 0u64) {
         true -> {

@@ -43,19 +43,19 @@ pub(super) fn render_resolution(
             })?;
             push_hex_row(output, side, "_git_commit ", &commit.to_hex())?;
             push_hex_row(output, side, "_git_tree ", &tree.to_hex())?;
-            push_hex_row(output, side, "_source_content ", &content.to_hex())?;
+            push_hex32_row(output, side, "_source_content ", content.digest())?;
         }
         Some(ImmutableSourceResolution::Bundled { content }) => {
             output.push("bundled\n")?;
-            push_hex_row(output, side, "_source_content ", &content.to_hex())?;
+            push_hex32_row(output, side, "_source_content ", content.digest())?;
         }
         Some(ImmutableSourceResolution::Workspace { content }) => {
             output.push("workspace\n")?;
-            push_hex_row(output, side, "_source_content ", &content.to_hex())?;
+            push_hex32_row(output, side, "_source_content ", content.digest())?;
         }
         Some(ImmutableSourceResolution::ExternalLocal { content }) => {
             output.push("external_local\n")?;
-            push_hex_row(output, side, "_source_content ", &content.to_hex())?;
+            push_hex32_row(output, side, "_source_content ", content.digest())?;
         }
     }
     Ok(())
@@ -70,6 +70,18 @@ fn push_hex_row(
     output.push(side)?;
     output.push(field)?;
     output.push(value)?;
+    output.push("\n")
+}
+
+fn push_hex32_row(
+    output: &mut BoundedOutput,
+    side: &str,
+    field: &str,
+    digest: &[u8; 32],
+) -> Result<(), PackageSourcePatchError> {
+    output.push(side)?;
+    output.push(field)?;
+    output.push_hex_32(digest)?;
     output.push("\n")
 }
 

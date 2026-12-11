@@ -94,7 +94,7 @@ machine encode_le_loop(
     buf: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && idx <= width
-    terminates?
+    terminates by width - idx
 {
     transition (idx == width) {
         true -> buf,
@@ -113,7 +113,7 @@ machine encode_be_loop(
     buf: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && idx <= width
-    terminates?
+    terminates by width - idx
 {
     transition (idx == width) {
         true -> buf,
@@ -131,9 +131,7 @@ public machine encode_scalar_bytes(
     bits: u64,
     width: u64,
     little_endian: bool
-) -> EncodedScalarBytes
-    terminates?
-{
+) -> EncodedScalarBytes {
     let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
         true -> EncodedScalarBytes { ok: false, width: 0u64, bytes: zeros },
@@ -177,7 +175,7 @@ machine decode_le_loop(
     acc: u64
 ) -> u64
     requires rem <= 8u64
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64) {
         true -> acc,
@@ -198,7 +196,7 @@ machine decode_be_loop(
     acc: u64
 ) -> u64
     requires width <= 8u64 && idx <= width
-    terminates?
+    terminates by width - idx
 {
     transition (idx == width) {
         true -> acc,
@@ -217,9 +215,7 @@ public machine decode_scalar_bytes(
     buf: [u8; 8],
     width: u64,
     little_endian: bool
-) -> DecodedScalarBits
-    terminates?
-{
+) -> DecodedScalarBits {
     transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
         true -> DecodedScalarBits { ok: false, bits: 0u64 },
         false -> {
