@@ -1,0 +1,178 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/lowered-program/contracts_and_math/`.
+
+use contracts_and_math.omg as cm;
+
+public trait ContractsAndMathTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_formal_columns_boundary_lanes_and_record_instances()
+    satisfies ContractsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact mirror of `formal_value_columns_assigns_runtime_then_result_then_erased_in_single_pass`.
+    let shapes: [|cm|::FormalShape; 6] = [
+        |cm|::classify_formal_scalar(true, false, false, 0u64),
+        |cm|::classify_formal_scalar(false, true, true, 2u64),
+        |cm|::classify_formal_scalar(true, false, true, 1u64),
+        |cm|::classify_formal_scalar(true, false, false, 0u64),
+        |cm|::classify_formal_scalar(true, true, false, 0u64),
+        |cm|::classify_formal_scalar(false, true, true, 0u64)
+    ];
+    mutable with_result: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|cm|::assign_formal_value_columns(@shapes[..], true, @mutable with_result[..]));
+    require_true(with_result[0u64] == 1u64 && with_result[1u64] == 4u64 && with_result[2u64] == 0u64);
+    require_true(with_result[3u64] == 2u64 && with_result[4u64] == 6u64 && with_result[5u64] == 0u64);
+
+    mutable no_result: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|cm|::assign_formal_value_columns(@shapes[..], false, @mutable no_result[..]));
+    require_true(no_result[0u64] == 1u64 && no_result[1u64] == 3u64 && no_result[2u64] == 0u64);
+    require_true(no_result[3u64] == 2u64 && no_result[4u64] == 5u64 && no_result[5u64] == 0u64);
+
+    // Linear cursor boundary formal lane validation.
+    let rows: [|cm|::BoundaryFormalRow; 3] = [
+        |cm|::BoundaryFormalRow { is_record: false, expected_structural: false },
+        |cm|::BoundaryFormalRow { is_record: false, expected_structural: true },
+        |cm|::BoundaryFormalRow { is_record: true, expected_structural: true }
+    ];
+    let borrowed: [|cm|::BorrowedFormal; 1] = [|cm|::BorrowedFormal { position: 1u64, access: |cm|::ACCESS_MUTABLE }];
+    let good_struct: [|cm|::StructuralFormal; 2] = [
+        |cm|::StructuralFormal { position: 0u64, place_id: 1u64, access: |cm|::ACCESS_MUTABLE },
+        |cm|::StructuralFormal { position: 1u64, place_id: 2u64, access: |cm|::ACCESS_OWNED }
+    ];
+    let bad_access: [|cm|::StructuralFormal; 2] = [
+        |cm|::StructuralFormal { position: 0u64, place_id: 1u64, access: |cm|::ACCESS_SHARED },
+        |cm|::StructuralFormal { position: 1u64, place_id: 2u64, access: |cm|::ACCESS_OWNED }
+    ];
+    require_true(|cm|::validate_boundary_formal_lanes(true, @rows[..], @borrowed[..], @good_struct[..]));
+    require_true(!|cm|::validate_boundary_formal_lanes(false, @rows[..], @borrowed[..], @good_struct[..]));
+    require_true(!|cm|::validate_boundary_formal_lanes(true, @rows[..], @borrowed[..], @bad_access[..]));
+
+    // Unique static record instance resolution fails closed on ambiguity.
+    let unique_rows: [|cm|::RecordInstanceRow; 2] = [
+        |cm|::RecordInstanceRow {
+            declaring_trait: 2u32,
+            requirement: 3u32,
+            signature: 3u32,
+            arg_hash: 7u64,
+            machine_id: 11u64
+        },
+        |cm|::RecordInstanceRow {
+            declaring_trait: 2u32,
+            requirement: 9u32,
+            signature: 9u32,
+            arg_hash: 7u64,
+            machine_id: 12u64
+        }
+    ];
+    let hit: |cm|::RecordInstanceSelection = |cm|::select_unique_static_record_instance(@unique_rows[..], 2u32, 3u32, 3u32, 7u64);
+    require_true(hit.found && hit.machine_id == 11u64);
+    require_true(!|cm|::select_unique_static_record_instance(@unique_rows[..], 2u32, 3u32, 3u32, 8u64).found);
+
+    let ambig_rows: [|cm|::RecordInstanceRow; 2] = [
+        |cm|::RecordInstanceRow {
+            declaring_trait: 2u32,
+            requirement: 3u32,
+            signature: 3u32,
+            arg_hash: 7u64,
+            machine_id: 11u64
+        },
+        |cm|::RecordInstanceRow {
+            declaring_trait: 2u32,
+            requirement: 3u32,
+            signature: 3u32,
+            arg_hash: 7u64,
+            machine_id: 12u64
+        }
+    ];
+    require_true(!|cm|::select_unique_static_record_instance(@ambig_rows[..], 2u32, 3u32, 3u32, 7u64).found);
+}
+
+machine test_operand_law_classification()
+    satisfies ContractsAndMathTests::run
+    crashes? Trap
+    terminates?
+{
+    // Commutativity: forall x: T, y: T. op(x, y) = op(y, x)
+    // Indices: 0=T(const 1), 1=op(const 5), 2=var(1), 3=var(0),
+    //          4=app(op, x), 5=app(4, y), 6=app(op, y), 7=app(6, x),
+    //          8=Id(T, 5, 7), 9=Pi(T, 8), 10=Pi(T, 9).
+    let comm_nodes: [|cm|::TermNode; 11] = [
+        |cm|::TermNode { kind: |cm|::TERM_CONST, a: 1u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_CONST, a: 5u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_VAR, a: 1u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_VAR, a: 0u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 2u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 4u64, b: 3u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 3u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 6u64, b: 2u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_ID, a: 0u64, b: 5u64, c: 7u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 8u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 9u64, c: 0u64 }
+    ];
+    let comm: |cm|::OperandLawResult = |cm|::classify_operand_law(@comm_nodes[..], 10u64);
+    require_true(comm.kind == |cm|::LAW_COMMUTES && comm.operation == 5u32);
+
+    // Associativity (left-nested first) and left-distributivity on 3 formals:
+    // 0=T, 1=mul(7), 2=add(8), 3=var(2), 4=var(1), 5=var(0)
+    // 6=mul(2,1) = app(app(1,3),4) -> 6=app(1,3), 7=app(6,4), 8=app(1,7), 9=app(8,5) = mul(mul(x,y),z)
+    // 10=app(1,4), 11=app(10,5)=mul(y,z), 12=app(1,3)=6, 13=app(6,11)=mul(x,mul(y,z))
+    // 14=Id(0, 9, 13), 15=Pi(0,14), 16=Pi(0,15), 17=Pi(0,16)
+    // Also distributivity: mul(x, add(y,z)) = add(mul(x,y), mul(x,z))
+    // 18=app(2,4), 19=app(18,5)=add(y,z), 20=app(6,19)=mul(x,add(y,z))
+    // 21=app(6,5)=mul(x,z), 22=app(2,7), 23=app(22,21)=add(mul(x,y),mul(x,z))
+    // 24=Id(0, 20, 23), 25=Pi(0,24), 26=Pi(0,25), 27=Pi(0,26)
+    let law3_nodes: [|cm|::TermNode; 28] = [
+        |cm|::TermNode { kind: |cm|::TERM_CONST, a: 1u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_CONST, a: 7u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_CONST, a: 8u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_VAR, a: 2u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_VAR, a: 1u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_VAR, a: 0u64, b: 0u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 3u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 6u64, b: 4u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 7u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 8u64, b: 5u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 4u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 10u64, b: 5u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 1u64, b: 3u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 12u64, b: 11u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_ID, a: 0u64, b: 9u64, c: 13u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 14u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 15u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 16u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 2u64, b: 4u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 18u64, b: 5u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 6u64, b: 19u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 6u64, b: 5u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 2u64, b: 7u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_APPLY, a: 22u64, b: 21u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_ID, a: 0u64, b: 20u64, c: 23u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 24u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 25u64, c: 0u64 },
+        |cm|::TermNode { kind: |cm|::TERM_PI, a: 0u64, b: 26u64, c: 0u64 }
+    ];
+    let assoc: |cm|::OperandLawResult = |cm|::classify_operand_law(@law3_nodes[..], 17u64);
+    require_true(assoc.kind == |cm|::LAW_ASSOCIATES_LEFT_FIRST && assoc.operation == 7u32);
+
+    let dist: |cm|::OperandLawResult = |cm|::classify_operand_law(@law3_nodes[..], 27u64);
+    require_true(dist.kind == |cm|::LAW_DISTRIBUTES && dist.operation == 7u32 && dist.over == 8u32 && dist.from_left && dist.product_first);
+}

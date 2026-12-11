@@ -1,0 +1,8 @@
+use contracts_and_math_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lowered_program_contracts_and_math" };
+    _ = builder.tests.group::<|tests|::ContractsAndMathTests::run>();
+}

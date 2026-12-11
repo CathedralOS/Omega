@@ -119,17 +119,25 @@ pub struct OperandLicense {
 /// requirement reads and record operand licenses.
 pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, OperandLaw)> {
     let mut body = statement;
-    let mut formals = Vec::new();
+    let mut formals = [statement; 3];
+    let mut formal_count = 0usize;
     while let Term::Pi { domain, codomain } = arena.get(body) {
-        formals.push(domain);
+        if formal_count == formals.len() {
+            return None;
+        }
+        formals[formal_count] = domain;
+        formal_count += 1;
         body = codomain;
+    }
+    if formal_count < 2 {
+        return None;
     }
     let Term::Id { ty, left, right } = arena.get(body) else {
         return None;
     };
-    if formals
+    if formals[..formal_count]
         .iter()
-        .any(|&formal| !arena.structurally_equal(formal, ty))
+        .any(|&formal| formal != ty && !arena.structurally_equal(formal, ty))
     {
         return None;
     }
@@ -182,7 +190,7 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
         }
         None
     };
-    if formals.len() == 3 {
+    if formal_count == 3 {
         for (product, sum, product_first) in [(left, right, true), (right, left, false)] {
             if let Some((outer, over, from_left)) = distribution(product, sum) {
                 return Some((
@@ -201,7 +209,7 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
     let pair = |term, first, second| {
         applied(term).is_some_and(|(head, a, b)| head == operation && is(a, first) && is(b, second))
     };
-    let law = match formals.len() {
+    let law = match formal_count {
         2 if pair(left, 1, 0) && pair(right, 0, 1) => OperandLaw::Commutes,
         3 => {
             let left_nested = |term| {
