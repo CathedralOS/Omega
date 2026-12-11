@@ -1,0 +1,221 @@
+// Pure-Omega port of typed-trees callable-application signature substitution
+// invariants: shadowed symbol remapping, rigid lifetime owner attribution,
+// fresh binder filtering, service-reach fast-path/fail-closed classification,
+// runtime parameter promotion validation, and checked proof-fact handle offsets.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/signatures/substitution.rs`
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+// Symbol kind codes.
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_TYPE_PARAM: u8 = 1u8;
+public const SYM_PARAMETER: u8 = 2u8;
+
+// Type parameter kind codes.
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST: u8 = 1u8;
+public const PARAM_VALUE: u8 = 2u8;
+
+// Service reach row substitution status.
+public const REACH_UNCHANGED: u8 = 0u8;
+public const REACH_SUBSTITUTE: u8 = 1u8;
+public const REACH_MISSING_ERR: u8 = 2u8;
+
+// Runtime promotion status: 0 = skip, 1 = promote, 2 = invalid kind error.
+public const PROMOTE_SKIP: u8 = 0u8;
+public const PROMOTE_OK: u8 = 1u8;
+public const PROMOTE_ERR: u8 = 2u8;
+
+public data SymbolMapEntry [copy] {
+    original: u32;
+    replacement: u32;
+}
+
+public data FreshBinderDecision [copy] {
+    needs_fresh: bool;
+    target_kind: u8;
+}
+
+public data ServiceReachRowEntry [copy] {
+    exists: bool;
+    has_application: bool;
+}
+
+public data CheckedOffsetResult [copy] {
+    ok: bool;
+    index: u32;
+}
+
+// 1:1 port of reverse-order symbol substitution (innermost scope shadows outer).
+public machine substitute_symbol_rev(
+    entries: @[SymbolMapEntry],
+    target: u32
+) -> u32
+    reaches none
+{
+    scan_rev(entries, target, entries.length)
+
+    machine scan_rev(
+        table: @[SymbolMapEntry],
+        needle: u32,
+        remaining: u64
+    ) -> u32
+        requires remaining <= table.length
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> needle,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let entry: SymbolMapEntry = table[idx];
+                match entry.original == needle {
+                    true -> entry.replacement,
+                    false -> scan_rev(table, needle, idx)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of rigid lifetime owner selection in `CallableApplication::signature`.
+public machine rigid_lifetime_declaration_owner(
+    declared_symbol: u32,
+    candidate_symbol: u32,
+    candidate_is_live: bool,
+    declared_has_retained_contract: bool,
+    candidate_generated_from: u32,
+    declared_lifetime_owner: u32,
+    candidate_lifetime_owner: u32
+) -> u32
+    reaches none
+{
+    match candidate_symbol != declared_symbol && candidate_symbol != INVALID_SYMBOL && candidate_is_live && declared_has_retained_contract && candidate_generated_from == declared_symbol {
+        true -> declared_lifetime_owner,
+        false ->
+            match candidate_symbol != INVALID_SYMBOL {
+                true -> candidate_lifetime_owner,
+                false -> candidate_symbol
+            }
+    }
+}
+
+// 1:1 port of pending fresh binder filtering and runtime-value kind override.
+public machine decide_fresh_binder(
+    symbol: u32,
+    original_kind: u8,
+    bound_types: @[u32],
+    bound_static_args: @[u32],
+    runtime_values: @[u32]
+) -> FreshBinderDecision
+    reaches none
+{
+    match symbol == INVALID_SYMBOL {
+        true -> FreshBinderDecision { needs_fresh: false, target_kind: original_kind },
+        false ->
+            match contains_u32(bound_types, symbol, 0u64) || contains_u32(bound_static_args, symbol, 0u64) {
+                true -> FreshBinderDecision { needs_fresh: false, target_kind: original_kind },
+                false ->
+                    match contains_u32(runtime_values, symbol, 0u64) {
+                        true -> FreshBinderDecision { needs_fresh: true, target_kind: SYM_PARAMETER },
+                        false -> FreshBinderDecision { needs_fresh: true, target_kind: original_kind }
+                    }
+            }
+    }
+
+    machine contains_u32(
+        slice: @[u32],
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= slice.length
+        reaches none
+        terminates by slice.length - idx
+    {
+        match idx < slice.length {
+            false -> false,
+            true ->
+                match slice[idx] == needle {
+                    true -> true,
+                    false -> contains_u32(slice, needle, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of `applied_reach_row` fast-path vs substitution vs missing-service error.
+// Fails closed with `REACH_MISSING_ERR` if any entry is missing even when earlier entries exist.
+public machine classify_reach_row_substitution(
+    row_id: u32,
+    entries: @[ServiceReachRowEntry]
+) -> u8
+    reaches none
+{
+    match row_id == 0u32 || entries.length == 0u64 {
+        true -> REACH_UNCHANGED,
+        false -> scan(entries, 0u64, false)
+    }
+
+    machine scan(
+        rows: @[ServiceReachRowEntry],
+        idx: u64,
+        needs_sub: bool
+    ) -> u8
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match needs_sub {
+                    true -> REACH_SUBSTITUTE,
+                    false -> REACH_UNCHANGED
+                },
+            true -> {
+                let row: ServiceReachRowEntry = rows[idx];
+                match row.exists {
+                    false -> REACH_MISSING_ERR,
+                    true -> scan(rows, idx + 1u64, needs_sub || row.has_application)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of runtime parameter promotion validation in `CallableApplication::signature`.
+public machine validate_runtime_parameter_promotion(
+    in_runtime_values: bool,
+    applied_param_kind: u8
+) -> u8
+    reaches none
+{
+    match in_runtime_values {
+        false -> PROMOTE_SKIP,
+        true ->
+            match applied_param_kind == PARAM_VALUE {
+                true -> PROMOTE_OK,
+                false -> PROMOTE_ERR
+            }
+    }
+}
+
+// 1:1 port of checked arena-index offset addition in `CallableApplication::facts`.
+public machine compute_checked_fact_index(
+    start_index: u32,
+    offset: u64
+) -> CheckedOffsetResult
+    reaches none
+{
+    match offset <= 4294967295u64 {
+        false -> CheckedOffsetResult { ok: false, index: 0u32 },
+        true -> {
+            let off32: u32 = offset as u32;
+            match off32 <= 4294967295u32 - start_index {
+                false -> CheckedOffsetResult { ok: false, index: 0u32 },
+                true -> CheckedOffsetResult { ok: true, index: start_index + off32 }
+            }
+        }
+    }
+}
