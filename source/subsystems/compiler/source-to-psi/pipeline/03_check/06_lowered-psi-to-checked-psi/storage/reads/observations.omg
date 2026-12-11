@@ -1,0 +1,396 @@
+// Stage 06 storage read observation classification, backward CFG payload
+// invariance walk, and binary-searched local write-log reverse lookup.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/read_observations.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/reads/goal_observations.rs (local log lookup)
+
+use selectors_and_extents.omg as sel;
+
+public const READ_SRC_NONE: u64 = 0u64;
+public const READ_SRC_PLACE: u64 = 1u64;
+public const READ_SRC_VIEW: u64 = 2u64;
+
+public data ReadSourceInput [copy] {
+    has_read_leaf: bool;
+    has_indexed_view: bool;
+    view_is_store: bool;
+    view_is_wide_byte: bool;
+    is_provider_referent: bool;
+    view_has_provider_origin: bool;
+    view_has_nonempty_payload_origins: bool;
+}
+
+// One logged storage write sorted by (block_id, position) ascending.
+// `payload_overlap_mask` is a bitmask of which watched payloads (bit i = payload i)
+// this write overlaps, enabling O(1) multi-payload overlap checks in the inner loop.
+public data WriteLogEntry [copy] {
+    block_id: u64;
+    position: u64;
+    operation_id: u64;
+    payload_overlap_mask: u64;
+}
+
+public data PendingVisit [copy] {
+    block_id: u64;
+    end_pos: u64;
+}
+
+// Mirrors read_observations.rs::read_source + provider filtering in record_reads.
+public machine classify_recordable_read(
+    input: ReadSourceInput
+) -> u64 {
+    match input.has_read_leaf {
+        true ->
+            match input.is_provider_referent {
+                true -> READ_SRC_NONE,
+                false -> READ_SRC_PLACE
+            },
+        false ->
+            match input.has_indexed_view && !input.view_is_store && !input.view_is_wide_byte {
+                false -> READ_SRC_NONE,
+                true ->
+                    match input.is_provider_referent || input.view_has_provider_origin || !input.view_has_nonempty_payload_origins {
+                        true -> READ_SRC_NONE,
+                        false -> READ_SRC_VIEW
+                    }
+            }
+    }
+}
+
+machine lower_bound_block_writes(
+    log: @[WriteLogEntry],
+    min_bound: u64,
+    lo: u64,
+    hi: u64,
+    max_bound: u64,
+    target_block: u64
+) -> u64
+    requires min_bound <= lo
+    requires lo <= hi
+    requires hi <= max_bound
+    requires max_bound <= log.length
+    ensures min_bound <= result
+    ensures result <= max_bound
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match log[mid].block_id < target_block {
+                        true -> lower_bound_block_writes(log, min_bound, mid + 1u64, hi, max_bound, target_block),
+                        false -> lower_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
+                    }
+            }
+        }
+    }
+}
+
+machine upper_bound_block_writes(
+    log: @[WriteLogEntry],
+    min_bound: u64,
+    lo: u64,
+    hi: u64,
+    max_bound: u64,
+    target_block: u64
+) -> u64
+    requires min_bound <= lo
+    requires lo <= hi
+    requires hi <= max_bound
+    requires max_bound <= log.length
+    ensures min_bound <= result
+    ensures result <= max_bound
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match log[mid].block_id <= target_block {
+                        true -> upper_bound_block_writes(log, min_bound, mid + 1u64, hi, max_bound, target_block),
+                        false -> upper_bound_block_writes(log, min_bound, lo, mid, max_bound, target_block)
+                    }
+            }
+        }
+    }
+}
+
+machine scan_writes_rev_overlap_step(
+    log: @[WriteLogEntry],
+    begin: u64,
+    cursor: u64,
+    start_exclusive: u64,
+    end_inclusive: u64,
+    watched_payload_mask: u64
+) -> u64
+    requires begin <= cursor
+    requires cursor <= log.length
+    terminates?
+{
+    match cursor > begin {
+        false -> |sel|::NO_ID,
+        true -> {
+            let idx: u64 = cursor - 1u64;
+            let row: WriteLogEntry = log[idx];
+            match row.position <= start_exclusive {
+                true -> |sel|::NO_ID,
+                false ->
+                    match row.position <= end_inclusive && (row.payload_overlap_mask & watched_payload_mask) != 0u64 {
+                        true -> row.operation_id,
+                        false -> scan_writes_rev_overlap_step(log, begin, idx, start_exclusive, end_inclusive, watched_payload_mask)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors goal_observations.rs lines 129-146: finds the latest overlapping
+// write in `block_id` with `row.position <= up_to`, or NO_ID if none.
+public machine find_local_overlapping_write_rev(
+    log: @[WriteLogEntry],
+    block_id: u64,
+    up_to: u64,
+    watched_payload_mask: u64
+) -> u64
+    terminates?
+{
+    let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
+    let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
+    match begin <= end {
+        false -> |sel|::NO_ID,
+        true -> scan_writes_rev_overlap_step(log, begin, end, 0u64, up_to, watched_payload_mask)
+    }
+}
+
+machine clear_visited_step(
+    visited: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= visited.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            visited[idx] = false;
+            clear_visited_step(visited, count, idx + 1u64)
+        }
+    }
+}
+
+machine push_predecessors_step(
+    preds: @[u64],
+    pos: u64,
+    end: u64,
+    block_count: u64,
+    visited: @mutable [bool],
+    pending: @mutable [PendingVisit],
+    pending_len: u64
+) -> u64
+    requires end <= preds.length
+    requires pos <= end
+    requires block_count <= visited.length
+    requires pending_len <= pending.length
+    ensures result <= pending.length
+    terminates?
+{
+    match pos < end {
+        false -> pending_len,
+        true -> {
+            let pred: u64 = preds[pos];
+            let next_len: u64 = match pred < block_count && pred < visited.length && !visited[pred] && pending_len < pending.length {
+                true -> {
+                    visited[pred] = true;
+                    pending[pending_len] = PendingVisit { block_id: pred, end_pos: |sel|::NO_ID };
+                    pending_len + 1u64
+                },
+                false -> pending_len
+            };
+            push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, next_len)
+        }
+    }
+}
+
+machine payloads_unchanged_walk_step(
+    log: @[WriteLogEntry],
+    pred_offsets: @[u64],
+    preds: @[u64],
+    block_count: u64,
+    has_producer: bool,
+    producer_block: u64,
+    producer_pos: u64,
+    watched_payload_mask: u64,
+    visited: @mutable [bool],
+    pending: @mutable [PendingVisit],
+    pending_len: u64,
+    steps_left: u64
+) -> bool
+    requires block_count < pred_offsets.length
+    requires block_count <= visited.length
+    requires pending_len <= pending.length
+    terminates?
+{
+    match pending_len == 0u64 {
+        true -> true,
+        false ->
+            match steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    let pop_idx: u64 = pending_len - 1u64;
+                    let cur: PendingVisit = pending[pop_idx];
+                    let stops_at_producer: bool = has_producer && cur.block_id == producer_block && cur.end_pos >= producer_pos;
+                    let start_exclusive: u64 = match stops_at_producer {
+                        true -> producer_pos,
+                        false -> 0u64
+                    };
+                    let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
+                    let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
+                    let conflict_op: u64 = match begin <= end {
+                        true -> scan_writes_rev_overlap_step(log, begin, end, start_exclusive, cur.end_pos, watched_payload_mask),
+                        false -> |sel|::NO_ID
+                    };
+                    match conflict_op != |sel|::NO_ID {
+                        true -> false,
+                        false ->
+                            match stops_at_producer {
+                                true ->
+                                    payloads_unchanged_walk_step(
+                                        log,
+                                        pred_offsets,
+                                        preds,
+                                        block_count,
+                                        has_producer,
+                                        producer_block,
+                                        producer_pos,
+                                        watched_payload_mask,
+                                        visited,
+                                        pending,
+                                        pop_idx,
+                                        steps_left - 1u64
+                                    ),
+                                false ->
+                                    match cur.block_id < block_count {
+                                        false -> false,
+                                        true -> {
+                                            let p_start: u64 = pred_offsets[cur.block_id];
+                                            let p_end: u64 = pred_offsets[cur.block_id + 1u64];
+                                            let next_len: u64 = match p_start <= p_end && p_end <= preds.length {
+                                                true -> push_predecessors_step(preds, p_start, p_end, block_count, visited, pending, pop_idx),
+                                                false -> pop_idx
+                                            };
+                                            payloads_unchanged_walk_step(
+                                                log,
+                                                pred_offsets,
+                                                preds,
+                                                block_count,
+                                                has_producer,
+                                                producer_block,
+                                                producer_pos,
+                                                watched_payload_mask,
+                                                visited,
+                                                pending,
+                                                next_len,
+                                                steps_left - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors read_observations.rs::payloads_unchanged_at lines 160-195.
+// Uses caller-owned scratch buffers and flat CSR CFG predecessors (zero heap alloc).
+public machine payloads_unchanged_at(
+    log: @[WriteLogEntry],
+    pred_offsets: @[u64],
+    preds: @[u64],
+    block_count: u64,
+    has_producer: bool,
+    producer_block: u64,
+    producer_pos: u64,
+    use_block: u64,
+    use_pos: u64,
+    watched_payload_mask: u64,
+    visited: @mutable [bool],
+    pending: @mutable [PendingVisit],
+    max_steps: u64
+) -> bool
+    terminates?
+{
+    match watched_payload_mask == 0u64 {
+        true -> true,
+        false ->
+            match block_count < pred_offsets.length && block_count <= visited.length && pending.length > 0u64 {
+                false -> false,
+                true -> {
+                    _ = clear_visited_step(visited, block_count, 0u64);
+                    pending[0u64] = PendingVisit { block_id: use_block, end_pos: use_pos };
+                    payloads_unchanged_walk_step(
+                        log,
+                        pred_offsets,
+                        preds,
+                        block_count,
+                        has_producer,
+                        producer_block,
+                        producer_pos,
+                        watched_payload_mask,
+                        visited,
+                        pending,
+                        1u64,
+                        max_steps
+                    )
+                }
+            }
+    }
+}
+
+// Mirrors read_observations.rs::read_is_current lines 141-157.
+public machine read_is_current(
+    read_dominates_use: bool,
+    log: @[WriteLogEntry],
+    pred_offsets: @[u64],
+    preds: @[u64],
+    block_count: u64,
+    read_block: u64,
+    read_pos: u64,
+    use_block: u64,
+    use_pos: u64,
+    watched_payload_mask: u64,
+    visited: @mutable [bool],
+    pending: @mutable [PendingVisit],
+    max_steps: u64
+) -> bool
+    terminates?
+{
+    match read_dominates_use {
+        false -> false,
+        true ->
+            payloads_unchanged_at(
+                log,
+                pred_offsets,
+                preds,
+                block_count,
+                true,
+                read_block,
+                read_pos,
+                use_block,
+                use_pos,
+                watched_payload_mask,
+                visited,
+                pending,
+                max_steps
+            )
+    }
+}
