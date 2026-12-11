@@ -200,20 +200,31 @@ machine tl_id_valid(
 machine tl_u32_lb(
     arr: @[u32],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: u32
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition arr[mid] < key {
-                true -> tl_u32_lb(arr, mid + 1u64, hi, key),
-                _ -> tl_u32_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition arr[mid] < key {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> tl_u32_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> tl_u32_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -227,7 +238,7 @@ machine tl_u32_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -242,20 +253,31 @@ machine tl_u32_shift(
 machine tl_u64_lb(
     arr: @[u64],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition arr[mid] < key {
-                true -> tl_u64_lb(arr, mid + 1u64, hi, key),
-                _ -> tl_u64_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition arr[mid] < key {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> tl_u64_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> tl_u64_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -269,7 +291,7 @@ machine tl_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -310,7 +332,7 @@ machine tl_insert_key(
             }
         },
         _ -> {
-            transition n < TL_MAX_ITEMS {
+            transition n < TL_MAX_ITEMS && pos <= n {
                 true -> {
                     tl_u64_shift(@mutable scratch.keys[..], pos, n);
                     scratch.keys[pos] = key;
@@ -886,7 +908,7 @@ machine tl_check_overlay_in_stored(
     transition ov_i < ov_end {
         true -> {
             let member: u32 = m.overlay_fields[ov_i];
-            let pos: u64 = tl_u32_lb(@m.stored_fields[..], stored_start, stored_end, member);
+            let pos: u64 = tl_u32_lb(@m.stored_fields[..], stored_start, stored_end - stored_start, member);
             transition pos < stored_end {
                 true -> {
                     transition m.stored_fields[pos] == member {
@@ -1199,7 +1221,8 @@ machine tl_check_apps(
                         true -> scratch.records[rpos] == app.record_id,
                         _ -> false
                     };
-                    transition app.app_id == 0u32 || !tl_id_valid(m, app.policy_identity) || !tl_id_valid(m, app.plan_identity) || dup_rec || rlen >= TL_MAX_ITEMS {
+                    transition app.app_id == 0u32 || !tl_id_valid(m, app.policy_identity) || !tl_id_valid(m, app.plan_identity) || dup_rec || rlen >= TL_MAX_ITEMS
+                            || rpos > rlen {
                         true -> TL_ERR_APP_IDENTITY,
                         _ -> {
                             tl_u32_shift(@mutable scratch.records[..], rpos, rlen);

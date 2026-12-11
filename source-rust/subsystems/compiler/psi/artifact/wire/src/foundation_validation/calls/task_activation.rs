@@ -2,6 +2,95 @@
 use crate::codec_error::{CodecError, malformed};
 use terminal_psi::*;
 
+const DENSE_ID_LIMIT: usize = 65_536;
+
+#[derive(Default)]
+struct DenseU64Set {
+    dense: Vec<bool>,
+    sparse: Vec<u64>,
+}
+
+impl DenseU64Set {
+    fn insert(&mut self, raw: u64) -> bool {
+        if raw < DENSE_ID_LIMIT as u64 {
+            let index = raw as usize;
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, false);
+            }
+            if self.dense[index] {
+                return false;
+            }
+            self.dense[index] = true;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < raw) {
+            self.sparse.push(raw);
+            true
+        } else {
+            match self.sparse.binary_search(&raw) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, raw);
+                    true
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct GenerationStateSet {
+    marks: Vec<u32>,
+    generation: u32,
+    sparse: Vec<u32>,
+}
+
+impl GenerationStateSet {
+    fn reset(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.marks.fill(0);
+            self.generation = 1;
+        }
+        self.sparse.clear();
+    }
+
+    fn insert(&mut self, state: TerminalIdentityIndex) -> bool {
+        let index = state.0 as usize;
+        if index < DENSE_ID_LIMIT {
+            if index >= self.marks.len() {
+                self.marks.resize(index + 1, 0);
+            }
+            if self.marks[index] == self.generation {
+                return false;
+            }
+            self.marks[index] = self.generation;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < state.0) {
+            self.sparse.push(state.0);
+            true
+        } else {
+            match self.sparse.binary_search(&state.0) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, state.0);
+                    true
+                }
+            }
+        }
+    }
+
+    fn contains(&self, state: TerminalIdentityIndex) -> bool {
+        let index = state.0 as usize;
+        if index < DENSE_ID_LIMIT {
+            self.marks
+                .get(index)
+                .is_some_and(|&mark| mark == self.generation)
+        } else {
+            self.sparse.binary_search(&state.0).is_ok()
+        }
+    }
+}
+
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let demands = &module.execution.task_activation_demands;
     if demands.is_empty() {
@@ -23,9 +112,9 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         identity(row.normalized_identity)?;
         value(row.value_type)
     };
-    let mut owned_preparations = Vec::new();
+    let mut owned_preparations = DenseU64Set::default();
     let mut frames: Vec<(u64, bool)> = Vec::new();
-    let mut states = Vec::new();
+    let mut states = GenerationStateSet::default();
     let mut coordinates = Vec::new();
     let mut places = Vec::new();
     for demand in demands {
@@ -40,13 +129,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 }
             }
             TerminalActivationOrigin::Caller(selection) => {
-                match owned_preparations.binary_search(&selection.preparation) {
-                    Ok(_) => {
-                        return malformed(
-                            "one prepare application has more than one activation plan",
-                        );
-                    }
-                    Err(slot) => owned_preparations.insert(slot, selection.preparation),
+                if !owned_preparations.insert(selection.preparation.get() - 1) {
+                    return malformed("one prepare application has more than one activation plan");
                 }
                 // The caller reserves backing from this report. Checking just its
                 // signature would allow an image to omit a live value at a park.
@@ -124,12 +208,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             if frame.states.is_empty() {
                 return malformed("task activation frame has no resident states");
             }
-            states.clear();
+            states.reset();
             for state in &frame.states {
                 identity(state.state)?;
-                match states.binary_search(&state.state) {
-                    Ok(_) => return malformed("task activation frame repeats a state"),
-                    Err(slot) => states.insert(slot, state.state),
+                if !states.insert(state.state) {
+                    return malformed("task activation frame repeats a state");
                 }
                 for row in state
                     .resident
@@ -139,7 +222,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     resident(row)?;
                 }
             }
-            if states.binary_search(&frame.entry).is_err() {
+            if !states.contains(frame.entry) {
                 return malformed("task activation frame omits its entry state");
             }
             for call in &frame.calls {
@@ -154,20 +237,34 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 }
             }
             coordinates.clear();
+            let mut coords_strictly_inc = true;
+            let mut prev_coord = None;
             for call in &frame.unresolved_calls {
-                if states.binary_search(&call.state).is_err() {
+                if !states.contains(call.state) {
                     return malformed(
                         "task activation unresolved call has no unique state coordinate",
                     );
                 }
                 let coord = (call.state, call.statement_index, call.call_ordinal);
-                match coordinates.binary_search(&coord) {
-                    Ok(_) => {
+                if let Some(prev) = prev_coord {
+                    if coord == prev {
                         return malformed(
                             "task activation unresolved call has no unique state coordinate",
                         );
                     }
-                    Err(slot) => coordinates.insert(slot, coord),
+                    if coord < prev {
+                        coords_strictly_inc = false;
+                    }
+                }
+                prev_coord = Some(coord);
+                coordinates.push(coord);
+            }
+            if !coords_strictly_inc {
+                coordinates.sort_unstable();
+                if coordinates.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return malformed(
+                        "task activation unresolved call has no unique state coordinate",
+                    );
                 }
             }
         }
@@ -176,15 +273,27 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 return malformed("task activation has a zero crossing identity");
             }
             places.clear();
+            let mut places_strictly_inc = true;
+            let mut prev_place = None;
             for live in &crossing.live_carry {
                 if live.place == 0 || live.value_type == 0 || live.claims.contains(&0) {
                     return malformed("task activation carry has an invalid live identity");
                 }
-                match places.binary_search(&live.place) {
-                    Ok(_) => {
+                if let Some(prev) = prev_place {
+                    if live.place == prev {
                         return malformed("task activation carry has an invalid live identity");
                     }
-                    Err(slot) => places.insert(slot, live.place),
+                    if live.place < prev {
+                        places_strictly_inc = false;
+                    }
+                }
+                prev_place = Some(live.place);
+                places.push(live.place);
+            }
+            if !places_strictly_inc {
+                places.sort_unstable();
+                if places.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return malformed("task activation carry has an invalid live identity");
                 }
             }
         }

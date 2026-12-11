@@ -289,20 +289,31 @@ public machine mp_intern_term_row(
 machine mp_u64_lb(
     arr: @[u64],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition arr[mid] < key {
-                true -> mp_u64_lb(arr, mid + 1u64, hi, key),
-                _ -> mp_u64_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition arr[mid] < key {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> mp_u64_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> mp_u64_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -316,7 +327,7 @@ machine mp_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -336,7 +347,6 @@ machine mp_u64_insert_unique(
 ) -> u8
     requires len <= arr.length
     reaches none
-    terminates?
 {
     let pos: u64 = mp_u64_lb(@arr[..], 0u64, len, key);
     transition pos < len {
@@ -356,7 +366,7 @@ machine mp_u64_insert_unique(
             }
         },
         _ -> {
-            transition len < arr.length {
+            transition len < arr.length && pos <= len {
                 true -> {
                     mp_u64_shift(arr, pos, len);
                     arr[pos] = key;
@@ -371,20 +381,31 @@ machine mp_u64_insert_unique(
 machine mp_u32_lb(
     arr: @[u32],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: u32
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition arr[mid] < key {
-                true -> mp_u32_lb(arr, mid + 1u64, hi, key),
-                _ -> mp_u32_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition arr[mid] < key {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> mp_u32_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> mp_u32_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -398,7 +419,7 @@ machine mp_u32_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -417,7 +438,6 @@ machine mp_u32_insert_unique(
 ) -> u8
     requires len <= arr.length
     reaches none
-    terminates?
 {
     let pos: u64 = mp_u32_lb(@arr[..], 0u64, len, key);
     transition pos < len {
@@ -437,7 +457,7 @@ machine mp_u32_insert_unique(
             }
         },
         _ -> {
-            transition len < arr.length {
+            transition len < arr.length && pos <= len {
                 true -> {
                     mp_u32_shift(arr, pos, len);
                     arr[pos] = key;
@@ -563,20 +583,31 @@ machine mp_slot_key_cmp(
 machine mp_slots_lb(
     arr: @[MpSlotRecord],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: MpSlotRecord
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition mp_slot_key_cmp(arr[mid], key) < 0i8 {
-                true -> mp_slots_lb(arr, mid + 1u64, hi, key),
-                _ -> mp_slots_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition mp_slot_key_cmp(arr[mid], key) < 0i8 {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> mp_slots_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> mp_slots_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -590,7 +621,7 @@ machine mp_slots_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -609,7 +640,6 @@ machine mp_slots_insert_unique(
 ) -> u8
     requires len <= arr.length
     reaches none
-    terminates?
 {
     let pos: u64 = mp_slots_lb(@arr[..], 0u64, len, slot);
     transition pos < len {
@@ -629,7 +659,7 @@ machine mp_slots_insert_unique(
             }
         },
         _ -> {
-            transition len < arr.length {
+            transition len < arr.length && pos <= len {
                 true -> {
                     mp_slots_shift(arr, pos, len);
                     arr[pos] = slot;

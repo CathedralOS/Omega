@@ -665,20 +665,31 @@ machine ps_check_rec_components(
 machine ps_u64_lb(
     arr: @[u64],
     lo: u64,
-    hi: u64,
+    span: u64,
     key: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result >= lo, result <= hi
+    requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition arr[mid] < key {
-                true -> ps_u64_lb(arr, mid + 1u64, hi, key),
-                _ -> ps_u64_lb(arr, lo, mid, key)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition arr[mid] < key {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
+                                true -> ps_u64_lb(arr, mid + 1u64, rem - 1u64, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> ps_u64_lb(arr, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -692,7 +703,7 @@ machine ps_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates?
+    terminates by idx - pos
 {
     transition idx > pos {
         true -> {
@@ -744,10 +755,15 @@ machine ps_check_callables(
                                                     }
                                                 },
                                                 _ -> {
-                                                    ps_u64_shift(@mutable scratch.emitted_callables[..], pos, clen);
-                                                    scratch.emitted_callables[pos] = row.callable_key;
-                                                    scratch.emitted_callables_len = clen + 1u64;
-                                                    ps_check_callables(m, scratch, i + 1u64)
+                                                    transition pos <= clen {
+                                                        true -> {
+                                                            ps_u64_shift(@mutable scratch.emitted_callables[..], pos, clen);
+                                                            scratch.emitted_callables[pos] = row.callable_key;
+                                                            scratch.emitted_callables_len = clen + 1u64;
+                                                            ps_check_callables(m, scratch, i + 1u64)
+                                                        },
+                                                        _ -> PS_ERR_SPAN
+                                                    }
                                                 }
                                             }
                                         },
