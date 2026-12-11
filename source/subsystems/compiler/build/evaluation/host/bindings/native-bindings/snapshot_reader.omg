@@ -43,15 +43,16 @@ machine cell_less_than(
 machine check_strictly_ordered_loop(
     cells: @[SnapshotCell],
     last: u64,
-    idx: u64
+    cell_index: u64
 ) -> bool
     requires last < cells.length
-    terminates?
+    requires cell_index <= last
+    terminates by last - cell_index
 {
-    match idx < last {
+    match cell_index < last {
         true ->
-            match cell_less_than(cells[idx], cells[idx + 1u64]) {
-                true -> check_strictly_ordered_loop(cells, last, idx + 1u64),
+            match cell_less_than(cells[cell_index], cells[cell_index + 1u64]) {
+                true -> check_strictly_ordered_loop(cells, last, cell_index + 1u64),
                 false -> false
             },
         false -> true
@@ -61,9 +62,7 @@ machine check_strictly_ordered_loop(
 public machine snapshot_is_strictly_ordered(
     cells: @[SnapshotCell],
     count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match count <= cells.length {
         true ->
             match count <= 1u64 {
@@ -76,20 +75,21 @@ public machine snapshot_is_strictly_ordered(
 
 machine find_cell_bsearch(
     cells: @[SnapshotCell],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    high_index: u64,
     prefix_key: u64,
     element_index: u64
 ) -> u64
-    requires hi <= cells.length
-    terminates?
+    requires low_index <= high_index
+    requires high_index <= cells.length
+    terminates by high_index - low_index
 {
-    match lo < hi {
+    match low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: SnapshotCell = cells[mid];
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let cur: SnapshotCell = cells[middle_index];
             match cur.prefix_key == prefix_key && cur.element_index == element_index {
-                true -> mid,
+                true -> middle_index,
                 false -> {
                     let target: SnapshotCell = SnapshotCell {
                         prefix_key: prefix_key,
@@ -99,8 +99,18 @@ machine find_cell_bsearch(
                         byte_len: 0u64
                     };
                     match cell_less_than(cur, target) {
-                        true -> find_cell_bsearch(cells, mid + 1u64, hi, prefix_key, element_index),
-                        false -> find_cell_bsearch(cells, lo, mid, prefix_key, element_index)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> find_cell_bsearch(cells, next_low_index, high_index, prefix_key, element_index),
+                                false -> U64_MAX
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> find_cell_bsearch(cells, low_index, middle_index, prefix_key, element_index),
+                                false -> U64_MAX
+                            }
                     }
                 }
             }
@@ -116,26 +126,27 @@ machine extract_contiguous_loop(
     start_pos: u64,
     width: u64,
     out_bytes: @mutable [u8],
-    idx: u64
+    byte_index: u64
 ) -> u8
     requires cell_count <= cells.length
     requires start_pos < cell_count
     requires width <= out_bytes.length
-    terminates?
+    requires byte_index <= width
+    terminates by width - byte_index
 {
-    match idx < width {
+    match byte_index < width {
         true -> {
             let rem: u64 = cell_count - start_pos;
-            let pos: u64 = match idx < rem {
+            let pos: u64 = match byte_index < rem {
                 true -> {
-                    let candidate_pos: u64 = start_pos + idx;
+                    let candidate_pos: u64 = start_pos + byte_index;
                     let c: SnapshotCell = cells[candidate_pos];
-                    match c.prefix_key == prefix_key && c.element_index == idx {
+                    match c.prefix_key == prefix_key && c.element_index == byte_index {
                         true -> candidate_pos,
-                        false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, idx)
+                        false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, byte_index)
                     }
                 },
-                false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, idx)
+                false -> find_cell_bsearch(cells, 0u64, cell_count, prefix_key, byte_index)
             };
             match pos < cell_count {
                 true -> {
@@ -144,8 +155,8 @@ machine extract_contiguous_loop(
                         true ->
                             match cell.scalar_value <= 255u64 {
                                 true -> {
-                                    out_bytes[idx] = cell.scalar_value as u8;
-                                    extract_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, out_bytes, idx + 1u64)
+                                    out_bytes[byte_index] = cell.scalar_value as u8;
+                                    extract_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, out_bytes, byte_index + 1u64)
                                 },
                                 false -> SNAP_ERR_INVALID_BYTE
                             },
@@ -167,9 +178,7 @@ public machine extract_fixed_byte_array(
     prefix_key: u64,
     width: u64,
     out_bytes: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match width == 0u64 {
         true -> SNAP_OK,
         false ->
@@ -215,17 +224,18 @@ public machine compute_widths_budget(
 machine sum_snapshot_bytes_loop(
     cells: @[SnapshotCell],
     count: u64,
-    idx: u64,
+    cell_index: u64,
     acc: u64
 ) -> BudgetResult
     requires count <= cells.length
-    terminates?
+    requires cell_index <= count
+    terminates by count - cell_index
 {
-    match idx < count {
+    match cell_index < count {
         true -> {
-            let next: BudgetResult = checked_add_u64(acc, cells[idx].byte_len);
+            let next: BudgetResult = checked_add_u64(acc, cells[cell_index].byte_len);
             match next.status == SNAP_OK {
-                true -> sum_snapshot_bytes_loop(cells, count, idx + 1u64, next.total_bytes),
+                true -> sum_snapshot_bytes_loop(cells, count, cell_index + 1u64, next.total_bytes),
                 false -> next
             }
         },
@@ -236,9 +246,7 @@ machine sum_snapshot_bytes_loop(
 public machine compute_snapshot_byte_budget(
     cells: @[SnapshotCell],
     count: u64
-) -> BudgetResult
-    terminates?
-{
+) -> BudgetResult {
     match count <= cells.length {
         true -> sum_snapshot_bytes_loop(cells, count, 0u64, 0u64),
         false -> BudgetResult { status: SNAP_ERR_CAPACITY, total_bytes: 0u64 }

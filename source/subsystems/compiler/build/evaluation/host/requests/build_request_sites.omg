@@ -124,24 +124,25 @@ machine bind_emitted(
     declarations: @|pops|::ProgramArena,
     prelude: u64,
     program: @mutable |codec|::PsiModule,
-    i: u64
+    operation_index: u64
 ) -> bool
+    requires operation_index <= |codec|::PSI_MAX_OPS
     terminates?
 {
-    transition i <= program.op_count && i < |codec|::PSI_MAX_OPS {
+    transition operation_index <= program.op_count && operation_index < |codec|::PSI_MAX_OPS {
         true -> {
-            let requirement: u64 = program.op_source_boundary[i] as u64;
-            program.op_build_request[i] = |source_binding|::request_kind(
+            let requirement: u64 = program.op_source_boundary[operation_index] as u64;
+            program.op_build_request[operation_index] = |source_binding|::request_kind(
                 source,
                 declarations,
                 prelude,
                 requirement,
-                program.op_arg0[i],
-                program.op_imm[i],
-                program.op_res_ty[i],
-                program.op_dst[i]
+                program.op_arg0[operation_index],
+                program.op_imm[operation_index],
+                program.op_res_ty[operation_index],
+                program.op_dst[operation_index]
             );
-            bind_emitted(source, declarations, prelude, program, i + 1)
+            bind_emitted(source, declarations, prelude, program, operation_index + 1)
         },
         _ -> true
     }

@@ -60,7 +60,7 @@ machine scan_datagram_cases_loop(
 ) -> DatagramReplyShape
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates?
+    terminates by candidate_count - candidate_index
 {
     match candidate_index == candidate_count {
         true ->
@@ -182,7 +182,6 @@ public machine admit_datagram_reply_shape(
     candidate_count: u64
 ) -> DatagramReplyShape
     requires candidate_count <= candidates.length
-    terminates?
 {
     match candidate_count != 3u64 {
         true -> DatagramReplyShape {
@@ -200,9 +199,7 @@ public machine validate_datagram_send(
     send_admitted: bool,
     payload_bytes: u64,
     max_datagram_bytes: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !send_admitted {
         true -> DATAGRAM_SEND_NOT_ADMITTED,
         false ->
@@ -219,9 +216,7 @@ public machine classify_datagram_receive(
     received_bytes: u64,
     destination_bytes: u64,
     max_datagram_bytes: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     let peer_limit: u64 = max_datagram_bytes as u64;
     let effective_limit: u64 = match destination_bytes < peer_limit {
         true -> destination_bytes,
@@ -246,7 +241,6 @@ public machine compute_program_input_read_request(
     requires budget_limit <= 1073741824u64
     requires chunk_capacity > 0u64
     requires chunk_capacity <= 1048576u64
-    terminates?
 {
     let remaining_budget: u64 = budget_limit - bytes_read_so_far;
     match remaining_budget < chunk_capacity {
@@ -261,7 +255,6 @@ public machine classify_program_input_chunk(
     bytes_read_so_far: u64
 ) -> u8
     requires bytes_read_so_far <= budget_limit
-    terminates?
 {
     match chunk_bytes_read == 0u64 {
         true -> PROGRAM_INPUT_EOF,

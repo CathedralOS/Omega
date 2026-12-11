@@ -3,8 +3,7 @@ use group_providers.omg;
 
 public trait BuildEvaluationHostProductQueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_product_query_roles_and_record_field_validation()
     satisfies BuildEvaluationHostProductQueriesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_SCHEMA));
     require_true(!|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_PROVIDER));
@@ -128,7 +126,6 @@ public machine test_product_query_roles_and_record_field_validation()
 public machine test_original_test_group_loan_authentication()
     satisfies BuildEvaluationHostProductQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let sorted_keys: [u64; 3] = [10u64, 20u64, 30u64];
     let ok: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(

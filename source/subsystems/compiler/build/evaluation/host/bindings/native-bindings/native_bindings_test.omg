@@ -3,8 +3,7 @@ use snapshot_reader.omg as sr;
 
 public trait NativeBindingsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine fail()
@@ -16,7 +15,6 @@ machine fail()
 public machine test_import_and_export_locator_validation()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 24] = [
         107u8,
@@ -189,7 +187,6 @@ public machine test_import_and_export_locator_validation()
 public machine test_snapshot_ordering_and_contiguous_extraction()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let cells: [|sr|::SnapshotCell; 6] = [
         |sr|::SnapshotCell {

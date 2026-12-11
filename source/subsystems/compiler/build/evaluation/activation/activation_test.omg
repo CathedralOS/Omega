@@ -5,8 +5,7 @@ use lifecycle_and_coordinator.omg;
 
 public trait BuildEvaluationActivationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_dependency_source_join_and_demanded_lookup()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
-    terminates?
 {
     let requests: [|source_join|::DependencyRequestSummary; 3] = [
         |source_join|::DependencyRequestSummary {
@@ -219,7 +217,6 @@ public machine test_dependency_source_join_and_demanded_lookup()
 public machine test_preparation_artifact_only_successor_and_native_exports()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
-    terminates?
 {
     let selections_mixed: [|preparation|::ProductSelectionSummary; 2] = [
         |preparation|::ProductSelectionSummary {
@@ -292,7 +289,6 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
 public machine test_project_destination_and_provider_installation()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_APPLICATION));
     require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
@@ -338,7 +334,6 @@ public machine test_project_destination_and_provider_installation()
 public machine test_activation_lifecycle_and_project_coordinator()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
-    terminates?
 {
     let step_done: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
         |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,

@@ -7,8 +7,7 @@ use bundled_record_codec.omg as br;
 
 public trait BuildEvaluationResultTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine fail()
@@ -20,7 +19,6 @@ machine fail()
 public machine test_compile_failure_and_observation_equivalence()
     satisfies BuildEvaluationResultTests::run
     crashes? Trap
-    terminates?
 {
     let consent: |cf|::CompileFailureSummary = |cf|::failure_from_consent_required(77u64, 2u64, 0u64);
     let kept: |cf|::CompileFailureSummary = |cf|::with_source_completion_accounting(consent, 3u64);
@@ -178,7 +176,6 @@ public machine test_compile_failure_and_observation_equivalence()
 public machine test_bundled_record_streaming_expectations()
     satisfies BuildEvaluationResultTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 15] = "a.txtb.txthello";
     let entries: [|br|::TestFileExpectationEntry; 3] = [

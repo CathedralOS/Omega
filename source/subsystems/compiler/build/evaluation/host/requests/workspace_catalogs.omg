@@ -141,15 +141,16 @@ machine append_member_entry(
 machine slices_equal_loop(
     a: @[u8],
     b: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> bool
     requires a.length == b.length
-    terminates?
+    requires byte_index <= a.length
+    terminates by a.length - byte_index
 {
-    match idx < a.length {
+    match byte_index < a.length {
         true ->
-            match a[idx] == b[idx] {
-                true -> slices_equal_loop(a, b, idx + 1u64),
+            match a[byte_index] == b[byte_index] {
+                true -> slices_equal_loop(a, b, byte_index + 1u64),
                 false -> false
             },
         false -> true
@@ -160,9 +161,7 @@ machine spans_equal(
     pool: @[u8],
     a: PathSpan,
     b: PathSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.len == b.len {
         true -> {
             let a_off: u64 = a.offset;
@@ -195,16 +194,17 @@ machine span_in_list_loop(
     out_spans: @[PathSpan],
     count: u64,
     needle: PathSpan,
-    idx: u64
+    span_index: u64
 ) -> bool
     requires count <= out_spans.length
-    terminates?
+    requires span_index <= count
+    terminates by count - span_index
 {
-    match idx < count {
+    match span_index < count {
         true ->
-            match spans_equal(pool, out_spans[idx], needle) {
+            match spans_equal(pool, out_spans[span_index], needle) {
                 true -> true,
-                false -> span_in_list_loop(pool, @out_spans[..], count, needle, idx + 1u64)
+                false -> span_in_list_loop(pool, @out_spans[..], count, needle, span_index + 1u64)
             },
         false -> false
     }
@@ -216,7 +216,7 @@ machine reverse_spans_loop(
     right: u64
 )
     requires right < spans.length
-    terminates?
+    terminates by right
 {
     match left < right {
         true -> {
@@ -240,7 +240,7 @@ machine walk_catalog_loop(
     fuel: u64
 ) -> CatalogResolveResult
     requires out_count <= out_spans.length
-    terminates?
+    terminates by fuel
 {
     match cur_idx == NO_PRIOR_MEMBER {
         true -> CatalogResolveResult { status: CATALOG_OK, count: out_count },
@@ -285,9 +285,7 @@ public machine resolve_workspace_paths(
     opaque_identity: u64,
     structural_type: u64,
     out_spans: @mutable [PathSpan]
-) -> CatalogResolveResult
-    terminates?
-{
+) -> CatalogResolveResult {
     let head: u64 = lookup_snapshot_index(@members[..], member_count, opaque_identity, structural_type);
     match head == NO_PRIOR_MEMBER {
         true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },

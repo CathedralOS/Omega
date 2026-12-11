@@ -119,20 +119,21 @@ machine same_preparations_loop(
     a: @[PreparationEntry],
     b: @[PreparationEntry],
     count: u64,
-    idx: u64
+    entry_index: u64
 ) -> bool
     requires count <= a.length
     requires count <= b.length
-    terminates?
+    requires entry_index <= count
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            let pa: PreparationEntry = a[idx];
-            let pb: PreparationEntry = b[idx];
+            let pa: PreparationEntry = a[entry_index];
+            let pb: PreparationEntry = b[entry_index];
             match pa.entry_path_hash == pb.entry_path_hash {
                 true ->
                     match same_computed_config_observations(pa.config, pb.config) {
-                        true -> same_preparations_loop(a, b, count, idx + 1u64),
+                        true -> same_preparations_loop(a, b, count, entry_index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -146,21 +147,22 @@ machine same_dep_validations_loop(
     a: @[DependencyValidationEntry],
     b: @[DependencyValidationEntry],
     count: u64,
-    idx: u64
+    entry_index: u64
 ) -> bool
     requires count <= a.length
     requires count <= b.length
-    terminates?
+    requires entry_index <= count
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            let da: DependencyValidationEntry = a[idx];
-            let db: DependencyValidationEntry = b[idx];
+            let da: DependencyValidationEntry = a[entry_index];
+            let db: DependencyValidationEntry = b[entry_index];
             let head_eq: bool = da.purpose == db.purpose && da.inputs_hash == db.inputs_hash;
             match head_eq {
                 true ->
                     match same_computed_config_observations(da.config, db.config) {
-                        true -> same_dep_validations_loop(a, b, count, idx + 1u64),
+                        true -> same_dep_validations_loop(a, b, count, entry_index + 1u64),
                         false -> false
                     },
                 false -> false
@@ -181,9 +183,7 @@ public machine same_evaluated_build_observations(
     b_prep_count: u64,
     b_deps: @[DependencyValidationEntry],
     b_dep_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let scalar_eq: bool = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
         && a.restricted_requests_hash == b.restricted_requests_hash && a.has_base_commitment == b.has_base_commitment && a.base_commitment_hash == b.base_commitment_hash
         && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers && a.constants_read_hash == b.constants_read_hash
