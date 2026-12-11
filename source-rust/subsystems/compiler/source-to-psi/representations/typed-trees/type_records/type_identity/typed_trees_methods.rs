@@ -454,6 +454,19 @@ impl TypedTrees {
         let Some(source) = source else {
             return Ok(path);
         };
+        use language_core::bundled_files::BundledFile;
+        // ISA modules publish independent Feature types and query declarations.
+        let isa_module = match self
+            .symbols
+            .bundled_core_file(source.source_span(Default::default()))
+        {
+            Some(BundledFile::CoreX86_64) => Some("x86_64"),
+            Some(BundledFile::CoreAarch64) => Some("aarch64"),
+            _ => None,
+        };
+        if let Some(isa_module) = isa_module {
+            return Ok(format!("{isa_module}::{path}"));
+        }
         // Core and toolchain-contract declarations keep catalog paths; installed
         // libraries use file-based paths like user packages.
         if matches!(

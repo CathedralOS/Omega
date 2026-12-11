@@ -526,6 +526,18 @@ impl<'a> ProductStage<'a> {
             }
             _ => None,
         };
+        let policies = settings
+            .cpu_feature_policies_for(profile)
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
+        let x86_features = match policies {
+            Some(target::TargetCpuFeaturePolicies::X86_64 { guaranteed, .. }) => guaranteed,
+            _ => settings.x86_deployment_claim.x86_features(profile),
+        };
         Ok(SourceNativeTarget {
             profile,
             settings: NativeApplicationSettings {
@@ -541,7 +553,7 @@ impl<'a> ProductStage<'a> {
                     .rollback
                     .as_ref()
                     .map_or(&settings.optimizations, |receipt| receipt.effective()),
-                x86_features: settings.x86_deployment_claim.x86_features(profile),
+                x86_features,
                 x86_scalar_fma_provider: settings
                     .x86_deployment_claim
                     .admit_for(Some(profile))

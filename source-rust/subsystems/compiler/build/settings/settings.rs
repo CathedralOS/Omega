@@ -44,6 +44,7 @@ pub fn extract(
                 | "identifier"
                 | "optimizations"
                 | "x86_deployment_features"
+                | "cpu_features"
                 | "elf_interpreter"
                 | "tests"
                 | "proof"

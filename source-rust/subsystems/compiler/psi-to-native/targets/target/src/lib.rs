@@ -42,6 +42,7 @@ pub use image_request::{
 };
 pub use linux_filesystem::LinuxFilesystemOperation;
 mod aarch64_features;
+mod cpu_feature_policies;
 mod explicit_target_set;
 mod float_realization;
 mod foreign_locator;
@@ -50,7 +51,13 @@ mod target_profile;
 mod target_semantics;
 mod x86_features;
 
-pub use aarch64_features::{Aarch64FeatureRequirement, Aarch64FeatureSet, Aarch64TargetFeature};
+pub use aarch64_features::Aarch64FeatureRequirement;
+pub use cpu_feature_policies::target_cpu_feature_policies;
+pub use language_core::cpu_features::{
+    Aarch64FeatureSet, Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy,
+    SimdTargetFeatureRequirement, TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature,
+    packed_primitive_features,
+};
 
 pub use component_locator::{
     ImportLocatorIdentityDigest, NormalizedComponentLocator, NormalizedImportLocator,
@@ -71,9 +78,9 @@ pub use foreign_locator::{
     NormalizedForeignLocator, evaluated_syscall_identity_digest, normalize_foreign_locator,
 };
 pub use simd_features::{
-    SimdTargetFeatureRequirement, TargetBaselineFeatures, check_packed_primitive_for_aarch64,
+    TargetBaselineFeatures, check_packed_primitive_for_aarch64,
     check_packed_primitive_for_profile_baseline, check_packed_primitive_for_x86,
-    packed_primitive_features, target_profile_baseline_features,
+    target_profile_baseline_features,
 };
 pub use target_profile::{
     Architecture, CASE_TAG_BYTE_ALIGNMENT, CASE_TAG_BYTE_SIZE, HostedIntrinsicBundle,
@@ -88,8 +95,7 @@ pub use target_semantics::{
 };
 pub use x86_features::{
     AdmittedX86ScalarFmaProvider, X86_SCALAR_FMA_REQUIRED_FEATURES, X86DeploymentFeatures,
-    X86FeatureRequirement, X86FeatureSet, X86ScalarFmaDifferentialReceipt, X86ScalarFmaSlot,
-    X86TargetFeature,
+    X86FeatureRequirement, X86ScalarFmaDifferentialReceipt, X86ScalarFmaSlot,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

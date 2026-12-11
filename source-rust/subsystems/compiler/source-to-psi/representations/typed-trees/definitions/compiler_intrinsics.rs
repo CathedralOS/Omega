@@ -16,8 +16,8 @@ use crate::source_state::type_identity::{LifetimeParameterIdentity, NormalizedTy
 use application_identity::type_identity::vocabulary::Spelled;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::sealed_intrinsics::{
-    CollectionPrimitive, CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive,
-    ScalarBitPrimitive, SealedIntrinsic,
+    CollectionPrimitive, CompilerPrimitive, CpuFeatureArchitecture, NativeBorrow,
+    PackedIntegerPrimitive, ScalarBitPrimitive, SealedIntrinsic,
 };
 use std::cell::Cell;
 use symbols::SymbolHandle;
@@ -93,6 +93,14 @@ impl TypedTrees {
         {
             return Err(Diagnostic::error(
                 "sealed cache operation differs from its loan, array or effect contract",
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
+        }
+        if let CompilerPrimitive::CpuSupports(architecture) = operation
+            && !cpu_supports_header(self, machine, architecture)
+        {
+            return Err(Diagnostic::error(
+                "sealed CPU query differs from its pure architecture-specific feature contract",
             )
             .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
@@ -933,6 +941,53 @@ fn byte_word_access_header(
     } else {
         is_builtin(entry.return_type, word_atom)
     }
+}
+
+fn cpu_supports_header(
+    program: &TypedTrees,
+    machine: &Machine,
+    architecture: CpuFeatureArchitecture,
+) -> bool {
+    use crate::source_state::types::TypeReferenceNode;
+    use language_core::bundled_files::BundledFile;
+    let Some(entry) = pure_runtime_entry(program, machine, 0, 0) else {
+        return false;
+    };
+    let Some([formal]) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
+        .and_then(|formals| formals.as_array())
+    else {
+        return false;
+    };
+    let table = &program.type_reference_table;
+    if formal.is_const
+        || formal.is_mutable
+        || formal.relevance != language_core::BindingRelevance::Relevant
+        || !table.contains_type_reference(formal.type_reference)
+        || !table.contains_type_reference(entry.return_type)
+    {
+        return false;
+    }
+    let TypeReferenceNode::Named {
+        symbol: feature, ..
+    } = table.type_reference(formal.type_reference)
+    else {
+        return false;
+    };
+    let expected_file = match architecture {
+        CpuFeatureArchitecture::X86_64 => BundledFile::CoreX86_64,
+        CpuFeatureArchitecture::Aarch64 => BundledFile::CoreAarch64,
+    };
+    program.symbols.name(*feature) == "Feature"
+        && program
+            .symbols
+            .symbol_source_span(*feature)
+            .and_then(|span| program.symbols.bundled_core_file(span))
+            == Some(expected_file)
+        && matches!(
+            table.type_reference(entry.return_type),
+            TypeReferenceNode::Named { symbol, .. }
+                if program.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::Bool)
+        )
 }
 
 fn cache_memory_header(

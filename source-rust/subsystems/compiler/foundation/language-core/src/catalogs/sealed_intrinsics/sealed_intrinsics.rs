@@ -125,7 +125,11 @@ pub enum CompilerPrimitive {
     ScalarBit(ScalarBitPrimitive),
     ByteWordAccess(ByteWordAccessPrimitive),
     CpuHint(CpuHintPrimitive),
+    CpuSupports(CpuFeatureArchitecture),
 }
+
+/// ISA of an authenticated core CPU capability query.
+pub use crate::cpu_features::CpuFeatureArchitecture;
 
 /// Portable cache and spin hints with checked memory operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -563,6 +567,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreCacheMemory,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
             CpuHintPrimitive::StoreStreamU8x16,
+        )),
+    ),
+    row(
+        "hardware/x86_64.omg",
+        "cpu_supports",
+        BundledFile::CoreX86_64,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
+            CpuFeatureArchitecture::X86_64,
+        )),
+    ),
+    row(
+        "hardware/aarch64.omg",
+        "cpu_supports",
+        BundledFile::CoreAarch64,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
+            CpuFeatureArchitecture::Aarch64,
         )),
     ),
     row(

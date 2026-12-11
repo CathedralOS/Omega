@@ -23,6 +23,9 @@ use crate::boundary::effects::results::TerminalEffectResult;
 use crate::boundary::effects::storage_inputs::TerminalBoundaryStorageBuffer;
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
+use language_core::cpu_features::{
+    CpuFeature, CpuFeatureArchitecture, CpuFeatureSet, TargetCpuFeaturePolicies,
+};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, ServiceId};
 use terminal_psi::{BoundaryMachineResult, CompletionReceipt};
 
@@ -518,6 +521,7 @@ fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProcessorStateEnvironment {
     target: terminal_psi::RegisterTargetApplicability,
+    cpu_features: Option<CpuFeatureSet>,
     system_registers: Vec<(terminal_psi::SystemRegister, u64)>,
     descriptor_tables: Option<TerminalDescriptorTableState>,
     model_specific_registers: Option<Vec<(u32, u64)>>,
@@ -529,6 +533,7 @@ impl TerminalProcessorStateEnvironment {
     pub fn x86_64() -> Self {
         Self {
             target: terminal_psi::RegisterTargetApplicability::X86_64,
+            cpu_features: None,
             system_registers: Vec::new(),
             descriptor_tables: None,
             model_specific_registers: None,
@@ -540,12 +545,48 @@ impl TerminalProcessorStateEnvironment {
     pub fn aarch64() -> Self {
         Self {
             target: terminal_psi::RegisterTargetApplicability::Aarch64,
+            cpu_features: None,
             system_registers: Vec::new(),
             descriptor_tables: None,
             model_specific_registers: None,
             port_inputs: None,
             interrupt_control: false,
         }
+    }
+
+    /// Supply the feature observations for this explicitly selected Psi target.
+    pub fn with_cpu_features(
+        mut self,
+        features: CpuFeatureSet,
+    ) -> Result<Self, TerminalInterpretError> {
+        if !self.accepts_cpu_architecture(features.architecture()) {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "CPU feature set does not belong to this processor-state target",
+            ));
+        }
+        self.cpu_features = Some(features);
+        Ok(self)
+    }
+
+    pub fn cpu_supports(
+        &self,
+        policies: TargetCpuFeaturePolicies,
+        feature: CpuFeature,
+    ) -> Option<bool> {
+        if !self.accepts_cpu_architecture(feature.architecture()) {
+            return None;
+        }
+        policies.supports(feature, self.cpu_features)
+    }
+
+    fn accepts_cpu_architecture(&self, architecture: CpuFeatureArchitecture) -> bool {
+        self.target
+            == match architecture {
+                CpuFeatureArchitecture::X86_64 => terminal_psi::RegisterTargetApplicability::X86_64,
+                CpuFeatureArchitecture::Aarch64 => {
+                    terminal_psi::RegisterTargetApplicability::Aarch64
+                }
+            }
     }
 
     pub fn with_system_register(
@@ -673,6 +714,15 @@ impl TerminalProcessorStateEnvironment {
             return false;
         };
         *slot = value;
+        if matches!(
+            register,
+            terminal_psi::SystemRegister::Control(
+                language_core::inline_assembly::AsmControlRegister::Cr0
+                    | language_core::inline_assembly::AsmControlRegister::Cr4
+            )
+        ) {
+            self.cpu_features = None;
+        }
         true
     }
 
@@ -730,6 +780,40 @@ mod processor_state_tests {
         assert_eq!(
             table.segment_selector(terminal_psi::SegmentRegister::Code),
             0x08
+        );
+    }
+
+    #[test]
+    fn processor_state_resolves_runtime_cpu_features_from_its_supplied_set() {
+        use language_core::cpu_features::{X86FeatureSet, X86TargetFeature};
+
+        let requirements = TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: X86FeatureSet::BASELINE_X86_64,
+            disabled: X86FeatureSet::from_feature(X86TargetFeature::Avx512f),
+        };
+        let observed = CpuFeatureSet::X86_64(X86FeatureSet::from_feature(X86TargetFeature::Avx2));
+        let unseeded = TerminalProcessorStateEnvironment::x86_64();
+        let avx = CpuFeature::X86_64(X86TargetFeature::Avx);
+        assert_eq!(unseeded.cpu_supports(requirements, avx), None);
+        let control = terminal_psi::SystemRegister::Control(
+            language_core::inline_assembly::AsmControlRegister::Cr4,
+        );
+        let mut state = unseeded
+            .with_cpu_features(observed)
+            .unwrap()
+            .with_system_register(control, 0)
+            .unwrap();
+        assert_eq!(state.cpu_supports(requirements, avx), Some(true));
+        assert_eq!(
+            state.cpu_supports(requirements, CpuFeature::X86_64(X86TargetFeature::Avx512bw)),
+            Some(false),
+        );
+        assert!(state.write_system_register(control, 1));
+        assert_eq!(state.cpu_supports(requirements, avx), None);
+        assert!(
+            TerminalProcessorStateEnvironment::aarch64()
+                .with_cpu_features(observed)
+                .is_err()
         );
     }
 

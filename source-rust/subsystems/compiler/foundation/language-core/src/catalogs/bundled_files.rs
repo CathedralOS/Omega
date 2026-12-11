@@ -6,6 +6,7 @@ macro_rules! bundled_library_files {
     ($catalog:ident) => {
         $catalog! {
             CoreAccess => "core/memory/access.omg",
+            CoreAarch64 => "core/hardware/aarch64.omg",
             CoreActivation => "core/concurrency/activation.omg",
             CoreAssembly => "core/hardware/assembly.omg",
             CoreAssemblyModel => "core/hardware/assembly_model.omg",
@@ -53,6 +54,7 @@ macro_rules! bundled_library_files {
             CoreUnsafe => "core/memory/unsafe.omg",
             CoreWaitWake => "core/concurrency/wait_wake.omg",
             CoreWasmPrimitives => "core/wasm_primitives.omg",
+            CoreX86_64 => "core/hardware/x86_64.omg",
         }
     };
 }

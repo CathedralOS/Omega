@@ -180,6 +180,10 @@ pub(crate) fn extract_build_settings(
             subsystem,
             optimizations,
             x86_deployment_claim,
+            cpu_features: match field("cpu_features") {
+                Ok(value) => super::cpu_features::extract(value, x86_deployment_claim)?,
+                Err(_) => Vec::new(),
+            },
             elf_interpreters,
             tests_disabled,
             proof_index_expansion_terms,

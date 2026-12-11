@@ -2,6 +2,19 @@
 use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86_features;
+use {omega}/language/core/hardware/aarch64.omg as aarch64_features;
+
+public data CpuFeaturePolicy [copy] {
+    case Runtime;
+    case Guaranteed;
+    case Disabled;
+}
+
+public data CpuFeatureSetting<Extension> {
+    case Unset;
+    case Set(feature: Extension, policy: CpuFeaturePolicy);
+}
 
 public data Subsystem {
     case Console;

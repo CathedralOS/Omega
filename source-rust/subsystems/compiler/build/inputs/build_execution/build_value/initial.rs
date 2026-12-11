@@ -53,6 +53,12 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
     if admission.identifier {
         build_fields.push(("identifier".to_owned(), BuildTimeValue::Text(Vec::new())));
     }
+    if admission.cpu_features {
+        build_fields.push((
+            "cpu_features".to_owned(),
+            super::cpu_features::initial_value(),
+        ));
+    }
     build_fields.push((
         "optimizations".to_owned(),
         super::optimization::initial_value(),
@@ -111,7 +117,8 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
                 fields: vec![(
                     "index_expansion_terms".to_owned(),
                     BuildTimeValue::Int(
-                        crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as i64,
+                        crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                            as i64,
                     ),
                 )],
             },

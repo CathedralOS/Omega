@@ -5,8 +5,8 @@
 // keeps the selected target environment's declared default. A selection never
 // requests dynamic linking; static output emits no `PT_INTERP`.
 public data ElfInterpreterSelection<'storage> {
-    linux_arm64: @'storage [u8];
-    linux_x86_64: @'storage [u8];
+    linux_arm64: @'storage[u8];
+    linux_x86_64: @'storage[u8];
 }
 // Compiler-owned test registration facet (wiki/spec/build/testing.md).
 // `builder.tests.group::<Requirement>()` registers one exact ordinary trait
@@ -47,26 +47,28 @@ public data TestInvocationInputs {
 // record with a field it cannot supply cannot be constructed or
 // zero-established. The toolchain establishes the seal when it hands the
 // Build entry its `BuildPlan`.
-public data BuildSeal {
-}
+public data BuildSeal {}
 BuildSealAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
     }
 }
-public domain BuildSeal::Issued
-    access BuildSealAccess;
+public domain BuildSeal::Issued access BuildSealAccess;
 // A value returned by the workspace library names an immutable collection of
 // paths in this Build invocation. An ordinary empty value denotes no members.
 public data WorkspaceMembers [copy] {}
 
 public data BuildProduct<'storage> {
     case Unselected;
-    case Package(name: @'storage [u8]);
-    case Application(name: @'storage [u8]);
-    case SharedLibrary(name: @'storage [u8]);
+    case Package(name: @'storage[u8]);
+    case Application(name: @'storage[u8]);
+    case SharedLibrary(name: @'storage[u8]);
     case Workspace(members: WorkspaceMembers);
-    case InterpretedBuild(entry: @'storage [u8]);
+    case InterpretedBuild(entry: @'storage[u8]);
 }
 
 // An issued BuildPath selects one directory in this activation's held view.
@@ -92,13 +94,14 @@ public data BuildPlan<'storage> {
     directories: BuildDirectories;
     seal: BuildSeal in Issued;
     x86_deployment_features: X86DeploymentFeatures;
+    cpu_features: CpuFeaturePolicies;
     subsystem: Subsystem;
     // Authored application identifier (wiki/spec/build/macos_application.md):
     // supplies the GUI CodeDirectory signing identity and CFBundleIdentifier.
     // Empty means no authored identifier; console output falls back to the
     // validated executable leaf. It is validated separately from the
     // application name and is never inferred from the PE subsystem word.
-    identifier: @'storage [u8];
+    identifier: @'storage[u8];
     elf_interpreter: ElfInterpreterSelection<'storage>;
     optimizations: Optimizations;
     proof: ProofWorkPolicy;
