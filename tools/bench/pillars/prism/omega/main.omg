@@ -1,0 +1,539 @@
+// Cross-platform Omega-Prism 1080p Image & 48 kHz FLAC Codec Benchmark.
+// Usage: prism_bench_omega <op> <iters> <in_path> <out_path>
+// Ops: png_enc | png_dec | webp_dec | jpeg_dec | flac_enc
+// Output TSV line: <op>\t<total_raw_bytes>\t<elapsed_ns>\t<out_bytes>\t<fnv1a_checksum>
+
+use {bench_runtime_harness}/harness.omg as h;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/run.omg as run;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/arguments.omg as args_svc;
+use {system}/console.omg as console;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/time.omg as time;
+use {system}/time_host.omg as time_host;
+use {system}/virtual_memory.omg as vm;
+
+use {prism_frame}/layout.omg as layout;
+use {prism_png}/png.omg as png;
+use {prism_webp}/webp.omg as webp;
+use {prism_webp}/lossless_rgba_bytes.omg as vp8l;
+use {prism_jpeg}/jpeg.omg as jpeg;
+use {prism_jpeg}/types.omg as jpeg_types;
+use {prism_flac_frames}/stream_encode.omg as flac_stream;
+use {prism_flac_frames}/verbatim.omg as flac;
+
+domain<T> T::BenchVmPage;
+
+const ARENA_BYTES: u64 = 16777216u64;
+const SCRATCH_BYTES: u64 = 33554432u64;
+const FNV_OFFSET: u64 = 14695981039346656037u64;
+const FNV_PRIME: u64 = 1099511628211u64;
+
+const OP_PNG_ENC: u64 = 1u64;
+const OP_PNG_DEC: u64 = 2u64;
+const OP_WEBP_DEC: u64 = 3u64;
+const OP_JPEG_DEC: u64 = 4u64;
+const OP_FLAC_ENC: u64 = 5u64;
+
+machine fnv1a_bytes(buf: @[u8], n: u64) -> u64
+requires n <= buf.length terminates? {
+    walk(buf, 0u64, n, FNV_OFFSET)
+
+    machine walk(buf: @[u8], i: u64, n: u64, h: u64) -> u64
+    requires i <= n && n <= buf.length terminates? {
+        transition i < n {
+            true -> step(buf, i, n, h),
+            false -> h
+        }
+    }
+
+    machine step(buf: @[u8], i: u64, n: u64, h: u64) -> u64
+    requires i < n && n <= buf.length terminates? {
+        let x: u64 = h ^ (buf[i] as u64);
+        let p: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (FNV_PRIME as + |numeric_policy|::Wrapping);
+        walk(buf, i + 1u64, n, p as - |numeric_policy|::Wrapping)
+    }
+}
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0u64),
+        false -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i <= a.length terminates? {
+        transition i < a.length {
+            true -> match a[i] == b[i] {
+                true -> walk(a, b, i + 1u64),
+                false -> false
+            },
+            false -> true
+        }
+    }
+}
+
+machine parse_op(s: @[u8]) -> u64 terminates? {
+    transition {
+        bytes_eq(s, "png_enc") -> OP_PNG_ENC,
+        bytes_eq(s, "png_dec") -> OP_PNG_DEC,
+        bytes_eq(s, "webp_dec") -> OP_WEBP_DEC,
+        bytes_eq(s, "jpeg_dec") -> OP_JPEG_DEC,
+        bytes_eq(s, "flac_enc") -> OP_FLAC_ENC,
+        _ -> 0u64
+    }
+}
+
+machine op_name(op: u64) -> @[u8] terminates? {
+    transition op {
+        1u64 -> "png_enc",
+        2u64 -> "png_dec",
+        3u64 -> "webp_dec",
+        4u64 -> "jpeg_dec",
+        5u64 -> "flac_enc",
+        _ -> "unknown"
+    }
+}
+
+machine free_vm_run(r: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8>)
+reaches |vm|::OsPageMemory
+crashes? Trap crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_byte_run(move r);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+machine read_file_into(path: @[u8], dst: @mutable [u8]) -> u64
+blocks?
+reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+terminates? {
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? do_open(path, dst),
+        false -> 0u64
+    }
+
+    machine do_open(path: @[u8], dst: @mutable [u8]) -> u64
+    requires |byte_obs|::no_nul(path)
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates? {
+        let r: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
+        match r {
+            |fs|::OpenResult::Ok { file } -> {
+                let n: u64 = blocks? read_loop(file, dst, 0u64);
+                _ = blocks? |fs|::Filesystem::close(file);
+                n
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine read_loop(file: |fs|::File, dst: @mutable [u8], pos: u64) -> u64
+    requires pos <= dst.length
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead
+    terminates? {
+        transition pos < dst.length {
+            true -> blocks? read_more(file, dst, pos),
+            false -> pos
+        }
+    }
+
+    machine read_more(file: |fs|::File, dst: @mutable [u8], pos: u64) -> u64
+    requires pos < dst.length
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead
+    terminates? {
+        let cap: u64 = dst.length;
+        let rem: u64 = cap - pos;
+        let res: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[pos..cap], rem);
+        match res {
+            |fs|::IoResult::Ok { count } -> {
+                transition count == 0u64 {
+                    true -> pos,
+                    false -> {
+                        transition count <= rem {
+                            true -> blocks? read_loop(file, dst, pos + count),
+                            false -> 0u64
+                        }
+                    }
+                }
+            },
+            _ -> 0u64
+        }
+    }
+}
+
+machine write_file_from(path: @[u8], src: @[u8], len: u64) -> bool
+requires len <= src.length
+blocks?
+reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+terminates? {
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? do_create(path, src, len),
+        false -> false
+    }
+
+    machine do_create(path: @[u8], src: @[u8], len: u64) -> bool
+    requires |byte_obs|::no_nul(path) && len <= src.length
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates? {
+        let r: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
+        match r {
+            |fs|::OpenResult::Ok { file } -> {
+                let ok: bool = blocks? write_loop(file, src, 0u64, len);
+                _ = blocks? |fs|::Filesystem::close(file);
+                ok
+            },
+            _ -> false
+        }
+    }
+
+    machine write_loop(file: |fs|::File, src: @[u8], pos: u64, len: u64) -> bool
+    requires pos <= len && len <= src.length
+    blocks?
+    reaches |fs_auth|::FilesystemContentWrite
+    terminates? {
+        transition pos < len {
+            true -> blocks? write_more(file, src, pos, len),
+            false -> true
+        }
+    }
+
+    machine write_more(file: |fs|::File, src: @[u8], pos: u64, len: u64) -> bool
+    requires pos < len && len <= src.length
+    blocks?
+    reaches |fs_auth|::FilesystemContentWrite
+    terminates? {
+        let rem: u64 = len - pos;
+        let res: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @src[pos..len]);
+        match res {
+            |fs|::IoResult::Ok { count } -> {
+                transition count > 0u64 && count <= rem {
+                    true -> blocks? write_loop(file, src, pos + count, len),
+                    false -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine run_codec_once(
+    op: u64,
+    src: @[u8],
+    src_len: u64,
+    out: @mutable [u8],
+    scratch_a: @mutable [u8],
+    scratch_b: @mutable [u8]
+) -> u64
+requires src_len <= src.length
+    && src.length <= 1073741824u64
+    && out.length <= 1073741824u64
+    && scratch_a.length <= 1073741824u64
+    && scratch_b.length <= 1073741824u64
+terminates? {
+    let lim: |layout|::Limits = |layout|::Limits {
+        max_width: 4096u32,
+        max_height: 4096u32,
+        max_pixels: 16777216u64,
+        max_memory: 134217728u64
+    };
+    let in_slice: @[u8] = @src[0u64..src_len];
+    transition op {
+        1u64 -> {
+            let r: |png|::EncodeResult = |png|::encode_8bit(in_slice, 1920u32, 1080u32, 6u8, scratch_a, out);
+            match r.status == |layout|::STATUS_OK { true -> r.bytes_written, false -> 0u64 }
+        },
+        2u64 -> {
+            let r: |png|::DecodeResult = |png|::decode(in_slice, scratch_a, scratch_b, out, lim);
+            match r.status == |layout|::STATUS_OK { true -> r.bytes_written, false -> 0u64 }
+        },
+        3u64 -> {
+            let r: |webp|::LosslessRgbaResult = |vp8l|::decode_lossless_rgba(in_slice, scratch_a, scratch_b, out, lim);
+            match r.status == |layout|::STATUS_OK { true -> r.bytes_written, false -> 0u64 }
+        },
+        4u64 -> {
+            let info: |jpeg_types|::JpegImageInfo = |jpeg|::decode_to(in_slice, lim, |layout|::PixelFormat::Rgba8, false, out, scratch_a);
+            match info.status == |layout|::STATUS_OK { true -> info.out_bytes, false -> 0u64 }
+        },
+        5u64 -> run_flac_enc(in_slice, out),
+        _ -> 0u64
+    }
+}
+
+machine run_flac_enc(in_slice: @[u8], out: @mutable [u8]) -> u64
+requires in_slice.length <= 1073741824u64 && out.length <= 1073741824u64
+terminates? {
+    mutable planes: [i64; 8192];
+    mutable work: [i64; 8192];
+    mutable residual: [i64; 4096];
+    let r: |flac|::Result = |flac_stream|::fixed_stereo(
+        in_slice,
+        16u32,
+        48000u32,
+        4u8,
+        @mutable planes[..],
+        @mutable work[..],
+        @mutable residual[..],
+        out
+    );
+    match r.status == |layout|::STATUS_OK { true -> r.bytes, false -> 0u64 }
+}
+
+machine run_iters(
+    op: u64,
+    iters: u64,
+    src: @[u8],
+    src_len: u64,
+    out: @mutable [u8],
+    scratch_a: @mutable [u8],
+    scratch_b: @mutable [u8]
+) -> u64
+requires src_len <= src.length
+    && src.length <= 1073741824u64
+    && out.length <= 1073741824u64
+    && scratch_a.length <= 1073741824u64
+    && scratch_b.length <= 1073741824u64
+terminates? {
+    loop_i(op, 0u64, iters, 0u64, src, src_len, out, scratch_a, scratch_b)
+
+    machine loop_i(
+        op: u64, i: u64, iters: u64, last_n: u64,
+        src: @[u8], src_len: u64,
+        out: @mutable [u8], scratch_a: @mutable [u8], scratch_b: @mutable [u8]
+    ) -> u64
+    requires src_len <= src.length
+        && src.length <= 1073741824u64
+        && out.length <= 1073741824u64
+        && scratch_a.length <= 1073741824u64
+        && scratch_b.length <= 1073741824u64
+    terminates? {
+        transition i < iters {
+            true -> {
+                let n: u64 = run_codec_once(op, src, src_len, out, scratch_a, scratch_b);
+                transition n > 0u64 {
+                    true -> loop_i(op, i + 1u64, iters, n, src, src_len, out, scratch_a, scratch_b),
+                    false -> 0u64
+                }
+            },
+            false -> last_n
+        }
+    }
+}
+
+public machine main()
+blocks?
+reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+crashes? Trap crashes? Abort
+terminates? {
+    mutable raw_cmd: [u8; 4096];
+    let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
+    mutable args: |h|::ArgList;
+    |h|::tokenize_cmdline(@raw_cmd[0u64..cmd_len], @mutable args);
+
+    let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2u64, 0u64);
+    transition args.count == 5u64 && p_iters.ok && p_iters.value > 0u64 {
+        true -> blocks? check_args(@args, p_iters.value),
+        false -> fail_exit(2i32)
+    }
+
+    machine fail_exit(code: i32)
+    reaches |proc_exit|::ProcessExit {
+        |proc_exit|::ProcessExit::exit_process(code);
+    }
+
+    machine check_args(args: @|h|::ArgList, iters: u64)
+    blocks?
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        let op_tok: |h|::ArgToken = args.items[1u64];
+        let in_tok: |h|::ArgToken = args.items[3u64];
+        let out_tok: |h|::ArgToken = args.items[4u64];
+        transition op_tok.len <= |h|::ARG_CAP && in_tok.len > 0u64 && in_tok.len <= |h|::ARG_CAP && out_tok.len > 0u64 && out_tok.len <= |h|::ARG_CAP {
+            true -> {
+                let op: u64 = parse_op(@op_tok.bytes[0u64..op_tok.len]);
+                transition op > 0u64 {
+                    true -> blocks? alloc_src(op, iters, @in_tok.bytes[0u64..in_tok.len], @out_tok.bytes[0u64..out_tok.len]),
+                    false -> fail_exit(2i32)
+                }
+            },
+            false -> fail_exit(2i32)
+        }
+    }
+
+    machine alloc_src(op: u64, iters: u64, in_path: @[u8], out_path: @[u8])
+    blocks?
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
+            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_src(op, iters, in_path, out_path, move extent),
+            |vm|::VirtualMemoryResult::Failed { code } -> fail_exit(3i32)
+        }
+    }
+
+    machine got_src(op: u64, iters: u64, in_path: @[u8], out_path: @[u8], src_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    blocks?
+    reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        mutable src_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> =
+            |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move src_ext);
+        let src_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable src_run);
+        let src_len: u64 = blocks? read_file_into(in_path, src_slice);
+        let rc: i32 = match src_len > 0u64 && src_len <= src_slice.length && src_slice.length <= 1073741824u64 {
+            true -> blocks? alloc_dst(op, iters, out_path, src_slice, src_len),
+            false -> 4i32
+        };
+        free_vm_run(move src_run);
+        |proc_exit|::ProcessExit::exit_process(rc);
+    }
+
+    machine alloc_dst(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        transition |vm|::VirtualMemoryHost::try_allocate(ARENA_BYTES) {
+            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_dst(op, iters, out_path, src, src_len, move extent),
+            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        }
+    }
+
+    machine got_dst(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64, dst_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        mutable dst_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> =
+            |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move dst_ext);
+        let dst_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable dst_run);
+        let rc: i32 = match dst_slice.length <= 1073741824u64 {
+            true -> blocks? alloc_sa(op, iters, out_path, src, src_len, dst_slice),
+            false -> 3i32
+        };
+        free_vm_run(move dst_run);
+        rc
+    }
+
+    machine alloc_sa(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64, out: @mutable [u8]) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
+            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sa(op, iters, out_path, src, src_len, out, move extent),
+            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        }
+    }
+
+    machine got_sa(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64, out: @mutable [u8], sa_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        mutable sa_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> =
+            |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sa_ext);
+        let sa_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sa_run);
+        let rc: i32 = match sa_slice.length <= 1073741824u64 {
+            true -> blocks? alloc_sb(op, iters, out_path, src, src_len, out, sa_slice),
+            false -> 3i32
+        };
+        free_vm_run(move sa_run);
+        rc
+    }
+
+    machine alloc_sb(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64, out: @mutable [u8], sa: @mutable [u8]) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        transition |vm|::VirtualMemoryHost::try_allocate(SCRATCH_BYTES) {
+            |vm|::VirtualMemoryResult::Ok { extent } -> blocks? got_sb(op, iters, out_path, src, src_len, out, sa, move extent),
+            |vm|::VirtualMemoryResult::Failed { code } -> 3i32
+        }
+    }
+
+    machine got_sb(op: u64, iters: u64, out_path: @[u8], src: @[u8], src_len: u64, out: @mutable [u8], sa: @mutable [u8], sb_ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> i32
+    requires src_len <= src.length && src.length <= 1073741824u64 && out.length <= 1073741824u64 && sa.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap crashes? Abort
+    terminates? {
+        mutable sb_run: |run|::Run<u8 in BenchVmPage, u8> in |run|::Run::Live<u8 in BenchVmPage, u8> =
+            |run|::Run::initialize_zeroed_bytes::<u8 in BenchVmPage>(move sb_ext);
+        let sb_slice: @mutable [u8] = |run|::Run::as_mut_slice(@mutable sb_run);
+        let rc: i32 = match sb_slice.length <= 1073741824u64 {
+            true -> blocks? run_and_report(op, iters, out_path, src, src_len, out, sa, sb_slice),
+            false -> 3i32
+        };
+        free_vm_run(move sb_run);
+        rc
+    }
+
+    machine run_and_report(
+        op: u64, iters: u64, out_path: @[u8],
+        src: @[u8], src_len: u64,
+        out: @mutable [u8], sa: @mutable [u8], sb: @mutable [u8]
+    ) -> i32
+    requires src_len <= src.length
+        && src.length <= 1073741824u64
+        && out.length <= 1073741824u64
+        && sa.length <= 1073741824u64
+        && sb.length <= 1073741824u64
+    blocks?
+    reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    terminates? {
+        // 1 untimed warmup pass so VM pages are faulted in before timing.
+        let warm_n: u64 = run_codec_once(op, src, src_len, out, sa, sb);
+        transition warm_n > 0u64 {
+            true -> {
+                let start: |time|::Instant = |time|::instant_now();
+                let out_n: u64 = run_iters(op, iters, src, src_len, out, sa, sb);
+                let elapsed: |time|::Duration = |time|::elapsed_since(start);
+                transition out_n > 0u64 && out_n <= out.length {
+                    true -> {
+                        let dt_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
+                        let ck: u64 = fnv1a_bytes(out, out_n);
+                        let raw_per_iter: u64 = match op == OP_PNG_ENC || op == OP_FLAC_ENC {
+                            true -> src_len,
+                            false -> out_n
+                        };
+                        let total_bytes: u64 in |numeric_policy|::Saturating =
+                            (raw_per_iter as + |numeric_policy|::Saturating) * (iters as + |numeric_policy|::Saturating);
+                        let wrote: bool = blocks? write_file_from(out_path, out, out_n);
+                        mutable line: |h|::TextBuf;
+                        |h|::buf_push_bytes(@mutable line, op_name(op));
+                        |h|::buf_push(@mutable line, 9u8);
+                        |h|::buf_push_u64(@mutable line, total_bytes as - |numeric_policy|::Saturating);
+                        |h|::buf_push(@mutable line, 9u8);
+                        |h|::buf_push_u64(@mutable line, dt_ns);
+                        |h|::buf_push(@mutable line, 9u8);
+                        |h|::buf_push_u64(@mutable line, out_n);
+                        |h|::buf_push(@mutable line, 9u8);
+                        |h|::buf_push_u64(@mutable line, ck);
+                        |h|::buf_push(@mutable line, 10u8);
+                        let ln: u64 = line.len;
+                        |console|::Console::write(@line.bytes[0u64..ln]);
+                        match wrote { true -> 0i32, false -> 6i32 }
+                    },
+                    false -> 5i32
+                }
+            },
+            false -> 5i32
+        }
+    }
+}

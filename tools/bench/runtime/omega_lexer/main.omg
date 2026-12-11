@@ -1,27 +1,28 @@
-// Runtime-input codegen benchmark: Omega-in-Omega Lexer (`source/subsystems/source/lexer.omg`).
+// Runtime-input codegen benchmark: Wave 6 Omega Compiler SIMD Lexer
+// (`source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg`).
 //
 // Usage: bench_runtime_omega_lexer <iters> <file1> [file2 ...]
 //
 // Setup (outside the timed loop):
-//   1. Reads all input source files into one contiguous byte buffer.
-//   2. Splits each file at safe top-level newline boundaries (outside block
-//      comments and string literals) into chunks <= 8 KiB so each slice fits
-//      inside `TokenStream`'s 4095-token fixed buffer without skipping a byte.
-//   3. Runs one full validation pass calling `|lex|::lex_slice` on every chunk
-//      and hashes every emitted token `(kind, start, len)` into `fingerprint`.
+//   1. Reads all input source files into one contiguous byte buffer and records
+//      each file's `[start, end)` span.
+//   2. Runs one full untimed validation pass calling `|wave|::cursor_drain_count`
+//      on every file to confirm `!err && pos == len` and build a deterministic
+//      fingerprint.
 //
 // Timed loop (`TimeHost` monotonic clock):
-//   Repeats `iters` times over all chunks, calling `|lex|::lex_slice`, checking
-//   `ok`, accumulating `total_tokens`, and folding boundary token summaries so
-//   nothing can be dead-code-eliminated.
+//   Repeats `iters` times over all files calling `|wave|::cursor_drain_count`,
+//   checking `!err && pos == len`, accumulating `total_tokens`, and folding the
+//   per-file token count and end position so nothing can be DCE'd.
 
 use {bench_runtime_harness}/harness.omg as h;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {compiler_source_to_psi}/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as wave;
+use {compiler_source_to_psi}/representations/ingest.omg as ing;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega_source}/lexer.omg as lex;
 use {system}/arguments.omg as args_svc;
 use {system}/console.omg as console;
 use {system}/filesystem.omg as fs;
@@ -30,16 +31,20 @@ use {system}/time.omg as time;
 use {system}/time_host.omg as time_host;
 
 const SRC_CAP: u64 = 393216;
-const MAX_CHUNKS: u64 = 128;
-const TARGET_CHUNK_BYTES: u64 = 8192;
+const MAX_FILES: u64 = 64;
 
 data LexBenchState {
     buf: [u8; 393216];
     buf_len: u64;
-    chunk_start: [u64; 128];
-    chunk_end: [u64; 128];
-    chunk_count: u64;
-    ts: |lex|::TokenStream;
+    file_start: [u64; 64];
+    file_end: [u64; 64];
+    file_count: u64;
+}
+
+data RunOut [copy] {
+    ok: bool;
+    total_tokens: u64;
+    run_acc: u64;
 }
 
 machine mix64(acc: u64, v: u64) -> u64 terminates? {
@@ -55,201 +60,43 @@ machine add_wrap(a: u64, b: u64) -> u64 terminates? {
     s as - |numeric_policy|::Wrapping
 }
 
-machine append_chunk(st: @mutable LexBenchState, start: u64, end: u64) -> bool
-requires start <= end && end <= SRC_CAP terminates? {
-    let idx: u64 = st.chunk_count;
-    transition idx < MAX_CHUNKS {
-        true -> {
-            st.chunk_start[idx] = start;
-            st.chunk_end[idx] = end;
-            st.chunk_count = idx + 1;
-            true
-        },
-        false -> false
-    }
-}
-
-// Split `[file_start, file_end)` into safe `<= TARGET_CHUNK_BYTES` slices cut
-// only at newlines where `block_depth == 0`, `!in_string`, and `!in_line_comment`.
-machine split_file_into_chunks(st: @mutable LexBenchState, file_start: u64, file_end: u64) -> bool
-requires file_start <= file_end && file_end <= SRC_CAP terminates? {
-    transition file_start == file_end {
-        true -> true,
-        false -> walk(st, file_start, file_start, file_end, 0, false, false, false)
-    }
-
-    machine walk(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        in_str: bool,
-        esc: bool,
-        in_line: bool
-    ) -> bool
-    requires chunk_begin <= pos && pos <= file_end && file_end <= SRC_CAP terminates? {
-        transition pos < file_end {
-            true -> step(st, chunk_begin, pos, file_end, block_depth, in_str, esc, in_line),
-            false -> finish(st, chunk_begin, file_end)
-        }
-    }
-
-    machine finish(st: @mutable LexBenchState, chunk_begin: u64, file_end: u64) -> bool
-    requires chunk_begin <= file_end && file_end <= SRC_CAP terminates? {
-        transition chunk_begin < file_end {
-            true -> append_chunk(st, chunk_begin, file_end),
-            false -> true
-        }
-    }
-
-    machine step(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        in_str: bool,
-        esc: bool,
-        in_line: bool
-    ) -> bool
-    requires chunk_begin <= pos && pos < file_end && file_end <= SRC_CAP terminates? {
-        let b: u8 = st.buf[pos];
-        transition in_str {
-            true -> step_string(st, chunk_begin, pos, file_end, block_depth, esc, b),
-            false -> check_line(st, chunk_begin, pos, file_end, block_depth, in_line, b)
-        }
-    }
-
-    machine step_string(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        esc: bool,
-        b: u8
-    ) -> bool
-    requires chunk_begin <= pos && pos < file_end && file_end <= SRC_CAP terminates? {
-        transition {
-            esc -> walk(st, chunk_begin, pos + 1, file_end, block_depth, true, false, false),
-            b == 92 -> walk(st, chunk_begin, pos + 1, file_end, block_depth, true, true, false),
-            b == 34 -> walk(st, chunk_begin, pos + 1, file_end, block_depth, false, false, false),
-            _ -> walk(st, chunk_begin, pos + 1, file_end, block_depth, true, false, false)
-        }
-    }
-
-    machine check_line(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        in_line: bool,
-        b: u8
-    ) -> bool
-    requires chunk_begin <= pos && pos < file_end && file_end <= SRC_CAP terminates? {
-        transition in_line {
-            true -> step_line_comment(st, chunk_begin, pos, file_end, block_depth, b),
-            false -> step_code_or_block(st, chunk_begin, pos, file_end, block_depth, b)
-        }
-    }
-
-    machine step_line_comment(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        b: u8
-    ) -> bool
-    requires chunk_begin <= pos && pos < file_end && file_end <= SRC_CAP terminates? {
-        transition b == 10 {
-            true -> maybe_cut_after_nl(st, chunk_begin, pos + 1, file_end, block_depth),
-            false -> walk(st, chunk_begin, pos + 1, file_end, block_depth, false, false, true)
-        }
-    }
-
-    machine step_code_or_block(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        pos: u64,
-        file_end: u64,
-        block_depth: u64,
-        b: u8
-    ) -> bool
-    requires chunk_begin <= pos && pos < file_end && file_end <= SRC_CAP terminates? {
-        let has_next: bool = pos + 1 < file_end;
-        let next_b: u8 = match has_next {
-            true -> st.buf[pos + 1],
-            false -> 0
-        };
-        transition {
-            block_depth > 0 && b == 47 && has_next && next_b == 42 && block_depth < 64 -> walk(st, chunk_begin, pos + 2, file_end, block_depth + 1, false, false, false),
-            block_depth > 0 && b == 42 && has_next && next_b == 47 -> walk(st, chunk_begin, pos + 2, file_end, block_depth - 1, false, false, false),
-            block_depth > 0 -> walk(st, chunk_begin, pos + 1, file_end, block_depth, false, false, false),
-            b == 47 && has_next && next_b == 47 -> walk(st, chunk_begin, pos + 2, file_end, 0, false, false, true),
-            b == 47 && has_next && next_b == 42 -> walk(st, chunk_begin, pos + 2, file_end, 1, false, false, false),
-            b == 34 -> walk(st, chunk_begin, pos + 1, file_end, 0, true, false, false),
-            b == 10 -> maybe_cut_after_nl(st, chunk_begin, pos + 1, file_end, 0),
-            _ -> walk(st, chunk_begin, pos + 1, file_end, 0, false, false, false)
-        }
-    }
-
-    machine maybe_cut_after_nl(
-        st: @mutable LexBenchState,
-        chunk_begin: u64,
-        next_pos: u64,
-        file_end: u64,
-        block_depth: u64
-    ) -> bool
-    requires chunk_begin <= next_pos && next_pos <= file_end && file_end <= SRC_CAP terminates? {
-        transition block_depth == 0 && next_pos - chunk_begin >= TARGET_CHUNK_BYTES {
-            true -> cut_here(st, chunk_begin, next_pos, file_end),
-            false -> walk(st, chunk_begin, next_pos, file_end, block_depth, false, false, false)
-        }
-    }
-
-    machine cut_here(st: @mutable LexBenchState, chunk_begin: u64, next_pos: u64, file_end: u64) -> bool
-    requires chunk_begin <= next_pos && next_pos <= file_end && file_end <= SRC_CAP terminates? {
-        let ok: bool = append_chunk(st, chunk_begin, next_pos);
-        transition ok {
-            true -> walk(st, next_pos, next_pos, file_end, 0, false, false, false),
-            false -> false
-        }
-    }
-}
-
-machine load_one_file(path: @[u8], st: @mutable LexBenchState) -> bool
+machine read_one_file(path: @[u8], st: @mutable LexBenchState) -> bool
+requires st.buf_len <= SRC_CAP && st.file_count < MAX_FILES
 blocks?
 reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
-    transition |byte_obs|::no_nul(path) && st.buf_len < SRC_CAP {
+    transition |byte_obs|::no_nul(path) {
         true -> blocks? do_read(path, st),
         false -> false
     }
 
     machine do_read(path: @[u8], st: @mutable LexBenchState) -> bool
-    requires |byte_obs|::no_nul(path) && st.buf_len < SRC_CAP
+    requires |byte_obs|::no_nul(path) && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
         let start: u64 = st.buf_len;
-        let avail: u64 = SRC_CAP - start;
-        let r: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable st.buf[start..SRC_CAP], avail);
-        match r {
-            |fs|::IoResult::Ok { count } -> finish_read(st, start, avail, count),
-            _ -> false
-        }
-    }
-
-    machine finish_read(st: @mutable LexBenchState, start: u64, avail: u64, count: u64) -> bool
-    requires start <= SRC_CAP && avail == SRC_CAP - start terminates? {
-        transition count > 0 && count <= avail {
+        let rem: u64 = SRC_CAP - start;
+        transition rem > 1 {
             true -> {
-                let end: u64 = start + count;
-                st.buf_len = end;
-                split_file_into_chunks(st, start, end)
+                let res: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable st.buf[start..SRC_CAP], rem);
+                match res {
+                    |fs|::IoResult::Ok { count } -> {
+                        transition count > 0 && count < rem {
+                            true -> {
+                                let end: u64 = start + count;
+                                let idx: u64 = st.file_count;
+                                st.file_start[idx] = start;
+                                st.file_end[idx] = end;
+                                st.file_count = idx + 1;
+                                st.buf_len = end;
+                                true
+                            },
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
             },
             false -> false
         }
@@ -257,155 +104,96 @@ terminates? {
 }
 
 machine load_all_files(args: @|h|::ArgList, st: @mutable LexBenchState) -> bool
+requires args.count >= 3 && args.count <= |h|::MAX_ARGS
 blocks?
 reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
     blocks? walk(args, 2, st)
 
     machine walk(args: @|h|::ArgList, i: u64, st: @mutable LexBenchState) -> bool
+    requires i <= args.count && args.count <= |h|::MAX_ARGS
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-        transition i < args.count && i < |h|::MAX_ARGS {
+        transition i < args.count {
             true -> blocks? step(args, i, st),
-            false -> (st.chunk_count > 0)
+            false -> (st.file_count > 0 && st.buf_len > 0)
         }
     }
 
     machine step(args: @|h|::ArgList, i: u64, st: @mutable LexBenchState) -> bool
-    requires i < |h|::MAX_ARGS
-    blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-        let n: u64 = args.items[i].len;
-        transition n > 0 && n <= |h|::ARG_CAP {
-            true -> blocks? load_and_next(args, i, n, st),
-            false -> false
-        }
-    }
-
-    machine load_and_next(args: @|h|::ArgList, i: u64, n: u64, st: @mutable LexBenchState) -> bool
-    requires i < |h|::MAX_ARGS && n <= |h|::ARG_CAP
+    requires i < args.count && args.count <= |h|::MAX_ARGS
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
         let tok: |h|::ArgToken = args.items[i];
-        let ok: bool = blocks? load_one_file(@tok.bytes[0..n], st);
-        transition ok {
-            true -> blocks? walk(args, i + 1, st),
+        transition tok.len > 0 && tok.len <= |h|::ARG_CAP && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES {
+            true -> {
+                let ok: bool = blocks? read_one_file(@tok.bytes[0..tok.len], st);
+                transition ok {
+                    true -> blocks? walk(args, i + 1, st),
+                    false -> false
+                }
+            },
             false -> false
         }
     }
 }
 
-// Complete token-by-token fingerprint over all chunks (executed ONCE outside the timed loop).
-data VerifyOut [copy] {
-    ok: bool;
-    fingerprint: u64;
-    tokens_per_pass: u64;
-}
+machine run_pass(st: @LexBenchState) -> RunOut
+requires st.file_count <= MAX_FILES
+terminates? {
+    walk(st, 0, 0, 14695981039346656037)
 
-machine verify_and_fingerprint(st: @mutable LexBenchState) -> VerifyOut terminates? {
-    walk_chunks(st, 0, 14695981039346656037, 0)
-
-    machine walk_chunks(st: @mutable LexBenchState, c: u64, fp: u64, toks: u64) -> VerifyOut
+    machine walk(st: @LexBenchState, f: u64, toks: u64, acc: u64) -> RunOut
+    requires st.file_count <= MAX_FILES && f <= st.file_count
     terminates? {
-        transition c < st.chunk_count && c < MAX_CHUNKS {
-            true -> step_chunk(st, c, fp, toks),
-            false -> VerifyOut { ok: true, fingerprint: fp, tokens_per_pass: toks }
+        transition f < st.file_count {
+            true -> step(st, f, toks, acc),
+            false -> RunOut { ok: true, total_tokens: toks, run_acc: acc }
         }
     }
 
-    machine step_chunk(st: @mutable LexBenchState, c: u64, fp: u64, toks: u64) -> VerifyOut
-    requires c < MAX_CHUNKS terminates? {
-        let s: u64 = st.chunk_start[c];
-        let e: u64 = st.chunk_end[c];
+    machine step(st: @LexBenchState, f: u64, toks: u64, acc: u64) -> RunOut
+    requires st.file_count <= MAX_FILES && f < st.file_count
+    terminates? {
+        let s: u64 = st.file_start[f];
+        let e: u64 = st.file_end[f];
         transition s <= e && e <= SRC_CAP {
-            true -> lex_and_hash(st, c, s, e, fp, toks),
-            false -> VerifyOut { ok: false, fingerprint: 0, tokens_per_pass: 0 }
-        }
-    }
-
-    machine lex_and_hash(st: @mutable LexBenchState, c: u64, s: u64, e: u64, fp: u64, toks: u64) -> VerifyOut
-    requires c < MAX_CHUNKS && s <= e && e <= SRC_CAP terminates? {
-        let ok: bool = |lex|::lex_slice(@st.buf[s..e], @mutable st.ts);
-        let cnt: u64 = st.ts.count;
-        transition ok && st.ts.ok && cnt < 4096 {
             true -> {
-                let fp2: u64 = hash_tokens(@st.ts, 1, cnt, mix64(fp, cnt));
-                walk_chunks(st, c + 1, fp2, add_wrap(toks, cnt))
+                let slice: @[u8] = @st.buf[s..e];
+                let res: |ing|::TokenCursor = |wave|::cursor_drain_count(slice, 0, slice.length);
+                transition !res.err && res.pos == slice.length {
+                    true -> {
+                        let cnt: u64 = res.tokens_yielded as u64;
+                        let next_acc: u64 = mix64(acc, (cnt <<% 16) ^ res.pos);
+                        walk(st, f + 1, add_wrap(toks, cnt), next_acc)
+                    },
+                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+                }
             },
-            false -> VerifyOut { ok: false, fingerprint: 0, tokens_per_pass: 0 }
+            false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
         }
-    }
-
-    machine hash_tokens(ts: @|lex|::TokenStream, i: u64, cnt: u64, fp: u64) -> u64
-    requires cnt < 4096 terminates? {
-        transition i <= cnt && i < 4096 {
-            true -> step_tok(ts, i, cnt, fp),
-            false -> fp
-        }
-    }
-
-    machine step_tok(ts: @|lex|::TokenStream, i: u64, cnt: u64, fp: u64) -> u64
-    requires cnt < 4096 && i < 4096 terminates? {
-        let k: u64 = ts.tokens[i].kind as u64;
-        let st_off: u64 = ts.tokens[i].start;
-        let ln: u64 = ts.tokens[i].len;
-        let packed: u64 = (k <<% 48) ^ (ln <<% 24) ^ st_off;
-        transition { _ -> hash_tokens(ts, i + 1, cnt, mix64(fp, packed)) }
     }
 }
 
-data RunOut [copy] {
-    ok: bool;
-    total_tokens: u64;
-    run_acc: u64;
-}
-
-// Timed lexing loop: repeats `iters` times across all chunks with minimal
-// per-chunk observation (matching Rust `lexer_timing.rs`).
-machine run_timed_lex(st: @mutable LexBenchState, iters: u64) -> RunOut terminates? {
+machine run_timed_lex(st: @LexBenchState, iters: u64) -> RunOut
+requires st.file_count <= MAX_FILES
+terminates? {
     outer(st, 0, iters, 0, 0)
 
-    machine outer(st: @mutable LexBenchState, iter: u64, iters: u64, total_tokens: u64, acc: u64) -> RunOut
+    machine outer(st: @LexBenchState, iter: u64, iters: u64, total_tokens: u64, acc: u64) -> RunOut
+    requires st.file_count <= MAX_FILES && iter <= iters
     terminates? {
         transition iter < iters {
-            true -> inner(st, iter, iters, 0, total_tokens, acc),
-            false -> RunOut { ok: true, total_tokens: total_tokens, run_acc: acc }
-        }
-    }
-
-    machine inner(st: @mutable LexBenchState, iter: u64, iters: u64, c: u64, total_tokens: u64, acc: u64) -> RunOut
-    requires iter < iters terminates? {
-        transition c < st.chunk_count && c < MAX_CHUNKS {
-            true -> step_chunk(st, iter, iters, c, total_tokens, acc),
-            false -> outer(st, iter + 1, iters, total_tokens, acc)
-        }
-    }
-
-    machine step_chunk(st: @mutable LexBenchState, iter: u64, iters: u64, c: u64, total_tokens: u64, acc: u64) -> RunOut
-    requires iter < iters && c < MAX_CHUNKS terminates? {
-        let s: u64 = st.chunk_start[c];
-        let e: u64 = st.chunk_end[c];
-        transition s <= e && e <= SRC_CAP {
-            true -> do_lex(st, iter, iters, c, s, e, total_tokens, acc),
-            false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
-        }
-    }
-
-    machine do_lex(st: @mutable LexBenchState, iter: u64, iters: u64, c: u64, s: u64, e: u64, total_tokens: u64, acc: u64) -> RunOut
-    requires iter < iters && c < MAX_CHUNKS && s <= e && e <= SRC_CAP terminates? {
-        let ok: bool = |lex|::lex_slice(@st.buf[s..e], @mutable st.ts);
-        let cnt: u64 = st.ts.count;
-        transition ok && cnt < 4096 {
             true -> {
-                let last_kind: u64 = st.ts.tokens[cnt].kind as u64;
-                let last_len: u64 = st.ts.tokens[cnt].len;
-                let next_acc: u64 = add_wrap(acc, add_wrap(cnt, (last_kind <<% 16) ^ last_len));
-                inner(st, iter, iters, c + 1, add_wrap(total_tokens, cnt), next_acc)
+                let pass: RunOut = run_pass(st);
+                transition pass.ok {
+                    true -> outer(st, iter + 1, iters, add_wrap(total_tokens, pass.total_tokens), add_wrap(acc, pass.run_acc)),
+                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+                }
             },
-            false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+            false -> RunOut { ok: true, total_tokens: total_tokens, run_acc: acc }
         }
     }
 }
@@ -420,7 +208,7 @@ terminates? {
     |h|::tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 0);
-    transition args.count >= 3 && p_iters.ok && p_iters.value > 0 {
+    transition args.count >= 3 && args.count <= |h|::MAX_ARGS && p_iters.ok && p_iters.value > 0 {
         true -> blocks? run_bench(@args, p_iters.value),
         false -> bad_args()
     }
@@ -433,36 +221,39 @@ terminates? {
     }
 
     machine run_bench(args: @|h|::ArgList, iters: u64)
+    requires args.count >= 3 && args.count <= |h|::MAX_ARGS
     blocks?
     reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
         mutable st: LexBenchState;
         st.buf_len = 0;
-        st.chunk_count = 0;
+        st.file_count = 0;
         let loaded: bool = blocks? load_all_files(args, @mutable st);
-        transition loaded {
-            true -> verify_and_time(@mutable st, iters),
+        transition loaded && st.file_count <= MAX_FILES {
+            true -> verify_and_time(@st, iters),
             false -> {
-                |console|::Console::write_line("omega_lexer error: failed to load or chunk input files");
+                |console|::Console::write_line("omega_lexer error: failed to load input files");
                 |proc_exit|::ProcessExit::exit_process(3);
             }
         }
     }
 
-    machine verify_and_time(st: @mutable LexBenchState, iters: u64)
+    machine verify_and_time(st: @LexBenchState, iters: u64)
+    requires st.file_count <= MAX_FILES
     reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
     terminates? {
-        let ver: VerifyOut = verify_and_fingerprint(st);
+        let ver: RunOut = run_pass(st);
         transition ver.ok {
-            true -> time_it(st, iters, ver.fingerprint),
+            true -> time_it(st, iters, ver.run_acc),
             false -> {
-                |console|::Console::write_line("omega_lexer error: lex_slice failed during verification pass");
+                |console|::Console::write_line("omega_lexer error: cursor_drain_count failed during verification pass");
                 |proc_exit|::ProcessExit::exit_process(4);
             }
         }
     }
 
-    machine time_it(st: @mutable LexBenchState, iters: u64, fp: u64)
+    machine time_it(st: @LexBenchState, iters: u64, fp: u64)
+    requires st.file_count <= MAX_FILES
     reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
     terminates? {
         let start: |time|::Instant = |time|::instant_now();
@@ -482,7 +273,7 @@ terminates? {
                 |proc_exit|::ProcessExit::exit_process(0);
             },
             false -> {
-                |console|::Console::write_line("omega_lexer error: lex_slice failed during timed loop");
+                |console|::Console::write_line("omega_lexer error: cursor_drain_count failed during timed loop");
                 |proc_exit|::ProcessExit::exit_process(5);
             }
         }

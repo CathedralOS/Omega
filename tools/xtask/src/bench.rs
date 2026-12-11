@@ -21,6 +21,8 @@ use std::process::{Command, Stdio};
 mod bench_apps;
 #[path = "bench_gate.rs"]
 mod bench_gate;
+#[path = "bench_pillars.rs"]
+mod bench_pillars;
 
 use serde_json::Value;
 
@@ -35,7 +37,6 @@ const RUNTIME_KERNELS: &[&str] = &[
     "aggregate_memory",
     "call_heavy",
     "simd",
-    "prism_dsp",
 ];
 
 fn usage() -> &'static str {
@@ -44,20 +45,22 @@ usage: cargo xtask bench <subcommand> [options]
 
 subcommands:
   suite         Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
-  apps          Run real-application compiler benchmarks (omega_self_host, omega_prism, squalr)
+  apps          Run real-application compiler benchmarks from tools/bench/apps.json
+  pillars       Run the 5 real-application benchmark pillars and emit pillar JSONs
+  roll          Roll pinned revisions in tools/bench/apps.json to upstream HEAD (--only <id|all>)
   runtime       Build frozen kernels, stage rust_lexer if present, and run runtime/v1
   diff          Stage-by-stage diff of two suite/v1 TSV files via tools/bench/build.omg
   runtime-diff  Kernel-by-kernel diff of two runtime/v1 TSV files via tools/bench/build.omg
   gate          Fail non-zero on compile wall-time, peak-RSS, or scaling regressions
   collect       Compute binary SHA-256 natively, update dashboard JSON, and validate
-  all           Run suite -> runtime -> optional collect -> validate in one command
+  all           Run suite -> runtime -> pillars -> optional collect -> validate in one command
   validate      Validate wiki/benchmarks/data/index.json, host JSONs, and dashboard JS
 
 common options:
   --omega <path>          Path to omega binary (default: target/release/omega[.exe])
   --out-dir <dir>         Output directory for TSVs and kernel binaries (default: build/bench-out)
-  --only <name>           Filter to one workload/family (suite) or kernel (runtime)
-  --runs <1..15>          Measured repetitions (suite default: 3; runtime default: 5)
+  --only <name>           Filter to one workload/family (suite), kernel (runtime), or pillar (pillars/roll)
+  --runs <1..15>          Measured repetitions (suite/pillars default: 3; runtime default: 5)
   --warmup <0..5>         Untimed warmup runs discarded before measurement
   --stage-runs <1..15>    Instrumented --timings-tsv runs (suite only)
   --mode <check|build>    Suite mode (default: build)
@@ -68,6 +71,7 @@ common options:
   --skip-verify           Skip native/Psi verification before runtime timing
   --skip-rust-lexer       Skip Rust Psi 00 head-to-head comparison
   --skip-kernel-build     Reuse prebuilt kernels in <out-dir>/bins/
+  --skip-pillars          Skip the 5-pillar suite during `all`
   --data-file <path>      Target host JSON under wiki/benchmarks/data/ (collect/all)
   --compile-tsv <path>    Input # omega-bench-results/1 TSV (collect)
   --runtime-tsv <path>    Input # omega-runtime-bench-results/1 TSV (collect)
@@ -78,8 +82,8 @@ common options:
   --profile-name <name>   Dashboard profile display name
   --app-json <path>       Repeatable app benchmark carveout JSON (collect/all)
   --replace-apps          Replace existing app carveouts instead of merging
-  --app-dir <id=path>     Override local checkout directory for one app (apps)
-  --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps)
+  --app-dir <id=path>     Override local checkout directory for one app (apps/pillars)
+  --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps/pillars)
   --list                  List registered real-app benchmarks and exit (apps)
   --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)
   --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js
@@ -110,6 +114,7 @@ struct BenchArgs {
     skip_verify: bool,
     skip_rust_lexer: bool,
     skip_kernel_build: bool,
+    skip_pillars: bool,
     data_file: Option<PathBuf>,
     compile_tsv: Option<PathBuf>,
     runtime_tsv: Option<PathBuf>,
@@ -176,6 +181,7 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
             "--skip-verify" => parsed.skip_verify = true,
             "--skip-rust-lexer" => parsed.skip_rust_lexer = true,
             "--skip-kernel-build" => parsed.skip_kernel_build = true,
+            "--skip-pillars" => parsed.skip_pillars = true,
             "--data-file" => parsed.data_file = Some(PathBuf::from(next(&mut i, flag)?)),
             "--compile-tsv" => parsed.compile_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
             "--runtime-tsv" => parsed.runtime_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
@@ -249,14 +255,26 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         return Ok(());
     }
     let sub = args[0].as_str();
+    let root = repo_root()?;
+    if sub == "roll" {
+        let only = match args.get(1).map(String::as_str) {
+            Some("--only") => args.get(2).map(String::as_str),
+            Some(pos) if !pos.starts_with('-') => Some(pos),
+            _ => None,
+        };
+        return bench_apps::roll_pins(&root, only).map_err(|e| {
+            eprintln!("xtask bench roll: {e}");
+            1u8
+        });
+    }
     let parsed = parse_args(&args[1..]).map_err(|e| {
         eprintln!("xtask bench {sub}: {e}\n\n{}", usage());
         2u8
     })?;
-    let root = repo_root()?;
     let res = match sub {
         "suite" => run_suite(&root, &parsed).map(|_| ()),
         "apps" => run_apps(&root, &parsed).map(|_| ()),
+        "pillars" => run_pillars(&root, &parsed).map(|_| ()),
         "runtime" => run_runtime(&root, &parsed).map(|_| ()),
         "diff" => run_bench_diff(&root, &parsed, "diff"),
         "runtime-diff" => run_bench_diff(&root, &parsed, "runtime-diff"),
@@ -628,10 +646,14 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
         .join("tools/bench/runtime")
         .canonicalize()
         .map_err(|e| format!("missing tools/bench/runtime: {e}"))?;
-    let source_dir = root
-        .join("source/subsystems/source")
+    let corpus_dir = root
+        .join("tools/bench/runtime/corpus")
         .canonicalize()
-        .map_err(|e| format!("missing source/subsystems/source: {e}"))?;
+        .map_err(|e| format!("missing tools/bench/runtime/corpus: {e}"))?;
+    let source_dir = root
+        .join("source")
+        .canonicalize()
+        .map_err(|e| format!("missing source: {e}"))?;
 
     let mut cmd = Command::new(&omega);
     cmd.current_dir(root)
@@ -645,7 +667,9 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             "--run-directories-readonly",
             &mount_spec(&runtime_dir, "/tools/bench/runtime"),
             "--run-directories-readonly",
-            &mount_spec(&source_dir, "/source/subsystems/source"),
+            &mount_spec(&corpus_dir, "/corpus"),
+            "--run-directories-readonly",
+            &mount_spec(&source_dir, "/source"),
             "--run-directories-readwrite",
             &mount_spec(&out_dir_abs, "/out"),
             "--run-allow",
@@ -654,11 +678,11 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             "/tools/omega",
             omega.to_str().ok_or("non-UTF-8 omega path")?,
             "--run-program-read",
-            "workloads",
+            "corpus",
             "--run-program-read",
             "tools/bench/runtime",
             "--run-program-read",
-            "source/subsystems/source",
+            "source",
             "--run-program-timeout",
             &timeout,
         ]);
@@ -669,7 +693,7 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             "/tools/rust_lexer",
             rust_bin.to_str().ok_or("non-UTF-8 rust_lexer path")?,
             "--run-program-read",
-            "workloads",
+            "corpus",
             "--run-program-timeout",
             "120000",
         ]);
@@ -689,7 +713,7 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             bin_path.to_str().ok_or("non-UTF-8 kernel binary path")?,
         ]);
         if *kernel == "omega_lexer" {
-            cmd.args(["--run-program-read", "workloads"]);
+            cmd.args(["--run-program-read", "corpus"]);
         }
         cmd.args(["--run-program-timeout", "120000"]);
     }
@@ -960,16 +984,102 @@ fn run_collect(root: &Path, args: &BenchArgs) -> Result<(), String> {
 
     run_status(&mut cmd, "tools/bench collect-dashboard")?;
 
+    stamp_pillar_revisions(&data_abs, root, &args.app_jsons)?;
+
     // Validate the updated JSON immediately so broken output never slips through.
     validate_host_json(&data_abs)?;
     println!("Validated {}", data_abs.display());
     Ok(())
 }
 
+fn stamp_pillar_revisions(
+    data_abs: &Path,
+    root: &Path,
+    app_jsons: &[PathBuf],
+) -> Result<(), String> {
+    if app_jsons.is_empty() {
+        return Ok(());
+    }
+    let mut revs: BTreeMap<String, String> = BTreeMap::new();
+    for p in app_jsons {
+        let abs = resolve_path(root, p);
+        if let Ok(raw) = fs::read_to_string(&abs)
+            && let Ok(val) = serde_json::from_str::<Value>(&raw)
+            && let (Some(id), Some(rev)) = (
+                val.get("id").and_then(Value::as_str),
+                val.get("revision").and_then(Value::as_str),
+            )
+            && !rev.is_empty()
+        {
+            revs.insert(id.to_owned(), rev.to_owned());
+        }
+    }
+    if revs.is_empty() {
+        return Ok(());
+    }
+
+    let raw = fs::read_to_string(data_abs)
+        .map_err(|e| format!("read {} for revision stamp: {e}", data_abs.display()))?;
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("parse {} for revision stamp: {e}", data_abs.display()))?;
+
+    if let Some(history) = doc.get_mut("history").and_then(Value::as_array_mut)
+        && let Some(last) = history.last_mut().and_then(Value::as_object_mut)
+    {
+        let mut rev_map = serde_json::Map::new();
+        for (id, rev) in &revs {
+            rev_map.insert(id.clone(), Value::String(rev.clone()));
+            if let Some(apps_obj) = last.get_mut("apps").and_then(Value::as_object_mut)
+                && let Some(app_entry) = apps_obj.get_mut(id).and_then(Value::as_object_mut)
+            {
+                app_entry.insert("revision".to_owned(), Value::String(rev.clone()));
+            }
+        }
+        last.insert("app_revisions".to_owned(), Value::Object(rev_map));
+    }
+
+    let formatted = serde_json::to_string_pretty(&doc)
+        .map_err(|e| format!("serialize {} after revision stamp: {e}", data_abs.display()))?;
+    fs::write(data_abs, format!("{formatted}\n"))
+        .map_err(|e| format!("write {}: {e}", data_abs.display()))?;
+    Ok(())
+}
+
+fn run_pillars(root: &Path, args: &BenchArgs) -> Result<Vec<PathBuf>, String> {
+    let out_dir = resolve_path(
+        root,
+        args.out_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("build/bench-out")),
+    );
+    fs::create_dir_all(&out_dir)
+        .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
+    let out_dir_abs = out_dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", out_dir.display()))?;
+    let opts = bench_pillars::PillarsOptions {
+        omega: args.omega.as_deref(),
+        rust_lexer: args.rust_lexer.as_deref(),
+        out_dir: &out_dir_abs,
+        only: args.only.as_deref(),
+        runs: args.runs.unwrap_or(3),
+        use_local_head: args.use_local_head,
+        app_dirs: &args.app_dirs,
+    };
+    bench_pillars::run_pillars(root, &opts)
+}
+
 fn run_all(root: &Path, args: &BenchArgs) -> Result<(), String> {
     let compile_tsv = run_suite(root, args)?;
     let runtime_tsv = run_runtime(root, args)?;
+    let pillar_jsons = if args.skip_pillars {
+        Vec::new()
+    } else {
+        run_pillars(root, args)?
+    };
     if args.data_file.is_some() {
+        let mut merged_app_jsons = pillar_jsons;
+        merged_app_jsons.extend(args.app_jsons.iter().cloned());
         let mut collect_args = BenchArgs {
             omega: args.omega.clone(),
             rust_lexer: args.rust_lexer.clone(),
@@ -981,7 +1091,7 @@ fn run_all(root: &Path, args: &BenchArgs) -> Result<(), String> {
             date: args.date.clone(),
             profile: args.profile.clone(),
             profile_name: args.profile_name.clone(),
-            app_jsons: args.app_jsons.clone(),
+            app_jsons: merged_app_jsons,
             replace_apps: args.replace_apps,
             ..BenchArgs::default()
         };

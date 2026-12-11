@@ -715,12 +715,12 @@ blocks?
 reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
 terminates? {
     transition idx {
-        7 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_1x", "scale_files_1x", 1, buf),
-        8 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_4x", "scale_files_4x", 4, buf),
-        9 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_16x", "scale_files_16x", 16, buf),
-        10 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_1x", "scale_joins_1x", 4, buf),
-        11 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_4x", "scale_joins_4x", 16, buf),
-        12 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_16x", "scale_joins_16x", 64, buf),
+        3 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_1x", "scale_files_1x", 1, buf),
+        4 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_4x", "scale_files_4x", 4, buf),
+        5 -> blocks? |scale_gen|::generate_scale_files("/out/generated/scale_files_16x", "scale_files_16x", 16, buf),
+        6 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_1x", "scale_joins_1x", 4, buf),
+        7 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_4x", "scale_joins_4x", 16, buf),
+        8 -> blocks? |scale_gen|::generate_scale_joins("/out/generated/scale_joins_16x", "scale_joins_16x", 64, buf),
         _ -> true
     }
 }

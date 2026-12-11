@@ -1,6 +1,7 @@
 // Frozen runtime-input codegen benchmark kernel: `omega_lexer`.
 //
-// Compiles the real Omega-written lexer (`source/subsystems/source/lexer.omg`)
+// Compiles the real Wave 6 Omega compiler SIMD lexer
+// (`source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg`)
 // natively and times lexing frozen source files repeated `iters` times.
 
 use main.omg as app;
@@ -26,8 +27,8 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     let harness: DependencyDescription = |dependency|::from_source(Source::Path { location: "../harness" });
     _ = |dependency|::add(builder, harness);
-    let omega_source: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/source" });
-    _ = |dependency|::add(builder, omega_source);
+    let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
+    _ = |dependency|::add(builder, compiler);
 
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);

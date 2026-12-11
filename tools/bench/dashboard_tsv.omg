@@ -11,7 +11,7 @@ public const SUB_STAGE_COUNT: u64 = 12;
 public const MAX_WORKLOADS: u64 = 24;
 public const MAX_RUNTIME_ROWS: u64 = 16;
 public const MAX_SCOPES: u64 = 8;
-public const KERNEL_ORDER_COUNT: u64 = 5;
+public const KERNEL_ORDER_COUNT: u64 = 4;
 
 public data StageAccum [copy] {
     present: bool;
@@ -262,8 +262,7 @@ requires idx < KERNEL_ORDER_COUNT terminates? {
     transition idx {
         0 -> "call_heavy",
         1 -> "simd",
-        2 -> "prism_dsp",
-        3 -> "aggregate_memory",
+        2 -> "aggregate_memory",
         _ -> "numerical"
     }
 }

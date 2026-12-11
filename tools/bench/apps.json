@@ -1,40 +1,90 @@
 {
-  "schema": "omega-bench-apps/1",
   "apps": [
     {
       "id": "omega_self_host",
+      "kind": "self_host",
+      "manifest": "source/subsystems/compiler/source-to-psi/build.omg",
       "name": "Omega Self-Host",
-      "summary": "Full Omega-written compiler application (source/application/build.omg)",
+      "pillar": true,
+      "posix_only": false,
+      "private": false,
       "source": "in_tree",
-      "manifest": "source/application/build.omg",
-      "private": false,
-      "posix_only": false
+      "summary": "Omega interpreter, source-to-psi compiler, and Wave 6 SIMD lexer"
     },
     {
-      "id": "omega_prism",
-      "name": "Omega-Prism CLI",
-      "summary": "40+ media codec, DSP, and container packages (cli/build.omg)",
-      "source": "git",
-      "repo": "git@github.com:CathedralOS/omega-prism.git",
-      "https_repo": "https://github.com/CathedralOS/omega-prism.git",
-      "revision": "0575f396f99b576c9d169918ebe3dd914c9d221c",
-      "sibling_dir": "../omega-prism",
-      "manifest": "cli/build.omg",
-      "private": true,
-      "posix_only": false
-    },
-    {
-      "id": "squalr",
-      "name": "Squalr-Omega Scanning",
-      "summary": "Verified memory scanner engine (squalr-engine-scanning/build.omg)",
-      "source": "git",
-      "repo": "https://github.com/CathedralOS/Squalr-Omega.git",
+      "comparator": {
+        "kind": "git_rust",
+        "name": "Rust (Squalr)",
+        "repo": "https://github.com/Squalr/Squalr.git",
+        "revision": "568aa7589b68b2fd4621cc66c6dde23fa14c7f50"
+      },
       "https_repo": "https://github.com/CathedralOS/Squalr-Omega.git",
-      "revision": "aea4ce07112749ef154ac45c29be17e99deb725e",
-      "sibling_dir": "../Squalr-Omega",
+      "id": "squalr",
+      "kind": "runtime",
       "manifest": "squalr-engine-scanning/build.omg",
+      "name": "Squalr-Omega",
+      "pillar": true,
+      "posix_only": false,
       "private": false,
-      "posix_only": false
+      "repo": "https://github.com/CathedralOS/Squalr-Omega.git",
+      "revision": "7bca9ab7b97b839e7afc9b1d0e727d2441b33465",
+      "sibling_dir": "../Squalr-Omega",
+      "source": "git",
+      "summary": "Verified memory scanner engine (6 scan kernels vs upstream Rust Squalr)"
+    },
+    {
+      "comparator": {
+        "kind": "ffmpeg",
+        "name": "FFmpeg (-threads 1)"
+      },
+      "https_repo": "https://github.com/CathedralOS/omega-prism.git",
+      "id": "omega_prism",
+      "kind": "runtime",
+      "manifest": "codecs/png/build.omg",
+      "name": "Omega-Prism",
+      "pillar": true,
+      "posix_only": false,
+      "private": false,
+      "repo": "https://github.com/CathedralOS/omega-prism.git",
+      "revision": "bb030746276a08e2e94dbc3ebb2aa95a996750c8",
+      "sibling_dir": "../omega-prism",
+      "source": "git",
+      "summary": "1080p PNG/WebP/JPEG and 48 kHz stereo FLAC codecs vs FFmpeg (-threads 1)"
+    },
+    {
+      "comparator": {
+        "kind": "in_tree_rust",
+        "name": "Rust (-C target-cpu=native)"
+      },
+      "https_repo": "https://github.com/CathedralOS/omega-tensor.git",
+      "id": "omega_tensor",
+      "kind": "runtime",
+      "manifest": "build_cli.omg",
+      "name": "Omega-Tensor",
+      "pillar": true,
+      "posix_only": false,
+      "private": false,
+      "repo": "https://github.com/CathedralOS/omega-tensor.git",
+      "revision": "63a1324d63cc27b44829470fc5ed2df02d04630e7b9e49bb0367d9371420e7db",
+      "sibling_dir": "../omega-tensor",
+      "source": "git",
+      "summary": "stories15M 64-token greedy LLM decode + 32k x 2k FP32 SIMD GEMV vs Rust"
+    },
+    {
+      "https_repo": "https://github.com/CathedralOS/omega-proofs.git",
+      "id": "omega_proofs",
+      "kind": "proof",
+      "manifest": "proofs",
+      "name": "Omega-Proofs",
+      "pillar": true,
+      "posix_only": false,
+      "private": false,
+      "repo": "https://github.com/CathedralOS/omega-proofs.git",
+      "revision": "ecc4a442239d4988c8e56ab21f393fd90acc3da9",
+      "sibling_dir": "../omega-proofs",
+      "source": "git",
+      "summary": "Formal Lean 4 / Mathlib proof corpus checked via omega --check"
     }
-  ]
+  ],
+  "schema": "omega-bench-apps/2"
 }

@@ -927,6 +927,47 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 
+.rev-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--paper-deep);
+  border: 1px solid var(--rule-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  vertical-align: middle;
+}
+
+.micro-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule-soft);
+}
+.micro-summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  user-select: none;
+  margin-bottom: 8px;
+}
+.micro-summary::-webkit-details-marker { display: none; }
+.micro-summary::before {
+  content: "▸";
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+.micro-details[open] > .micro-summary::before { content: "▾"; }
+.micro-summary:hover { color: var(--ink); }
+
 /* History SVG & Floating Tooltip */
 .ts-wrap {
   position: relative;

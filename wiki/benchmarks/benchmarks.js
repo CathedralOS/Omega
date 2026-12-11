@@ -126,7 +126,6 @@
     { key: "omega_lexer", label: "omega_lexer", unit: "MiB/s", color: "#4a6b43", legacyKey: "lexer_mibs" },
     { key: "call_heavy", label: "call_heavy", unit: "M/s", color: "#8f6b29", legacyKey: "call_heavy_ms" },
     { key: "simd", label: "simd", unit: "M/s", color: "#587082", legacyKey: "simd_ms" },
-    { key: "prism_dsp", label: "prism_dsp", unit: "M/s", color: "#4f7b7a", legacyKey: "prism_dsp_ms" },
     { key: "aggregate_memory", label: "aggregate_memory", unit: "M/s", color: "#7d647c", legacyKey: "aggregate_memory_ms" },
     { key: "numerical", label: "numerical", unit: "M/s", color: "#a65d53", legacyKey: "numerical_rt_ms" },
   ];
@@ -870,7 +869,7 @@
         } else if (preset === "lexer") {
           meta.set.add("omega_lexer");
         } else if (preset === "kernels") {
-          ["call_heavy", "simd", "prism_dsp", "aggregate_memory", "numerical"].forEach((k) => meta.set.add(k));
+          ["call_heavy", "simd", "aggregate_memory", "numerical"].forEach((k) => meta.set.add(k));
         }
         flushFilterChange(group);
       });
@@ -1912,6 +1911,7 @@
 
     const kernelNames = (rt.kernels || []).map((k) => k.name);
     const kCompact = overlays.length > 1;
+    const microRows = [];
 
     for (const kname of kernelNames) {
       const k0 = rt.kernels.find((k) => k.name === kname);
@@ -1942,7 +1942,7 @@
       const valSub = normByRust
         ? `${k0.rate.toFixed(1)} ${esc(k0.unit)} · ${k0.ms.toFixed(0)} ms`
         : `${k0.ms.toFixed(0)} ms · ${k0.bin_kib} KiB`;
-      rows.push(`
+      microRows.push(`
         <div class="bar-row">
           <div class="row-name">${esc(kname)}${noiseTag(k0.spread_pct)}</div>
           <div class="overlay-stack">${bars}</div>
@@ -1951,6 +1951,19 @@
     }
 
     $("kernelRows").innerHTML = rows.join("");
+    const microDetails = $("microKernelsDetails");
+    const microGrid = $("microKernelRows");
+    const microCount = $("microKernelsCount");
+    if (microDetails && microGrid) {
+      if (microRows.length) {
+        microDetails.hidden = false;
+        microGrid.innerHTML = microRows.join("");
+        if (microCount) microCount.textContent = `(${microRows.length} synthetic kernel${microRows.length === 1 ? "" : "s"})`;
+      } else {
+        microDetails.hidden = true;
+        microGrid.innerHTML = "";
+      }
+    }
     renderIsaParityStrip();
   }
 
@@ -2048,6 +2061,24 @@
       .join("");
   }
 
+  function buildAppPinAnnotations(appPts, appId) {
+    const anns = [];
+    let prevRev = null;
+    for (const pt of appPts) {
+      const rev = pt.apps?.[appId]?.revision || pt.app_revisions?.[appId] || null;
+      if (!rev) continue;
+      if (prevRev != null && rev !== prevRev && pt.revision) {
+        anns.push({
+          revPrefix: pt.revision.slice(0, 7),
+          label: `pin ${rev.slice(0, 7)}`,
+          note: `${appId} pinned revision rolled ${prevRev.slice(0, 7)} → ${rev.slice(0, 7)}`,
+        });
+      }
+      prevRev = rev;
+    }
+    return anns;
+  }
+
   function renderApps(host, overlays) {
     const primary = overlays[0];
     const apps = primary?.prof?.apps || [];
@@ -2067,8 +2098,15 @@
       .map((app, appIdx) => {
         const b = app.build || {};
         const kpiParts = [];
+        const hasComp = Boolean(app.comparator);
+        const revChip = app.revision
+          ? `<span class="rev-pill" title="Pinned app revision ${esc(app.revision)}">@ ${esc(app.revision.slice(0, 7))}</span>`
+          : "";
         if (b.omega_wall_s != null && b.rust_wall_s != null) {
           kpiParts.push(`<span>Build <b>${fmtSec(b.omega_wall_s)}</b> vs ${fmtSec(b.rust_wall_s)}</span>`);
+        } else if (b.omega_wall_s != null) {
+          const verb = app.kind === "proof" ? "Check" : "Build";
+          kpiParts.push(`<span>${verb} <b>${fmtSec(b.omega_wall_s)}</b></span>`);
         }
         if (b.omega_bin_kib != null && b.rust_bin_kib != null) {
           const ratio = (b.rust_bin_kib / Math.max(b.omega_bin_kib, 0.1)).toFixed(1);
@@ -2082,12 +2120,13 @@
         }
 
         const wlist = (app.workloads || []).filter((w) => !state.enabledAppKernels || state.enabledAppKernels.has(w.name));
+        const cmpSuffix = hasComp ? ` <span class="panel-sub">vs ${esc(app.comparator)}</span>` : "";
 
         if (state.appView === "history") {
           return `
             <div class="app-card">
               <div class="panel-head">
-                <span class="panel-title">${esc(app.name)} <span class="panel-sub">vs ${esc(app.comparator)}</span></span>
+                <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
                 <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
               </div>
               ${kpiParts.length ? `<div class="app-kpis">${kpiParts.join("")}</div>` : ""}
@@ -2102,12 +2141,13 @@
 
         const legendChips = [
           ...overlayApps.map((x) => `<span class="legend-chip"><span class="swatch" style="background:${x.o.color}"></span>${esc(x.o.label)}</span>`),
-          `<span class="legend-chip"><span class="swatch" style="background:${cmpColor}"></span>${esc(app.comparator)}</span>`,
+          ...(hasComp ? [`<span class="legend-chip"><span class="swatch" style="background:${cmpColor}"></span>${esc(app.comparator)}</span>`] : []),
         ].join("");
 
         const rowsHtml = wlist.length
           ? wlist
               .map((w) => {
+                const hasRowComp = w.rust_rate != null && w.rust_rate > 0;
                 const allRates = overlayApps.flatMap((x) => {
                   const mw = x.app.workloads?.find((k) => k.name === w.name);
                   return mw ? [mw.omega_rate || 0, mw.rust_rate || 0] : [];
@@ -2118,7 +2158,7 @@
                   if (state.appScale === "linear") return Math.max(2, (v / maxVal) * 100);
                   return Math.max(4, (Math.log(v + 1) / Math.log(maxVal + 1)) * 100);
                 };
-                const sharePct = w.rust_rate > 0 ? ((w.omega_rate / w.rust_rate) * 100).toFixed(1) : "—";
+                const sharePct = hasRowComp ? ((w.omega_rate / w.rust_rate) * 100).toFixed(1) : null;
                 const omBars = overlayApps
                   .map((x) => {
                     const mw = x.app.workloads?.find((k) => k.name === w.name);
@@ -2127,16 +2167,20 @@
                     return `<div class="bar-track compact" title="${esc(x.o.label)} · ${esc(w.label)}: ${mw.omega_rate.toFixed(1)} ${esc(mw.unit)} (${fmtMs(mw.omega_ms)})${sp}"><div class="bar-fill" style="width:${pctWidth(mw.omega_rate).toFixed(1)}%;background:${x.o.color}"></div></div>`;
                   })
                   .join("");
+                const compBar = hasRowComp
+                  ? `<div class="bar-track compact" title="${esc(app.comparator)} (${esc(primary.label)}) · ${esc(w.label)}: ${w.rust_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.rust_ms)})"><div class="bar-fill" style="width:${pctWidth(w.rust_rate).toFixed(1)}%;background:${cmpColor}"></div></div>`
+                  : "";
+                const subText = hasRowComp
+                  ? `vs ${w.rust_rate.toFixed(1)} ${esc(w.unit)} · ${sharePct}%`
+                  : `${fmtMs(w.omega_ms)} · ${esc(w.verify || "CHECKED")}`;
                 return `
                   <div class="app-row">
                     <div class="app-row-name" title="${esc(w.label)}">${esc(w.label)}</div>
                     <div class="overlay-stack">
                       ${omBars}
-                      <div class="bar-track compact" title="${esc(app.comparator)} (${esc(primary.label)}) · ${esc(w.label)}: ${w.rust_rate.toFixed(1)} ${esc(w.unit)} (${fmtMs(w.rust_ms)})">
-                        <div class="bar-fill" style="width:${pctWidth(w.rust_rate).toFixed(1)}%;background:${cmpColor}"></div>
-                      </div>
+                      ${compBar}
                     </div>
-                    <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>vs ${w.rust_rate.toFixed(1)} ${esc(w.unit)} · ${sharePct}%</small></div>
+                    <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>${subText}</small></div>
                   </div>`;
               })
               .join("")
@@ -2145,7 +2189,7 @@
         return `
           <div class="app-card">
             <div class="panel-head">
-              <span class="panel-title">${esc(app.name)} <span class="panel-sub">vs ${esc(app.comparator)}</span></span>
+              <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
               <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
             </div>
             <div class="app-legend">
@@ -2172,7 +2216,8 @@
           slot.innerHTML = `<div class="ts-empty">No historical points recorded for ${esc(app.name)} yet.</div>`;
           return;
         }
-        const isShare = state.appMetric === "share";
+        const hasAnyComp = wlist.some((w) => w.rust_rate != null && w.rust_rate > 0);
+        const isShare = state.appMetric === "share" && hasAnyComp;
         const unit = isShare ? "%" : ` ${wlist[0]?.unit || "MiB/s"}`;
         const seriesList = wlist.map((w, idx) => ({
           label: w.label,
@@ -2185,7 +2230,11 @@
             return tup[0];
           },
         }));
-        mountSeriesChart(slot, appPts, seriesList, unit, state.appScale === "log", { wide: true });
+        const pinAnnotations = buildAppPinAnnotations(appPts, app.id);
+        mountSeriesChart(slot, appPts, seriesList, unit, state.appScale === "log", {
+          wide: true,
+          annotations: pinAnnotations,
+        });
       });
     }
   }
@@ -2621,8 +2670,11 @@
     const appRows = (prof.apps || [])
       .flatMap((app) =>
         (app.workloads || []).map((w) => {
-          const pct = w.rust_rate > 0 ? `${((w.omega_rate / w.rust_rate) * 100).toFixed(1)}%` : "—";
-          return `<tr><td>${esc(app.name)}</td><td>${esc(w.label)}</td><td class="num">${w.omega_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${w.rust_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${pct}</td><td class="num">${fmtMs(w.omega_ms)}</td><td class="num">${fmtMs(w.rust_ms)}</td></tr>`;
+          const hasCmp = w.rust_rate != null && w.rust_rate > 0;
+          const pct = hasCmp ? `${((w.omega_rate / w.rust_rate) * 100).toFixed(1)}%` : "—";
+          const cmpCell = hasCmp ? `${w.rust_rate.toFixed(1)} ${esc(w.unit)}` : "—";
+          const cmpMsCell = w.rust_ms != null ? fmtMs(w.rust_ms) : "—";
+          return `<tr><td>${esc(app.name)}</td><td>${esc(w.label)}</td><td class="num">${w.omega_rate.toFixed(1)} ${esc(w.unit)}</td><td class="num">${cmpCell}</td><td class="num">${pct}</td><td class="num">${fmtMs(w.omega_ms)}</td><td class="num">${cmpMsCell}</td></tr>`;
         })
       )
       .join("");

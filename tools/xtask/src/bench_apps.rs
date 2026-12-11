@@ -1,9 +1,8 @@
-//! Real-application compiler throughput benchmark runner (`xtask bench apps`).
+//! Real-application benchmark manifest, shared host checkout cache, pin roller,
+//! and compiler-throughput runner (`xtask bench apps` and `xtask bench roll`).
 //!
-//! Benchmarks real, multi-package Omega applications registered in
-//! `tools/bench/apps.json` (`omega_self_host`, `omega_prism`, `squalr`) so
-//! compiler-stage performance is measured on realistic program shapes rather
-//! than small synthetic samples dominated by fixed startup overhead.
+//! Registers the 5 real-application pillars in `tools/bench/apps.json`:
+//! `omega_self_host`, `squalr`, `omega_prism`, `omega_tensor`, `omega_proofs`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,12 +13,21 @@ use std::time::Instant;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
+pub(super) struct ComparatorSpec {
+    pub repo: Option<String>,
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct AppEntry {
     pub id: String,
     pub name: String,
     pub summary: String,
+    pub pillar: bool,
+    pub kind: String,
     pub source: AppSource,
     pub manifest: String,
+    pub comparator: Option<ComparatorSpec>,
     pub private: bool,
     pub posix_only: bool,
 }
@@ -72,9 +80,22 @@ struct WorkCounters {
     lowered_machines: u64,
 }
 
-enum ResolvedApp {
+pub(super) enum ResolvedApp {
     Ready(PathBuf),
     Skipped(String),
+}
+
+pub(super) fn shared_bench_cache_dir(root: &Path) -> PathBuf {
+    if let Some(explicit) = std::env::var_os("OMEGA_BENCH_CACHE") {
+        let p = PathBuf::from(explicit);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    if let Some(base) = super::host_artifact_store_base() {
+        return base.join("omega-bench-cache");
+    }
+    root.join(".agents/bench-apps")
 }
 
 pub(super) fn load_apps_manifest(root: &Path) -> Result<Vec<AppEntry>, String> {
@@ -90,9 +111,9 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         .get("schema")
         .and_then(Value::as_str)
         .ok_or("apps.json missing `schema`")?;
-    if schema != "omega-bench-apps/1" {
+    if schema != "omega-bench-apps/2" && schema != "omega-bench-apps/1" {
         return Err(format!(
-            "unsupported apps.json schema `{schema}` (expected `omega-bench-apps/1`)"
+            "unsupported apps.json schema `{schema}` (expected `omega-bench-apps/2`)"
         ));
     }
     let apps = doc
@@ -111,6 +132,12 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         let name = req_str("name")?;
         let summary = req_str("summary")?;
         let manifest = req_str("manifest")?;
+        let pillar = item.get("pillar").and_then(Value::as_bool).unwrap_or(false);
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("runtime")
+            .to_owned();
         let private = item
             .get("private")
             .and_then(Value::as_bool)
@@ -119,6 +146,13 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
             .get("posix_only")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let comparator =
+            item.get("comparator")
+                .and_then(Value::as_object)
+                .map(|c| ComparatorSpec {
+                    repo: c.get("repo").and_then(Value::as_str).map(str::to_owned),
+                    revision: c.get("revision").and_then(Value::as_str).map(str::to_owned),
+                });
         let source = match req_str("source")?.as_str() {
             "in_tree" => AppSource::InTree,
             "git" => AppSource::Git {
@@ -143,8 +177,11 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
             id,
             name,
             summary,
+            pillar,
+            kind,
             source,
             manifest,
+            comparator,
             private,
             posix_only,
         });
@@ -152,10 +189,105 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
     Ok(entries)
 }
 
+/// Update pinned revisions in `tools/bench/apps.json` from upstream `HEAD` / `main`.
+pub(super) fn roll_pins(root: &Path, only: Option<&str>) -> Result<(), String> {
+    let manifest_path = root.join("tools/bench/apps.json");
+    let raw = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+    let mut doc: Value = serde_json::from_str(&raw).map_err(|e| format!("parse apps.json: {e}"))?;
+    let apps = doc
+        .get_mut("apps")
+        .and_then(Value::as_array_mut)
+        .ok_or("apps.json missing `apps` array")?;
+
+    let mut matched = 0usize;
+    let mut updated = 0usize;
+    for item in apps.iter_mut() {
+        let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if let Some(filter) = only
+            && filter != "all"
+            && id != filter
+        {
+            continue;
+        }
+        matched += 1;
+        if item.get("source").and_then(Value::as_str) != Some("git") {
+            println!("  {id:<18} in-tree (tracks Omega HEAD)");
+            continue;
+        }
+        let repo = item
+            .get("https_repo")
+            .and_then(Value::as_str)
+            .or_else(|| item.get("repo").and_then(Value::as_str))
+            .ok_or_else(|| format!("app `{id}` missing repo URL"))?
+            .to_owned();
+        let old_rev = item
+            .get("revision")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let latest = resolve_remote_head(&repo)?;
+        let old_short = &old_rev[..old_rev.len().min(11)];
+        let new_short = &latest[..latest.len().min(11)];
+        if old_rev == latest {
+            println!("  {id:<18} up to date @ {old_short}");
+        } else {
+            println!("  {id:<18} {old_short} -> {new_short}");
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("revision".to_owned(), Value::String(latest));
+            }
+            updated += 1;
+        }
+    }
+
+    if let Some(filter) = only
+        && filter != "all"
+        && matched == 0
+    {
+        return Err(format!("unknown app `{filter}` in tools/bench/apps.json"));
+    }
+
+    if updated > 0 {
+        let formatted =
+            serde_json::to_string_pretty(&doc).map_err(|e| format!("serialize apps.json: {e}"))?;
+        fs::write(&manifest_path, format!("{formatted}\n"))
+            .map_err(|e| format!("write {}: {e}", manifest_path.display()))?;
+        println!(
+            "\nUpdated {updated} pin(s) in {}. Run `mbx xtask bench pillars` to verify and benchmark.",
+            manifest_path.display()
+        );
+    } else {
+        println!("\nAll selected pins in tools/bench/apps.json are already at upstream HEAD.");
+    }
+    Ok(())
+}
+
+fn resolve_remote_head(repo: &str) -> Result<String, String> {
+    for target in ["refs/heads/main", "HEAD"] {
+        let out = Command::new("git")
+            .stdin(Stdio::null())
+            .args(["ls-remote", repo, target])
+            .output()
+            .map_err(|e| format!("spawn git ls-remote {repo}: {e}"))?;
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if let Some(first_line) = stdout.lines().next()
+                && let Some(sha) = first_line.split_whitespace().next()
+                && sha.len() >= 40
+            {
+                return Ok(sha.to_owned());
+            }
+        }
+    }
+    Err(format!("git ls-remote could not resolve HEAD for {repo}"))
+}
+
 pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf, String> {
     let entries = load_apps_manifest(root)?;
     if opts.list_only {
-        println!("Registered real-app compiler benchmarks (tools/bench/apps.json):");
+        println!("Registered real-app benchmarks (tools/bench/apps.json):");
         for entry in &entries {
             let loc = match &entry.source {
                 AppSource::InTree => "in-tree".to_owned(),
@@ -165,7 +297,11 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
                 }
             };
             let priv_tag = if entry.private { " [private]" } else { "" };
-            println!("  {:<18} {}{}", entry.id, entry.summary, priv_tag);
+            let pillar_tag = if entry.pillar { " [pillar]" } else { "" };
+            println!(
+                "  {:<18} {}{}{}",
+                entry.id, entry.summary, pillar_tag, priv_tag
+            );
             println!("                     manifest: {} ({loc})", entry.manifest);
         }
         return Ok(opts.out_dir.to_path_buf());
@@ -183,7 +319,10 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
             }
             found
         }
-        None => entries.iter().collect(),
+        None => entries
+            .iter()
+            .filter(|e| e.manifest.ends_with(".omg"))
+            .collect(),
     };
 
     fs::create_dir_all(opts.out_dir)
@@ -223,6 +362,13 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
             );
             continue;
         }
+        if !entry.manifest.ends_with(".omg") {
+            println!(
+                "  [SKIP] {} — corpus manifest `{}` (run via `mbx xtask bench pillars --only {}`)",
+                entry.id, entry.manifest, entry.id
+            );
+            continue;
+        }
         let app_root = match resolve_app_root(root, entry, opts.app_dirs, opts.use_local_head)? {
             ResolvedApp::Ready(path) => path,
             ResolvedApp::Skipped(reason) => {
@@ -244,7 +390,6 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
 
         let scratch_root = out_dir_abs.join(format!("app_scratch_{}", entry.id));
 
-        // Warmup runs (discarded)
         for w in 0..warmup {
             let build_dir = scratch_root.join(format!("warmup_{w}"));
             if let Err(err) = run_omega_once(
@@ -265,7 +410,6 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
             continue;
         }
 
-        // Pass 1: uninstrumented wall times
         let mut wall_ns_samples = Vec::with_capacity(opts.runs as usize);
         let mut failed = false;
         for r in 0..opts.runs {
@@ -292,7 +436,6 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
             continue;
         }
 
-        // Pass 2: instrumented --timings-tsv runs
         let mut stage_runs_samples: Vec<(Vec<StageSample>, WorkCounters)> =
             Vec::with_capacity(stage_runs as usize);
         for s in 0..stage_runs {
@@ -406,7 +549,7 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
     Ok(tsv_path)
 }
 
-fn resolve_app_root(
+pub(super) fn resolve_app_root(
     root: &Path,
     entry: &AppEntry,
     overrides: &BTreeMap<String, PathBuf>,
@@ -443,7 +586,7 @@ fn resolve_app_root(
             if use_local_head && let Some(ref sibling) = sibling_path {
                 return Ok(ResolvedApp::Ready(sibling.clone()));
             }
-            let cache_dir = root.join(".agents/bench-apps").join(&entry.id);
+            let cache_dir = shared_bench_cache_dir(root).join("apps").join(&entry.id);
             match ensure_git_checkout(
                 &cache_dir,
                 repo,
@@ -461,7 +604,7 @@ fn resolve_app_root(
     }
 }
 
-fn ensure_git_checkout(
+pub(super) fn ensure_git_checkout(
     cache_dir: &Path,
     repo: &str,
     https_repo: Option<&str>,
@@ -472,12 +615,18 @@ fn ensure_git_checkout(
         fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
     if !cache_dir.join(".git").exists() {
-        let urls: Vec<&str> = std::iter::once(repo).chain(https_repo).collect();
+        let mut urls = vec![repo];
+        if let Some(https) = https_repo
+            && https != repo
+        {
+            urls.push(https);
+        }
         let mut last_err = String::new();
         let mut cloned = false;
         for url in urls {
             let mut cmd = Command::new("git");
-            cmd.stdin(Stdio::null()).arg("clone").arg("--no-checkout");
+            cmd.stdin(Stdio::null())
+                .args(["-c", "core.autocrlf=false", "clone", "--no-checkout"]);
             if let Some(ref_dir) = sibling_ref {
                 cmd.arg("--reference-if-able").arg(ref_dir);
             }
@@ -495,7 +644,15 @@ fn ensure_git_checkout(
         }
     }
 
-    // Check if revision is already present locally; fetch if not.
+    // Ensure LF line endings on Windows so Omega's lexer never sees stray `\r` bytes.
+    let _ = Command::new("git")
+        .current_dir(cache_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args(["config", "core.autocrlf", "false"])
+        .status();
+
     let have_rev = Command::new("git")
         .current_dir(cache_dir)
         .stdin(Stdio::null())
@@ -513,7 +670,6 @@ fn ensure_git_checkout(
             .output()
             .map_err(|e| format!("spawn git fetch: {e}"))?;
         if !fetch.status.success() {
-            // Fall back to full fetch when server doesn't allow shallow SHA fetch.
             let fetch2 = Command::new("git")
                 .current_dir(cache_dir)
                 .stdin(Stdio::null())
@@ -529,7 +685,14 @@ fn ensure_git_checkout(
     let checkout = Command::new("git")
         .current_dir(cache_dir)
         .stdin(Stdio::null())
-        .args(["checkout", "--force", "--detach", revision])
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "checkout",
+            "--force",
+            "--detach",
+            revision,
+        ])
         .output()
         .map_err(|e| format!("spawn git checkout: {e}"))?;
     if !checkout.status.success() {
@@ -674,7 +837,17 @@ mod tests {
         let root = crate::repo_root().expect("repo root");
         let entries = load_apps_manifest(&root).expect("load tools/bench/apps.json");
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, vec!["omega_self_host", "omega_prism", "squalr"]);
+        assert_eq!(
+            ids,
+            vec![
+                "omega_self_host",
+                "squalr",
+                "omega_prism",
+                "omega_tensor",
+                "omega_proofs"
+            ]
+        );
+        assert!(entries.iter().all(|e| e.pillar));
     }
 
     #[test]

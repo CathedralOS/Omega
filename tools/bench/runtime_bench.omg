@@ -18,7 +18,7 @@ use {system}/program_launch.omg as plaunch;
 use report.omg as report;
 use text.omg as text;
 
-public const KERNEL_COUNT: u64 = 6;
+public const KERNEL_COUNT: u64 = 5;
 const MAX_RUNS: u64 = 15;
 const MAX_WARMUP: u64 = 5;
 const CAPTURE_OUT_CAP: u64 = 8192;
@@ -95,8 +95,7 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "numerical",
         2 -> "aggregate_memory",
         3 -> "call_heavy",
-        4 -> "simd",
-        _ -> "prism_dsp"
+        _ -> "simd"
     }
 }
 
@@ -107,8 +106,7 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/kernels/numerical",
         2 -> "/kernels/aggregate_memory",
         3 -> "/kernels/call_heavy",
-        4 -> "/kernels/simd",
-        _ -> "/kernels/prism_dsp"
+        _ -> "/kernels/simd"
     }
 }
 
@@ -119,32 +117,29 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "tools/bench/runtime/numerical/build.omg",
         2 -> "tools/bench/runtime/aggregate_memory/build.omg",
         3 -> "tools/bench/runtime/call_heavy/build.omg",
-        4 -> "tools/bench/runtime/simd/build.omg",
-        _ -> "tools/bench/runtime/prism_dsp/build.omg"
+        _ -> "tools/bench/runtime/simd/build.omg"
     }
 }
 
 public machine kernel_summary(idx: u64) -> @[u8]
 requires idx < KERNEL_COUNT terminates? {
     transition idx {
-        0 -> "real Omega-in-Omega lexer (source/subsystems/source/lexer.omg) on frozen compiler_snapshot",
+        0 -> "real Wave 6 Omega compiler SIMD lexer (source-to-psi cursor) on frozen compiler_snapshot",
         1 -> "coupled IEEE-754 f64 + wrapping u64 arithmetic loop (256 steps/iter)",
         2 -> "256-record Particle traversal & mutation (SROA / forwarding / bounds checks)",
         3 -> "4-state dispatcher + 6-deep acyclic helper call chain (inlining / frames)",
-        4 -> "256-lane packed i32x4/u32x4 SIMD loop ({system}/simd/u32x4.omg)",
-        _ -> "absorbed omega-prism DSP suite (CLMUL CRC32, UDOT Adler32, PNG Paeth/Up, RGB/planar, DCT/transpose, f32x4 FMA)"
+        _ -> "256-lane packed i32x4/u32x4 SIMD loop ({system}/simd/u32x4.omg)"
     }
 }
 
 public machine kernel_default_iters(idx: u64) -> u64
 requires idx < KERNEL_COUNT terminates? {
     transition idx {
-        0 -> 200,
+        0 -> 400,
         1 -> 25000,
         2 -> 10000,
         3 -> 40000,
-        4 -> 40000,
-        _ -> 4000
+        _ -> 40000
     }
 }
 
@@ -155,8 +150,7 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "1337",
         2 -> "4242",
         3 -> "7777",
-        4 -> "9001",
-        _ -> "2026"
+        _ -> "9001"
     }
 }
 
@@ -167,8 +161,7 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/out/bins/bench_runtime_numerical",
         2 -> "/out/bins/bench_runtime_aggregate_memory",
         3 -> "/out/bins/bench_runtime_call_heavy",
-        4 -> "/out/bins/bench_runtime_simd",
-        _ -> "/out/bins/bench_runtime_prism_dsp"
+        _ -> "/out/bins/bench_runtime_simd"
     }
 }
 
@@ -179,8 +172,7 @@ requires idx < KERNEL_COUNT terminates? {
         1 -> "/out/bins/bench_runtime_numerical.exe",
         2 -> "/out/bins/bench_runtime_aggregate_memory.exe",
         3 -> "/out/bins/bench_runtime_call_heavy.exe",
-        4 -> "/out/bins/bench_runtime_simd.exe",
-        _ -> "/out/bins/bench_runtime_prism_dsp.exe"
+        _ -> "/out/bins/bench_runtime_simd.exe"
     }
 }
 
@@ -504,11 +496,11 @@ terminates? {
                 let args: [@[u8]; 7] = [
                     "run",
                     "--run-directories-readonly",
-                    "workloads::/workloads",
+                    "corpus::/corpus",
                     bpath,
                     "--",
                     "1",
-                    "/workloads/compiler_snapshot/build.omg"
+                    "/corpus/compiler_snapshot/build.omg"
                 ];
                 blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
             },
@@ -556,7 +548,7 @@ terminates? {
         let seed: @[u8] = kernel_seed_str(idx);
         transition idx == 0 {
             true -> {
-                let args: [@[u8]; 2] = ["1", "workloads/compiler_snapshot/build.omg"];
+                let args: [@[u8]; 2] = ["1", "corpus/compiler_snapshot/build.omg"];
                 blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
             },
             false -> {
@@ -595,10 +587,10 @@ terminates? {
         true -> {
             let args: [@[u8]; 5] = [
                 iters_str,
-                "workloads/compiler_snapshot/build.omg",
-                "workloads/compiler_snapshot/arena_slab.omg",
-                "workloads/compiler_snapshot/flat_ir.omg",
-                "workloads/compiler_snapshot/program.omg"
+                "corpus/compiler_snapshot/build.omg",
+                "corpus/compiler_snapshot/arena_slab.omg",
+                "corpus/compiler_snapshot/flat_ir.omg",
+                "corpus/compiler_snapshot/program.omg"
             ];
             blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..])
         },
@@ -923,10 +915,10 @@ terminates? {
                 let args: [@[u8]; 6] = [
                     "lex",
                     iters_s,
-                    "workloads/compiler_snapshot/build.omg",
-                    "workloads/compiler_snapshot/arena_slab.omg",
-                    "workloads/compiler_snapshot/flat_ir.omg",
-                    "workloads/compiler_snapshot/program.omg"
+                    "corpus/compiler_snapshot/build.omg",
+                    "corpus/compiler_snapshot/arena_slab.omg",
+                    "corpus/compiler_snapshot/flat_ir.omg",
+                    "corpus/compiler_snapshot/program.omg"
                 ];
                 let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/rust_lexer", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..]);
                 transition run_result_start_failed(cap.outcome) {
@@ -992,10 +984,10 @@ terminates? {
         let args: [@[u8]; 6] = [
             "lex",
             iters_s,
-            "workloads/compiler_snapshot/build.omg",
-            "workloads/compiler_snapshot/arena_slab.omg",
-            "workloads/compiler_snapshot/flat_ir.omg",
-            "workloads/compiler_snapshot/program.omg"
+            "corpus/compiler_snapshot/build.omg",
+            "corpus/compiler_snapshot/arena_slab.omg",
+            "corpus/compiler_snapshot/flat_ir.omg",
+            "corpus/compiler_snapshot/program.omg"
         ];
         let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/rust_lexer", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..]);
         transition run_result_start_failed(cap.outcome) {

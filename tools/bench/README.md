@@ -41,12 +41,16 @@ digests natively in Rust, and validates the dashboard JSON):
 mbx build --release -p omega
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run
 
-# Run suite/v1 (--mode build), real-app compiler suite (apps), runtime/v1, or all
+# Run suite/v1 (--mode build), runtime/v1, the 5 real-app pillars, or all
 mbx xtask bench suite --mode build --runs 3
-mbx xtask bench apps --list
-mbx xtask bench apps --mode build --runs 3
 mbx xtask bench runtime --runs 5
-mbx xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec>
+mbx xtask bench pillars --runs 3
+mbx xtask bench pillars --only squalr --runs 3
+mbx xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec> --replace-apps
+
+# Roll pinned real-app revisions in tools/bench/apps.json to upstream HEAD
+mbx xtask bench roll all
+mbx xtask bench roll squalr
 
 # Validate all wiki/benchmarks/data/*.json files and dashboard JS syntax
 mbx xtask bench validate
