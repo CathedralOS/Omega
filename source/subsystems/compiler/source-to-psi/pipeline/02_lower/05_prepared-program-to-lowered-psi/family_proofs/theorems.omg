@@ -1,0 +1,163 @@
+// Stage 05 inductive family theorem signature, dispatch arm, and ranking validation.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/families/theorems.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const PARAM_TYPE: u64 = 0u64;
+public const PARAM_VALUE: u64 = 1u64;
+public const PARAM_OTHER: u64 = 2u64;
+
+public const RANK_NONE: u64 = 0u64;
+public const RANK_EVIDENCE: u64 = 1u64;
+public const RANK_INDEX: u64 = 2u64;
+public const RANK_OTHER: u64 = 3u64;
+
+public data FamilyParamSpec [copy] {
+    is_type_slot: bool;
+    machine_param_kind: u64;
+    machine_param_symbol: u64;
+    applied_arg_symbol: u64;
+}
+
+public data TheoremArmRow [copy] {
+    is_transition: bool;
+    is_plain_case_arm: bool;
+    case_index: u64;
+    target_valid: bool;
+    cites_theorem: bool;
+}
+
+public data TheoremDispatchOutcome [copy] {
+    status: u64;
+    covered_cases: u64;
+    any_cited: bool;
+}
+
+machine check_param_order_loop(
+    specs: @[FamilyParamSpec],
+    pos: u64
+) -> bool
+    requires pos <= specs.length
+    terminates by specs.length - pos
+{
+    match pos >= specs.length {
+        true -> true,
+        false -> {
+            let s: FamilyParamSpec = specs[pos];
+            let ok: bool = match s.is_type_slot {
+                true -> s.machine_param_kind == PARAM_TYPE,
+                false -> s.machine_param_kind == PARAM_VALUE && s.machine_param_symbol == s.applied_arg_symbol
+            };
+            match ok {
+                false -> false,
+                true -> check_param_order_loop(specs, pos + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_family_theorem_signature(
+    has_parameters_span: bool,
+    has_evidence_formal: bool,
+    evidence_is_family: bool,
+    family_arity: u64,
+    specs: @[FamilyParamSpec],
+    ensures_count: u64,
+    has_non_ensures_contract: bool
+) -> u64 {
+    match !has_parameters_span {
+        true -> STATUS_FOREIGN_IDENTITY,
+        false ->
+            match !has_evidence_formal || !evidence_is_family || specs.length != family_arity {
+                true -> STATUS_VIOLATION,
+                false ->
+                    match !check_param_order_loop(specs, 0u64) || has_non_ensures_contract || ensures_count == 0u64 {
+                        true -> STATUS_VIOLATION,
+                        false -> STATUS_OK
+                    }
+            }
+    }
+}
+
+machine mark_arms_loop(
+    arms: @[TheoremArmRow],
+    pos: u64,
+    seen: @mutable [bool],
+    covered: u64,
+    any_cited: bool
+) -> TheoremDispatchOutcome
+    requires pos <= arms.length
+    requires covered <= seen.length
+    terminates by arms.length - pos
+{
+    match pos >= arms.length {
+        true -> TheoremDispatchOutcome {
+                status: STATUS_OK,
+                covered_cases: covered,
+                any_cited: any_cited
+            },
+        false -> {
+            let arm: TheoremArmRow = arms[pos];
+            match !arm.is_transition || !arm.is_plain_case_arm || !arm.target_valid || arm.case_index >= seen.length {
+                true -> TheoremDispatchOutcome {
+                        status: STATUS_VIOLATION,
+                        covered_cases: covered,
+                        any_cited: any_cited
+                    },
+                false ->
+                    match seen[arm.case_index] {
+                        true -> TheoremDispatchOutcome {
+                                status: STATUS_VIOLATION,
+                                covered_cases: covered,
+                                any_cited: any_cited
+                            },
+                        false -> {
+                            seen[arm.case_index] = true;
+                            let next_covered: u64 = match covered < seen.length {
+                                true -> covered + 1u64,
+                                false -> covered
+                            };
+                            mark_arms_loop(arms, pos + 1u64, seen, next_covered, any_cited || arm.cites_theorem)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_family_theorem_dispatch(
+    subject_names_evidence: bool,
+    arms: @[TheoremArmRow],
+    seen_cases: @mutable [bool],
+    rank_kind: u64,
+    ranked_index_is_unsigned: bool
+) -> TheoremDispatchOutcome {
+    match !subject_names_evidence {
+        true -> TheoremDispatchOutcome {
+                status: STATUS_VIOLATION,
+                covered_cases: 0u64,
+                any_cited: false
+            },
+        false -> {
+            let res: TheoremDispatchOutcome = mark_arms_loop(arms, 0u64, seen_cases, 0u64, false);
+            match res.status != STATUS_OK || res.covered_cases != seen_cases.length {
+                true -> TheoremDispatchOutcome {
+                        status: STATUS_VIOLATION,
+                        covered_cases: res.covered_cases,
+                        any_cited: res.any_cited
+                    },
+                false ->
+                    match rank_kind == RANK_OTHER || (rank_kind == RANK_INDEX && !ranked_index_is_unsigned) || (rank_kind == RANK_NONE && res.any_cited) {
+                        true -> TheoremDispatchOutcome {
+                                status: STATUS_VIOLATION,
+                                covered_cases: res.covered_cases,
+                                any_cited: res.any_cited
+                            },
+                        false -> res
+                    }
+            }
+        }
+    }
+}
