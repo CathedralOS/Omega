@@ -1,0 +1,326 @@
+// 1:1 Omega port of `descriptors/descriptor_lifetimes/descriptor_lifetimes.rs`:
+// - `DescriptorFlowStep::replace_value_inputs`
+// - `DescriptorFlowEdge::{is_plain_fallthrough, ends_address, borrowed_authority, authority_derivations}`
+// - `DescriptorFlowEdge::{transport_locations, forward_effects, forward_authority, forward}`
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_REFERENT: u8 = 1u8;
+
+public data FlowInputRow [copy] {
+    has_observed: bool;
+    observed_loc: u64;
+    has_access: bool;
+    access_op: u64;
+}
+
+// Mirrors `DescriptorFlowStep::replace_value_inputs`: keeps access-bearing entries
+// with cleared observations and appends new observed locations.
+public machine replace_step_value_inputs(
+    inputs: @mutable [FlowInputRow],
+    input_len: u64,
+    replacements: @[u64]
+) -> u64
+    requires input_len <= inputs.length
+    ensures result <= inputs.length
+{
+    let kept: u64 = retain_access_inputs_loop(inputs, input_len, 0u64, 0u64);
+    append_replacement_inputs_loop(inputs, kept, replacements, 0u64)
+}
+
+machine retain_access_inputs_loop(
+    inputs: @mutable [FlowInputRow],
+    input_len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires input_len <= inputs.length
+    requires read_idx <= input_len
+    requires write_idx <= read_idx
+    ensures result <= inputs.length
+    terminates by input_len - read_idx
+{
+    match read_idx >= input_len {
+        true -> write_idx,
+        false -> {
+            let row: FlowInputRow = inputs[read_idx];
+            match row.has_access {
+                true -> {
+                    inputs[write_idx] = FlowInputRow {
+                        has_observed: false,
+                        observed_loc: 0u64,
+                        has_access: true,
+                        access_op: row.access_op
+                    };
+                    retain_access_inputs_loop(inputs, input_len, read_idx + 1u64, write_idx + 1u64)
+                },
+                false -> retain_access_inputs_loop(inputs, input_len, read_idx + 1u64, write_idx)
+            }
+        }
+    }
+}
+
+machine append_replacement_inputs_loop(
+    inputs: @mutable [FlowInputRow],
+    len: u64,
+    replacements: @[u64],
+    idx: u64
+) -> u64
+    requires len <= inputs.length
+    requires idx <= replacements.length
+    ensures result <= inputs.length
+    terminates by replacements.length - idx
+{
+    match idx >= replacements.length {
+        true -> len,
+        false ->
+            match len < inputs.length {
+                true -> {
+                    inputs[len] = FlowInputRow {
+                        has_observed: true,
+                        observed_loc: replacements[idx],
+                        has_access: false,
+                        access_op: 0u64
+                    };
+                    append_replacement_inputs_loop(inputs, len + 1u64, replacements, idx + 1u64)
+                },
+                false -> len
+            }
+    }
+}
+
+public data EdgeShape [copy] {
+    borrowed_header_ends_len: u64;
+    parameters_len: u64;
+    definitions_len: u64;
+    effects_len: u64;
+    bindings_len: u64;
+}
+
+// Mirrors `DescriptorFlowEdge::is_plain_fallthrough`.
+public machine is_plain_fallthrough(
+    edge: EdgeShape
+) -> bool {
+    edge.borrowed_header_ends_len == 0u64 && edge.parameters_len == 0u64 && edge.definitions_len == 0u64 && edge.effects_len == 0u64 && edge.bindings_len == 0u64
+}
+
+public data LocKey [copy] {
+    root: u64;
+    path_len: u64;
+    prefix_hash: u64;
+}
+
+// Mirrors `DescriptorFlowEdge::ends_address`.
+public machine ends_address(
+    loc: LocKey,
+    ended_headers: @[u64]
+) -> bool {
+    match loc.path_len != 0u64 {
+        true -> false,
+        false -> contains_u64_loop(ended_headers, loc.root, 0u64)
+    }
+}
+
+machine contains_u64_loop(
+    values: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> false,
+        false ->
+            match values[idx] == target {
+                true -> true,
+                false -> contains_u64_loop(values, target, idx + 1u64)
+            }
+    }
+}
+
+public data FlowBindingSpec [copy] {
+    access: u8;
+    source_access: u8;
+    has_exact_source: bool;
+    source_root: u64;
+    source_prefix_len: u64;
+    source_prefix_hash: u64;
+    parameter_loc: LocKey;
+    exact_source_loc: LocKey;
+}
+
+// Mirrors `DescriptorFlowEdge::authority_derivations` filter.
+public machine binding_is_authority_derivation(
+    b: FlowBindingSpec
+) -> bool {
+    b.has_exact_source && (b.access == ACCESS_OWNED || b.source_access == b.access)
+}
+
+// Mirrors `DescriptorFlowEdge::borrowed_authority` matching predicate.
+public machine binding_confers_borrowed_authority(
+    b: FlowBindingSpec,
+    name: LocKey
+) -> bool {
+    b.has_exact_source && b.access != ACCESS_OWNED && b.source_access == b.access && name.root == b.source_root && name.path_len == b.source_prefix_len
+        && name.prefix_hash == b.source_prefix_hash
+}
+
+public machine loc_eq(
+    a: LocKey,
+    b: LocKey
+) -> bool {
+    a.root == b.root && a.path_len == b.path_len && a.prefix_hash == b.prefix_hash
+}
+
+public data TransportPlan [copy] {
+    fast_fallthrough: bool;
+    needs_definition_merge: bool;
+    runs_cleanup_effects: bool;
+    runs_captured_bindings: bool;
+    runs_borrowed_authority: bool;
+}
+
+// Mirrors fast-path and guard dispatch in `DescriptorFlowEdge::transport_locations`.
+public machine plan_edge_transport(
+    edge: EdgeShape,
+    invalidate_containers: bool
+) -> TransportPlan {
+    match is_plain_fallthrough(edge) {
+        true ->
+            TransportPlan {
+                fast_fallthrough: true,
+                needs_definition_merge: false,
+                runs_cleanup_effects: false,
+                runs_captured_bindings: false,
+                runs_borrowed_authority: false
+            },
+        false ->
+            TransportPlan {
+                fast_fallthrough: false,
+                needs_definition_merge: edge.parameters_len > 0u64 && edge.definitions_len > 0u64,
+                runs_cleanup_effects: edge.effects_len > 0u64,
+                runs_captured_bindings: edge.bindings_len > 0u64,
+                runs_borrowed_authority: !invalidate_containers && edge.bindings_len > 0u64
+            }
+    }
+}
+
+public machine collect_edge_forward(
+    source: LocKey,
+    edge: EdgeShape,
+    ended_headers: @[u64],
+    killed_locs: @[LocKey],
+    bindings: @[FlowBindingSpec],
+    authority: bool,
+    out_locs: @mutable [LocKey]
+) -> u64
+    ensures result <= out_locs.length
+{
+    match is_plain_fallthrough(edge) {
+        true ->
+            match out_locs.length > 0u64 {
+                true -> {
+                    out_locs[0u64] = source;
+                    1u64
+                },
+                false -> 0u64
+            },
+        false -> {
+            let kept_source: u64 = match !ends_address(source, ended_headers) && !loc_list_contains(killed_locs, source, 0u64) && out_locs.length > 0u64 {
+                true -> {
+                    out_locs[0u64] = source;
+                    1u64
+                },
+                false -> 0u64
+            };
+            let after_derivs: u64 = append_binding_transports_loop(source, bindings, authority, out_locs, kept_source, 0u64);
+            match authority {
+                true -> append_borrowed_authority_loop(source, bindings, out_locs, after_derivs, 0u64),
+                false -> after_derivs
+            }
+        }
+    }
+}
+
+machine loc_list_contains(
+    locs: @[LocKey],
+    target: LocKey,
+    idx: u64
+) -> bool
+    requires idx <= locs.length
+    terminates by locs.length - idx
+{
+    match idx >= locs.length {
+        true -> false,
+        false ->
+            match loc_eq(locs[idx], target) {
+                true -> true,
+                false -> loc_list_contains(locs, target, idx + 1u64)
+            }
+    }
+}
+
+machine append_binding_transports_loop(
+    source: LocKey,
+    bindings: @[FlowBindingSpec],
+    authority: bool,
+    out_locs: @mutable [LocKey],
+    out_len: u64,
+    idx: u64
+) -> u64
+    requires out_len <= out_locs.length
+    requires idx <= bindings.length
+    ensures result <= out_locs.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> out_len,
+        false -> {
+            let b: FlowBindingSpec = bindings[idx];
+            let eligible: bool = match authority {
+                true -> binding_is_authority_derivation(b),
+                false -> b.has_exact_source
+            };
+            let next_len: u64 = match eligible && loc_eq(source, b.exact_source_loc) && out_len < out_locs.length {
+                true -> {
+                    out_locs[out_len] = b.parameter_loc;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            append_binding_transports_loop(source, bindings, authority, out_locs, next_len, idx + 1u64)
+        }
+    }
+}
+
+machine append_borrowed_authority_loop(
+    source: LocKey,
+    bindings: @[FlowBindingSpec],
+    out_locs: @mutable [LocKey],
+    out_len: u64,
+    idx: u64
+) -> u64
+    requires out_len <= out_locs.length
+    requires idx <= bindings.length
+    ensures result <= out_locs.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> out_len,
+        false -> {
+            let b: FlowBindingSpec = bindings[idx];
+            let next_len: u64 = match binding_confers_borrowed_authority(b, source) && out_len < out_locs.length {
+                true -> {
+                    out_locs[out_len] = b.parameter_loc;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            append_borrowed_authority_loop(source, bindings, out_locs, next_len, idx + 1u64)
+        }
+    }
+}
