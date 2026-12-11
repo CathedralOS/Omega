@@ -3972,9 +3972,219 @@ public machine lower_turbofish_atom(
         };
         transition {
             tpl_id > 0 && tpl_id < |arena|::MAX_DECLS -> inst_tf_call(src, prog, mono, prov, ts, arg_i, tpl_id, args_s, args_e, pos, base, expected_ty, ir),
-            cpid > 0 && cpid < 128 && |fir|::is_callable_type(ir.places[cpid].type_id) -> reject_unrepresented_family_application(pos, ir),
+            cpid > 0 && cpid < 128 && |fir|::is_callable_type(ir.places[cpid].type_id) ->
+                lower_known_family_row(src, prog, mono, prov, ts, cpid, arg_i, args_s, args_e, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 167, pos)
         }
+        // Specialize only an immutable, locally selected nullary callable.
+        machine lower_known_family_row(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            pid: u64,
+            arg_i: u64,
+            args_s: u64,
+            args_e: u64,
+            pos: u64,
+            base: u64,
+            expected_ty: u16,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires pid < 128
+            terminates?
+        {
+            let place: |fir|::Place = ir.places[pid];
+            let alias: u64 = |fir|::callable_decl_id(place.type_id);
+            let target: u64 = match place.kind == |fir|::PLACE_LOCAL && place.mutable_flag == 0 && ir.cur_blk == 1 && |lcor|::tok_kind(ts, arg_i) == |lex|::TOK_RPAREN {
+                true -> known_family_target(ir, pid, alias, ir.cur_blk_start, 0),
+                _ -> 0
+            };
+            transition alias > 0 && alias < |arena|::MAX_DECLS && target > 0 && target < |arena|::MAX_DECLS {
+                true -> specialize_known_family_row(src, prog, mono, prov, ts, alias, target, arg_i, args_s, args_e, pos, base, expected_ty, ir),
+                _ -> reject_unrepresented_family_application(pos, ir)
+            }
+        }
+
+        machine known_family_target(
+            ir: @|fir|::FlatIR,
+            pid: u64,
+            alias: u64,
+            i: u64,
+            target: u64
+        ) -> u64
+            terminates?
+        {
+            transition {
+                i > ir.inst_count -> target,
+                i > 0 && i < |fir|::MAX_INSTS -> step_known_family_target(ir, pid, alias, i, target),
+                _ -> 0
+            }
+        }
+
+        machine step_known_family_target(
+            ir: @|fir|::FlatIR,
+            pid: u64,
+            alias: u64,
+            i: u64,
+            target: u64
+        ) -> u64
+            requires i < |fir|::MAX_INSTS
+            terminates?
+        {
+            let ins: |fir|::Inst = ir.insts[i];
+            transition {
+                ins.op == |fir|::OP_STORE && ins.dst == pid && target == 0 -> {
+                    let def: u64 = |fir|::defining_inst(ir, ins.arg0, i);
+                    transition def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_SELECT_MACHINE && ir.insts[def].imm == alias
+                            && ir.insts[def].arg0 > 0 {
+                        true -> known_family_target(ir, pid, alias, i + 1, ir.insts[def].arg0),
+                        _ -> 0
+                    }
+                },
+                ins.op == |fir|::OP_SELECT_MACHINE || ins.op == |fir|::OP_CONST_INT || ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_STORE && ins.dst != pid) || (ins.op == |fir|::OP_CALL && ins.imm == 0) ->
+                    known_family_target(ir, pid, alias, i + 1, target),
+                _ -> 0
+            }
+        }
+
+        machine specialize_known_family_row(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            alias: u64,
+            target: u64,
+            arg_i: u64,
+            args_s: u64,
+            args_e: u64,
+            pos: u64,
+            base: u64,
+            expected_ty: u16,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires alias < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS
+            terminates?
+        {
+            let a: |ptab|::Decl = prog.decls[alias];
+            let t: |ptab|::Decl = prog.decls[target];
+            let a_gp: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, alias, 0);
+            let t_gp: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, target, 0);
+            let carrier: u16 = a_gp.const_ty_id;
+            let width: u64 = |fir|::int_bit_width(carrier);
+            let ret: u16 = prog.callables.ret_ty[alias];
+            let caller: |mcor|::TypeSubst = mono.cur_subst;
+            let depth: u64 = mono.cur_depth;
+            let supported: bool = a.kind == |arena|::DECL_CALLABLE_ALIAS && a.param_count == 0 && t.param_count == 0 && a.gparam_count == 1 && t.gparam_count == 1
+                && a.contract_count == 1 && a.first_contract > 0 && a.first_contract < |arena|::MAX_CONTRACTS && a_gp.kind == t_gp.kind && (a_gp.kind == |arena|::GPARAM_CONST
+                || a_gp.kind == |arena|::GPARAM_RUNTIME_VAL) && carrier == t_gp.const_ty_id && width > 0 && width <= 64 && !|fir|::is_signed_type(carrier)
+                && ret != |fir|::TY_NONE && (ret == |fir|::TY_BOOL || |fir|::int_bit_width(ret) > 0) && (expected_ty == |fir|::TY_NONE || expected_ty == ret);
+            transition supported && width > 0 && width <= 64 && a.first_contract < |arena|::MAX_CONTRACTS && args_s < args_e && args_e <= src.length
+                    && depth < 64 {
+                true -> {
+                    let evaluated: |mcor|::ConstEvalRes = |mcor|::eval_const_garg(src, prog, args_s, args_e - args_s, @caller);
+                    let max_value: u64 = (~0u64) >>(64 - width);
+                    let clause: |ptab|::ContractSpan = prog.contracts[a.first_contract];
+                    transition evaluated.ok && evaluated.val <= max_value && finite_roster_admits(src, clause, a_gp, evaluated.val, max_value) {
+                        true -> {
+                            mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
+                            let ok: bool = |mono|::parse_explicit_gargs(src, prog, mono, target, args_s, args_e, @caller, depth, @mutable sub);
+                            let concrete: u64 = match ok && sub.arg_kinds[0] == |arena|::GPARAM_CONST && sub.arg_consts[0] == evaluated.val {
+                                true -> |mono|::instantiate_decl(src, prog, mono, target, @sub, depth + 1),
+                                _ -> 0
+                            };
+                            transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == target && !|lcor|::is_boundary_conformer(
+                                    prog,
+                                    target
+                                ) {
+                                true -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, concrete, pos, base, ret, ir),
+                                _ -> reject_unrepresented_family_application(pos, ir)
+                            }
+                        },
+                        _ -> reject_unrepresented_family_application(pos, ir)
+                    }
+                },
+                _ -> reject_unrepresented_family_application(pos, ir)
+            }
+        }
+
+        machine finite_roster_admits(
+            src: @[u8],
+            clause: |ptab|::ContractSpan,
+            binder: |ptab|::GenericParam,
+            wanted: u64,
+            max_value: u64
+        ) -> bool
+            terminates?
+        {
+            let start: u64 = clause.start;
+            let len: u64 = clause.len;
+            transition clause.kind == |arena|::CONTRACT_REQUIRES && len > 0 && start <= src.length && len <= src.length - start {
+                true -> {
+                    mutable tokens: |lex|::SmallTokenStream;
+                    |lex|::lex_slice_small(@src[start..start + len], @mutable tokens) && check_roster_alternatives(
+                        src,
+                        @tokens,
+                        start,
+                        binder,
+                        wanted,
+                        max_value,
+                        1,
+                        false
+                    )
+                },
+                _ -> false
+            }
+        }
+
+        machine check_roster_alternatives(
+            src: @[u8],
+            tokens: @|lex|::SmallTokenStream,
+            base: u64,
+            binder: |ptab|::GenericParam,
+            wanted: u64,
+            max_value: u64,
+            i: u64,
+            found: bool
+        ) -> bool
+            terminates?
+        {
+            transition i < 124 {
+                true -> check_roster_alternative(src, tokens, base, binder, wanted, max_value, i, found),
+                _ -> false
+            }
+        }
+
+        machine check_roster_alternative(
+            src: @[u8],
+            tokens: @|lex|::SmallTokenStream,
+            base: u64,
+            binder: |ptab|::GenericParam,
+            wanted: u64,
+            max_value: u64,
+            i: u64,
+            found: bool
+        ) -> bool
+            requires i < 124
+            terminates?
+        {
+            let name: u64 = |lcor|::ctok_abs_start(tokens, i, base);
+            let len: u64 = |lcor|::ctok_len(tokens, i);
+            let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::ctok_abs_start(tokens, i + 2, base), |lcor|::ctok_len(tokens, i + 2));
+            let valid: bool = |lcor|::ctok_kind(tokens, i) == |lex|::TOK_IDENT && |lcor|::spans_equal(src, name, len, binder.name_start, binder.name_len)
+                && |lcor|::ctok_kind(tokens, i + 1) == |lex|::TOK_EQ2 && |lcor|::ctok_kind(tokens, i + 2) == |lex|::TOK_INT && literal.ok && literal.val <= max_value
+                && (literal.suf_kind == |lex|::INT_SUF_NONE || |lcor|::suffix_to_type(literal.suf_kind) == binder.const_ty_id);
+            let hit: bool = found || literal.val == wanted;
+            let following: u16 = |lcor|::ctok_kind(tokens, i + 3);
+            transition {
+                valid && following == |lex|::TOK_EOF -> hit,
+                valid && following == |lex|::TOK_PIPE2 -> check_roster_alternatives(src, tokens, base, binder, wanted, max_value, i + 4, hit),
+                _ -> false
+            }
+        }
+
         // The legacy indirect call carries only ordinary arguments.
         machine reject_unrepresented_family_application(
             pos: u64,
