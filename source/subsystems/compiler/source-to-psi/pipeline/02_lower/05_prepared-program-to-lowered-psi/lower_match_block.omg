@@ -106,6 +106,108 @@ machine alloc_slice_match_result(
     }
 }
 
+// Whole array values read from a place carry their geometry on that place.
+machine array_arm_home(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    value: u64,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && depth < 16 {
+        true -> {
+            let producer: |psi|::Inst = body.insts[definition];
+            let source: u64 = producer.arg0;
+            transition {
+                (producer.op == |psi|::OP_ADMIT_DOMAIN || producer.op == |psi|::OP_STRIP_DOMAIN) && |psi|::defining_inst(body, source, definition) > 0 ->
+                    array_arm_home(program, body, source, depth + 1),
+                (producer.op == |psi|::OP_READ || (producer.op == |psi|::OP_MOVE && producer.arg1 == |psi|::FIELD_WHOLE)) && source > 0 && source < |psi|::MAX_PLACES && |psi|::strip_domains(program, body.places[source].type_id) == |psi|::TY_ARRAY ->
+                    source,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine alloc_array_match_result(
+    program: @|pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    result_type: u16,
+    source: u64,
+    position: u64
+) -> u64
+    requires source > 0, source < |psi|::MAX_PLACES
+    terminates?
+{
+    let array: |psi|::Place = body.places[source];
+    let inner_count: u64 = body.place_inner_arr_len[source];
+    let inner_element: u16 = body.place_inner_elem_ty[source];
+    let element_type: u16 = match array.elem_type == |psi|::TY_ARRAY {
+        true -> inner_element,
+        _ -> array.elem_type
+    };
+    let row_size: u64 = match array.elem_type == |psi|::TY_ARRAY {
+        true -> |mcor|::type_byte_size_mono(program, |psi|::TY_ARRAY, element_type, inner_count),
+        _ -> |mcor|::type_byte_size_mono(program, element_type, |psi|::TY_NONE, 0)
+    };
+    transition row_size > 0 && row_size <= 16777216 && array.field_count <= 16777216 {
+        true -> {
+            let alignment: u64 = |mcor|::type_align_mono(program, element_type, |psi|::TY_NONE);
+            let result: u64 = |psi|::push_place_sized(
+                body,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 1,
+                    copy_kind: array.copy_kind,
+                    type_id: result_type,
+                    elem_type: array.elem_type,
+                    field_count: array.field_count,
+                    ..
+                },
+                row_size * array.field_count,
+                alignment,
+                position
+            );
+            match result > 0 && result < |psi|::MAX_PLACES {
+                true -> {
+                    body.place_inner_arr_len[result] = inner_count;
+                    body.place_inner_elem_ty[result] = inner_element;
+                },
+                _ -> {
+                }
+            };
+            result
+        },
+        _ -> 0
+    }
+}
+
+machine alloc_match_result(
+    source_bytes: @[u8],
+    program: @|pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    result_type: u16,
+    element_type: u16,
+    value: u64,
+    position: u64
+) -> u64
+    terminates?
+{
+    let carrier: u16 = |psi|::strip_domains(program, result_type);
+    let array_source: u64 = match carrier == |psi|::TY_ARRAY {
+        true -> array_arm_home(program, body, value, 0),
+        _ -> 0
+    };
+    transition {
+        carrier == |psi|::TY_SLICE -> alloc_slice_match_result(body, result_type, value, position),
+        array_source > 0 && array_source < |psi|::MAX_PLACES -> alloc_array_match_result(program, body, result_type, array_source, position),
+        _ -> |llfp|::alloc_match_res_place(source_bytes, program, result_type, element_type, position, body)
+    }
+}
+
 machine arm_element_matches(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -115,13 +217,24 @@ machine arm_element_matches(
 ) -> bool
     terminates?
 {
-    transition |psi|::strip_domains(prog, ty) == |psi|::TY_SLICE {
-        true ->
+    let carrier: u16 = |psi|::strip_domains(prog, ty);
+    transition {
+        carrier == |psi|::TY_SLICE ->
             (res_p > 0 && res_p < |psi|::MAX_PLACES && ir.places[res_p].elem_type != |psi|::TY_NONE && ir.places[res_p].elem_type == slice_arm_element(
                 ir,
                 vid,
                 0
             )),
+        carrier == |psi|::TY_ARRAY && res_p > 0 && res_p < |psi|::MAX_PLACES -> {
+            let source: u64 = array_arm_home(prog, ir, vid, 0);
+            transition source > 0 && source < |psi|::MAX_PLACES {
+                true -> {
+                    ir.places[source].field_count == ir.places[res_p].field_count && ir.places[source].elem_type == ir.places[res_p].elem_type
+                        && ir.place_inner_arr_len[source] == ir.place_inner_arr_len[res_p] && ir.place_inner_elem_ty[source] == ir.place_inner_elem_ty[res_p]
+                },
+                _ -> true
+            }
+        },
         _ -> |lcor|::match_arm_elem_ok(prog, ir, res_p, ty, vid)
     }
 }
@@ -600,11 +713,7 @@ public machine lower_nested_match(
                 match eff_ty != |psi|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true ->
-                                match |psi|::strip_domains(prog, eff_ty) == |psi|::TY_SLICE {
-                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
-                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
-                                },
+                            true -> alloc_match_result(src, prog, ir, eff_ty, e1_elem, e1.val_id, pos),
                             _ -> res_p
                         },
                     _ -> 0
@@ -793,11 +902,7 @@ public machine lower_nested_match(
                 match eff_ty != |psi|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true ->
-                                match |psi|::strip_domains(prog, eff_ty) == |psi|::TY_SLICE {
-                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
-                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
-                                },
+                            true -> alloc_match_result(src, prog, ir, eff_ty, e1_elem, e1.val_id, pos),
                             _ -> res_p
                         },
                     _ -> 0
@@ -2027,11 +2132,7 @@ public machine lower_nested_match(
                 match eff_ty != |psi|::TY_NONE {
                     true ->
                         match res_p == 0 {
-                            true ->
-                                match |psi|::strip_domains(prog, eff_ty) == |psi|::TY_SLICE {
-                                    true -> alloc_slice_match_result(ir, eff_ty, e1.val_id, pos),
-                                    _ -> |llfp|::alloc_match_res_place(src, prog, eff_ty, e1_elem, pos, ir)
-                                },
+                            true -> alloc_match_result(src, prog, ir, eff_ty, e1_elem, e1.val_id, pos),
                             _ -> res_p
                         },
                     _ -> 0
@@ -5674,7 +5775,7 @@ machine finish_match_arm_body(
                 match res_p == 0 {
                     true ->
                         match {
-                            bty == |psi|::TY_SLICE -> alloc_slice_match_result(ir, eff_ty, vid, pos),
+                            bty == |psi|::TY_SLICE || bty == |psi|::TY_ARRAY -> alloc_match_result(src, prog, ir, eff_ty, v_elem, vid, pos),
                             d_did > 0 && d_did < |arena|::MAX_DECLS -> alloc_data_res(src, prog, eff_ty, d_did, pos, ir),
                             _ ->
                                 |psi|::push_place(
