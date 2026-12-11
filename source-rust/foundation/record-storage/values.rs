@@ -60,6 +60,26 @@ impl Record for i8 {
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         Ok(input.take_byte()? as Self)
     }
+    #[inline]
+    fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
+        let out = output.reserve_bytes(slice.len())?;
+        out.extend(slice.iter().map(|&value| value as u8));
+        Ok(())
+    }
+    #[inline]
+    fn read_vec<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Vec<Self>, RecordError> {
+        Ok(input.take(length)?.iter().map(|&byte| byte as i8).collect())
+    }
+    #[inline]
+    fn read_array<Context, const N: usize>(
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<[Self; N], RecordError> {
+        let raw = input.take(N)?;
+        Ok(std::array::from_fn(|index| raw[index] as i8))
+    }
 }
 
 macro_rules! integer {
@@ -72,6 +92,45 @@ macro_rules! integer {
                 let mut bytes = [0u8; std::mem::size_of::<Self>()];
                 bytes.copy_from_slice(input.take(std::mem::size_of::<Self>())?);
                 Ok(Self::from_le_bytes(bytes))
+            }
+            #[inline]
+            fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
+                let total_bytes = slice
+                    .len()
+                    .checked_mul(std::mem::size_of::<Self>())
+                    .ok_or_else(|| output.error("encoded byte limit exceeded"))?;
+                let out = output.reserve_bytes(total_bytes)?;
+                for value in slice {
+                    out.extend_from_slice(&value.to_le_bytes());
+                }
+                Ok(())
+            }
+            #[inline]
+            fn read_vec<Context>(
+                length: usize,
+                input: &mut RecordReader<'_, Context>,
+            ) -> Result<Vec<Self>, RecordError> {
+                const WIDTH: usize = std::mem::size_of::<$kind>();
+                let total_bytes = length
+                    .checked_mul(WIDTH)
+                    .ok_or_else(|| input.error("byte length overflow"))?;
+                let raw = input.take(total_bytes)?;
+                let (chunks, _) = raw.as_chunks::<WIDTH>();
+                let mut values = Vec::with_capacity(length);
+                values.extend(chunks.iter().map(|chunk| Self::from_le_bytes(*chunk)));
+                Ok(values)
+            }
+            #[inline]
+            fn read_array<Context, const N: usize>(
+                input: &mut RecordReader<'_, Context>,
+            ) -> Result<[Self; N], RecordError> {
+                const WIDTH: usize = std::mem::size_of::<$kind>();
+                let total_bytes = N
+                    .checked_mul(WIDTH)
+                    .ok_or_else(|| input.error("byte length overflow"))?;
+                let raw = input.take(total_bytes)?;
+                let (chunks, _) = raw.as_chunks::<WIDTH>();
+                Ok(std::array::from_fn(|index| Self::from_le_bytes(chunks[index])))
             }
         }
     )*};
@@ -101,15 +160,46 @@ impl Record for isize {
 }
 
 impl Record for bool {
+    #[inline]
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         u8::from(*self).write(output)
     }
+    #[inline]
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         match u8::read(input)? {
             0 => Ok(false),
             1 => Ok(true),
             _ => Err(input.error("invalid Boolean")),
         }
+    }
+    #[inline]
+    fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
+        let out = output.reserve_bytes(slice.len())?;
+        out.extend(slice.iter().map(|&value| u8::from(value)));
+        Ok(())
+    }
+    #[inline]
+    fn read_vec<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Vec<Self>, RecordError> {
+        let start_position = input.position();
+        let raw = input.take(length)?;
+        if let Some(bad_index) = raw.iter().position(|&byte| byte > 1) {
+            return Err(input.error_at(start_position + bad_index + 1, "invalid Boolean"));
+        }
+        Ok(raw.iter().map(|&byte| byte != 0).collect())
+    }
+    #[inline]
+    fn read_array<Context, const N: usize>(
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<[Self; N], RecordError> {
+        let start_position = input.position();
+        let raw = input.take(N)?;
+        if let Some(bad_index) = raw.iter().position(|&byte| byte > 1) {
+            return Err(input.error_at(start_position + bad_index + 1, "invalid Boolean"));
+        }
+        Ok(std::array::from_fn(|index| raw[index] != 0))
     }
 }
 

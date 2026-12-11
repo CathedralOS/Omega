@@ -192,6 +192,23 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         }
     }
 
+    #[inline]
+    pub(crate) fn position(&self) -> usize {
+        self.position
+    }
+
+    #[inline]
+    pub(crate) fn error_at(
+        &self,
+        position: usize,
+        reason: impl Into<Cow<'static, str>>,
+    ) -> RecordError {
+        RecordError {
+            position,
+            reason: reason.into(),
+        }
+    }
+
     pub fn begin_shared(&mut self, identity: u64) -> Result<(), RecordError> {
         if identity != self.shared_values.len() as u64 + 1 {
             return Err(self.error("shared object definitions are not in publication order"));

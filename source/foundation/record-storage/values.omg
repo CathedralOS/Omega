@@ -30,6 +30,11 @@ public data KeyByteSpan [copy] {
     end: u64;
 }
 
+public data ReadSliceLenRes [copy] {
+    status: |lim|::RecordStatus;
+    count: u64;
+}
+
 // Mirrors `char::from_u32` Unicode scalar validation (`<= 0x10FFFF` and not surrogate `0xD800..=0xDFFF`).
 public machine is_unicode_scalar(
     code_point: u32
@@ -481,8 +486,48 @@ machine sort_order_loop(
     }
 }
 
-// Mirrors `values.rs::canonical_order`: sorts `0..count` by encoded key bytes in `blob`,
-// fast-pathing `count <= 1` without sorting.
+machine spans_already_sorted_loop(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    count: u64,
+    entry_index: u64
+) -> bool
+    requires entry_index <= count && count <= spans.length
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> true,
+        true ->
+            match entry_index > 0u64 {
+                false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64),
+                true ->
+                    match compare_key_spans(blob, spans[entry_index - 1u64], spans[entry_index]) > 0i8 {
+                        true -> false,
+                        false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64)
+                    }
+            }
+    }
+}
+
+// Mirrors `values.rs::canonical_key_order`: checks whether keys are already in
+// non-decreasing byte order before running insertion sort.
+public machine canonical_key_order_is_sorted(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    count: u64
+) -> bool {
+    match count <= 1u64 {
+        true -> true,
+        false ->
+            match count <= spans.length {
+                false -> false,
+                true -> spans_already_sorted_loop(blob, spans, count, 1u64)
+            }
+    }
+}
+
+// Mirrors `values.rs::canonical_key_order`: sorts `0..count` by encoded key bytes in `blob`,
+// fast-pathing `count <= 1` and already-sorted inputs without sorting.
 public machine canonical_key_order(
     blob: @[u8],
     spans: @[KeyByteSpan],
@@ -496,7 +541,7 @@ public machine canonical_key_order(
                 false -> false,
                 true -> {
                     init_order_loop(order_out, count, 0u64);
-                    match count <= 1u64 {
+                    match count <= 1u64 || spans_already_sorted_loop(blob, spans, count, 1u64) {
                         true -> true,
                         false -> {
                             sort_order_loop(blob, spans, order_out, count, 1u64);
@@ -557,5 +602,235 @@ public machine sorted_keys_are_distinct(
                         true -> check_distinct_loop(blob, spans, order, count - 1u64, 0u64)
                     }
             }
+    }
+}
+
+machine write_u32_bulk_loop(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[u32],
+    idx: u64
+) -> |lim|::RecordStatus
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> |lim|::status_ok(w.pos),
+        true -> {
+            let st: |lim|::RecordStatus = |wr|::rw_write_u32(w, buf, items[idx]);
+            match st.code == |lim|::REC_OK {
+                true -> write_u32_bulk_loop(w, buf, items, idx + 1u64),
+                false -> st
+            }
+        }
+    }
+}
+
+// Mirrors `Vec<u32>::write` with upfront single total-byte budget check.
+public machine rw_write_u32_slice(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[u32]
+) -> |lim|::RecordStatus {
+    let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        false -> enter,
+        true -> {
+            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
+            let final_st: |lim|::RecordStatus = match seq_st.code == |lim|::REC_OK {
+                false -> seq_st,
+                true ->
+                    match items.length <= 4611686018427387903u64 {
+                        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                        true -> {
+                            let needed: u64 = items.length * 4u64;
+                            match w.pos <= w.limits.bytes && needed <= w.limits.bytes - w.pos {
+                                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                                true -> write_u32_bulk_loop(w, buf, items, 0u64)
+                            }
+                        }
+                    }
+            };
+            |wr|::rw_leave_record(w);
+            final_st
+        }
+    }
+}
+
+machine read_u32_bulk_loop(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [u32],
+    count: u64,
+    idx: u64
+) -> |lim|::RecordStatus
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> |lim|::status_ok(r.position),
+        true -> {
+            let v: |rd|::ReadU32Res = |rd|::rr_read_u32(r, bytes);
+            match v.status.code == |lim|::REC_OK {
+                false -> v.status,
+                true -> {
+                    out[idx] = v.value;
+                    read_u32_bulk_loop(r, bytes, out, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Vec<u32>::read` with upfront total-byte availability check.
+public machine rr_read_u32_slice(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [u32]
+) -> ReadSliceLenRes {
+    let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
+    match enter.code == |lim|::REC_OK {
+        false -> ReadSliceLenRes { status: enter, count: 0u64 },
+        true -> {
+            let seq: |rd|::ReadU64Res = |rd|::rr_sequence(r, bytes, 4u64);
+            let res: ReadSliceLenRes = match seq.status.code == |lim|::REC_OK {
+                false -> ReadSliceLenRes { status: seq.status, count: 0u64 },
+                true ->
+                    match seq.value <= out.length && seq.value <= 4611686018427387903u64 {
+                        false -> ReadSliceLenRes {
+                                status: |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, r.position),
+                                count: 0u64
+                            },
+                        true -> {
+                            let needed: u64 = seq.value * 4u64;
+                            match r.position <= bytes.length && needed <= bytes.length - r.position {
+                                false -> ReadSliceLenRes {
+                                        status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position),
+                                        count: 0u64
+                                    },
+                                true -> {
+                                    let st: |lim|::RecordStatus = read_u32_bulk_loop(r, bytes, out, seq.value, 0u64);
+                                    ReadSliceLenRes { status: st, count: seq.value }
+                                }
+                            }
+                        }
+                    }
+            };
+            |rd|::rr_leave_record(r);
+            res
+        }
+    }
+}
+
+machine write_bool_bulk_loop(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[bool],
+    idx: u64
+) -> |lim|::RecordStatus
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> |lim|::status_ok(w.pos),
+        true -> {
+            let b: u8 = match items[idx] {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let st: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, b);
+            match st.code == |lim|::REC_OK {
+                true -> write_bool_bulk_loop(w, buf, items, idx + 1u64),
+                false -> st
+            }
+        }
+    }
+}
+
+// Mirrors `Vec<bool>::write` with upfront total-byte limit check.
+public machine rw_write_bool_slice(
+    w: @mutable |wr|::RecordWriter,
+    buf: @mutable [u8],
+    items: @[bool]
+) -> |lim|::RecordStatus {
+    let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        false -> enter,
+        true -> {
+            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
+            let final_st: |lim|::RecordStatus = match seq_st.code == |lim|::REC_OK {
+                false -> seq_st,
+                true ->
+                    match w.pos <= w.limits.bytes && items.length <= w.limits.bytes - w.pos {
+                        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                        true -> write_bool_bulk_loop(w, buf, items, 0u64)
+                    }
+            };
+            |wr|::rw_leave_record(w);
+            final_st
+        }
+    }
+}
+
+machine read_bool_bulk_loop(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> |lim|::RecordStatus
+    requires idx <= count && count <= out.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> |lim|::status_ok(r.position),
+        true -> {
+            let v: |rd|::ReadBoolRes = |rd|::rr_read_bool(r, bytes);
+            match v.status.code == |lim|::REC_OK {
+                false -> v.status,
+                true -> {
+                    out[idx] = v.value;
+                    read_bool_bulk_loop(r, bytes, out, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Vec<bool>::read` with upfront length check and strict 0/1 validation.
+public machine rr_read_bool_slice(
+    r: @mutable |rd|::RecordReader,
+    bytes: @[u8],
+    out: @mutable [bool]
+) -> ReadSliceLenRes {
+    let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
+    match enter.code == |lim|::REC_OK {
+        false -> ReadSliceLenRes { status: enter, count: 0u64 },
+        true -> {
+            let seq: |rd|::ReadU64Res = |rd|::rr_sequence(r, bytes, 1u64);
+            let res: ReadSliceLenRes = match seq.status.code == |lim|::REC_OK {
+                false -> ReadSliceLenRes { status: seq.status, count: 0u64 },
+                true ->
+                    match seq.value <= out.length {
+                        false -> ReadSliceLenRes {
+                                status: |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, r.position),
+                                count: 0u64
+                            },
+                        true ->
+                            match r.position <= bytes.length && seq.value <= bytes.length - r.position {
+                                false -> ReadSliceLenRes {
+                                        status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position),
+                                        count: 0u64
+                                    },
+                                true -> {
+                                    let st: |lim|::RecordStatus = read_bool_bulk_loop(r, bytes, out, seq.value, 0u64);
+                                    ReadSliceLenRes { status: st, count: seq.value }
+                                }
+                            }
+                    }
+            };
+            |rd|::rr_leave_record(r);
+            res
+        }
     }
 }

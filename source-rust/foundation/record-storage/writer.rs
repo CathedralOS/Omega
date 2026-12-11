@@ -315,16 +315,23 @@ impl RecordWriter {
 
     #[inline]
     pub fn extend(&mut self, bytes: &[u8]) -> Result<(), RecordError> {
+        let out = self.reserve_bytes(bytes.len())?;
+        out.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn reserve_bytes(&mut self, byte_count: usize) -> Result<&mut Vec<u8>, RecordError> {
         if self
             .bytes
             .len()
-            .checked_add(bytes.len())
+            .checked_add(byte_count)
             .is_none_or(|length| length > self.limits.bytes)
         {
             return Err(self.error("encoded byte limit exceeded"));
         }
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
+        self.bytes.reserve(byte_count);
+        Ok(&mut self.bytes)
     }
 
     #[inline]
