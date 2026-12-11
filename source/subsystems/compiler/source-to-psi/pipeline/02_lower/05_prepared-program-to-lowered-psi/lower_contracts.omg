@@ -2988,6 +2988,8 @@ machine lower_predicate_atom(
             obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS && is_bool_m && tf_lp == 0 && name < 127 ->
                 apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
+            qualified && did > 0 && did < |arena|::MAX_DECLS && !is_bool_m && tf_lp == 0 && name < 126 ->
+                project_bool(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
             mdid > 0 && mdid < |arena|::MAX_DECLS && arg_i < 128 ->
                 apply_math(src, prog, ts, arg_i, base, owner, actuals, result, mdid, tf_hash, rval_sub, pos, ir),
             // An arithmetic builtin (such as embed) or scalar-returning machine call opens an arithmetic comparison.
@@ -3165,6 +3167,168 @@ machine lower_predicate_atom(
         }
     }
 
+    machine transparent_machine(
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        d: |ptab|::Decl
+    ) -> bool
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let pure: bool = prog.effects.decl_reaches[did] == 0 && prog.effects.decl_crashes[did] == 0 && prog.effects.decl_invokes[did] == 0 && (prog.effects.decl_op_flags[did] & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0
+            && (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0;
+        pure && d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && (d.flags & (|arena|::FLAG_GENERIC_TEMPLATE | |arena|::FLAG_BOUNDARY_OP)) == 0
+            && prog.decl_proof_flags[did] == 0 && d.contract_count == 0 && d.req_count == 0
+    }
+
+    // A transparent record constructor can supply a projected Boolean directly.
+    // Validate the complete constructor so discarding the other fields cannot
+    // skip an effect, a failed initialization, or a construction obligation.
+    machine project_bool(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        cur: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        result: u64,
+        did: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        let rty: u16 = |llfp|::resolve_type_in_file(src, prog, d.file_id, d.ret_type_start, d.ret_type_len);
+        let rd: u64 = |fir|::data_decl_id(rty);
+        let saved: u64 = ir.call_arg_count;
+        let rp: u64 = match rd > 0 && rd < |arena|::MAX_DECLS && transparent_machine(prog, did, d) && d.alias_type_len == 0 && d.gparam_count == 0
+                && saved < |fir|::MAX_CALL_ARGS - 1 {
+            true -> bind_contract_args(src, prog, ts, cur, base, owner, actuals, result, d, 0, pos, ir),
+            _ -> 0
+        };
+        let check: |lcor|::ExprResult = match saved < |fir|::MAX_CALL_ARGS - 1 && rp > 0 && rp < 125 && |lcor|::ctok_kind(ts, rp + 1) == |lex|::TOK_DOT
+                && |lcor|::ctok_kind(ts, rp + 2) == |lex|::TOK_IDENT && rd > 0 && rd < |arena|::MAX_DECLS && d.body_len >= 2 && d.body_start <= src.length
+                && d.body_len <= src.length - d.body_start {
+            true -> scan_projection(src, prog, ts, rp, base, d, did, rd, saved + 1, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 115, pos)
+        };
+        ir.call_arg_count = saved;
+        check
+    }
+
+    machine scan_projection(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        rp: u64,
+        base: u64,
+        d: |ptab|::Decl,
+        did: u64,
+        rd: u64,
+        args: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires rp < 125, rd < |arena|::MAX_DECLS, d.body_len >= 2, d.body_start <= src.length, d.body_len <= src.length - d.body_start
+        terminates?
+    {
+        let rec: |ptab|::Decl = prog.decls[rd];
+        let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, rd, |lcor|::ctok_abs_start(ts, rp + 2, base), |lcor|::ctok_len(ts, rp + 2));
+        let start: u64 = d.body_start;
+        mutable body: |lex|::SmallTokenStream;
+        let lexed: bool = |lex|::lex_slice_small(@src[start..start + d.body_len], @mutable body);
+        let head: bool = lexed && body.count >= 5 && |lcor|::ctok_kind(@body, 1) == |lex|::TOK_LBRACE && |lcor|::ctok_kind(@body, 2) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(@body, 3) == |lex|::TOK_LBRACE && |lcor|::ctok_kind(@body, body.count) == |lex|::TOK_RBRACE && |arena|::lookup_decl_scoped(
+            src,
+            prog,
+            0,
+            d.file_id,
+            |arena|::DECL_DATA,
+            false,
+            |lcor|::ctok_abs_start(@body, 2, start),
+            |lcor|::ctok_len(@body, 2)
+        ) == rd;
+        transition head && rec.kind == |arena|::DECL_DATA && rec.copy_kind == |arena|::COPY_COPY && (rec.flags & |arena|::FLAG_IS_SUM) == 0 && rec.contract_count == 0
+                && rec.req_count == 0 && rec.member_count > 0 && rec.member_count <= 64 && field.found && field.type_id == |fir|::TY_BOOL {
+            true -> collect_projection(src, prog, @body, 4, start, did, rd, args, rec.member_count, field.field_idx, 0, 0, 0, rp + 3, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 115, pos)
+        }
+    }
+
+    machine collect_projection(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        body: @|lex|::SmallTokenStream,
+        cur: u64,
+        start: u64,
+        did: u64,
+        rd: u64,
+        args: u64,
+        member_count: u64,
+        selected: u64,
+        count: u64,
+        seen: u64,
+        value: u64,
+        next: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition {
+            cur < 127 && cur + 1 == body.count && count == member_count && value > 0 && |lcor|::ctok_kind(body, cur) == |lex|::TOK_RBRACE ->
+                |lcor|::ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: next },
+            cur < 124 && count < member_count && count < 64 && |lcor|::ctok_kind(body, cur) == |lex|::TOK_IDENT && |lcor|::ctok_kind(body, cur + 1) == |lex|::TOK_COLON -> {
+                let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, rd, |lcor|::ctok_abs_start(body, cur, start), |lcor|::ctok_len(body, cur));
+                let bit: u64 = match field.field_idx < 64 {
+                    true -> (1u64 << field.field_idx),
+                    _ -> 0
+                };
+                let kind: u16 = |lcor|::ctok_kind(body, cur + 2);
+                let rhs: u64 = match kind == |lex|::TOK_IDENT {
+                    true ->
+                        |lcor|::lookup_callee_param_arg(src, prog, ir, did, args, |lcor|::ctok_abs_start(body, cur + 2, start), |lcor|::ctok_len(body, cur + 2)),
+                    _ -> 0
+                };
+                let boolean: bool = kind == |lex|::TOK_TRUE || kind == |lex|::TOK_FALSE;
+                let bound: bool = rhs > 0 && rhs < |fir|::MAX_VALS && ir.vals[rhs].type_id == |fir|::TY_BOOL;
+                let sep: u16 = |lcor|::ctok_kind(body, cur + 3);
+                let after: u64 = match sep == |lex|::TOK_COMMA {
+                    true -> cur + 4,
+                    _ -> cur + 3
+                };
+                transition field.found && field.type_id == |fir|::TY_BOOL && bit != 0 && (seen & bit) == 0 && (boolean || bound) && (sep == |lex|::TOK_COMMA
+                        || sep == |lex|::TOK_RBRACE) {
+                    true -> {
+                        let observed: u64 = match {
+                            field.field_idx != selected -> value,
+                            bound -> rhs,
+                            _ ->
+                                |lcor|::emit_val_inst_local(
+                                    |fir|::OP_CONST_INT,
+                                    |fir|::TY_BOOL,
+                                    0,
+                                    0,
+                                    match kind == |lex|::TOK_TRUE {
+                                        true -> 1,
+                                        _ -> 0
+                                    },
+                                    pos,
+                                    ir
+                                )
+                        };
+                        collect_projection(src, prog, body, after, start, did, rd, args, member_count, selected, count + 1, seen | bit, observed, next, pos, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 115, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 115, pos)
+        }
+    }
+
     machine apply(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -3183,14 +3347,7 @@ machine lower_predicate_atom(
     {
         let d: |ptab|::Decl = prog.decls[did];
         let saved: u64 = ir.call_arg_count;
-        let pure: bool = prog.effects.decl_reaches[did] == 0 && prog.effects.decl_crashes[did] == 0 && prog.effects.decl_invokes[did] == 0 && (prog.effects.decl_op_flags[did] & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0
-            && (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0;
-        let supported: bool = pure && d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && (d.flags & (|arena|::FLAG_GENERIC_TEMPLATE | |arena|::FLAG_BOUNDARY_OP)) == 0
-            && prog.decl_proof_flags[did] == 0 && d.contract_count == 0 && d.req_count == 0 && |lcor|::resolve_builtin_type(
-            src,
-            d.ret_type_start,
-            d.ret_type_len
-        ) == |fir|::TY_BOOL;
+        let supported: bool = transparent_machine(prog, did, d) && |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len) == |fir|::TY_BOOL;
         let rp: u64 = match supported && saved < 511 {
             true -> bind_contract_args(src, prog, ts, cur, base, owner, actuals, result, d, 0, pos, ir),
             _ -> 0

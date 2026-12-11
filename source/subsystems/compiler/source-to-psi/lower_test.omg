@@ -1982,3 +1982,51 @@ machine lower_contract_helper_qualified_formal(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
 }
+
+machine lower_qualified_constructor_projection(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 340] = "marks.omgmain.omgpublic data Flag [copy] { kept: bool; other: bool; } public machine project(kept: bool) -> Flag { Flag { kept: kept, other: false } }use marks.omg; domain bool::Held requires |marks|::project(self).kept; machine probe(flag: bool) -> bool requires flag == true { let witness: bool in Held = flag as +Held; witness as -Held }";
+    let invalid: [u8; 341] = "marks.omgmain.omgpublic data Flag [copy] { kept: bool; other: bool; } public machine project(kept: bool) -> Flag { Flag { kept: kept, other: false } }use marks.omg; domain bool::Held requires |marks|::project(self).other; machine probe(flag: bool) -> bool requires flag == true { let witness: bool in Held = flag as +Held; witness as -Held }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@valid[..], 0, 9, 17, 133, ts, prog));
+    require_true(|index|::scan_file_append(@valid[..], 9, 8, 150, 190, ts, prog));
+    require_true(|index|::resolve_layouts(@valid[..], prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@invalid[..], 0, 9, 17, 133, ts, prog));
+    require_true(|index|::scan_file_append(@invalid[..], 9, 8, 150, 191, ts, prog));
+    require_true(|index|::resolve_layouts(@invalid[..], prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_gated_const_parameter_scope(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 143] = "const Number: u64 = 7; data Gate<const Number: u64> requires Number == 0 { value: u8; } machine probe() -> u8 { let gate: Gate<0>; gate.value }";
+    let invalid: [u8; 143] = "const Number: u64 = 7; data Gate<const Number: u64> requires Number == 0 { value: u8; } machine probe() -> u8 { let gate: Gate<7>; gate.value }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
