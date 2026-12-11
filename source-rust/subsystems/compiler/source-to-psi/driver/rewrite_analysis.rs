@@ -26,7 +26,6 @@ use source_declarations::declaration_selection::{
 };
 use source_declarations::{MachineSupplyMode, TerminationGuarantee, TerminationInterface};
 use source_text::{SourceId, SourceSpan, Span};
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -159,10 +158,25 @@ pub fn recheck_staged_source_rewrites(
         .with_replaced_sources(&text_overrides)
         .map_err(make_err)?;
 
-    let deltas_by_source: BTreeMap<usize, &[(usize, usize, usize)]> = overrides
+    let mut deltas_by_source: Vec<(usize, &[(usize, usize, usize)])> = overrides
         .iter()
         .map(|o| (o.source_id.0, o.edit_deltas.as_slice()))
         .collect();
+    if deltas_by_source.len() > 1 {
+        deltas_by_source.sort_by_key(|&(id, _)| id);
+        let mut deduped: Vec<(usize, &[(usize, usize, usize)])> =
+            Vec::with_capacity(deltas_by_source.len());
+        for entry in deltas_by_source {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == entry.0
+            {
+                *last = entry;
+            } else {
+                deduped.push(entry);
+            }
+        }
+        deltas_by_source = deduped;
+    }
     let updated_by_identity: Vec<(&SourceFile, &[(usize, usize, usize)])> = overrides
         .iter()
         .filter_map(|o| {
@@ -174,31 +188,17 @@ pub fn recheck_staged_source_rewrites(
         .collect();
 
     let remap_span = |span: Span, edits: &[(usize, usize, usize)]| -> Result<Span, String> {
-        let mut delta_start: isize = 0;
-        let mut delta_end: isize = 0;
-        for &(edit_start, edit_end, new_len) in edits {
-            let diff = new_len as isize - (edit_end - edit_start) as isize;
-            if edit_end <= span.start {
-                delta_start += diff;
-                delta_end += diff;
-            } else if edit_start >= span.end {
-                break;
-            } else {
-                return Err("staged rewrite edit overlapped a retained declaration anchor".into());
-            }
-        }
-        let start = usize::try_from(span.start as isize + delta_start)
-            .map_err(|_| "remapped span start underflowed".to_owned())?;
-        let end = usize::try_from(span.end as isize + delta_end)
-            .map_err(|_| "remapped span end underflowed".to_owned())?;
-        Ok(Span::new(start, end))
+        remap_span_with_edits(span, edits)
     };
 
     let remap_source_span = |ss: SourceSpan| -> Result<SourceSpan, String> {
-        let Some(&edits) = deltas_by_source.get(&ss.source_id.0) else {
+        let Ok(pos) = deltas_by_source.binary_search_by_key(&ss.source_id.0, |&(id, _)| id) else {
             return Ok(ss);
         };
-        Ok(SourceSpan::new(ss.source_id, remap_span(ss.span, edits)?))
+        Ok(SourceSpan::new(
+            ss.source_id,
+            remap_span(ss.span, deltas_by_source[pos].1)?,
+        ))
     };
 
     let remap_retained = |decl: &RetainedDeclaration| -> Result<RetainedDeclaration, String> {
@@ -332,6 +332,46 @@ pub fn recheck_staged_source_rewrites(
     Ok(())
 }
 
+type WritableSources = Vec<(usize, SourceId, PathBuf, Arc<str>)>;
+
+fn writable_source_contains(sources: &WritableSources, source_id: usize) -> bool {
+    sources
+        .binary_search_by_key(&source_id, |&(id, _, _, _)| id)
+        .is_ok()
+}
+
+fn writable_source_get(
+    sources: &WritableSources,
+    source_id: usize,
+) -> Option<(SourceId, &PathBuf)> {
+    let pos = sources
+        .binary_search_by_key(&source_id, |&(id, _, _, _)| id)
+        .ok()?;
+    let &(_, id, ref path, _) = &sources[pos];
+    Some((id, path))
+}
+
+fn remap_span_with_edits(span: Span, edits: &[(usize, usize, usize)]) -> Result<Span, String> {
+    let mut delta_start: isize = 0;
+    let mut delta_end: isize = 0;
+    for &(edit_start, edit_end, new_len) in edits {
+        let diff = new_len as isize - (edit_end - edit_start) as isize;
+        if edit_end <= span.start {
+            delta_start += diff;
+            delta_end += diff;
+        } else if edit_start >= span.end {
+            break;
+        } else {
+            return Err("staged rewrite edit overlapped a retained declaration anchor".into());
+        }
+    }
+    let start = usize::try_from(span.start as isize + delta_start)
+        .map_err(|_| "remapped span start underflowed".to_owned())?;
+    let end = usize::try_from(span.end as isize + delta_end)
+        .map_err(|_| "remapped span end underflowed".to_owned())?;
+    Ok(Span::new(start, end))
+}
+
 fn analyze_checked_product(
     checked: &CompletedProductSource,
     files: &crate::source_inputs::SourceMap,
@@ -344,7 +384,7 @@ fn analyze_checked_product(
 
     let canonical_root =
         std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
-    let mut writable_sources: BTreeMap<usize, (SourceId, PathBuf, Arc<str>)> = BTreeMap::new();
+    let mut writable_sources: WritableSources = Vec::new();
     for file in files.selected_files() {
         if file.origin != SourceOrigin::User
             || file.resolution_stratum != SourceResolutionStratum::Base
@@ -367,10 +407,16 @@ fn analyze_checked_product(
             canonical_file.starts_with(&canonical_root)
         };
         if inside_root {
-            writable_sources.insert(
+            let entry = (
                 file.source_id.0,
-                (file.source_id, file.path.clone(), Arc::clone(&file.source)),
+                file.source_id,
+                file.path.clone(),
+                Arc::clone(&file.source),
             );
+            match writable_sources.binary_search_by_key(&file.source_id.0, |&(id, _, _, _)| id) {
+                Ok(pos) => writable_sources[pos] = entry,
+                Err(pos) => writable_sources.insert(pos, entry),
+            }
         }
     }
 
@@ -400,8 +446,8 @@ fn analyze_checked_product(
     }
 
     let snapshots = writable_sources
-        .into_values()
-        .map(|(source_id, path, source)| SourceRewriteSnapshot {
+        .into_iter()
+        .map(|(_, source_id, path, source)| SourceRewriteSnapshot {
             source_id,
             path,
             source,
@@ -678,8 +724,30 @@ fn compute_call_graph_cycles(machines: &[(&TerminalMachine, Vec<CheckedCall>)]) 
 
 #[derive(Default)]
 struct StrippedEffects {
-    suspends: BTreeSet<(u32, u32)>,
-    blocks: BTreeSet<(u32, u32)>,
+    suspends: Vec<(u32, u32)>,
+    blocks: Vec<(u32, u32)>,
+}
+
+impl StrippedEffects {
+    fn insert_suspend(&mut self, key: (u32, u32)) {
+        if let Err(pos) = self.suspends.binary_search(&key) {
+            self.suspends.insert(pos, key);
+        }
+    }
+
+    fn insert_block(&mut self, key: (u32, u32)) {
+        if let Err(pos) = self.blocks.binary_search(&key) {
+            self.blocks.insert(pos, key);
+        }
+    }
+
+    fn has_suspend(&self, key: (u32, u32)) -> bool {
+        self.suspends.binary_search(&key).is_ok()
+    }
+
+    fn has_block(&self, key: (u32, u32)) -> bool {
+        self.blocks.binary_search(&key).is_ok()
+    }
 }
 
 #[derive(Default)]
@@ -692,14 +760,25 @@ struct CallSiteAccum {
     checked_in_generic_form: bool,
 }
 
+fn decide_call_marker_strip(acc: &CallSiteAccum) -> Option<(bool, bool)> {
+    if acc.in_generic_template && !acc.checked_in_generic_form {
+        // Never strip markers inside a generic body using only concrete
+        // specializations without its universal generic check form.
+        return None;
+    }
+    let strip_suspend = acc.has_suspend && !acc.needs_suspend;
+    let strip_block = acc.has_block && !acc.needs_block;
+    (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
+}
+
 fn analyze_call_markers(
     typed: &FrozenTypedTrees,
     forms: &[&Elaboration],
-    writable_sources: &BTreeMap<usize, (SourceId, PathBuf, Arc<str>)>,
+    writable_sources: &WritableSources,
     stripped_effects: &StrippedEffects,
     findings: &mut Vec<SourceRewriteFinding>,
 ) {
-    let mut sites: BTreeMap<(usize, usize, usize), CallSiteAccum> = BTreeMap::new();
+    let mut sites: Vec<((usize, usize, usize), CallSiteAccum)> = Vec::new();
 
     for elaboration in forms {
         let module = &elaboration.module;
@@ -762,7 +841,7 @@ fn analyze_call_markers(
                 let Some(SourceSpan { source_id, span }) = source_span else {
                     continue;
                 };
-                if !writable_sources.contains_key(&source_id.0) {
+                if !writable_source_contains(writable_sources, source_id.0) {
                     continue;
                 }
 
@@ -782,9 +861,14 @@ fn analyze_call_markers(
                         )
                     });
 
-                let entry = sites
-                    .entry((source_id.0, span.start, span.end))
-                    .or_default();
+                let key = (source_id.0, span.start, span.end);
+                let entry = match sites.binary_search_by_key(&key, |&(k, _)| k) {
+                    Ok(pos) => &mut sites[pos].1,
+                    Err(pos) => {
+                        sites.insert(pos, (key, CallSiteAccum::default()));
+                        &mut sites[pos].1
+                    }
+                };
                 entry.has_suspend |= formation.acknowledgement.acknowledges_suspend;
                 entry.has_block |= formation.acknowledgement.acknowledges_block;
                 entry.needs_suspend |= flags[0];
@@ -796,17 +880,10 @@ fn analyze_call_markers(
     }
 
     for ((source_id_raw, start, end), acc) in sites {
-        if acc.in_generic_template && !acc.checked_in_generic_form {
-            // Never strip markers inside a generic body using only concrete
-            // specializations without its universal generic check form.
+        let Some((strip_suspend, strip_block)) = decide_call_marker_strip(&acc) else {
             continue;
-        }
-        let strip_suspend = acc.has_suspend && !acc.needs_suspend;
-        let strip_block = acc.has_block && !acc.needs_block;
-        if !strip_suspend && !strip_block {
-            continue;
-        }
-        let Some(&(source_id, ref path, _)) = writable_sources.get(&source_id_raw) else {
+        };
+        let Some((source_id, path)) = writable_source_get(writable_sources, source_id_raw) else {
             continue;
         };
         let description = match (strip_suspend, strip_block) {
@@ -854,10 +931,10 @@ fn call_operational_envelope(
         let pos = index(id)?;
         let m = machines[pos].0;
         let sym_key = elaboration.machines.get(id).copied().map(symbol_key);
-        let may_suspend = m.published_may_suspend
-            && !sym_key.is_some_and(|k| stripped_effects.suspends.contains(&k));
+        let may_suspend =
+            m.published_may_suspend && !sym_key.is_some_and(|k| stripped_effects.has_suspend(k));
         let may_block =
-            m.published_may_block && !sym_key.is_some_and(|k| stripped_effects.blocks.contains(&k));
+            m.published_may_block && !sym_key.is_some_and(|k| stripped_effects.has_block(k));
         Some([may_suspend, may_block])
     };
     match call.callee {
@@ -931,10 +1008,40 @@ struct MachineRewriteAccum {
     may_suspend: bool,
     may_block: bool,
     all_crashes: bool,
-    crash_causes: BTreeSet<CrashCause>,
+    crash_causes: Vec<CrashCause>,
     all_invokes: bool,
     invoked_services: Vec<ServiceId>,
     invokes_any_parameter: bool,
+}
+
+fn insert_crash_cause(causes: &mut Vec<CrashCause>, cause: CrashCause) -> bool {
+    match causes.binary_search(&cause) {
+        Ok(_) => false,
+        Err(pos) => {
+            causes.insert(pos, cause);
+            true
+        }
+    }
+}
+
+fn merge_crash_causes_between(lists: &mut [Vec<CrashCause>], dst: usize, src: usize) -> bool {
+    if dst == src {
+        return false;
+    }
+    let (dst_slice, src_slice) = if dst < src {
+        let (left, right) = lists.split_at_mut(src);
+        (&mut left[dst], &right[0])
+    } else {
+        let (left, right) = lists.split_at_mut(dst);
+        (&mut right[0], &left[src])
+    };
+    let mut changed = false;
+    for &cause in src_slice {
+        if insert_crash_cause(dst_slice, cause) {
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn push_unique_service(services: &mut Vec<ServiceId>, service: ServiceId) -> bool {
@@ -946,6 +1053,26 @@ fn push_unique_service(services: &mut Vec<ServiceId>, service: ServiceId) -> boo
     }
 }
 
+fn merge_services_between(lists: &mut [Vec<ServiceId>], dst: usize, src: usize) -> bool {
+    if dst == src {
+        return false;
+    }
+    let (dst_slice, src_slice) = if dst < src {
+        let (left, right) = lists.split_at_mut(src);
+        (&mut left[dst], &right[0])
+    } else {
+        let (left, right) = lists.split_at_mut(dst);
+        (&mut right[0], &left[src])
+    };
+    let mut changed = false;
+    for &service in src_slice {
+        if push_unique_service(dst_slice, service) {
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn symbol_key(sym: SymbolHandle) -> (u32, u32) {
     (sym.arena_index(), sym.generation())
 }
@@ -953,11 +1080,11 @@ fn symbol_key(sym: SymbolHandle) -> (u32, u32) {
 fn analyze_machine_clauses(
     typed: &FrozenTypedTrees,
     forms: &[&Elaboration],
-    writable_sources: &BTreeMap<usize, (SourceId, PathBuf, Arc<str>)>,
+    writable_sources: &WritableSources,
     query: SourceRewriteQuery,
     findings: &mut Vec<SourceRewriteFinding>,
 ) -> StrippedEffects {
-    let mut accum: BTreeMap<(u32, u32), MachineRewriteAccum> = BTreeMap::new();
+    let mut accum: Vec<((u32, u32), MachineRewriteAccum)> = Vec::new();
     let mut stripped_effects = StrippedEffects::default();
 
     for elaboration in forms {
@@ -1006,7 +1133,7 @@ fn analyze_machine_clauses(
             let Some(decl_span) = typed.symbols.symbol_source_span(sym) else {
                 continue;
             };
-            if writable_sources.contains_key(&decl_span.source_id.0) {
+            if writable_source_contains(writable_sources, decl_span.source_id.0) {
                 is_rewritable[i] = true;
             }
         }
@@ -1052,17 +1179,23 @@ fn analyze_machine_clauses(
 
         // 3. Crash-cause least fixed point.
         let mut all_crashes = vec![false; n];
-        let mut crash_causes: Vec<BTreeSet<CrashCause>> = machines
+        let mut crash_causes: Vec<Vec<CrashCause>> = machines
             .iter()
             .enumerate()
             .map(|(i, (m, _))| {
                 if !is_rewritable[i] {
-                    m.contract.crash_routes.iter().map(|b| b.cause).collect()
+                    let mut local: Vec<CrashCause> =
+                        m.contract.crash_routes.iter().map(|b| b.cause).collect();
+                    if local.len() > 1 {
+                        local.sort_unstable();
+                        local.dedup();
+                    }
+                    local
                 } else {
-                    let mut local = BTreeSet::new();
+                    let mut local: Vec<CrashCause> = Vec::new();
                     for block in &m.blocks {
                         if let Terminator::Crash { cause, .. } = block.terminator {
-                            local.insert(cause);
+                            insert_crash_cause(&mut local, cause);
                         }
                     }
                     if let Some(tables) = elaboration.tables.machines.get(m.id) {
@@ -1091,7 +1224,7 @@ fn analyze_machine_clauses(
                                     }),
                                 };
                                 if !is_rewritable_call_site {
-                                    local.insert(cause);
+                                    insert_crash_cause(&mut local, cause);
                                 }
                             }
                         }
@@ -1191,12 +1324,8 @@ fn analyze_machine_clauses(
                                 all_crashes[i] = true;
                                 changed = true;
                             }
-                            let callee_crashes: Vec<CrashCause> =
-                                crash_causes[ci].iter().copied().collect();
-                            for c in callee_crashes {
-                                if crash_causes[i].insert(c) {
-                                    changed = true;
-                                }
+                            if merge_crash_causes_between(&mut crash_causes, i, ci) {
+                                changed = true;
                             }
                         }
                         continue;
@@ -1236,22 +1365,15 @@ fn analyze_machine_clauses(
                                 all_crashes[i] = true;
                                 changed = true;
                             }
-                            let callee_crashes: Vec<CrashCause> =
-                                crash_causes[ci].iter().copied().collect();
-                            for c in callee_crashes {
-                                if crash_causes[i].insert(c) {
-                                    changed = true;
-                                }
+                            if merge_crash_causes_between(&mut crash_causes, i, ci) {
+                                changed = true;
                             }
                             if all_invokes[ci] && !all_invokes[i] {
                                 all_invokes[i] = true;
                                 changed = true;
                             }
-                            let callee_svcs: Vec<ServiceId> = invoked_services[ci].clone();
-                            for s in callee_svcs {
-                                if push_unique_service(&mut invoked_services[i], s) {
-                                    changed = true;
-                                }
+                            if merge_services_between(&mut invoked_services, i, ci) {
+                                changed = true;
                             }
                         }
                         Callee::Declared(TargetMachineCallable::Boundary(id)) => {
@@ -1374,18 +1496,11 @@ fn analyze_machine_clauses(
                                         all_crashes[i] = true;
                                         changed = true;
                                     }
-                                    let callee_crashes: Vec<CrashCause> =
-                                        crash_causes[ci].iter().copied().collect();
-                                    for c in callee_crashes {
-                                        if crash_causes[i].insert(c) {
-                                            changed = true;
-                                        }
+                                    if merge_crash_causes_between(&mut crash_causes, i, ci) {
+                                        changed = true;
                                     }
-                                    let callee_svcs: Vec<ServiceId> = invoked_services[ci].clone();
-                                    for s in callee_svcs {
-                                        if push_unique_service(&mut invoked_services[i], s) {
-                                            changed = true;
-                                        }
+                                    if merge_services_between(&mut invoked_services, i, ci) {
+                                        changed = true;
                                     }
                                 }
                             }
@@ -1425,7 +1540,9 @@ fn analyze_machine_clauses(
                                                     }
                                                 }
                                                 TerminalCallableInvocation::Parameter { .. }
-                                        | TerminalCallableInvocation::ProjectedParameter { .. } => {
+                                                | TerminalCallableInvocation::ProjectedParameter {
+                                                    ..
+                                                } => {
                                                     if !invokes_any_parameter[i] {
                                                         invokes_any_parameter[i] = true;
                                                         changed = true;
@@ -1467,7 +1584,14 @@ fn analyze_machine_clauses(
             let Some(sym) = machine_symbols[i] else {
                 continue;
             };
-            let entry = accum.entry(symbol_key(sym)).or_default();
+            let key = symbol_key(sym);
+            let entry = match accum.binary_search_by_key(&key, |&(k, _)| k) {
+                Ok(pos) => &mut accum[pos].1,
+                Err(pos) => {
+                    accum.insert(pos, (key, MachineRewriteAccum::default()));
+                    &mut accum[pos].1
+                }
+            };
             entry.symbol = Some(sym);
             entry.seen_forms += 1;
             entry.checked_in_generic_form |= is_generic_form;
@@ -1475,7 +1599,9 @@ fn analyze_machine_clauses(
             entry.may_suspend |= may_suspend[i];
             entry.may_block |= may_block[i];
             entry.all_crashes |= all_crashes[i];
-            entry.crash_causes.extend(crash_causes[i].iter().copied());
+            for &cause in &crash_causes[i] {
+                insert_crash_cause(&mut entry.crash_causes, cause);
+            }
             entry.all_invokes |= all_invokes[i];
             for &svc in &invoked_services[i] {
                 push_unique_service(&mut entry.invoked_services, svc);
@@ -1485,7 +1611,7 @@ fn analyze_machine_clauses(
     }
 
     // Emit concrete findings for every eligible private checked machine.
-    for acc in accum.into_values() {
+    for (_, acc) in accum {
         let Some(sym) = acc.symbol else {
             continue;
         };
@@ -1501,7 +1627,7 @@ fn analyze_machine_clauses(
         let Some(decl_span) = typed.symbols.symbol_source_span(sym) else {
             continue;
         };
-        let Some((_, path, _)) = writable_sources.get(&decl_span.source_id.0) else {
+        let Some((_, path)) = writable_source_get(writable_sources, decl_span.source_id.0) else {
             continue;
         };
 
@@ -1535,7 +1661,9 @@ fn analyze_machine_clauses(
             {
                 let mut emitted = false;
                 for kw_span in &decl.suspends_keyword_source_spans {
-                    if let Some((_, kw_path, _)) = writable_sources.get(&kw_span.source_id.0) {
+                    if let Some((_, kw_path)) =
+                        writable_source_get(writable_sources, kw_span.source_id.0)
+                    {
                         emitted = true;
                         findings.push(SourceRewriteFinding {
                             source_id: kw_span.source_id,
@@ -1551,13 +1679,15 @@ fn analyze_machine_clauses(
                     }
                 }
                 if emitted {
-                    stripped_effects.suspends.insert(symbol_key(sym));
+                    stripped_effects.insert_suspend(symbol_key(sym));
                 }
             }
             if decl.blocks && decl.block_modality == OperationalModality::May && !acc.may_block {
                 let mut emitted = false;
                 for kw_span in &decl.blocks_keyword_source_spans {
-                    if let Some((_, kw_path, _)) = writable_sources.get(&kw_span.source_id.0) {
+                    if let Some((_, kw_path)) =
+                        writable_source_get(writable_sources, kw_span.source_id.0)
+                    {
                         emitted = true;
                         findings.push(SourceRewriteFinding {
                             source_id: kw_span.source_id,
@@ -1573,7 +1703,7 @@ fn analyze_machine_clauses(
                     }
                 }
                 if emitted {
-                    stripped_effects.blocks.insert(symbol_key(sym));
+                    stripped_effects.insert_block(symbol_key(sym));
                 }
             }
             if !acc.all_crashes {
@@ -1582,9 +1712,10 @@ fn analyze_machine_clauses(
                         cause,
                         modality: OperationalModality::May,
                     } = contract.kind
-                        && !acc.crash_causes.contains(&cause)
+                        && acc.crash_causes.binary_search(&cause).is_err()
                         && let Some(kw_span) = contract.keyword_source_span
-                        && let Some((_, kw_path, _)) = writable_sources.get(&kw_span.source_id.0)
+                        && let Some((_, kw_path)) =
+                            writable_source_get(writable_sources, kw_span.source_id.0)
                     {
                         findings.push(SourceRewriteFinding {
                             source_id: kw_span.source_id,
@@ -1618,8 +1749,8 @@ fn analyze_machine_clauses(
                     }
                 };
                 if !needed
-                    && let Some((_, inv_path, _)) =
-                        writable_sources.get(&inv.source_span.source_id.0)
+                    && let Some((_, inv_path)) =
+                        writable_source_get(writable_sources, inv.source_span.source_id.0)
                 {
                     findings.push(SourceRewriteFinding {
                         source_id: inv.source_span.source_id,
@@ -1638,4 +1769,66 @@ fn analyze_machine_clauses(
         }
     }
     stripped_effects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remap_span_shifts_prior_edits_and_refuses_overlap() {
+        let edits = [(2, 5, 1), (10, 12, 6)];
+        assert_eq!(
+            remap_span_with_edits(Span::new(6, 9), &edits),
+            Ok(Span::new(4, 7))
+        );
+        assert_eq!(
+            remap_span_with_edits(Span::new(15, 20), &edits),
+            Ok(Span::new(17, 22))
+        );
+        assert!(remap_span_with_edits(Span::new(4, 8), &edits).is_err());
+    }
+
+    #[test]
+    fn call_marker_strip_fails_closed_for_unchecked_generic_templates() {
+        let unchecked_generic = CallSiteAccum {
+            has_suspend: true,
+            has_block: true,
+            needs_suspend: false,
+            needs_block: false,
+            in_generic_template: true,
+            checked_in_generic_form: false,
+        };
+        assert_eq!(decide_call_marker_strip(&unchecked_generic), None);
+
+        let checked_generic = CallSiteAccum {
+            checked_in_generic_form: true,
+            needs_block: true,
+            ..unchecked_generic
+        };
+        assert_eq!(
+            decide_call_marker_strip(&checked_generic),
+            Some((true, false))
+        );
+    }
+
+    #[test]
+    fn stripped_effects_and_between_merges_deduplicate_without_self_clobber() {
+        let mut stripped = StrippedEffects::default();
+        stripped.insert_suspend((4, 1));
+        stripped.insert_suspend((2, 3));
+        stripped.insert_suspend((4, 1));
+        assert!(stripped.has_suspend((2, 3)));
+        assert!(stripped.has_suspend((4, 1)));
+        assert!(!stripped.has_block((4, 1)));
+
+        let mut causes = vec![
+            vec![CrashCause::Trap],
+            vec![CrashCause::Trap, CrashCause::Abort],
+        ];
+        assert!(!merge_crash_causes_between(&mut causes, 0, 0));
+        assert!(merge_crash_causes_between(&mut causes, 0, 1));
+        assert!(!merge_crash_causes_between(&mut causes, 0, 1));
+        assert_eq!(causes[0], vec![CrashCause::Trap, CrashCause::Abort]);
+    }
 }

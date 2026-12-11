@@ -1,0 +1,8 @@
+use rewrite_analysis_test.omg as rw_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_rewrite_analysis" };
+    _ = builder.tests.group::<|rw_tests|::CompilerDriverRewriteAnalysisTests::run>();
+}

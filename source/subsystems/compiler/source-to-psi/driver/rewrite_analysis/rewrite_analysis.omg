@@ -1,0 +1,391 @@
+// 1:1 Omega port of checked source-rewrite analysis data structures and
+// algorithms from `source-to-psi/driver/rewrite_analysis.rs`:
+// - `remap_span_with_edits` (sorted non-overlapping edit delta remapping +
+//   overlap refusal),
+// - `CallSiteAccum` & `decide_call_marker_strip` (generic fail-closed guard +
+//   `strip_suspend`/`strip_block` decisions),
+// - `FlatStrippedEffects` (flat sorted `(arena_index, generation)` sets),
+// - `FlatCrashCauseSet` & `MachineEffectFixedPoint` (monotone least fixed point
+//   over rewritable private checked bodies for `may_diverge`, `may_suspend`,
+//   `may_block`, `all_crashes`, and crash-cause masks).
+
+public const RW_MAX_ITEMS: u64 = 16u64;
+
+public data ByteSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data EditDelta [copy] {
+    old_start: u64;
+    old_end: u64;
+    new_len: u64;
+}
+
+public data RemapResult [copy] {
+    ok: bool;
+    span: ByteSpan;
+}
+
+machine remap_span_loop(
+    span: ByteSpan,
+    edits: @[EditDelta],
+    idx: u64,
+    cur_start: u64,
+    cur_end: u64
+) -> RemapResult
+    requires idx <= edits.length
+    reaches none
+    terminates by edits.length - idx
+{
+    transition (idx < edits.length) {
+        false -> RemapResult { ok: true, span: ByteSpan { start: cur_start, end: cur_end } },
+        true -> {
+            let e: EditDelta = edits[idx];
+            transition (e.old_start <= e.old_end) {
+                false -> RemapResult { ok: false, span: span },
+                true -> {
+                    let old_len: u64 = e.old_end - e.old_start;
+                    transition (e.old_end <= span.start) {
+                        true -> {
+                            transition (e.new_len >= old_len) {
+                                true -> {
+                                    let add: u64 = e.new_len - old_len;
+                                    transition (cur_start <= 1000000000u64 && cur_end <= 1000000000u64 && add <= 1000000000u64) {
+                                        false -> RemapResult { ok: false, span: span },
+                                        true -> remap_span_loop(span, edits, idx + 1u64, cur_start + add, cur_end + add)
+                                    }
+                                },
+                                false -> {
+                                    let sub: u64 = old_len - e.new_len;
+                                    transition (cur_start >= sub && cur_end >= sub) {
+                                        false -> RemapResult { ok: false, span: span },
+                                        true -> remap_span_loop(span, edits, idx + 1u64, cur_start - sub, cur_end - sub)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (e.old_start >= span.end) {
+                                true -> RemapResult { ok: true, span: ByteSpan { start: cur_start, end: cur_end } },
+                                false -> RemapResult { ok: false, span: span }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remap_span_with_edits(
+    span: ByteSpan,
+    edits: @[EditDelta]
+) -> RemapResult {
+    remap_span_loop(span, edits, 0u64, span.start, span.end)
+}
+
+// 1:1 port of `CallSiteAccum` and `decide_call_marker_strip`.
+public data CallSiteAccum [copy] {
+    has_suspend: bool;
+    has_block: bool;
+    needs_suspend: bool;
+    needs_block: bool;
+    in_generic_template: bool;
+    checked_in_generic_form: bool;
+}
+
+public data CallMarkerStripDecision [copy] {
+    emit: bool;
+    strip_suspend: bool;
+    strip_block: bool;
+}
+
+public machine decide_call_marker_strip(
+    acc: CallSiteAccum
+) -> CallMarkerStripDecision {
+    transition (acc.in_generic_template && (!acc.checked_in_generic_form)) {
+        true -> CallMarkerStripDecision { emit: false, strip_suspend: false, strip_block: false },
+        false -> {
+            let strip_s: bool = acc.has_suspend && (!acc.needs_suspend);
+            let strip_b: bool = acc.has_block && (!acc.needs_block);
+            CallMarkerStripDecision {
+                emit: strip_s || strip_b,
+                strip_suspend: strip_s,
+                strip_block: strip_b
+            }
+        }
+    }
+}
+
+// 1:1 port of flat sorted `StrippedEffects` (`(arena_index, generation)`).
+public data SymbolKey [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+machine sym_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+machine sym_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    (a.arena_index < b.arena_index) || (a.arena_index == b.arena_index && a.generation < b.generation)
+}
+
+public data FlatSymbolKeySet [copy] {
+    items: [SymbolKey; 16];
+    len: u64;
+}
+
+machine sym_lower_bound(
+    xs: @[SymbolKey],
+    lo: u64,
+    span: u64,
+    key: SymbolKey
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match (span == 0u64) {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match (half <= span_m1 && half < xs.length - lo) {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match (sym_lt(xs[mid], key)) {
+                        true -> sym_lower_bound(xs, mid + 1u64, span_m1 - half, key),
+                        false -> sym_lower_bound(xs, lo, half, key)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine sym_shift_right(
+    set: @mutable FlatSymbolKeySet,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RW_MAX_ITEMS
+    reaches none
+    terminates by cur - pos
+{
+    transition (cur > pos) {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cur - 1u64;
+            set.items[cur] = set.items[prev];
+            sym_shift_right(set, pos, prev)
+        }
+    }
+}
+
+machine sym_insert_at(
+    set: @mutable FlatSymbolKeySet,
+    pos: u64,
+    key: SymbolKey
+) -> bool {
+    let len: u64 = set.len;
+    transition (len < RW_MAX_ITEMS && pos <= len) {
+        false -> false,
+        true -> {
+            sym_shift_right(set, pos, len);
+            set.items[pos] = key;
+            set.len = len + 1u64;
+            true
+        }
+    }
+}
+
+public machine symbol_key_set_insert(
+    set: @mutable FlatSymbolKeySet,
+    key: SymbolKey
+) -> bool {
+    let len: u64 = set.len;
+    transition (len <= RW_MAX_ITEMS) {
+        false -> false,
+        true -> {
+            let pos: u64 = sym_lower_bound(set.items[0u64..len], 0u64, len, key);
+            transition (pos < len) {
+                true -> {
+                    transition (sym_eq(set.items[pos], key)) {
+                        true -> true,
+                        false -> sym_insert_at(set, pos, key)
+                    }
+                },
+                false -> sym_insert_at(set, pos, key)
+            }
+        }
+    }
+}
+
+public machine symbol_key_set_contains(
+    set: FlatSymbolKeySet,
+    key: SymbolKey
+) -> bool {
+    let len: u64 = set.len;
+    transition (len <= RW_MAX_ITEMS) {
+        false -> false,
+        true -> {
+            let pos: u64 = sym_lower_bound(set.items[0u64..len], 0u64, len, key);
+            transition (pos < len) {
+                true -> sym_eq(set.items[pos], key),
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 port of the monotone least fixed point across rewritable private
+// machines (`may_diverge`, `may_suspend`, `may_block`, `all_crashes`,
+// `crash_mask`, `all_invokes`, `service_mask`).
+public data MachineEffectNode [copy] {
+    rewritable: bool;
+    may_diverge: bool;
+    may_suspend: bool;
+    may_block: bool;
+    all_crashes: bool;
+    crash_mask: u64;
+    all_invokes: bool;
+    service_mask: u64;
+}
+
+public data CallEdge [copy] {
+    caller: u64;
+    callee: u64;
+    unresolved: bool;
+}
+
+public data EffectPropagationStep [copy] {
+    changed: bool;
+}
+
+public machine propagate_call_edge(
+    nodes: @mutable [MachineEffectNode; 8],
+    edge: CallEdge
+) -> bool {
+    transition (edge.caller < 8u64) {
+        false -> false,
+        true -> {
+            let dst: MachineEffectNode = nodes[edge.caller];
+            transition (dst.rewritable) {
+                false -> false,
+                true -> {
+                    transition (edge.unresolved || edge.callee >= 8u64) {
+                        true -> {
+                            let need: bool = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
+                            transition (need) {
+                                false -> false,
+                                true -> {
+                                    nodes[edge.caller] = MachineEffectNode {
+                                        rewritable: true,
+                                        may_diverge: true,
+                                        may_suspend: true,
+                                        may_block: true,
+                                        all_crashes: true,
+                                        crash_mask: dst.crash_mask,
+                                        all_invokes: true,
+                                        service_mask: dst.service_mask
+                                    };
+                                    true
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (edge.caller == edge.callee) {
+                                true -> false,
+                                false -> {
+                                    let src: MachineEffectNode = nodes[edge.callee];
+                                    let new_div: bool = dst.may_diverge || src.may_diverge;
+                                    let new_sus: bool = dst.may_suspend || src.may_suspend;
+                                    let new_blk: bool = dst.may_block || src.may_block;
+                                    let new_all_c: bool = dst.all_crashes || src.all_crashes;
+                                    let new_cmask: u64 = dst.crash_mask | src.crash_mask;
+                                    let new_all_i: bool = dst.all_invokes || src.all_invokes;
+                                    let new_smask: u64 = dst.service_mask | src.service_mask;
+                                    let changed: bool = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block)
+                                        || (new_all_c != dst.all_crashes) || (new_cmask != dst.crash_mask) || (new_all_i != dst.all_invokes) || (new_smask != dst.service_mask);
+                                    transition (changed) {
+                                        false -> false,
+                                        true -> {
+                                            nodes[edge.caller] = MachineEffectNode {
+                                                rewritable: true,
+                                                may_diverge: new_div,
+                                                may_suspend: new_sus,
+                                                may_block: new_blk,
+                                                all_crashes: new_all_c,
+                                                crash_mask: new_cmask,
+                                                all_invokes: new_all_i,
+                                                service_mask: new_smask
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_all_edges_once(
+    nodes: @mutable [MachineEffectNode; 8],
+    edges: @[CallEdge],
+    idx: u64,
+    any_changed: bool
+) -> bool
+    requires idx <= edges.length
+    reaches none
+    terminates by edges.length - idx
+{
+    transition (idx < edges.length) {
+        false -> any_changed,
+        true -> {
+            let c: bool = propagate_call_edge(nodes, edges[idx]);
+            propagate_all_edges_once(nodes, edges, idx + 1u64, any_changed || c)
+        }
+    }
+}
+
+machine fixpoint_rounds(
+    nodes: @mutable [MachineEffectNode; 8],
+    edges: @[CallEdge],
+    rounds_left: u64
+)
+    reaches none
+    terminates by rounds_left
+{
+    transition (rounds_left == 0u64) {
+        true -> {
+        },
+        false -> {
+            transition (propagate_all_edges_once(nodes, edges, 0u64, false)) {
+                false -> {
+                },
+                true -> fixpoint_rounds(nodes, edges, rounds_left - 1u64)
+            }
+        }
+    }
+}
+
+public machine run_effect_fixpoint(
+    nodes: @mutable [MachineEffectNode; 8],
+    edges: @[CallEdge]
+) {
+    fixpoint_rounds(nodes, edges, 16u64);
+}
