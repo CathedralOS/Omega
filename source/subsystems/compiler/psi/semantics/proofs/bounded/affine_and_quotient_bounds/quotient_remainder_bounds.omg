@@ -1,0 +1,183 @@
+public data QuotientRemConclusion [copy] {
+    is_quotient: bool;
+    term_on_left: bool;
+    strict: bool;
+    divisor: i64;
+    bound: i64;
+}
+
+public data DividendInterval [copy] {
+    has_lower: bool;
+    lower: i64;
+    has_upper: bool;
+    upper: i64;
+}
+
+public machine unconditional_remainder_bound_holds(
+    divisor: i64,
+    bound: i64,
+    term_on_left: bool,
+    strict: bool
+) -> bool {
+    match divisor == 0i64 || divisor < -1000000000i64 || divisor > 1000000000i64 {
+        true -> false,
+        false -> {
+            let abs_d: i64 = match divisor < 0i64 {
+                true -> -divisor,
+                false -> divisor
+            };
+            let max_rem: i64 = abs_d - 1i64;
+            match term_on_left {
+                true ->
+                    match strict {
+                        true -> max_rem < bound,
+                        false -> max_rem <= bound
+                    },
+                false -> {
+                    let min_rem: i64 = -max_rem;
+                    match strict {
+                        true -> bound < min_rem,
+                        false -> bound <= min_rem
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine quotient_or_remainder_implication_holds(
+    interval: DividendInterval,
+    goal: QuotientRemConclusion
+) -> bool {
+    match goal.divisor == 0i64 || goal.divisor < -1000000000i64 || goal.divisor > 1000000000i64 {
+        true -> false,
+        false ->
+            match interval.has_lower && interval.has_upper && interval.lower > interval.upper {
+                true -> false,
+                false ->
+                    match interval.has_lower && (interval.lower < -1000000000i64 || interval.lower > 1000000000i64) {
+                        true -> false,
+                        false ->
+                            match interval.has_upper && (interval.upper < -1000000000i64 || interval.upper > 1000000000i64) {
+                                true -> false,
+                                false ->
+                                    match goal.is_quotient {
+                                        true -> {
+                                            let positive: bool = goal.divisor > 0i64;
+                                            match goal.term_on_left {
+                                                true ->
+                                                    match positive {
+                                                        true ->
+                                                            match interval.has_upper {
+                                                                true -> {
+                                                                    let q: i64 = interval.upper / goal.divisor;
+                                                                    match goal.strict {
+                                                                        true -> q < goal.bound,
+                                                                        false -> q <= goal.bound
+                                                                    }
+                                                                },
+                                                                false -> false
+                                                            },
+                                                        false ->
+                                                            match interval.has_lower {
+                                                                true -> {
+                                                                    let q: i64 = interval.lower / goal.divisor;
+                                                                    match goal.strict {
+                                                                        true -> q < goal.bound,
+                                                                        false -> q <= goal.bound
+                                                                    }
+                                                                },
+                                                                false -> false
+                                                            }
+                                                    },
+                                                false ->
+                                                    match positive {
+                                                        true ->
+                                                            match interval.has_lower {
+                                                                true -> {
+                                                                    let q: i64 = interval.lower / goal.divisor;
+                                                                    match goal.strict {
+                                                                        true -> goal.bound < q,
+                                                                        false -> goal.bound <= q
+                                                                    }
+                                                                },
+                                                                false -> false
+                                                            },
+                                                        false ->
+                                                            match interval.has_upper {
+                                                                true -> {
+                                                                    let q: i64 = interval.upper / goal.divisor;
+                                                                    match goal.strict {
+                                                                        true -> goal.bound < q,
+                                                                        false -> goal.bound <= q
+                                                                    }
+                                                                },
+                                                                false -> false
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            let lo_nonneg: bool = interval.has_lower && interval.lower >= 0i64;
+                                            let hi_nonpos: bool = interval.has_upper && interval.upper <= 0i64;
+                                            let same_sign: bool = interval.has_lower && interval.has_upper && ((interval.lower >= 0i64 && interval.upper >= 0i64)
+                                                || (interval.lower <= 0i64 && interval.upper <= 0i64));
+                                            let same_bucket: bool = match same_sign {
+                                                true -> (interval.lower / goal.divisor) == (interval.upper / goal.divisor),
+                                                false -> false
+                                            };
+                                            match same_bucket {
+                                                true ->
+                                                    match goal.term_on_left {
+                                                        true -> {
+                                                            let r_hi: i64 = interval.upper % goal.divisor;
+                                                            match goal.strict {
+                                                                true -> r_hi < goal.bound,
+                                                                false -> r_hi <= goal.bound
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let r_lo: i64 = interval.lower % goal.divisor;
+                                                            match goal.strict {
+                                                                true -> goal.bound < r_lo,
+                                                                false -> goal.bound <= r_lo
+                                                            }
+                                                        }
+                                                    },
+                                                false -> {
+                                                    let abs_d: i64 = match goal.divisor < 0i64 {
+                                                        true -> -goal.divisor,
+                                                        false -> goal.divisor
+                                                    };
+                                                    let max_mag: i64 = abs_d - 1i64;
+                                                    match goal.term_on_left {
+                                                        true -> {
+                                                            let rem_max: i64 = match hi_nonpos {
+                                                                true -> 0i64,
+                                                                false -> max_mag
+                                                            };
+                                                            match goal.strict {
+                                                                true -> rem_max < goal.bound,
+                                                                false -> rem_max <= goal.bound
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let rem_min: i64 = match lo_nonneg {
+                                                                true -> 0i64,
+                                                                false -> -max_mag
+                                                            };
+                                                            match goal.strict {
+                                                                true -> goal.bound < rem_min,
+                                                                false -> goal.bound <= rem_min
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}

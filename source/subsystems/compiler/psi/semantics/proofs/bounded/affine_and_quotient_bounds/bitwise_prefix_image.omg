@@ -1,0 +1,58 @@
+public data BitwisePrefixImage [copy] {
+    valid: bool;
+    lower: u64;
+    upper: u64;
+}
+
+machine bit_length_u64_step(
+    x: u64,
+    acc: u8,
+    fuel: u8
+) -> u8
+    terminates by fuel
+{
+    match fuel == 0u8 || x == 0u64 {
+        true -> acc,
+        false ->
+            match acc < 64u8 {
+                true -> bit_length_u64_step(x >> 1u8, acc + 1u8, fuel - 1u8),
+                false -> acc
+            }
+    }
+}
+
+public machine bitwise_prefix_image(
+    lower: u64,
+    upper: u64,
+    literal: u64,
+    is_and: bool
+) -> BitwisePrefixImage {
+    match upper < lower {
+        true -> BitwisePrefixImage { valid: false, lower: 0u64, upper: 0u64 },
+        false -> {
+            let diff: u64 = lower ^ upper;
+            let differing_bits: u8 = bit_length_u64_step(diff, 0u8, 65u8);
+            let low: u64 = match differing_bits >= 64u8 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << differing_bits) - 1u64
+            };
+            let prefix: u64 = lower & (~low);
+            match is_and {
+                true -> {
+                    let lo_img: u64 = prefix & literal;
+                    let hi_img: u64 = lo_img | (literal & low);
+                    BitwisePrefixImage { valid: true, lower: lo_img, upper: hi_img }
+                },
+                false -> {
+                    let base_or: u64 = prefix | literal;
+                    let lo_img: u64 = match base_or > lower {
+                        true -> base_or,
+                        false -> lower
+                    };
+                    let hi_img: u64 = base_or | low;
+                    BitwisePrefixImage { valid: true, lower: lo_img, upper: hi_img }
+                }
+            }
+        }
+    }
+}
