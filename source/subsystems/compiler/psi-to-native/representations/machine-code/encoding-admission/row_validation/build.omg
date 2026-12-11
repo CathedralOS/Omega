@@ -1,0 +1,8 @@
+use row_validation_test.omg as rvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_row_validation" };
+    _ = builder.tests.group::<|rvtest|::RowValidationTests::run>();
+}
