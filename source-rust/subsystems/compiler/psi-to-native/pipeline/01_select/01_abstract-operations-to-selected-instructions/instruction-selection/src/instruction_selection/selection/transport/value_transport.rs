@@ -4,15 +4,52 @@ use legalized_operations::{
 };
 use semantic_vocabulary::{ClosedScalarType, ValueId};
 
+const DENSE_VALUE_LIMIT: usize = 65_536;
+
 #[derive(Default)]
 pub(crate) struct RequiredValues {
-    values: Vec<ValueId>,
+    words: Vec<u64>,
+    overflow: Vec<ValueId>,
 }
 
 impl RequiredValues {
     #[inline]
     pub(crate) fn contains(&self, value: &ValueId) -> bool {
-        self.values.binary_search(value).is_ok()
+        let index = value.get() as usize;
+        if index < DENSE_VALUE_LIMIT {
+            let word = index >> 6;
+            self.words
+                .get(word)
+                .is_some_and(|bits| (bits & (1u64 << (index & 63))) != 0)
+        } else {
+            self.overflow.binary_search(value).is_ok()
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, value: ValueId) -> bool {
+        let index = value.get() as usize;
+        if index < DENSE_VALUE_LIMIT {
+            let word = index >> 6;
+            if word >= self.words.len() {
+                self.words.resize(word + 1, 0);
+            }
+            let mask = 1u64 << (index & 63);
+            let slot = &mut self.words[word];
+            if (*slot & mask) != 0 {
+                return false;
+            }
+            *slot |= mask;
+            true
+        } else {
+            match self.overflow.binary_search(&value) {
+                Ok(_) => false,
+                Err(position) => {
+                    self.overflow.insert(position, value);
+                    true
+                }
+            }
+        }
     }
 }
 
@@ -140,23 +177,18 @@ pub(crate) fn required_values_with_aliases(
         };
         match &block.terminator {
             Terminator::InvokeNoNormal { call, .. } => {
-                pending.extend(
-                    call.arguments
-                        .iter()
-                        .filter_map(|argument| argument.scalar_source()),
-                );
-                pending.extend(call.arguments.iter().flat_map(|argument| {
-                    match argument {
-                        legalized_operations::LegalizedScalarArgument::Structural {
-                            indices,
-                            ..
-                        } => indices
-                            .iter()
-                            .map(|index| index.operand.value)
-                            .collect::<Vec<_>>(),
-                        _ => Vec::new(),
+                for argument in &call.arguments {
+                    if let Some(value) = argument.scalar_source() {
+                        pending.push(value);
                     }
-                }));
+                    if let legalized_operations::LegalizedScalarArgument::Structural {
+                        indices,
+                        ..
+                    } = argument
+                    {
+                        pending.extend(indices.iter().map(|index| index.operand.value));
+                    }
+                }
             }
             Terminator::ExternalCompletion { arguments, .. } => {
                 pending.extend(
@@ -212,12 +244,27 @@ pub(crate) fn required_values_with_aliases(
         }
     }
     incoming.sort_unstable_by_key(|(parameter, _)| *parameter);
-    let mut values = Vec::new();
+    let max_dense = pending
+        .iter()
+        .copied()
+        .chain(
+            incoming
+                .iter()
+                .flat_map(|&(parameter, argument)| [parameter, argument]),
+        )
+        .filter_map(|value| {
+            let idx = value.get() as usize;
+            (idx < DENSE_VALUE_LIMIT).then_some(idx)
+        })
+        .max();
+    let mut required = RequiredValues {
+        words: max_dense.map_or_else(Vec::new, |max| vec![0u64; (max >> 6) + 1]),
+        overflow: Vec::new(),
+    };
     while let Some(value) = pending.pop() {
-        let Err(position) = values.binary_search(&value) else {
+        if !required.insert(value) {
             continue;
-        };
-        values.insert(position, value);
+        }
         let start = incoming.partition_point(|(parameter, _)| *parameter < value);
         for &(_, argument) in incoming[start..]
             .iter()
@@ -226,5 +273,5 @@ pub(crate) fn required_values_with_aliases(
             pending.push(argument);
         }
     }
-    RequiredValues { values }
+    required
 }

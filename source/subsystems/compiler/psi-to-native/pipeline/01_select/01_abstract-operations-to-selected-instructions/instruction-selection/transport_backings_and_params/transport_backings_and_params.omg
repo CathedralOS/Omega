@@ -1,0 +1,1137 @@
+// 1:1 port of instruction-selection `selection/transport/`:
+//   - `value_transport.rs`: pure elidable scalar classification and backward
+//     required-value closure using a dense bitset (`RequiredValueSet`).
+//   - `parameter_use.rs`: single-pass referent use query across terminators,
+//     cleanup calls, and instructions.
+//   - `place_declaration.rs`: slot declaration kind queries and block arrival
+//     collection.
+//   - `foreign_scalar_backings.rs`: interprocedural foreign scalar backing
+//     closure with prefix-cycle rejection and flat reverse-edge worklist
+//     groundedness propagation.
+
+public const SCALAR_OP_BOOLEAN_NOT: u64 = 0u64;
+public const SCALAR_OP_COMPARE: u64 = 1u64;
+public const SCALAR_OP_CONSTANT: u64 = 2u64;
+public const SCALAR_OP_BITWISE_AND: u64 = 3u64;
+public const SCALAR_OP_BITWISE_OR: u64 = 4u64;
+public const SCALAR_OP_BITWISE_XOR: u64 = 5u64;
+public const SCALAR_OP_BITWISE_NOT: u64 = 6u64;
+public const SCALAR_OP_BIT_OP: u64 = 7u64;
+public const SCALAR_OP_WRAPPING_ADD: u64 = 8u64;
+public const SCALAR_OP_WRAPPING_SUBTRACT: u64 = 9u64;
+public const SCALAR_OP_WRAPPING_MULTIPLY: u64 = 10u64;
+public const SCALAR_OP_WRAPPING_SHIFT_LEFT: u64 = 11u64;
+public const SCALAR_OP_WRAPPING_SHIFT_RIGHT: u64 = 12u64;
+public const SCALAR_OP_SATURATING_BINARY: u64 = 13u64;
+public const SCALAR_OP_INTEGER_WIDEN: u64 = 14u64;
+public const SCALAR_OP_SCALAR_REP_VIEW: u64 = 15u64;
+public const SCALAR_OP_ESTABLISH_SCALAR_ARRAY: u64 = 16u64;
+public const SCALAR_OP_ESTABLISH_RECORD: u64 = 17u64;
+public const SCALAR_OP_ESTABLISH_STRUCTURAL_ARRAY: u64 = 18u64;
+public const SCALAR_OP_SIDE_EFFECT: u64 = 19u64;
+
+public const SLOT_DECL_PARAMETER: u64 = 0u64;
+public const SLOT_DECL_OPERATION_RESULT: u64 = 1u64;
+public const SLOT_DECL_BLOCK_PARAMETER: u64 = 2u64;
+public const SLOT_DECL_LOCAL: u64 = 3u64;
+
+public const BACKING_ORIGIN_DIRECT_WIDTH: u64 = 0u64;
+public const BACKING_ORIGIN_INLINE_FOOTPRINT: u64 = 1u64;
+public const BACKING_ORIGIN_PARAMETER_INGRESS: u64 = 2u64;
+public const BACKING_ORIGIN_OPAQUE: u64 = 3u64;
+
+public machine is_elidable_pure_scalar(
+    has_ownership: bool,
+    has_result: bool,
+    result_bits: u64,
+    kind: u64
+) -> bool {
+    match has_ownership || !has_result || result_bits > 64u64 {
+        true -> false,
+        false -> kind <= SCALAR_OP_SCALAR_REP_VIEW
+    }
+}
+
+public machine is_pooled_scalar_array(
+    kind: u64,
+    has_byte_literal: bool
+) -> bool {
+    match has_byte_literal {
+        false -> false,
+        true -> kind == SCALAR_OP_ESTABLISH_SCALAR_ARRAY || kind == SCALAR_OP_ESTABLISH_RECORD || kind == SCALAR_OP_ESTABLISH_STRUCTURAL_ARRAY
+    }
+}
+
+// Dense 256-bit set for ValueIds 0..255 (O(1) insert and O(1) membership).
+public data RequiredValueSet [copy] {
+    w0: u64;
+    w1: u64;
+    w2: u64;
+    w3: u64;
+}
+
+public machine required_set_empty(
+) -> RequiredValueSet {
+    RequiredValueSet { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 }
+}
+
+public machine required_set_contains(
+    set: RequiredValueSet,
+    value_id: u64
+) -> bool {
+    match value_id >= 256u64 {
+        true -> false,
+        false -> {
+            let word: u64 = value_id / 64u64;
+            let bit: u64 = 1u64 << (value_id % 64u64);
+            match word == 0u64 {
+                true -> (set.w0 & bit) != 0u64,
+                false ->
+                    match word == 1u64 {
+                        true -> (set.w1 & bit) != 0u64,
+                        false ->
+                            match word == 2u64 {
+                                true -> (set.w2 & bit) != 0u64,
+                                false -> (set.w3 & bit) != 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine required_set_insert(
+    set: RequiredValueSet,
+    value_id: u64
+) -> RequiredValueSet {
+    match value_id >= 256u64 {
+        true -> set,
+        false -> {
+            let word: u64 = value_id / 64u64;
+            let bit: u64 = 1u64 << (value_id % 64u64);
+            match word == 0u64 {
+                true -> RequiredValueSet { w0: set.w0 | bit, w1: set.w1, w2: set.w2, w3: set.w3 },
+                false ->
+                    match word == 1u64 {
+                        true -> RequiredValueSet { w0: set.w0, w1: set.w1 | bit, w2: set.w2, w3: set.w3 },
+                        false ->
+                            match word == 2u64 {
+                                true -> RequiredValueSet { w0: set.w0, w1: set.w1, w2: set.w2 | bit, w3: set.w3 },
+                                false -> RequiredValueSet { w0: set.w0, w1: set.w1, w2: set.w2, w3: set.w3 | bit }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data TransportInst [copy] {
+    kind: u64;
+    has_ownership: bool;
+    has_result: bool;
+    result_value: u64;
+    result_bits: u64;
+    has_byte_literal: bool;
+    is_aliased_array: bool;
+    is_elidable_read: bool;
+    op_count: u64;
+    op0: u64;
+    op1: u64;
+}
+
+public data EdgeValueBinding [copy] {
+    parameter: u64;
+    argument: u64;
+}
+
+public data ValueDepEdge [copy] {
+    dependent: u64;
+    source: u64;
+}
+
+public data CollectCounts [copy] {
+    pending_len: u64;
+    edge_len: u64;
+}
+
+public machine is_dead_elidable_scalar(
+    inst: TransportInst,
+    required: RequiredValueSet
+) -> bool {
+    is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind) && !required_set_contains(required, inst.result_value)
+}
+
+machine push_pending_value(
+    pending: @mutable [u64],
+    pending_len: u64,
+    value: u64
+) -> u64
+    requires pending_len <= pending.length
+{
+    match pending_len < pending.length {
+        true -> {
+            pending[pending_len] = value;
+            pending_len + 1u64
+        },
+        false -> pending_len
+    }
+}
+
+machine push_dep_edge(
+    edges: @mutable [ValueDepEdge],
+    edge_len: u64,
+    dependent: u64,
+    source: u64
+) -> u64
+    requires edge_len <= edges.length
+{
+    match edge_len < edges.length {
+        true -> {
+            edges[edge_len] = ValueDepEdge { dependent: dependent, source: source };
+            edge_len + 1u64
+        },
+        false -> edge_len
+    }
+}
+
+machine seed_pinned_loop(
+    pinned: @[u64],
+    idx: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires idx <= pinned.length && pending_len <= pending.length
+    terminates by pinned.length - idx
+{
+    match idx >= pinned.length {
+        true -> pending_len,
+        false -> {
+            let next_len: u64 = push_pending_value(pending, pending_len, pinned[idx]);
+            match next_len <= pending.length {
+                true -> seed_pinned_loop(pinned, idx + 1u64, pending, next_len),
+                false -> pending.length
+            }
+        }
+    }
+}
+
+machine collect_inst_deps_loop(
+    insts: @[TransportInst],
+    idx: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    edges: @mutable [ValueDepEdge],
+    edge_len: u64
+) -> CollectCounts
+    requires idx <= insts.length && pending_len <= pending.length && edge_len <= edges.length
+    terminates by insts.length - idx
+{
+    match idx >= insts.length {
+        true -> CollectCounts { pending_len: pending_len, edge_len: edge_len },
+        false -> {
+            let inst: TransportInst = insts[idx];
+            match is_pooled_scalar_array(inst.kind, inst.has_byte_literal) || inst.is_aliased_array {
+                true -> collect_inst_deps_loop(insts, idx + 1u64, pending, pending_len, edges, edge_len),
+                false -> {
+                    let pure: bool = is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind);
+                    match (pure || inst.is_elidable_read) && inst.has_result {
+                        true -> {
+                            let e1: u64 = match inst.op_count >= 1u64 {
+                                true -> push_dep_edge(edges, edge_len, inst.result_value, inst.op0),
+                                false -> edge_len
+                            };
+                            let e2: u64 = match inst.op_count >= 2u64 && e1 <= edges.length {
+                                true -> push_dep_edge(edges, e1, inst.result_value, inst.op1),
+                                false -> e1
+                            };
+                            match e2 <= edges.length {
+                                true -> collect_inst_deps_loop(insts, idx + 1u64, pending, pending_len, edges, e2),
+                                false -> CollectCounts { pending_len: pending_len, edge_len: edges.length }
+                            }
+                        },
+                        false -> {
+                            let p1: u64 = match inst.op_count >= 1u64 {
+                                true -> push_pending_value(pending, pending_len, inst.op0),
+                                false -> pending_len
+                            };
+                            let p2: u64 = match inst.op_count >= 2u64 && p1 <= pending.length {
+                                true -> push_pending_value(pending, p1, inst.op1),
+                                false -> p1
+                            };
+                            match p2 <= pending.length {
+                                true -> collect_inst_deps_loop(insts, idx + 1u64, pending, p2, edges, edge_len),
+                                false -> CollectCounts { pending_len: pending.length, edge_len: edge_len }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_edge_bindings_loop(
+    bindings: @[EdgeValueBinding],
+    idx: u64,
+    edges: @mutable [ValueDepEdge],
+    edge_len: u64
+) -> u64
+    requires idx <= bindings.length && edge_len <= edges.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> edge_len,
+        false -> {
+            let b: EdgeValueBinding = bindings[idx];
+            let next_len: u64 = push_dep_edge(edges, edge_len, b.parameter, b.argument);
+            match next_len <= edges.length {
+                true -> collect_edge_bindings_loop(bindings, idx + 1u64, edges, next_len),
+                false -> edges.length
+            }
+        }
+    }
+}
+
+machine enqueue_matching_edges_loop(
+    edges: @[ValueDepEdge],
+    edge_len: u64,
+    idx: u64,
+    target_val: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires edge_len <= edges.length && idx <= edge_len && pending_len <= pending.length
+    terminates by edge_len - idx
+{
+    match idx >= edge_len {
+        true -> pending_len,
+        false -> {
+            let e: ValueDepEdge = edges[idx];
+            let next_len: u64 = match e.dependent == target_val {
+                true -> push_pending_value(pending, pending_len, e.source),
+                false -> pending_len
+            };
+            match next_len <= pending.length {
+                true -> enqueue_matching_edges_loop(edges, edge_len, idx + 1u64, target_val, pending, next_len),
+                false -> pending.length
+            }
+        }
+    }
+}
+
+machine propagate_required_loop(
+    edges: @[ValueDepEdge],
+    edge_len: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    required: RequiredValueSet,
+    fuel: u64
+) -> RequiredValueSet
+    requires edge_len <= edges.length && pending_len <= pending.length
+    terminates by fuel
+{
+    match pending_len == 0u64 || fuel == 0u64 {
+        true -> required,
+        false -> {
+            let top_idx: u64 = pending_len - 1u64;
+            let val: u64 = pending[top_idx];
+            match required_set_contains(required, val) {
+                true -> propagate_required_loop(edges, edge_len, pending, top_idx, required, fuel - 1u64),
+                false -> {
+                    let next_req: RequiredValueSet = required_set_insert(required, val);
+                    let next_len: u64 = enqueue_matching_edges_loop(edges, edge_len, 0u64, val, pending, top_idx);
+                    match next_len <= pending.length {
+                        true -> propagate_required_loop(edges, edge_len, pending, next_len, next_req, fuel - 1u64),
+                        false -> next_req
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_required_values(
+    pinned: @[u64],
+    insts: @[TransportInst],
+    bindings: @[EdgeValueBinding],
+    pending_buf: @mutable [u64],
+    edge_buf: @mutable [ValueDepEdge]
+) -> RequiredValueSet {
+    let p0: u64 = seed_pinned_loop(pinned, 0u64, pending_buf, 0u64);
+    match p0 <= pending_buf.length {
+        false -> required_set_empty(),
+        true -> {
+            let counts: CollectCounts = collect_inst_deps_loop(insts, 0u64, pending_buf, p0, edge_buf, 0u64);
+            match counts.pending_len <= pending_buf.length && counts.edge_len <= edge_buf.length {
+                false -> required_set_empty(),
+                true -> {
+                    let e_total: u64 = collect_edge_bindings_loop(bindings, 0u64, edge_buf, counts.edge_len);
+                    match e_total <= edge_buf.length {
+                        false -> required_set_empty(),
+                        true -> propagate_required_loop(edge_buf, e_total, pending_buf, counts.pending_len, required_set_empty(), 256u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Part 2: parameter_use.rs — Single-pass referent use query
+// ============================================================================
+
+public data ReferentUseSite [copy] {
+    slot_a: u64;
+    slot_b: u64;
+    slot_c: u64;
+    slot_count: u64;
+}
+
+machine site_uses_slot(
+    site: ReferentUseSite,
+    target_slot: u64
+) -> bool {
+    (site.slot_count >= 1u64 && site.slot_a == target_slot) || (site.slot_count >= 2u64 && site.slot_b == target_slot) || (site.slot_count >= 3u64
+        && site.slot_c == target_slot)
+}
+
+machine scan_referent_sites_loop(
+    sites: @[ReferentUseSite],
+    idx: u64,
+    target_slot: u64
+) -> bool
+    requires idx <= sites.length
+    terminates by sites.length - idx
+{
+    match idx >= sites.length {
+        true -> false,
+        false ->
+            match site_uses_slot(sites[idx], target_slot) {
+                true -> true,
+                false -> scan_referent_sites_loop(sites, idx + 1u64, target_slot)
+            }
+    }
+}
+
+public machine referent_used(
+    transferred_view: bool,
+    sites: @[ReferentUseSite],
+    target_slot: u64
+) -> bool {
+    match transferred_view {
+        true -> true,
+        false -> scan_referent_sites_loop(sites, 0u64, target_slot)
+    }
+}
+
+// ============================================================================
+// Part 3: place_declaration.rs — Slot declarations and block arrivals
+// ============================================================================
+
+public data SlotDeclEntry [copy] {
+    slot_id: u64;
+    kind: u64;
+    arg0: u64;
+    arg1: u64;
+}
+
+public data BlockParamArrival [copy] {
+    block_id: u64;
+    slot_id: u64;
+    position: u64;
+}
+
+machine declares_match_loop(
+    decls: @[SlotDeclEntry],
+    idx: u64,
+    slot_id: u64,
+    expected_kind: u64,
+    expected_arg0: u64,
+    expected_arg1: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx >= decls.length {
+        true -> false,
+        false -> {
+            let d: SlotDeclEntry = decls[idx];
+            match d.slot_id == slot_id {
+                true -> d.kind == expected_kind && d.arg0 == expected_arg0 && d.arg1 == expected_arg1,
+                false -> declares_match_loop(decls, idx + 1u64, slot_id, expected_kind, expected_arg0, expected_arg1)
+            }
+        }
+    }
+}
+
+public machine declares_operation_result(
+    decls: @[SlotDeclEntry],
+    slot_id: u64,
+    producer: u64,
+    type_id: u64
+) -> bool {
+    declares_match_loop(decls, 0u64, slot_id, SLOT_DECL_OPERATION_RESULT, producer, type_id)
+}
+
+public machine declares_block_parameter(
+    decls: @[SlotDeclEntry],
+    slot_id: u64,
+    block_id: u64,
+    position: u64
+) -> bool {
+    declares_match_loop(decls, 0u64, slot_id, SLOT_DECL_BLOCK_PARAMETER, block_id, position)
+}
+
+machine collect_arrivals_loop(
+    arrivals: @[BlockParamArrival],
+    idx: u64,
+    slot_id: u64,
+    out_blocks: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= arrivals.length && out_len <= out_blocks.length
+    terminates by arrivals.length - idx
+{
+    match idx >= arrivals.length {
+        true -> out_len,
+        false -> {
+            let a: BlockParamArrival = arrivals[idx];
+            let next_len: u64 = match a.slot_id == slot_id && out_len < out_blocks.length {
+                true -> {
+                    out_blocks[out_len] = a.block_id;
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            collect_arrivals_loop(arrivals, idx + 1u64, slot_id, out_blocks, next_len)
+        }
+    }
+}
+
+public machine collect_block_arrivals(
+    arrivals: @[BlockParamArrival],
+    slot_id: u64,
+    out_blocks: @mutable [u64]
+) -> u64 {
+    collect_arrivals_loop(arrivals, 0u64, slot_id, out_blocks, 0u64)
+}
+
+// ============================================================================
+// Part 4: foreign_scalar_backings.rs — Interprocedural backing closure
+// ============================================================================
+
+public data BackingOriginRule [copy] {
+    fn_id: u64;
+    slot_id: u64;
+    kind: u64;
+    width_or_param: u64;
+    extra_step: u64;
+    has_extra_step: bool;
+}
+
+public data ForeignCallIngress [copy] {
+    callee_fn: u64;
+    caller_fn: u64;
+    param_position: u64;
+    actual_slot: u64;
+    actual_step_len: u64;
+    actual_step0: u64;
+}
+
+public data BackingCoord [copy] {
+    fn_id: u64;
+    slot_id: u64;
+    step_len: u64;
+    step0: u64;
+    step1: u64;
+    backing: bool;
+}
+
+public data ReverseDepEdge [copy] {
+    dep_coord: u64;
+    dependent_coord: u64;
+}
+
+public data ExpandState [copy] {
+    ok: bool;
+    matched_any: bool;
+    coord_len: u64;
+    edge_len: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine coords_equal(
+    a: BackingCoord,
+    b: BackingCoord
+) -> bool {
+    a.fn_id == b.fn_id && a.slot_id == b.slot_id && a.step_len == b.step_len && (a.step_len < 1u64 || a.step0 == b.step0) && (a.step_len < 2u64
+        || a.step1 == b.step1)
+}
+
+machine coord_is_strict_prefix(
+    prev: BackingCoord,
+    cand: BackingCoord
+) -> bool {
+    match prev.fn_id == cand.fn_id && prev.slot_id == cand.slot_id && cand.step_len > prev.step_len {
+        false -> false,
+        true ->
+            match prev.step_len == 0u64 {
+                true -> true,
+                false ->
+                    match prev.step_len == 1u64 {
+                        true -> prev.step0 == cand.step0,
+                        false -> prev.step0 == cand.step0 && prev.step1 == cand.step1
+                    }
+            }
+    }
+}
+
+machine find_existing_coord_loop(
+    coords: @[BackingCoord],
+    coord_len: u64,
+    idx: u64,
+    cand: BackingCoord
+) -> LookupResult
+    requires coord_len <= coords.length && idx <= coord_len
+    terminates by coord_len - idx
+{
+    match idx >= coord_len {
+        true -> LookupResult { found: false, index: 0u64 },
+        false ->
+            match coords_equal(coords[idx], cand) {
+                true -> LookupResult { found: true, index: idx },
+                false -> find_existing_coord_loop(coords, coord_len, idx + 1u64, cand)
+            }
+    }
+}
+
+machine has_strict_prefix_loop(
+    coords: @[BackingCoord],
+    coord_len: u64,
+    idx: u64,
+    cand: BackingCoord
+) -> bool
+    requires coord_len <= coords.length && idx <= coord_len
+    terminates by coord_len - idx
+{
+    match idx >= coord_len {
+        true -> false,
+        false ->
+            match coord_is_strict_prefix(coords[idx], cand) {
+                true -> true,
+                false -> has_strict_prefix_loop(coords, coord_len, idx + 1u64, cand)
+            }
+    }
+}
+
+machine compose_coord(
+    caller_fn: u64,
+    actual_slot: u64,
+    actual_step_len: u64,
+    actual_step0: u64,
+    has_extra_step: bool,
+    extra_step: u64
+) -> BackingCoord {
+    match has_extra_step {
+        false -> BackingCoord {
+                fn_id: caller_fn,
+                slot_id: actual_slot,
+                step_len: actual_step_len,
+                step0: actual_step0,
+                step1: 0u64,
+                backing: false
+            },
+        true ->
+            match actual_step_len == 0u64 {
+                true -> BackingCoord {
+                        fn_id: caller_fn,
+                        slot_id: actual_slot,
+                        step_len: 1u64,
+                        step0: extra_step,
+                        step1: 0u64,
+                        backing: false
+                    },
+                false -> BackingCoord {
+                        fn_id: caller_fn,
+                        slot_id: actual_slot,
+                        step_len: 2u64,
+                        step0: actual_step0,
+                        step1: extra_step,
+                        backing: false
+                    }
+            }
+    }
+}
+
+machine fail_expand(
+    coord_len: u64,
+    edge_len: u64
+) -> ExpandState {
+    ExpandState {
+        ok: false,
+        matched_any: false,
+        coord_len: coord_len,
+        edge_len: edge_len
+    }
+}
+
+machine expand_calls_for_param_loop(
+    calls: @[ForeignCallIngress],
+    call_idx: u64,
+    callee_fn: u64,
+    param_position: u64,
+    has_extra_step: bool,
+    extra_step: u64,
+    cursor: u64,
+    coords: @mutable [BackingCoord],
+    coord_len: u64,
+    rev_edges: @mutable [ReverseDepEdge],
+    edge_len: u64,
+    found_call: bool
+) -> ExpandState
+    requires call_idx <= calls.length && coord_len <= coords.length && edge_len <= rev_edges.length
+    terminates by calls.length - call_idx
+{
+    match call_idx >= calls.length {
+        true -> ExpandState {
+                ok: found_call,
+                matched_any: found_call,
+                coord_len: coord_len,
+                edge_len: edge_len
+            },
+        false -> {
+            let c: ForeignCallIngress = calls[call_idx];
+            match c.callee_fn != callee_fn || c.param_position != param_position {
+                true ->
+                    expand_calls_for_param_loop(
+                        calls,
+                        call_idx + 1u64,
+                        callee_fn,
+                        param_position,
+                        has_extra_step,
+                        extra_step,
+                        cursor,
+                        coords,
+                        coord_len,
+                        rev_edges,
+                        edge_len,
+                        found_call
+                    ),
+                false -> {
+                    let cand: BackingCoord = compose_coord(c.caller_fn, c.actual_slot, c.actual_step_len, c.actual_step0, has_extra_step, extra_step);
+                    let lookup: LookupResult = find_existing_coord_loop(coords, coord_len, 0u64, cand);
+                    match lookup.found {
+                        true ->
+                            match edge_len < rev_edges.length {
+                                false -> fail_expand(coord_len, edge_len),
+                                true -> {
+                                    rev_edges[edge_len] = ReverseDepEdge { dep_coord: lookup.index, dependent_coord: cursor };
+                                    expand_calls_for_param_loop(
+                                        calls,
+                                        call_idx + 1u64,
+                                        callee_fn,
+                                        param_position,
+                                        has_extra_step,
+                                        extra_step,
+                                        cursor,
+                                        coords,
+                                        coord_len,
+                                        rev_edges,
+                                        edge_len + 1u64,
+                                        true
+                                    )
+                                }
+                            },
+                        false ->
+                            match has_strict_prefix_loop(coords, coord_len, 0u64, cand) || coord_len >= coords.length || edge_len >= rev_edges.length {
+                                true -> fail_expand(coord_len, edge_len),
+                                false -> {
+                                    coords[coord_len] = cand;
+                                    rev_edges[edge_len] = ReverseDepEdge { dep_coord: coord_len, dependent_coord: cursor };
+                                    expand_calls_for_param_loop(
+                                        calls,
+                                        call_idx + 1u64,
+                                        callee_fn,
+                                        param_position,
+                                        has_extra_step,
+                                        extra_step,
+                                        cursor,
+                                        coords,
+                                        coord_len + 1u64,
+                                        rev_edges,
+                                        edge_len + 1u64,
+                                        true
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_origins_loop(
+    origins: @[BackingOriginRule],
+    origin_idx: u64,
+    calls: @[ForeignCallIngress],
+    entry_fn: u64,
+    unresolved_callable_ingress: bool,
+    expected_width: u64,
+    cursor: u64,
+    cur_fn: u64,
+    cur_slot: u64,
+    coords: @mutable [BackingCoord],
+    coord_len: u64,
+    rev_edges: @mutable [ReverseDepEdge],
+    edge_len: u64,
+    matched_any: bool
+) -> ExpandState
+    requires origin_idx <= origins.length && coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
+    terminates by origins.length - origin_idx
+{
+    match origin_idx >= origins.length {
+        true -> ExpandState {
+                ok: matched_any,
+                matched_any: matched_any,
+                coord_len: coord_len,
+                edge_len: edge_len
+            },
+        false -> {
+            let rule: BackingOriginRule = origins[origin_idx];
+            match rule.fn_id != cur_fn || rule.slot_id != cur_slot {
+                true ->
+                    expand_origins_loop(
+                        origins,
+                        origin_idx + 1u64,
+                        calls,
+                        entry_fn,
+                        unresolved_callable_ingress,
+                        expected_width,
+                        cursor,
+                        cur_fn,
+                        cur_slot,
+                        coords,
+                        coord_len,
+                        rev_edges,
+                        edge_len,
+                        matched_any
+                    ),
+                false ->
+                    match rule.kind == BACKING_ORIGIN_DIRECT_WIDTH || rule.kind == BACKING_ORIGIN_INLINE_FOOTPRINT {
+                        true ->
+                            match rule.width_or_param != expected_width {
+                                true -> fail_expand(coord_len, edge_len),
+                                false -> {
+                                    let c: BackingCoord = coords[cursor];
+                                    coords[cursor] = BackingCoord {
+                                        fn_id: c.fn_id,
+                                        slot_id: c.slot_id,
+                                        step_len: c.step_len,
+                                        step0: c.step0,
+                                        step1: c.step1,
+                                        backing: true
+                                    };
+                                    expand_origins_loop(
+                                        origins,
+                                        origin_idx + 1u64,
+                                        calls,
+                                        entry_fn,
+                                        unresolved_callable_ingress,
+                                        expected_width,
+                                        cursor,
+                                        cur_fn,
+                                        cur_slot,
+                                        coords,
+                                        coord_len,
+                                        rev_edges,
+                                        edge_len,
+                                        true
+                                    )
+                                }
+                            },
+                        false ->
+                            match rule.kind == BACKING_ORIGIN_PARAMETER_INGRESS {
+                                false -> fail_expand(coord_len, edge_len),
+                                true ->
+                                    match unresolved_callable_ingress || cur_fn == entry_fn {
+                                        true -> fail_expand(coord_len, edge_len),
+                                        false -> {
+                                            let st: ExpandState = expand_calls_for_param_loop(
+                                                calls,
+                                                0u64,
+                                                cur_fn,
+                                                rule.width_or_param,
+                                                rule.has_extra_step,
+                                                rule.extra_step,
+                                                cursor,
+                                                coords,
+                                                coord_len,
+                                                rev_edges,
+                                                edge_len,
+                                                false
+                                            );
+                                            match st.ok && st.coord_len <= coords.length && cursor < st.coord_len && st.edge_len <= rev_edges.length {
+                                                false -> fail_expand(coord_len, edge_len),
+                                                true ->
+                                                    expand_origins_loop(
+                                                        origins,
+                                                        origin_idx + 1u64,
+                                                        calls,
+                                                        entry_fn,
+                                                        unresolved_callable_ingress,
+                                                        expected_width,
+                                                        cursor,
+                                                        cur_fn,
+                                                        cur_slot,
+                                                        coords,
+                                                        st.coord_len,
+                                                        rev_edges,
+                                                        st.edge_len,
+                                                        true
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine explore_coords_loop(
+    origins: @[BackingOriginRule],
+    calls: @[ForeignCallIngress],
+    entry_fn: u64,
+    unresolved_callable_ingress: bool,
+    expected_width: u64,
+    cursor: u64,
+    coords: @mutable [BackingCoord],
+    coord_len: u64,
+    rev_edges: @mutable [ReverseDepEdge],
+    edge_len: u64,
+    fuel: u64
+) -> ExpandState
+    requires coord_len <= coords.length && edge_len <= rev_edges.length
+    terminates by fuel
+{
+    match cursor >= coord_len {
+        true -> ExpandState {
+                ok: true,
+                matched_any: true,
+                coord_len: coord_len,
+                edge_len: edge_len
+            },
+        false ->
+            match fuel == 0u64 {
+                true -> fail_expand(coord_len, edge_len),
+                false -> {
+                    let cur: BackingCoord = coords[cursor];
+                    let st: ExpandState = expand_origins_loop(
+                        origins,
+                        0u64,
+                        calls,
+                        entry_fn,
+                        unresolved_callable_ingress,
+                        expected_width,
+                        cursor,
+                        cur.fn_id,
+                        cur.slot_id,
+                        coords,
+                        coord_len,
+                        rev_edges,
+                        edge_len,
+                        false
+                    );
+                    match st.ok && st.coord_len <= coords.length && st.edge_len <= rev_edges.length {
+                        false -> fail_expand(coord_len, edge_len),
+                        true ->
+                            explore_coords_loop(
+                                origins,
+                                calls,
+                                entry_fn,
+                                unresolved_callable_ingress,
+                                expected_width,
+                                cursor + 1u64,
+                                coords,
+                                st.coord_len,
+                                rev_edges,
+                                st.edge_len,
+                                fuel - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine seed_grounded_loop(
+    coords: @[BackingCoord],
+    coord_len: u64,
+    idx: u64,
+    grounded: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64
+) -> u64
+    requires coord_len <= coords.length && coord_len <= grounded.length && idx <= coord_len && work_len <= worklist.length
+    terminates by coord_len - idx
+{
+    match idx >= coord_len {
+        true -> work_len,
+        false -> {
+            let is_backing: bool = coords[idx].backing;
+            grounded[idx] = is_backing;
+            let next_len: u64 = match is_backing && work_len < worklist.length {
+                true -> {
+                    worklist[work_len] = idx;
+                    work_len + 1u64
+                },
+                false -> work_len
+            };
+            seed_grounded_loop(coords, coord_len, idx + 1u64, grounded, worklist, next_len)
+        }
+    }
+}
+
+machine propagate_reverse_edges_for_node(
+    rev_edges: @[ReverseDepEdge],
+    edge_len: u64,
+    idx: u64,
+    dep_node: u64,
+    grounded: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64
+) -> u64
+    requires edge_len <= rev_edges.length && idx <= edge_len && work_len <= worklist.length
+    terminates by edge_len - idx
+{
+    match idx >= edge_len {
+        true -> work_len,
+        false -> {
+            let e: ReverseDepEdge = rev_edges[idx];
+            let next_len: u64 = match e.dep_coord == dep_node && e.dependent_coord < grounded.length {
+                false -> work_len,
+                true ->
+                    match grounded[e.dependent_coord] {
+                        true -> work_len,
+                        false -> {
+                            grounded[e.dependent_coord] = true;
+                            match work_len < worklist.length {
+                                true -> {
+                                    worklist[work_len] = e.dependent_coord;
+                                    work_len + 1u64
+                                },
+                                false -> work_len
+                            }
+                        }
+                    }
+            };
+            propagate_reverse_edges_for_node(rev_edges, edge_len, idx + 1u64, dep_node, grounded, worklist, next_len)
+        }
+    }
+}
+
+machine propagate_grounded_worklist(
+    rev_edges: @[ReverseDepEdge],
+    edge_len: u64,
+    grounded: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64,
+    fuel: u64
+)
+    requires edge_len <= rev_edges.length && work_len <= worklist.length
+    terminates by fuel
+{
+    match work_len == 0u64 || fuel == 0u64 {
+        true -> {
+        },
+        false -> {
+            let top: u64 = work_len - 1u64;
+            let dep_node: u64 = worklist[top];
+            let next_len: u64 = propagate_reverse_edges_for_node(rev_edges, edge_len, 0u64, dep_node, grounded, worklist, top);
+            match next_len <= worklist.length {
+                true -> propagate_grounded_worklist(rev_edges, edge_len, grounded, worklist, next_len, fuel - 1u64),
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine all_grounded_loop(
+    grounded: @[bool],
+    coord_len: u64,
+    idx: u64
+) -> bool
+    requires coord_len <= grounded.length && idx <= coord_len
+    terminates by coord_len - idx
+{
+    match idx >= coord_len {
+        true -> true,
+        false ->
+            match grounded[idx] {
+                false -> false,
+                true -> all_grounded_loop(grounded, coord_len, idx + 1u64)
+            }
+    }
+}
+
+public machine matches_foreign_scalar_backing(
+    start_fn: u64,
+    start_slot: u64,
+    expected_width: u64,
+    entry_fn: u64,
+    unresolved_callable_ingress: bool,
+    origins: @[BackingOriginRule],
+    calls: @[ForeignCallIngress],
+    coords: @mutable [BackingCoord],
+    rev_edges: @mutable [ReverseDepEdge],
+    grounded: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    let coords_cap: u64 = coords.length;
+    match coords_cap == 0u64 || grounded.length < coords_cap || worklist.length < coords_cap {
+        true -> false,
+        false -> {
+            coords[0u64] = BackingCoord {
+                fn_id: start_fn,
+                slot_id: start_slot,
+                step_len: 0u64,
+                step0: 0u64,
+                step1: 0u64,
+                backing: false
+            };
+            let st: ExpandState = explore_coords_loop(
+                origins,
+                calls,
+                entry_fn,
+                unresolved_callable_ingress,
+                expected_width,
+                0u64,
+                coords,
+                1u64,
+                rev_edges,
+                0u64,
+                coords_cap
+            );
+            match st.ok && st.coord_len <= coords.length && st.coord_len <= grounded.length && st.edge_len <= rev_edges.length {
+                false -> false,
+                true -> {
+                    let work_len: u64 = seed_grounded_loop(coords, st.coord_len, 0u64, grounded, worklist, 0u64);
+                    match work_len <= worklist.length {
+                        false -> false,
+                        true -> {
+                            propagate_grounded_worklist(rev_edges, st.edge_len, grounded, worklist, work_len, st.coord_len);
+                            all_grounded_loop(grounded, st.coord_len, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
