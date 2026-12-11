@@ -196,6 +196,70 @@ machine test_closure_validation_cycle_and_reachability(
     );
     require_true((cyc.error_mask & |cg|::ERR_BIT_DEPENDENCY_CYCLE) != 0u32);
     require_true(cyc.cycle_len == 3u64 && bufs.cycle_out[0u64] == 2u32 && bufs.cycle_out[1u64] == 3u32 && bufs.cycle_out[2u64] == 2u32);
+
+    // 3+ edges: strictly-sorted unique aliases pass; unsorted unique aliases pass; unsorted duplicate rejected.
+    bufs.edges[0u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 30u32,
+        target_key: 2u32
+    };
+    bufs.edges[1u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 1u64,
+        alias_id: 10u32,
+        target_key: 3u32
+    };
+    bufs.edges[2u64] = |cg|::ClosureEdge {
+        purpose: |cg|::PURPOSE_PRODUCT,
+        dependency_index: 2u64,
+        alias_id: 20u32,
+        target_key: 4u32
+    };
+    bufs.nodes[0u64] = |cg|::ClosureNode {
+        key_id: 1u32,
+        resolution_hash: 1u64,
+        edges_start: 0u64,
+        edges_len: 3u64
+    };
+    bufs.nodes[1u64] = |cg|::ClosureNode {
+        key_id: 2u32,
+        resolution_hash: 2u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[2u64] = |cg|::ClosureNode {
+        key_id: 3u32,
+        resolution_hash: 3u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.nodes[3u64] = |cg|::ClosureNode {
+        key_id: 4u32,
+        resolution_hash: 4u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    let unsorted_unique_ok: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        4u64,
+        @bufs.edges[0u64..3u64],
+        @mutable bufs.cycle_out
+    );
+    require_true(unsorted_unique_ok.error_mask == 0u32);
+
+    bufs.edges[2u64].alias_id = 30u32;
+    let unsorted_dup_err: |cg|::ClosureValidationResult = |cg|::validate_package_closure(
+        1u32,
+        |cg|::ROLE_PACKAGE,
+        @bufs.nodes[..],
+        4u64,
+        @bufs.edges[0u64..3u64],
+        @mutable bufs.cycle_out
+    );
+    require_true((unsorted_dup_err.error_mask & |cg|::ERR_BIT_DUPLICATE_ALIAS) != 0u32);
 }
 
 // Test 2: GitDependencyPins & GitResolutionOptions (mirrors `git_pins.rs::tests`).

@@ -102,6 +102,70 @@ public data LockedPackageEntry [copy] {
 
 // ---- graph.rs: ResolvedPackageClosure validation, reachability & cycle extraction ----
 
+machine nodes_strictly_sorted_loop(
+    nodes: @[ClosureNode],
+    node_index: u64,
+    count: u64
+) -> bool
+    requires count <= nodes.length && node_index <= count
+    terminates by count - node_index
+{
+    transition count <= 1u64 || node_index >= count - 1u64 {
+        true -> true,
+        false ->
+            match nodes[node_index].key_id < nodes[node_index + 1u64].key_id {
+                true -> nodes_strictly_sorted_loop(nodes, node_index + 1u64, count),
+                false -> false
+            }
+    }
+}
+
+machine binary_search_node_by_key_loop(
+    nodes: @[ClosureNode],
+    low_index: u64,
+    high_index: u64,
+    key_id: u32,
+    remaining_steps: u64
+) -> u64
+    requires high_index <= nodes.length && low_index <= high_index
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || low_index >= high_index {
+        true -> NONE_POS,
+        false -> {
+            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            match middle_index < high_index {
+                false -> NONE_POS,
+                true -> {
+                    let candidate_key: u32 = nodes[middle_index].key_id;
+                    match candidate_key == key_id {
+                        true -> middle_index,
+                        false ->
+                            match candidate_key < key_id {
+                                true -> binary_search_node_by_key_loop(nodes, middle_index + 1u64, high_index, key_id, remaining_steps - 1u64),
+                                false -> binary_search_node_by_key_loop(nodes, low_index, middle_index, key_id, remaining_steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_node_position(
+    nodes: @[ClosureNode],
+    count: u64,
+    strictly_sorted: bool,
+    key_id: u32
+) -> u64
+    requires count <= nodes.length
+{
+    match strictly_sorted {
+        true -> binary_search_node_by_key_loop(nodes, 0u64, count, key_id, count),
+        false -> find_first_node_by_key(nodes, 0u64, count, key_id)
+    }
+}
+
 machine find_first_node_by_key(
     nodes: @[ClosureNode],
     idx: u64,
@@ -121,24 +185,76 @@ machine find_first_node_by_key(
     }
 }
 
+machine alias_pair_less(
+    left_purpose: u8,
+    left_alias_id: u32,
+    right_purpose: u8,
+    right_alias_id: u32
+) -> bool {
+    match left_purpose < right_purpose {
+        true -> true,
+        false -> left_purpose == right_purpose && left_alias_id < right_alias_id
+    }
+}
+
 machine find_dup_alias_prior(
-    edges: @[ClosureEdge],
-    start: u64,
+    node_edges: @[ClosureEdge],
     idx: u64,
     limit: u64,
     purpose: u8,
     alias_id: u32
 ) -> bool
-    requires start <= edges.length && limit <= edges.length - start && idx <= limit
+    requires limit <= node_edges.length && idx <= limit
     terminates by limit - idx
 {
     transition idx >= limit {
         true -> false,
         false -> {
-            let e: ClosureEdge = edges[start + idx];
+            let e: ClosureEdge = node_edges[idx];
             match e.purpose == purpose && e.alias_id == alias_id {
                 true -> true,
-                false -> find_dup_alias_prior(edges, start, idx + 1u64, limit, purpose, alias_id)
+                false -> find_dup_alias_prior(node_edges, idx + 1u64, limit, purpose, alias_id)
+            }
+        }
+    }
+}
+
+// Mirrors `graph.rs::ResolvedPackageClosure::new` 2-entry and strictly-sorted
+// `(purpose, alias_id)` fast paths before falling back to prior scans.
+machine check_node_aliases_sorted_loop(
+    node_edges: @[ClosureEdge],
+    edge_offset: u64,
+    previous_purpose: u8,
+    previous_alias_id: u32,
+    is_strictly_sorted: bool
+) -> bool
+    requires edge_offset <= node_edges.length
+    terminates by node_edges.length - edge_offset
+{
+    transition edge_offset >= node_edges.length {
+        true -> false,
+        false -> {
+            let current_edge: ClosureEdge = node_edges[edge_offset];
+            match is_strictly_sorted {
+                true ->
+                    match alias_pair_less(previous_purpose, previous_alias_id, current_edge.purpose, current_edge.alias_id) {
+                        true -> check_node_aliases_sorted_loop(node_edges, edge_offset + 1u64, current_edge.purpose, current_edge.alias_id, true),
+                        false ->
+                            match previous_purpose == current_edge.purpose && previous_alias_id == current_edge.alias_id {
+                                true -> true,
+                                false ->
+                                    match find_dup_alias_prior(node_edges, 0u64, edge_offset, current_edge.purpose, current_edge.alias_id) {
+                                        true -> true,
+                                        false ->
+                                            check_node_aliases_sorted_loop(node_edges, edge_offset + 1u64, current_edge.purpose, current_edge.alias_id, false)
+                                    }
+                            }
+                    },
+                false ->
+                    match find_dup_alias_prior(node_edges, 0u64, edge_offset, current_edge.purpose, current_edge.alias_id) {
+                        true -> true,
+                        false -> check_node_aliases_sorted_loop(node_edges, edge_offset + 1u64, current_edge.purpose, current_edge.alias_id, false)
+                    }
             }
         }
     }
@@ -147,23 +263,22 @@ machine find_dup_alias_prior(
 machine check_node_aliases_loop(
     edges: @[ClosureEdge],
     start: u64,
-    idx: u64,
     len: u64
 ) -> bool
-    requires start <= edges.length && len <= edges.length - start && idx <= len
-    terminates by len - idx
+    requires start <= edges.length && len <= edges.length - start
 {
-    transition idx >= len {
+    let node_edges: @[ClosureEdge] = edges[start..start + len];
+    transition node_edges.length <= 1u64 {
         true -> false,
         false -> {
-            let e: ClosureEdge = edges[start + idx];
-            let dup: bool = match idx <= edges.length - start {
-                true -> find_dup_alias_prior(edges, start, 0u64, idx, e.purpose, e.alias_id),
-                false -> false
-            };
-            match dup {
-                true -> true,
-                false -> check_node_aliases_loop(edges, start, idx + 1u64, len)
+            transition node_edges.length == 2u64 {
+                true -> {
+                    node_edges[0u64].purpose == node_edges[1u64].purpose && node_edges[0u64].alias_id == node_edges[1u64].alias_id
+                },
+                false -> {
+                    let first_edge: ClosureEdge = node_edges[0u64];
+                    check_node_aliases_sorted_loop(node_edges, 1u64, first_edge.purpose, first_edge.alias_id, true)
+                }
             }
         }
     }
@@ -174,6 +289,7 @@ machine check_duplicates_and_aliases_loop(
     edges: @[ClosureEdge],
     idx: u64,
     count: u64,
+    strictly_sorted: bool,
     mask: u32
 ) -> u32
     requires count <= nodes.length && idx <= count
@@ -183,24 +299,29 @@ machine check_duplicates_and_aliases_loop(
         true -> mask,
         false -> {
             let nd: ClosureNode = nodes[idx];
-            let prior: u64 = find_first_node_by_key(nodes, 0u64, idx, nd.key_id);
-            let m1: u32 = match prior < idx {
-                true ->
-                    match nodes[prior].resolution_hash == nd.resolution_hash {
-                        true -> mask | ERR_BIT_DUPLICATE_PACKAGE,
-                        false -> mask | ERR_BIT_CONFLICTING_RESOLUTION
-                    },
-                false -> mask
+            let m1: u32 = match strictly_sorted {
+                true -> mask,
+                false -> {
+                    let prior: u64 = find_first_node_by_key(nodes, 0u64, idx, nd.key_id);
+                    match prior < idx {
+                        true ->
+                            match nodes[prior].resolution_hash == nd.resolution_hash {
+                                true -> mask | ERR_BIT_DUPLICATE_PACKAGE,
+                                false -> mask | ERR_BIT_CONFLICTING_RESOLUTION
+                            },
+                        false -> mask
+                    }
+                }
             };
             let has_dup_alias: bool = match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
-                true -> check_node_aliases_loop(edges, nd.edges_start, 0u64, nd.edges_len),
+                true -> check_node_aliases_loop(edges, nd.edges_start, nd.edges_len),
                 false -> false
             };
             let m2: u32 = match has_dup_alias {
                 true -> m1 | ERR_BIT_DUPLICATE_ALIAS,
                 false -> m1
             };
-            check_duplicates_and_aliases_loop(nodes, edges, idx + 1u64, count, m2)
+            check_duplicates_and_aliases_loop(nodes, edges, idx + 1u64, count, strictly_sorted, m2)
         }
     }
 }
@@ -208,6 +329,7 @@ machine check_duplicates_and_aliases_loop(
 machine resolve_edge_targets_loop(
     nodes: @[ClosureNode],
     node_count: u64,
+    strictly_sorted: bool,
     edges: @[ClosureEdge],
     edge_index: u64,
     edge_limit: u64,
@@ -222,8 +344,8 @@ machine resolve_edge_targets_loop(
         true -> {
         },
         false -> {
-            resolved_targets[edge_index] = find_first_node_by_key(nodes, 0u64, node_count, edges[edge_index].target_key);
-            resolve_edge_targets_loop(nodes, node_count, edges, edge_index + 1u64, edge_limit, resolved_targets)
+            resolved_targets[edge_index] = lookup_node_position(nodes, node_count, strictly_sorted, edges[edge_index].target_key);
+            resolve_edge_targets_loop(nodes, node_count, strictly_sorted, edges, edge_index + 1u64, edge_limit, resolved_targets)
         }
     }
 }
@@ -616,12 +738,13 @@ public machine validate_package_closure(
 ) -> ClosureValidationResult
     requires node_count <= nodes.length && node_count <= MAX_NODES
 {
-    let m0: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, 0u32);
+    let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
+    let m0: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, strictly_sorted, 0u32);
     let m1: u32 = match root_role == ROLE_WORKSPACE {
         true -> m0 | ERR_BIT_INVALID_ROOT_ROLE,
         false -> m0
     };
-    let root_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, root_key);
+    let root_pos: u64 = lookup_node_position(nodes, node_count, strictly_sorted, root_key);
     let m2: u32 = match root_pos >= node_count {
         true -> m1 | ERR_BIT_MISSING_ROOT,
         false -> m1
@@ -631,7 +754,7 @@ public machine validate_package_closure(
         true -> edges.length,
         false -> MAX_EDGES
     };
-    resolve_edge_targets_loop(nodes, node_count, edges, 0u64, edge_limit, @mutable resolved_targets);
+    resolve_edge_targets_loop(nodes, node_count, strictly_sorted, edges, 0u64, edge_limit, @mutable resolved_targets);
     let m3: u32 = match check_missing_targets_nodes_loop(nodes, node_count, edges, @resolved_targets, 0u64) {
         true -> m2 | ERR_BIT_MISSING_TARGET,
         false -> m2
@@ -751,7 +874,8 @@ public machine reachable_packages(
 ) -> u64
     requires node_count <= nodes.length && node_count <= MAX_NODES
 {
-    let root_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, root_key);
+    let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
+    let root_pos: u64 = lookup_node_position(nodes, node_count, strictly_sorted, root_key);
     match root_pos >= node_count || root_pos >= MAX_NODES {
         true -> {
             out_keys[0u64] = root_key;
@@ -763,7 +887,7 @@ public machine reachable_packages(
                 true -> edges.length,
                 false -> MAX_EDGES
             };
-            resolve_edge_targets_loop(nodes, node_count, edges, 0u64, edge_limit, @mutable resolved_targets);
+            resolve_edge_targets_loop(nodes, node_count, strictly_sorted, edges, 0u64, edge_limit, @mutable resolved_targets);
             mutable reachable: [bool; 16];
             mutable queue: [u64; 16];
             reachable[root_pos] = true;

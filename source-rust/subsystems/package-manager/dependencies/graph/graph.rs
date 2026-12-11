@@ -34,6 +34,7 @@ pub(crate) use reconcile::{
     DependencyRequestPath, ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure,
 };
 pub(crate) use root_request::PackageRootSourceRequest;
+use std::collections::{BTreeSet, HashSet};
 pub(crate) use subject::{
     CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,
     CanonicalRootSourceRequest, CanonicalSourceClosureSubject, CanonicalSourceClosureSubjectError,
@@ -153,7 +154,8 @@ pub(crate) struct ResolvedPackageClosure {
     root: PackageKey,
     root_role: BuildDeclarationKind,
     packages: Vec<ResolvedPackageNode>,
-    // Sorted indices into `packages` ordered by `packages[index].source.key()`.
+    // Empty when `packages` is already strictly sorted by `source.key()` (identity order);
+    // otherwise sorted indices into `packages` ordered by `packages[index].source.key()`.
     package_indices: Vec<usize>,
 }
 
@@ -162,10 +164,16 @@ fn lookup_package_position(
     package_indices: &[usize],
     key: &PackageKey,
 ) -> Option<usize> {
-    package_indices
-        .binary_search_by(|&index| packages[index].source.key().cmp(key))
-        .ok()
-        .map(|position| package_indices[position])
+    if package_indices.is_empty() {
+        packages
+            .binary_search_by(|node| node.source.key().cmp(key))
+            .ok()
+    } else {
+        package_indices
+            .binary_search_by(|&index| packages[index].source.key().cmp(key))
+            .ok()
+            .map(|position| package_indices[position])
+    }
 }
 
 impl ResolvedPackageClosure {
@@ -180,7 +188,7 @@ impl ResolvedPackageClosure {
             .all(|pair| pair[0].source.key() < pair[1].source.key());
 
         let (package_indices, first_by_authored) = if strictly_sorted {
-            ((0..packages.len()).collect::<Vec<_>>(), None)
+            (Vec::new(), None)
         } else {
             let mut sorted_order: Vec<usize> = (0..packages.len()).collect();
             sorted_order.sort_unstable_by(|left, right| {
@@ -204,7 +212,7 @@ impl ResolvedPackageClosure {
             (indices, Some(first_by_authored))
         };
 
-        let mut aliases: Vec<(DependencyPurpose, &AliasName)> = Vec::new();
+        let mut seen_aliases: HashSet<(DependencyPurpose, &AliasName)> = HashSet::new();
         for (index, package) in packages.iter().enumerate() {
             let key = package.source.key();
             if let Some(first_map) = &first_by_authored {
@@ -225,17 +233,58 @@ impl ResolvedPackageClosure {
                 }
             }
 
-            if package.dependencies().len() > 1 {
-                aliases.clear();
-                for dependency in package.dependencies() {
+            let dependencies = package.dependencies();
+            if dependencies.len() == 2 {
+                if dependencies[0].purpose() == dependencies[1].purpose()
+                    && dependencies[0].alias() == dependencies[1].alias()
+                {
+                    errors.push(PackageClosureValidationError::DuplicateAlias {
+                        requester: key.clone(),
+                        purpose: dependencies[1].purpose(),
+                        alias: dependencies[1].alias().clone(),
+                    });
+                }
+            } else if dependencies.len() > 2 {
+                let mut using_hash_set = false;
+                let mut previous_entry: Option<(DependencyPurpose, &AliasName)> = None;
+                for (dependency_index, dependency) in dependencies.iter().enumerate() {
                     let entry = (dependency.purpose(), dependency.alias());
-                    match aliases.binary_search(&entry) {
-                        Ok(_) => errors.push(PackageClosureValidationError::DuplicateAlias {
-                            requester: key.clone(),
-                            purpose: dependency.purpose(),
-                            alias: dependency.alias().clone(),
-                        }),
-                        Err(position) => aliases.insert(position, entry),
+                    if using_hash_set {
+                        if !seen_aliases.insert(entry) {
+                            errors.push(PackageClosureValidationError::DuplicateAlias {
+                                requester: key.clone(),
+                                purpose: dependency.purpose(),
+                                alias: dependency.alias().clone(),
+                            });
+                        }
+                    } else if let Some(previous) = previous_entry {
+                        match previous.cmp(&entry) {
+                            std::cmp::Ordering::Less => previous_entry = Some(entry),
+                            std::cmp::Ordering::Equal => {
+                                errors.push(PackageClosureValidationError::DuplicateAlias {
+                                    requester: key.clone(),
+                                    purpose: dependency.purpose(),
+                                    alias: dependency.alias().clone(),
+                                });
+                            }
+                            std::cmp::Ordering::Greater => {
+                                seen_aliases.clear();
+                                seen_aliases.reserve(dependencies.len());
+                                for prior in &dependencies[..dependency_index] {
+                                    seen_aliases.insert((prior.purpose(), prior.alias()));
+                                }
+                                if !seen_aliases.insert(entry) {
+                                    errors.push(PackageClosureValidationError::DuplicateAlias {
+                                        requester: key.clone(),
+                                        purpose: dependency.purpose(),
+                                        alias: dependency.alias().clone(),
+                                    });
+                                }
+                                using_hash_set = true;
+                            }
+                        }
+                    } else {
+                        previous_entry = Some(entry);
                     }
                 }
             }
@@ -275,8 +324,13 @@ impl ResolvedPackageClosure {
         edge_offsets.push(edge_targets.len());
 
         if let Some(root_index) = root_index {
+            let unique_package_count = if package_indices.is_empty() {
+                packages.len()
+            } else {
+                package_indices.len()
+            };
             let mut reachable = vec![false; packages.len()];
-            let mut pending = Vec::with_capacity(package_indices.len());
+            let mut pending = Vec::with_capacity(unique_package_count);
             reachable[root_index] = true;
             pending.push(root_index);
             while let Some(index) = pending.pop() {
@@ -289,11 +343,21 @@ impl ResolvedPackageClosure {
                     }
                 }
             }
-            for &index in &package_indices {
-                if !reachable[index] {
-                    errors.push(PackageClosureValidationError::UnreachablePackage {
-                        key: packages[index].source.key().clone(),
-                    });
+            if package_indices.is_empty() {
+                for (index, package) in packages.iter().enumerate() {
+                    if !reachable[index] {
+                        errors.push(PackageClosureValidationError::UnreachablePackage {
+                            key: package.source.key().clone(),
+                        });
+                    }
+                }
+            } else {
+                for &index in &package_indices {
+                    if !reachable[index] {
+                        errors.push(PackageClosureValidationError::UnreachablePackage {
+                            key: packages[index].source.key().clone(),
+                        });
+                    }
                 }
             }
         }
@@ -381,27 +445,23 @@ pub(crate) fn reachable_packages<'node>(
     node: impl Fn(&PackageKey) -> Option<&'node ResolvedPackageNode>,
     follow: impl Fn(&PackageKey, &ResolvedDependency) -> bool,
 ) -> Vec<PackageKey> {
-    let mut reachable: Vec<PackageKey> = Vec::new();
+    let mut visited: BTreeSet<PackageKey> = BTreeSet::new();
     let mut pending = vec![root.clone()];
     while let Some(key) = pending.pop() {
-        let position = match reachable.binary_search(&key) {
-            Ok(_) => continue,
-            Err(position) => {
-                reachable.insert(position, key);
-                position
-            }
-        };
-        let key = &reachable[position];
-        let Some(node) = node(key) else {
+        if visited.contains(&key) {
             continue;
-        };
-        for dependency in node.dependencies().iter().rev() {
-            if follow(key, dependency) && reachable.binary_search(dependency.target()).is_err() {
-                pending.push(dependency.target().clone());
+        }
+        if let Some(package_node) = node(&key) {
+            for dependency in package_node.dependencies().iter().rev() {
+                let target = dependency.target();
+                if follow(&key, dependency) && target != &key && !visited.contains(target) {
+                    pending.push(target.clone());
+                }
             }
         }
+        visited.insert(key);
     }
-    reachable
+    visited.into_iter().collect()
 }
 
 fn find_dependency_cycle(
@@ -410,21 +470,43 @@ fn find_dependency_cycle(
     edge_offsets: &[usize],
     edge_targets: &[usize],
 ) -> Option<Vec<PackageKey>> {
+    let unique_package_count = if package_indices.is_empty() {
+        packages.len()
+    } else {
+        package_indices.len()
+    };
     let mut states = vec![0u8; packages.len()];
-    let mut stack = Vec::with_capacity(package_indices.len());
+    let mut stack = Vec::with_capacity(unique_package_count);
 
-    for &index in package_indices {
-        if states[index] == 0
-            && let Some(cycle) = visit_for_cycle(
-                index,
-                packages,
-                edge_offsets,
-                edge_targets,
-                &mut states,
-                &mut stack,
-            )
-        {
-            return Some(cycle);
+    if package_indices.is_empty() {
+        for index in 0..packages.len() {
+            if states[index] == 0
+                && let Some(cycle) = visit_for_cycle(
+                    index,
+                    packages,
+                    edge_offsets,
+                    edge_targets,
+                    &mut states,
+                    &mut stack,
+                )
+            {
+                return Some(cycle);
+            }
+        }
+    } else {
+        for &index in package_indices {
+            if states[index] == 0
+                && let Some(cycle) = visit_for_cycle(
+                    index,
+                    packages,
+                    edge_offsets,
+                    edge_targets,
+                    &mut states,
+                    &mut stack,
+                )
+            {
+                return Some(cycle);
+            }
         }
     }
 
