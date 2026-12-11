@@ -272,7 +272,17 @@ pub(crate) fn retain_result(
             storage.byte_size.max(1),
             SelectedMemoryAccessRole::AddressLocal { slot },
         )?;
-        builder.emit_local_frame_address(slot, pointer, Default::default())?;
+        // Foreign result custody requires separate emitted spans for the capture.
+        // Preserve the invocation owner so native peepholes keep those rows intact.
+        let capture_provenance = if matches!(
+            operation.kind,
+            LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+        ) {
+            super::super::structural::provenance(operation)
+        } else {
+            Default::default()
+        };
+        builder.emit_local_frame_address(slot, pointer, capture_provenance.clone())?;
         if placement.locations.len() != result_registers.len() {
             return Err(SelectedInstructionError::custody());
         }
@@ -315,7 +325,7 @@ pub(crate) fn retain_result(
                     },
                     store128_key,
                     &[pointer, value],
-                    Default::default(),
+                    capture_provenance.clone(),
                 )?;
                 continue;
             }
@@ -342,7 +352,7 @@ pub(crate) fn retain_result(
                     kind,
                     key.ok_or(SelectedInstructionError::custody())?,
                     &[value, output],
-                    Default::default(),
+                    capture_provenance.clone(),
                 )?;
                 output
             } else {
@@ -370,6 +380,7 @@ pub(crate) fn retain_result(
                 value,
                 displacement,
                 *byte_size,
+                capture_provenance.clone(),
             )?;
         }
         if let Some((_, codec)) = reference {
@@ -402,6 +413,7 @@ pub(crate) fn retain_result(
                 value,
                 displacement,
                 descriptor.codec_byte_size,
+                capture_provenance,
             )?;
         }
         builder.transport.pointers.push((result.place, pointer));

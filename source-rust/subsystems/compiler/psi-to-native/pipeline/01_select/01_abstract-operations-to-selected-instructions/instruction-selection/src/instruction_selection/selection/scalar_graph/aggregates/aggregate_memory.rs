@@ -48,6 +48,7 @@ pub(crate) fn store(
     value: VirtualRegisterId,
     byte_offset: u32,
     byte_size: u32,
+    provenance: selected_instructions::SelectedInstructionProvenance,
 ) -> Result<(), SelectedInstructionError> {
     let byte_size = u8::try_from(byte_size).map_err(|_| SelectedInstructionError::custody())?;
     let mut operands = vec![pointer, value];
@@ -77,7 +78,7 @@ pub(crate) fn store(
         kind,
         key.ok_or_else(|| SelectedInstructionError::custody())?,
         &operands,
-        Default::default(),
+        provenance,
     )
 }
 

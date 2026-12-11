@@ -695,6 +695,7 @@ pub(crate) fn transport(
                 output,
                 displacement,
                 byte_size,
+                Default::default(),
             )?;
         } else {
             let register = register.ok_or_else(|| SelectedInstructionError::custody())?;
