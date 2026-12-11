@@ -146,13 +146,16 @@ impl Predicate {
         cell: impl Fn(&Subject, ScalarType) -> Result<Scalar, Observation>,
         formal: impl Fn(Operand) -> Option<Scalar>,
     ) -> Observation {
-        let mut answers = vec![Observation::Known(false); self.nodes.len() + 1];
         // An opaque call or possible trap can prevent this iteration from
         // reaching its retry. A later comparison cannot establish completion.
         let computed = match self.expressions.evaluate(cell, formal) {
             Ok(values) => values,
             Err(unknown) => return unknown,
         };
+        if self.nodes.is_empty() {
+            return Observation::Known(self.retry.inverted);
+        }
+        let mut answers = vec![Observation::Known(false); self.nodes.len() + 1];
         let mut words = StableWords::default();
         for (index, node) in self.nodes.iter().enumerate() {
             if let Node::Computed(id) = node {
@@ -172,7 +175,7 @@ impl Predicate {
             }
         }
         let result = self.reduce(&mut answers);
-        if result == Observation::Unproved {
+        if result == Observation::Unproved && !words.is_empty() {
             words
                 .decide(&mut answers, |answers| self.reduce(answers))
                 .unwrap_or(result)

@@ -1,0 +1,469 @@
+// 1:1 port of `spin/observations/predicate.rs` and
+// `spin/observations/predicate/stable_words.rs`.
+
+public const OBS_FALSE: u64 = 0u64;
+public const OBS_TRUE: u64 = 1u64;
+public const OBS_UNPROVED: u64 = 2u64;
+public const OBS_SUPPLIED: u64 = 3u64;
+public const OBS_PENDING_PROVIDER: u64 = 4u64;
+
+public const NODE_LEAF: u64 = 0u64;
+public const NODE_BOTH: u64 = 1u64;
+public const NODE_SELECT: u64 = 2u64;
+
+public const ORDER_LESS: u64 = 0u64;
+public const ORDER_EQUAL: u64 = 1u64;
+public const ORDER_GREATER: u64 = 2u64;
+
+public data Guard [copy] {
+    node: u64;
+    inverted: bool;
+}
+
+public data PredNode [copy] {
+    kind: u64;
+    a: Guard;
+    b: Guard;
+    c: Guard;
+    leaf_obs: u64;
+}
+
+public data StableTest [copy] {
+    node_idx: u64;
+    order: u64;
+    positive: bool;
+    pivot: u64;
+}
+
+public machine guard_never(
+) -> Guard {
+    Guard { node: 0u64, inverted: false }
+}
+
+public machine guard_always(
+) -> Guard {
+    Guard { node: 0u64, inverted: true }
+}
+
+public machine guard_not(
+    g: Guard
+) -> Guard {
+    Guard { node: g.node, inverted: !g.inverted }
+}
+
+public machine guard_eq(
+    a: Guard,
+    b: Guard
+) -> bool {
+    a.node == b.node && a.inverted == b.inverted
+}
+
+/// 1:1 port of `Observation::not`.
+public machine obs_not(
+    o: u64
+) -> u64 {
+    transition (o == OBS_FALSE) {
+        true -> OBS_TRUE,
+        false -> {
+            transition (o == OBS_TRUE) {
+                true -> OBS_FALSE,
+                false -> o
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Observation::and`.
+public machine obs_and(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a == OBS_FALSE || b == OBS_FALSE) {
+        true -> OBS_FALSE,
+        false -> {
+            transition (a == OBS_TRUE) {
+                true -> b,
+                false -> {
+                    transition (b == OBS_TRUE) {
+                        true -> a,
+                        false -> {
+                            transition (a == OBS_UNPROVED || b == OBS_UNPROVED) {
+                                true -> OBS_UNPROVED,
+                                false -> {
+                                    transition (a == OBS_SUPPLIED || b == OBS_SUPPLIED) {
+                                        true -> OBS_SUPPLIED,
+                                        false -> OBS_PENDING_PROVIDER
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine obs_is_known(
+    o: u64
+) -> bool {
+    o == OBS_FALSE || o == OBS_TRUE
+}
+
+machine combine_unknown_pair(
+    acc_has: bool,
+    acc: u64,
+    next: u64
+) -> u64 {
+    transition (obs_is_known(next)) {
+        true -> acc,
+        false -> {
+            transition (acc_has) {
+                true -> obs_and(acc, next),
+                false -> next
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Node::Select` reduction in `Predicate::reduce`.
+public machine obs_select(
+    test: u64,
+    yes: u64,
+    no: u64
+) -> u64 {
+    transition (test == OBS_TRUE) {
+        true -> yes,
+        false -> {
+            transition (test == OBS_FALSE) {
+                true -> no,
+                false -> {
+                    transition (yes == no) {
+                        true -> yes,
+                        false -> {
+                            let u1: u64 = combine_unknown_pair(true, test, yes);
+                            combine_unknown_pair(true, u1, no)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Predicate::both` algebraic simplification (returns simplified guard,
+/// or `Guard { node: 9999u64, inverted: false }` if a new `Both` node is needed).
+public machine guard_both_simplify(
+    a: Guard,
+    b: Guard
+) -> Guard {
+    let nev: Guard = guard_never();
+    let alw: Guard = guard_always();
+    transition (guard_eq(a, nev) || guard_eq(b, nev) || guard_eq(a, guard_not(b))) {
+        true -> nev,
+        false -> {
+            transition (guard_eq(a, alw) || guard_eq(a, b)) {
+                true -> b,
+                false -> {
+                    transition (guard_eq(b, alw)) {
+                        true -> a,
+                        false -> Guard { node: 9999u64, inverted: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine on_edge_simplify(
+    value: Guard,
+    edge: Guard
+) -> Guard {
+    transition (guard_eq(value, edge)) {
+        true -> guard_always(),
+        false -> {
+            transition (guard_eq(value, guard_not(edge))) {
+                true -> guard_never(),
+                false -> value
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Predicate::select` algebraic simplification when reducible to a single guard.
+/// Returns `Guard { node: 9999u64, inverted: false }` if a compound node is required.
+public machine guard_select_simplify(
+    guard: Guard,
+    yes: Guard,
+    no: Guard
+) -> Guard {
+    let ey: Guard = on_edge_simplify(yes, guard);
+    let en: Guard = on_edge_simplify(no, guard_not(guard));
+    transition (guard_eq(guard, guard_always()) || guard_eq(ey, en)) {
+        true -> ey,
+        false -> {
+            transition (guard_eq(guard, guard_never())) {
+                true -> en,
+                false -> Guard { node: 9999u64, inverted: false }
+            }
+        }
+    }
+}
+
+machine zero_obs16(
+) -> [u64; 16] {
+    [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ]
+}
+
+machine eval_guard(
+    answers: [u64; 16],
+    g: Guard
+) -> u64 {
+    let idx: u64 = g.node;
+    transition (idx < 16u64) {
+        false -> OBS_UNPROVED,
+        true -> {
+            let raw: u64 = answers[idx];
+            transition (g.inverted) {
+                true -> obs_not(raw),
+                false -> raw
+            }
+        }
+    }
+}
+
+machine init_leaves_loop(
+    nodes: @[PredNode],
+    idx: u64,
+    answers: [u64; 16]
+) -> [u64; 16]
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition (idx < nodes.length) {
+        false -> answers,
+        true -> {
+            transition (idx < 15u64) {
+                false -> answers,
+                true -> {
+                    let n: PredNode = nodes[idx];
+                    mutable next: [u64; 16] = answers;
+                    next[idx + 1u64] = n.leaf_obs;
+                    init_leaves_loop(nodes, idx + 1u64, next)
+                }
+            }
+        }
+    }
+}
+
+machine reduce_nodes_loop(
+    nodes: @[PredNode],
+    idx: u64,
+    answers: [u64; 16]
+) -> [u64; 16]
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    transition (idx < nodes.length) {
+        false -> answers,
+        true -> {
+            transition (idx < 15u64) {
+                false -> answers,
+                true -> {
+                    let n: PredNode = nodes[idx];
+                    transition (n.kind == NODE_LEAF) {
+                        true -> reduce_nodes_loop(nodes, idx + 1u64, answers),
+                        false -> {
+                            let val: u64 = eval_compound_node(answers, n);
+                            mutable next: [u64; 16] = answers;
+                            next[idx + 1u64] = val;
+                            reduce_nodes_loop(nodes, idx + 1u64, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine eval_compound_node(
+    answers: [u64; 16],
+    n: PredNode
+) -> u64 {
+    transition (n.kind == NODE_BOTH) {
+        true -> obs_and(eval_guard(answers, n.a), eval_guard(answers, n.b)),
+        false -> obs_select(eval_guard(answers, n.a), eval_guard(answers, n.b), eval_guard(answers, n.c))
+    }
+}
+
+/// 1:1 port of `Predicate::reduce` over `nodes` (node indices are 1-based; 0 = Known(false)).
+public machine reduce_predicate_dag(
+    nodes: @[PredNode],
+    retry: Guard
+) -> u64 {
+    transition (nodes.length == 0u64) {
+        true -> {
+            transition (retry.inverted) {
+                true -> OBS_TRUE,
+                false -> OBS_FALSE
+            }
+        },
+        false -> {
+            let a0: [u64; 16] = init_leaves_loop(nodes, 0u64, zero_obs16());
+            let a1: [u64; 16] = reduce_nodes_loop(nodes, 0u64, a0);
+            eval_guard(a1, retry)
+        }
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a < b) {
+        true -> ORDER_LESS,
+        false -> {
+            transition (a > b) {
+                true -> ORDER_GREATER,
+                false -> ORDER_EQUAL
+            }
+        }
+    }
+}
+
+machine apply_stable_point(
+    tests: @[StableTest],
+    tidx: u64,
+    word_val: u64,
+    answers: [u64; 16]
+) -> [u64; 16]
+    requires tidx <= tests.length
+    terminates by tests.length - tidx
+{
+    transition (tidx < tests.length) {
+        false -> answers,
+        true -> {
+            let t: StableTest = tests[tidx];
+            let nidx: u64 = t.node_idx;
+            transition (nidx < 16u64) {
+                false -> apply_stable_point(tests, tidx + 1u64, word_val, answers),
+                true -> {
+                    let ord: u64 = cmp_u64(word_val, t.pivot);
+                    let accepts: bool = (ord == t.order) == t.positive;
+                    mutable next: [u64; 16] = answers;
+                    next[nidx] = obs_from_bool(accepts);
+                    apply_stable_point(tests, tidx + 1u64, word_val, next)
+                }
+            }
+        }
+    }
+}
+
+machine obs_from_bool(
+    b: bool
+) -> u64 {
+    transition (b) {
+        true -> OBS_TRUE,
+        false -> OBS_FALSE
+    }
+}
+
+machine eval_point(
+    nodes: @[PredNode],
+    retry: Guard,
+    tests: @[StableTest],
+    base_answers: [u64; 16],
+    word_val: u64
+) -> u64 {
+    let a1: [u64; 16] = apply_stable_point(tests, 0u64, word_val, base_answers);
+    let a2: [u64; 16] = reduce_nodes_loop(nodes, 0u64, a1);
+    eval_guard(a2, retry)
+}
+
+machine merge_uniform_obs(
+    uniform: u64,
+    result: u64
+) -> u64 {
+    transition (!obs_is_known(result)) {
+        true -> OBS_UNPROVED,
+        false -> {
+            transition (uniform == OBS_UNPROVED) {
+                true -> OBS_UNPROVED,
+                false -> {
+                    transition (uniform == result) {
+                        true -> uniform,
+                        false -> OBS_UNPROVED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine test_pivots_loop(
+    nodes: @[PredNode],
+    retry: Guard,
+    tests: @[StableTest],
+    base_answers: [u64; 16],
+    tidx: u64,
+    max_val: u64,
+    uniform: u64
+) -> u64
+    requires tidx <= tests.length
+    terminates by tests.length - tidx
+{
+    transition (uniform == OBS_UNPROVED || tidx == tests.length) {
+        true -> uniform,
+        false -> {
+            let t: StableTest = tests[tidx];
+            let p: u64 = t.pivot;
+            let u1: u64 = merge_uniform_obs(uniform, eval_point(nodes, retry, tests, base_answers, p));
+            transition (u1 != OBS_UNPROVED && p < max_val) {
+                true -> {
+                    let u2: u64 = merge_uniform_obs(u1, eval_point(nodes, retry, tests, base_answers, p + 1u64));
+                    test_pivots_loop(nodes, retry, tests, base_answers, tidx + 1u64, max_val, u2)
+                },
+                false -> test_pivots_loop(nodes, retry, tests, base_answers, tidx + 1u64, max_val, u1)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `StableWords::decide`: partitions a single stable word across
+/// `{min_val} U {pivot, pivot + 1}` and returns uniform `Known(bool)` if all agree.
+public machine decide_stable_word(
+    nodes: @[PredNode],
+    retry: Guard,
+    tests: @[StableTest],
+    min_val: u64,
+    max_val: u64
+) -> u64 {
+    transition (tests.length < 2u64) {
+        true -> OBS_UNPROVED,
+        false -> {
+            let base: [u64; 16] = init_leaves_loop(nodes, 0u64, zero_obs16());
+            let first: u64 = eval_point(nodes, retry, tests, base, min_val);
+            transition (!obs_is_known(first)) {
+                true -> OBS_UNPROVED,
+                false -> test_pivots_loop(nodes, retry, tests, base, 0u64, max_val, first)
+            }
+        }
+    }
+}

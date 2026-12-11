@@ -5,7 +5,7 @@ use super::{Observation, SpinCondition};
 use crate::synchronization::Scalar;
 use crate::synchronization::{progress::ScalarFact, spin::Operand};
 use semantic_vocabulary::{IntegerValue, ScalarType};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::Hash;
 
 type Test = (usize, SpinCondition, IntegerValue);
@@ -26,6 +26,10 @@ impl<K> Default for StableWords<K> {
 }
 
 impl<K: Eq + Hash> StableWords<K> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.tests.is_empty()
+    }
+
     pub(super) fn record(&mut self, home: K, node: usize, condition: SpinCondition) {
         let Some((ty, pivot)) = condition
             .comparison
@@ -64,15 +68,18 @@ impl<K: Eq + Hash> StableWords<K> {
             let Some((minimum, maximum)) = bounds(ty) else {
                 continue;
             };
-            let mut points = BTreeSet::from([minimum]);
+            let mut points = Vec::with_capacity(1 + tests.len() * 2);
+            points.push(minimum);
             for &(_, _, pivot) in &tests {
-                points.insert(pivot);
+                points.push(pivot);
                 if pivot < maximum
                     && let Some(next) = successor(pivot)
                 {
-                    points.insert(next);
+                    points.push(next);
                 }
             }
+            points.sort_unstable();
+            points.dedup();
             let mut uniform = None;
             for value in points {
                 for &(node, test, pivot) in &tests {

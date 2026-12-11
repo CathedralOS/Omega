@@ -68,11 +68,15 @@ impl Contents {
         if self.0.is_empty() {
             return Ok(());
         }
-        let mut installed = std::collections::BTreeSet::new();
+        let mut installed: Option<std::collections::BTreeSet<_>> = None;
         for field in self.0.values() {
             if let Field::Installed(bindings) = field {
+                if bindings.is_empty() {
+                    continue;
+                }
+                let set = installed.get_or_insert_with(std::collections::BTreeSet::new);
                 for binding in bindings {
-                    if !installed.insert(binding.claim) {
+                    if !set.insert(binding.claim) {
                         return Err(Error::malformed(
                             "two resident fields hold the same logical claim",
                         ));
@@ -80,7 +84,7 @@ impl Contents {
                 }
             }
         }
-        if !installed.is_empty()
+        if let Some(installed) = installed
             && locals
                 .live()
                 .any(|binding| installed.contains(&binding.identity))
@@ -111,14 +115,21 @@ impl Contents {
     }
 
     pub(super) fn meet(&self, other: &Self) -> Result<Self, Error> {
+        if self.0.len() != other.0.len() {
+            return Err(Error::unsupported(
+                "arrivals disagree on the resident field custody of a placed extent",
+            ));
+        }
+        if self.0.is_empty() {
+            return Ok(Self::default());
+        }
         if self != other
-            && (self.0.len() != other.0.len()
-                || !self.0.iter().all(|(slot, field)| {
-                    other
-                        .0
-                        .iter()
-                        .any(|(candidate, value)| field == value && slot.same_location(candidate))
-                }))
+            && !self.0.iter().all(|(slot, field)| {
+                other
+                    .0
+                    .iter()
+                    .any(|(candidate, value)| field == value && slot.same_location(candidate))
+            })
         {
             return Err(Error::unsupported(
                 "arrivals disagree on the resident field custody of a placed extent",
@@ -144,6 +155,9 @@ impl Contents {
         site: Site,
         aliases: impl Fn(&Slot) -> bool,
     ) -> Result<(), Error> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
         if let Some((slot, _)) = self
             .0
             .iter()

@@ -1,0 +1,228 @@
+use observation_predicate_dag.omg as opd;
+use resident_custody.omg as rc;
+
+public trait SpinPredicatesAndResidentCustodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_observation_lattice_and_predicate_dag()
+    satisfies SpinPredicatesAndResidentCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Observation lattice: Known(false) absorbs, Known(true) is identity, Unproved > Supplied > PendingProvider.
+    assert_true(|opd|::obs_and(|opd|::OBS_FALSE, |opd|::OBS_UNPROVED) == |opd|::OBS_FALSE);
+    assert_true(|opd|::obs_and(|opd|::OBS_TRUE, |opd|::OBS_SUPPLIED) == |opd|::OBS_SUPPLIED);
+    assert_true(|opd|::obs_and(|opd|::OBS_UNPROVED, |opd|::OBS_SUPPLIED) == |opd|::OBS_UNPROVED);
+    assert_true(|opd|::obs_and(|opd|::OBS_SUPPLIED, |opd|::OBS_PENDING_PROVIDER) == |opd|::OBS_SUPPLIED);
+    assert_true(|opd|::obs_not(|opd|::OBS_FALSE) == |opd|::OBS_TRUE);
+    assert_true(|opd|::obs_not(|opd|::OBS_SUPPLIED) == |opd|::OBS_SUPPLIED);
+
+    // obs_select: identical arms short-circuit even with unknown test!
+    assert_true(|opd|::obs_select(|opd|::OBS_UNPROVED, |opd|::OBS_FALSE, |opd|::OBS_FALSE) == |opd|::OBS_FALSE);
+    assert_true(|opd|::obs_select(|opd|::OBS_SUPPLIED, |opd|::OBS_TRUE, |opd|::OBS_FALSE) == |opd|::OBS_SUPPLIED);
+
+    // Guard algebraic simplifications: a & !a => NEVER, select(g, g, !g) => ALWAYS.
+    let g1: |opd|::Guard = |opd|::Guard { node: 1u64, inverted: false };
+    let ng1: |opd|::Guard = |opd|::guard_not(g1);
+    assert_true(|opd|::guard_eq(|opd|::guard_both_simplify(g1, ng1), |opd|::guard_never()));
+    assert_true(|opd|::guard_eq(|opd|::guard_both_simplify(g1, |opd|::guard_always()), g1));
+    assert_true(|opd|::guard_eq(|opd|::guard_select_simplify(g1, g1, ng1), |opd|::guard_always()));
+
+    // Empty DAG fast path.
+    mutable empty_nodes: [|opd|::PredNode; 0];
+    assert_true(|opd|::reduce_predicate_dag(@empty_nodes[..], |opd|::guard_always()) == |opd|::OBS_TRUE);
+    assert_true(|opd|::reduce_predicate_dag(@empty_nodes[..], |opd|::guard_never()) == |opd|::OBS_FALSE);
+}
+
+public machine test_stable_word_partition_decides_contradictory_retry()
+    satisfies SpinPredicatesAndResidentCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Retry predicate: (word < 5) && (word > 10) on the SAME private word!
+    // Each leaf alone is Unproved, so naive reduce returns OBS_UNPROVED.
+    // StableWords partitions at {0, 5, 6, 10, 11}: every value evaluates to OBS_FALSE!
+    let nev: |opd|::Guard = |opd|::guard_never();
+    let g1: |opd|::Guard = |opd|::Guard { node: 1u64, inverted: false };
+    let g2: |opd|::Guard = |opd|::Guard { node: 2u64, inverted: false };
+    let g3: |opd|::Guard = |opd|::Guard { node: 3u64, inverted: false };
+
+    mutable nodes: [|opd|::PredNode; 3];
+    nodes[0u64] = |opd|::PredNode {
+        kind: |opd|::NODE_LEAF,
+        a: nev,
+        b: nev,
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    nodes[1u64] = |opd|::PredNode {
+        kind: |opd|::NODE_LEAF,
+        a: nev,
+        b: nev,
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+    nodes[2u64] = |opd|::PredNode {
+        kind: |opd|::NODE_BOTH,
+        a: g1,
+        b: g2,
+        c: nev,
+        leaf_obs: |opd|::OBS_UNPROVED
+    };
+
+    assert_true(|opd|::reduce_predicate_dag(@nodes[..], g3) == |opd|::OBS_UNPROVED);
+
+    mutable tests_disjoint: [|opd|::StableTest; 2];
+    tests_disjoint[0u64] = |opd|::StableTest {
+        node_idx: 1u64,
+        order: |opd|::ORDER_LESS,
+        positive: true,
+        pivot: 5u64
+    };
+    tests_disjoint[1u64] = |opd|::StableTest {
+        node_idx: 2u64,
+        order: |opd|::ORDER_GREATER,
+        positive: true,
+        pivot: 10u64
+    };
+    assert_true(|opd|::decide_stable_word(@nodes[..], g3, @tests_disjoint[..], 0u64, 100u64) == |opd|::OBS_FALSE);
+
+    // Overlapping tests: (word < 10) && (word > 5) => true at 6, false at 0 => remains OBS_UNPROVED!
+    mutable tests_overlap: [|opd|::StableTest; 2];
+    tests_overlap[0u64] = |opd|::StableTest {
+        node_idx: 1u64,
+        order: |opd|::ORDER_LESS,
+        positive: true,
+        pivot: 10u64
+    };
+    tests_overlap[1u64] = |opd|::StableTest {
+        node_idx: 2u64,
+        order: |opd|::ORDER_GREATER,
+        positive: true,
+        pivot: 5u64
+    };
+    assert_true(|opd|::decide_stable_word(@nodes[..], g3, @tests_overlap[..], 0u64, 100u64) == |opd|::OBS_UNPROVED);
+}
+
+public machine test_resident_custody_claims_and_operation_gates()
+    satisfies SpinPredicatesAndResidentCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let s1: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 1u64,
+        owner_path_id: 10u64,
+        owner_exact: true,
+        carrier: 100u64,
+        field_path_id: 2u64,
+        field_exact: true
+    };
+    let s2: |rc|::ResidentSlot = |rc|::ResidentSlot {
+        owner_place: 1u64,
+        owner_path_id: 10u64,
+        owner_exact: true,
+        carrier: 100u64,
+        field_path_id: 3u64,
+        field_exact: true
+    };
+    assert_true(|rc|::slot_same_location(s1, s1));
+    assert_true(!|rc|::slot_intersects(s1, s2));
+    assert_true(|rc|::location_agrees(true, s1, true, s1));
+    assert_true(!|rc|::location_agrees(true, s1, false, s1));
+
+    // Resident claims: distinct claims ok, duplicate rejected, live-local overlap rejected.
+    mutable entries: [|rc|::ResidentEntry; 2];
+    entries[0u64] = |rc|::ResidentEntry { slot: s1, is_vacant: false, has_claim: true, claim_id: 2u64 };
+    entries[1u64] = |rc|::ResidentEntry { slot: s2, is_vacant: true, has_claim: false, claim_id: 0u64 };
+    assert_true(|rc|::check_resident_claims(@entries[..], 1u64) == |rc|::RES_OK);
+    assert_true(|rc|::check_resident_claims(@entries[..], 4u64) == |rc|::RES_ERR_LIVE_CONFLICT);
+    // Exposing owner 1 path 10 hits vacant s2 => RES_ERR_UNRESTORED!
+    assert_true(|rc|::resident_expose_check(@entries[..], 1u64, 10u64, true) == |rc|::RES_ERR_UNRESTORED);
+    assert_true(|rc|::resident_expose_check(@entries[..], 2u64, 10u64, true) == |rc|::RES_OK);
+
+    // Duplicate installed claim across two slots.
+    entries[1u64] = |rc|::ResidentEntry { slot: s2, is_vacant: false, has_claim: true, claim_id: 2u64 };
+    assert_true(|rc|::check_resident_claims(@entries[..], 0u64) == |rc|::RES_ERR_DUPLICATE_CLAIM);
+
+    // Resident operation validation gates (mirroring `resident_operation` unit test).
+    let base_write: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: true,
+        tail_indices_only: true,
+        access_kind: |rc|::ACCESS_WRITE,
+        target_exclusive: true,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: true,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(base_write) == |rc|::RES_OK);
+
+    let bad_schema: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: false,
+        tail_indices_only: true,
+        access_kind: |rc|::ACCESS_WRITE,
+        target_exclusive: true,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: true,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(bad_schema) == |rc|::RES_ERR_MALFORMED_SCHEMA);
+
+    let non_excl: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: true,
+        tail_indices_only: true,
+        access_kind: |rc|::ACCESS_WRITE,
+        target_exclusive: false,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: true,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(non_excl) == |rc|::RES_ERR_NON_EXCLUSIVE);
+
+    let nondisc: |rc|::ResidentOpSpec = |rc|::ResidentOpSpec {
+        slot_carrier: 10u64,
+        accessor_carrier: 10u64,
+        first_field_matches: true,
+        tail_indices_only: true,
+        access_kind: |rc|::ACCESS_WRITE,
+        target_exclusive: true,
+        slot_vacant: false,
+        value_copyable: false,
+        settled: true,
+        value_is_linear: false,
+        value_discardable: false,
+        nominal_ancestors_ok: true
+    };
+    assert_true(|rc|::check_resident_operation(nondisc) == |rc|::RES_ERR_NONDISCARDABLE);
+}

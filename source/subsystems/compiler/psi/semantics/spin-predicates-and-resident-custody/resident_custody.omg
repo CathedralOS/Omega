@@ -1,0 +1,223 @@
+// 1:1 port of placed-extent resident field custody
+// (source-rust/.../storage/plain_affine/regions/resident.rs).
+
+public const RES_OK: u64 = 0u64;
+public const RES_ERR_DUPLICATE_CLAIM: u64 = 1u64;
+public const RES_ERR_LIVE_CONFLICT: u64 = 2u64;
+public const RES_ERR_MEET_DISAGREE: u64 = 3u64;
+public const RES_ERR_UNRESTORED: u64 = 4u64;
+public const RES_ERR_MALFORMED_SCHEMA: u64 = 5u64;
+public const RES_ERR_NON_EXCLUSIVE: u64 = 6u64;
+public const RES_ERR_VACANT_USE: u64 = 7u64;
+public const RES_ERR_NOT_COPYABLE: u64 = 8u64;
+public const RES_ERR_LINEAR_REPLACE: u64 = 9u64;
+public const RES_ERR_NONDISCARDABLE: u64 = 10u64;
+public const RES_ERR_NOMINAL_WRAPPER: u64 = 11u64;
+
+public const ACCESS_READ: u64 = 0u64;
+public const ACCESS_WRITE: u64 = 1u64;
+public const ACCESS_TAKE: u64 = 2u64;
+public const ACCESS_SWAP: u64 = 3u64;
+
+public data ResidentSlot [copy] {
+    owner_place: u64;
+    owner_path_id: u64;
+    owner_exact: bool;
+    carrier: u64;
+    field_path_id: u64;
+    field_exact: bool;
+}
+
+public data ResidentEntry [copy] {
+    slot: ResidentSlot;
+    is_vacant: bool;
+    has_claim: bool;
+    claim_id: u64;
+}
+
+public data ResidentOpSpec [copy] {
+    slot_carrier: u64;
+    accessor_carrier: u64;
+    first_field_matches: bool;
+    tail_indices_only: bool;
+    access_kind: u64;
+    target_exclusive: bool;
+    slot_vacant: bool;
+    value_copyable: bool;
+    settled: bool;
+    value_is_linear: bool;
+    value_discardable: bool;
+    nominal_ancestors_ok: bool;
+}
+
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine bit_set(
+    mask: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    mask | (1u64 << slot)
+}
+
+/// 1:1 port of `Slot::same_location`.
+public machine slot_same_location(
+    a: ResidentSlot,
+    b: ResidentSlot
+) -> bool {
+    a.owner_place == b.owner_place && a.carrier == b.carrier && a.owner_exact && b.owner_exact && a.owner_path_id == b.owner_path_id && a.field_exact
+        && b.field_exact && a.field_path_id == b.field_path_id
+}
+
+/// 1:1 port of `Slot::intersects`.
+public machine slot_intersects(
+    a: ResidentSlot,
+    b: ResidentSlot
+) -> bool {
+    let owner_overlap: bool = a.owner_place == b.owner_place && (!a.owner_exact || !b.owner_exact || a.owner_path_id == b.owner_path_id);
+    let field_overlap: bool = a.carrier != b.carrier || !a.field_exact || !b.field_exact || a.field_path_id == b.field_path_id;
+    owner_overlap && field_overlap
+}
+
+/// 1:1 port of `Location::agrees`.
+public machine location_agrees(
+    a_exclusive: bool,
+    a_slot: ResidentSlot,
+    b_exclusive: bool,
+    b_slot: ResidentSlot
+) -> bool {
+    a_exclusive == b_exclusive && slot_same_location(a_slot, b_slot)
+}
+
+machine check_claims_loop(
+    entries: @[ResidentEntry],
+    idx: u64,
+    installed_mask: u64,
+    live_local_mask: u64
+) -> u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx < entries.length) {
+        false -> {
+            transition ((installed_mask & live_local_mask) != 0u64) {
+                true -> RES_ERR_LIVE_CONFLICT,
+                false -> RES_OK
+            }
+        },
+        true -> {
+            let e: ResidentEntry = entries[idx];
+            let cid: u64 = e.claim_id;
+            transition (!e.is_vacant && e.has_claim && cid < 32u64) {
+                false -> check_claims_loop(entries, idx + 1u64, installed_mask, live_local_mask),
+                true -> {
+                    transition (bit_get(installed_mask, cid)) {
+                        true -> RES_ERR_DUPLICATE_CLAIM,
+                        false -> check_claims_loop(entries, idx + 1u64, bit_set(installed_mask, cid), live_local_mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Contents::check_claims`.
+public machine check_resident_claims(
+    entries: @[ResidentEntry],
+    live_local_claims_mask: u64
+) -> u64 {
+    transition (entries.length == 0u64) {
+        true -> RES_OK,
+        false -> check_claims_loop(entries, 0u64, 0u64, live_local_claims_mask)
+    }
+}
+
+machine expose_loop(
+    entries: @[ResidentEntry],
+    idx: u64,
+    target_owner: u64,
+    target_path_id: u64,
+    target_exact: bool
+) -> u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx < entries.length) {
+        false -> RES_OK,
+        true -> {
+            let e: ResidentEntry = entries[idx];
+            let aliases: bool = e.slot.owner_place == target_owner && (!e.slot.owner_exact || !target_exact || e.slot.owner_path_id == target_path_id);
+            transition (aliases && e.is_vacant) {
+                true -> RES_ERR_UNRESTORED,
+                false -> expose_loop(entries, idx + 1u64, target_owner, target_path_id, target_exact)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Contents::expose` vacancy refusal.
+public machine resident_expose_check(
+    entries: @[ResidentEntry],
+    target_owner: u64,
+    target_path_id: u64,
+    target_exact: bool
+) -> u64 {
+    transition (entries.length == 0u64) {
+        true -> RES_OK,
+        false -> expose_loop(entries, 0u64, target_owner, target_path_id, target_exact)
+    }
+}
+
+/// 1:1 port of `Analysis::resident_operation` schema, exclusivity, vacancy,
+/// copyability, linear/discardability, and nominal-wrapper validation gates.
+public machine check_resident_operation(
+    spec: ResidentOpSpec
+) -> u64 {
+    transition (spec.slot_carrier != spec.accessor_carrier || !spec.first_field_matches || !spec.tail_indices_only) {
+        true -> RES_ERR_MALFORMED_SCHEMA,
+        false -> {
+            transition (spec.access_kind != ACCESS_READ && !spec.target_exclusive) {
+                true -> RES_ERR_NON_EXCLUSIVE,
+                false -> {
+                    transition (spec.slot_vacant && spec.access_kind != ACCESS_WRITE) {
+                        true -> RES_ERR_VACANT_USE,
+                        false -> {
+                            transition (spec.access_kind == ACCESS_READ && !spec.value_copyable) {
+                                true -> RES_ERR_NOT_COPYABLE,
+                                false -> {
+                                    transition (!spec.slot_vacant && spec.settled && spec.access_kind == ACCESS_WRITE) {
+                                        true -> {
+                                            transition (spec.value_is_linear) {
+                                                true -> RES_ERR_LINEAR_REPLACE,
+                                                false -> {
+                                                    transition (!spec.value_discardable) {
+                                                        true -> RES_ERR_NONDISCARDABLE,
+                                                        false -> RES_OK
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (spec.access_kind == ACCESS_TAKE && !spec.nominal_ancestors_ok) {
+                                                true -> RES_ERR_NOMINAL_WRAPPER,
+                                                false -> RES_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
