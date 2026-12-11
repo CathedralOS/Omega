@@ -113,7 +113,7 @@ impl TerminalExecution<'_> {
             Some(_) => return Err(malformed()),
         };
         let types = self.structural_types();
-        let member = observed_field_declaration(types.values(), declared_parent, namespace, field)
+        let member = observed_field_declaration(types, declared_parent, namespace, field)
             .ok_or(malformed())?;
         let sites = self.program.package_sites()?;
         let matches_field = if sites
@@ -139,8 +139,8 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if let Some(view) = view {
-            let carrier = record_field_carrier(types.values(), declared_parent, namespace)
-                .ok_or(malformed())?;
+            let carrier =
+                record_field_carrier(types, declared_parent, namespace).ok_or(malformed())?;
             let mut logical = carrier.path;
             logical.push(StructuralPathSegment::Field(member.identity));
             let (storage, scalar_type, _) = self.aggregate_view_primitive_access(
@@ -592,25 +592,19 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            let projection = terminal_semantics::structural_window_projection(
-                self.structural_types().values(),
-                declared_type,
-                path,
-                field,
-            )
-            .ok_or(malformed())?;
+            let types = self.structural_types();
+            let projection =
+                terminal_semantics::structural_window_projection(types, declared_type, path, field)
+                    .ok_or(malformed())?;
             if !terminal_semantics::projection_stays_in_inline_storage(
-                self.structural_types().values(),
+                types,
                 declared_type,
                 &projection.path,
             ) {
                 return Err(malformed());
             }
-            let selected = crate::engine::custody::project_structural_value(
-                &self.structural_types(),
-                home,
-                &projection.path,
-            )?;
+            let selected =
+                crate::engine::custody::project_structural_value(&types, home, &projection.path)?;
             (
                 home.clone(),
                 ResolvedStructuralWindow {
@@ -963,7 +957,7 @@ impl TerminalExecution<'_> {
                 )
             };
         let mut projection = terminal_semantics::structural_window_projection(
-            self.structural_types().values(),
+            self.structural_types(),
             root_type,
             declared_path,
             field,
@@ -1007,7 +1001,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let projection = terminal_semantics::structural_window_projection(
-            self.structural_types().values(),
+            self.structural_types(),
             self.live_structural_type(root)?,
             declared_path,
             field,

@@ -37,11 +37,10 @@ impl TerminalExecution<'_> {
             Some(_) => return Err(malformed()),
         };
         let mut parent = StructuralRuntimePlace::from(structural_value);
-        if let Some(carrier) = terminal_semantics::case_payload_carrier(
-            self.structural_types().values(),
-            structural_value.structural_type,
-            path,
-        ) {
+        let types = self.structural_types();
+        if let Some(carrier) =
+            terminal_semantics::case_payload_carrier(types, structural_value.structural_type, path)
+        {
             parent.path.extend(carrier.path);
             let contents = self.require_case(&parent)?;
             if contents.structural_type != carrier.sum || contents.case != carrier.case {
@@ -49,12 +48,8 @@ impl TerminalExecution<'_> {
             }
             return Ok(StructuralScalarRuntimeField::case_payload(parent, field));
         }
-        let carrier = record_field_carrier(
-            self.structural_types().values(),
-            structural_value.structural_type,
-            path,
-        )
-        .ok_or(malformed())?;
+        let carrier = record_field_carrier(types, structural_value.structural_type, path)
+            .ok_or(malformed())?;
         parent.path.extend(carrier.path);
         // A projected nominal owner may have different field IDs on the stored
         // concrete record. Its retained home identifies the actual backing row.
@@ -146,13 +141,9 @@ impl TerminalExecution<'_> {
             }
             None => structural_value.structural_type,
         };
-        let declaration = observed_field_declaration(
-            self.structural_types().values(),
-            declared_root,
-            path,
-            field,
-        )
-        .ok_or(malformed())?;
+        let types = self.structural_types();
+        let declaration =
+            observed_field_declaration(types, declared_root, path, field).ok_or(malformed())?;
         if declaration.field_type.scalar_type() != Some(scalar_type) {
             return Err(malformed());
         }
@@ -161,7 +152,7 @@ impl TerminalExecution<'_> {
             selected.extend_from_slice(path);
             selected.push(CanonicalStructuralPathSegment::Field(field));
             let physical = terminal_semantics::canonical_structural_storage_path(
-                self.structural_types().values(),
+                types,
                 declared_root,
                 &selected,
             )
@@ -170,9 +161,7 @@ impl TerminalExecution<'_> {
             return self.read_primitive_storage(source, storage, actual, scalar_type, shared);
         }
         if let Some(view) = view {
-            let carrier =
-                record_field_carrier(self.structural_types().values(), declared_root, path)
-                    .ok_or(malformed())?;
+            let carrier = record_field_carrier(types, declared_root, path).ok_or(malformed())?;
             let mut logical = carrier.path;
             logical.push(StructuralPathSegment::Field(declaration.identity));
             let (storage, logical_scalar, shared_view) = self.aggregate_view_primitive_access(

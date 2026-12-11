@@ -37,15 +37,12 @@ impl TerminalExecution<'_> {
             destination_types: self.structural_types(),
             destination_identities: &self.program.catalogs.identities,
         };
-        let (path, _) = terminal_semantics::canonical_static_projection(
-            child.structural_types().values(),
-            source,
-            path,
-        )
-        .ok_or(malformed())?;
+        let (path, _) =
+            terminal_semantics::canonical_static_projection(child.structural_types(), source, path)
+                .ok_or(malformed())?;
         let (path, _, leaf) = mapping.rehome_path(source, destination, &path)?;
         let storage = terminal_semantics::canonical_structural_storage_path(
-            self.structural_types().values(),
+            self.structural_types(),
             destination,
             &path,
         )

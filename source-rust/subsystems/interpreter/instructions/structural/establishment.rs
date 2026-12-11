@@ -294,7 +294,7 @@ impl TerminalExecution<'_> {
                 StructuralRuntimePlace {
                     opaque_identity: view.opaque_identity,
                     path: terminal_semantics::canonical_structural_storage_path(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         referent,
                         path,
                     )
@@ -654,7 +654,7 @@ impl TerminalExecution<'_> {
         let result = operation.result.structural().ok_or(malformed())?;
         if !matches!(result.multiplicity, nonlinear_multiplicity_pair_pattern!())
             || !terminal_semantics::zeroed_projected_byte_qualifications_hold(
-                self.structural_types().values(),
+                self.structural_types(),
                 self.program.catalogs.types.structural_domains.iter(),
                 result.structural_type,
                 &result.projected_qualifications,

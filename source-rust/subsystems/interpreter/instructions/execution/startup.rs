@@ -274,7 +274,7 @@ impl<'artifact> TerminalExecution<'artifact> {
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
         let types = self.structural_types();
         if !terminal_semantics::projection_stays_in_inline_storage(
-            types.values(),
+            types,
             root.structural_type,
             path,
         ) {

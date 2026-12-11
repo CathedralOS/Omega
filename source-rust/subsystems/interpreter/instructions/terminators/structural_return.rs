@@ -226,10 +226,11 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             self.validate_complete_owned_value_claims(*source, value.structural_type, &[])?;
+            let types = self.structural_types();
             let borrowed_descriptor = signature.multiplicity == StructuralMultiplicity::Affine
                 && signature.qualifications.is_empty()
                 && terminal_semantics::view_descriptor_projected_qualifications(
-                    self.structural_types().values(),
+                    types,
                     signature.structural_type,
                     &signature.projected_qualifications,
                 )
@@ -240,7 +241,7 @@ impl TerminalExecution<'_> {
                 && active_returned_claims.is_empty()
                 && value.qualifications.is_empty()
                 && terminal_semantics::view_descriptor_projected_qualifications(
-                    self.structural_types().values(),
+                    types,
                     value.structural_type,
                     &value.projected_qualifications,
                 )
@@ -252,12 +253,9 @@ impl TerminalExecution<'_> {
                     .is_some_and(|parameter| {
                         parameter.access == StructuralAccess::MutableBorrow
                             && parameter.multiplicity == StructuralMultiplicity::Unrestricted
-                            && terminal_semantics::view_descriptor_parameter(
-                                parameter,
-                                self.structural_types().values(),
-                            )
+                            && terminal_semantics::view_descriptor_parameter(parameter, types)
                             && terminal_semantics::borrowed_referent_presentation(
-                                self.structural_types().values(),
+                                types,
                                 parameter.structural_type,
                                 signature.structural_type,
                             ) == Some(
@@ -265,7 +263,7 @@ impl TerminalExecution<'_> {
                             )
                             && parameter.qualifications.is_empty()
                             && terminal_semantics::view_descriptor_projected_qualifications(
-                                self.structural_types().values(),
+                                types,
                                 parameter.structural_type,
                                 &parameter.projected_qualifications,
                             )
@@ -273,8 +271,7 @@ impl TerminalExecution<'_> {
                 && (element_view
                     .as_ref()
                     .is_some_and(|view| view.access() == StructuralAccess::MutableBorrow)
-                    || (self
-                        .structural_types()
+                    || (types
                         .get(&signature.structural_type)
                         .is_some_and(|declaration| declaration.shape.is_borrowed_byte_view())
                         && matches!(byte_sequence, Some(ref binding) if binding.access() == StructuralAccess::MutableBorrow

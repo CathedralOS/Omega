@@ -311,7 +311,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     }
                                     OperationKind::FixedArrayLength { .. } => {
                                         let machine = self.program.machine(self.current_machine)?;
-                                        let length = terminal_semantics::fixed_array_length(self.structural_types().values(), machine, operation)
+                                        let length = terminal_semantics::fixed_array_length(self.structural_types(), machine, operation)
                                             .ok().and_then(terminal_psi::ArrayExtent::literal)
                                             .ok_or(crate::boundary::errors::malformed())?;
                                         let result = operation.result.expect_scalar();
