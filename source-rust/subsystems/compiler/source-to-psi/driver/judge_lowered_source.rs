@@ -497,6 +497,10 @@ impl SourcePublication {
     /// Finish lowering the closure settlement kept, as `lower_product` would.
     pub fn complete_lowering(
         closure: LoweredRosterClosure<'_>,
+        synchronization_providers: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            semantic_vocabulary::MachineId,
+        )>,
         timings: &mut CompileTimings,
     ) -> LoweredSourcePublication {
         let closure_instructions = timings.is_enabled().then(|| {
@@ -507,7 +511,11 @@ impl SourcePublication {
         timings
             .record_result_counted(
                 stages::LOWER,
-                || Ok::<_, std::convert::Infallible>(closure.complete_with_mutable_stubs()),
+                || {
+                    Ok::<_, std::convert::Infallible>(
+                        closure.complete_with_mutable_stubs(synchronization_providers),
+                    )
+                },
                 |result| match (closure_instructions, result) {
                     (Some(prior), Ok(lowered)) => {
                         let extra = lowered

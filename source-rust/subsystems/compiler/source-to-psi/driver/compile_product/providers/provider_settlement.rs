@@ -9,6 +9,7 @@ use checked_program_to_psi::{
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
+use semantic_vocabulary::{BoundaryMachineId, MachineId};
 
 #[cfg(test)]
 mod tests;
@@ -89,7 +90,10 @@ pub(in super::super) enum ProviderWork {
 #[derive(Debug)]
 pub(in super::super) enum LoweredWork {
     /// Proceed with the scanned work.
-    Settle(ProviderWork),
+    Settle {
+        work: ProviderWork,
+        synchronization_providers: Vec<(BoundaryMachineId, MachineId)>,
+    },
     /// Targets did not match the predicted defaults; discard this source and
     /// resolve from an unprepared source instead.
     Mispredicted,
@@ -102,6 +106,7 @@ struct ProviderScan {
     chosen_layouts: Vec<ChosenDefaultLayout>,
     /// True if every target walk succeeded (failed walks cannot confirm predictions).
     every_target_walked: bool,
+    synchronization_providers: Vec<(BoundaryMachineId, MachineId)>,
 }
 
 /// Shared view over a lowered or checked Product's requirements and declarations.
@@ -236,6 +241,7 @@ fn scan_provider_work(
     let mut unprepared = Vec::new();
     let mut chosen_layouts = Vec::new();
     let mut every_target_walked = true;
+    let mut synchronization_providers = None::<Vec<_>>;
     for profile in targets {
         let Ok(supply) = demand.prepare(
             source,
@@ -248,6 +254,17 @@ fn scan_provider_work(
             every_target_walked = false;
             continue;
         };
+        let selected = supply
+            .requirements()
+            .iter()
+            .filter_map(|requirement| {
+                Some((requirement.reached.boundary, requirement.realization?))
+            })
+            .collect::<Vec<_>>();
+        match &mut synchronization_providers {
+            Some(shared) => shared.retain(|selection| selected.binary_search(selection).is_ok()),
+            None => synchronization_providers = Some(selected),
+        }
         for requirement in supply.requirements() {
             let Some(supply) = requirement.chosen() else {
                 continue;
@@ -326,6 +343,11 @@ fn scan_provider_work(
         work,
         chosen_layouts,
         every_target_walked,
+        synchronization_providers: if every_target_walked {
+            synchronization_providers.unwrap_or_default()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -359,7 +381,10 @@ pub(in super::super) fn next_provider_work_from_lowered(
         if source.predicted {
             return Ok(LoweredWork::Mispredicted);
         }
-        return Ok(LoweredWork::Settle(ProviderWork::Complete));
+        return Ok(LoweredWork::Settle {
+            work: ProviderWork::Complete,
+            synchronization_providers: Vec::new(),
+        });
     };
     let roster = source.lowered.roster();
     let trees = source.lowered.source().trees();
@@ -383,7 +408,10 @@ pub(in super::super) fn next_provider_work_from_lowered(
     if source.predicted && !confirmed {
         return Ok(LoweredWork::Mispredicted);
     }
-    Ok(LoweredWork::Settle(scan.work))
+    Ok(LoweredWork::Settle {
+        work: scan.work,
+        synchronization_providers: scan.synchronization_providers,
+    })
 }
 
 /// Scans target provider choices from an accepted Product. Chosen checked

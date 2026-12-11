@@ -24,6 +24,7 @@ pub(super) fn lower_roster_concrete_witnesses(
 ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
     Ok(lower_roster_closure_demanded(roster, &typed, None)?.finish(
         crate::compilation::MutableStubMode::Except(concrete_witnesses),
+        Vec::new(),
     ))
 }
 
@@ -115,18 +116,31 @@ impl<'source> LoweredRosterClosure<'source> {
     /// result to its source and roster. This is the lowered program
     /// [`crate::RosterLowering`] produces for the same roster.
     pub fn complete(self) -> LoweredSourcePublication {
-        self.finish(crate::compilation::MutableStubMode::None)
+        self.finish(crate::compilation::MutableStubMode::None, Vec::new())
     }
 
     /// The Product driver can retry this roster with concrete mutable callees
     /// when the conservative requirement lacks facts the witness needs.
-    pub fn complete_with_mutable_stubs(self) -> LoweredSourcePublication {
-        self.finish(crate::compilation::MutableStubMode::All)
+    pub fn complete_with_mutable_stubs(
+        self,
+        synchronization_providers: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            semantic_vocabulary::MachineId,
+        )>,
+    ) -> LoweredSourcePublication {
+        self.finish(
+            crate::compilation::MutableStubMode::All,
+            synchronization_providers,
+        )
     }
 
     fn finish(
         self,
         mutable_stubs: crate::compilation::MutableStubMode<'_>,
+        synchronization_providers: Vec<(
+            semantic_vocabulary::BoundaryMachineId,
+            semantic_vocabulary::MachineId,
+        )>,
     ) -> LoweredSourcePublication {
         let publication = terminal_codec::TerminalPublication::Portable;
         let purpose = if self.roster.inspection_root.is_some() {
@@ -134,10 +148,16 @@ impl<'source> LoweredRosterClosure<'source> {
         } else {
             terminal_check_tables::RootPurpose::Execution
         };
+        let mut completed = self.prepared.complete(purpose, mutable_stubs);
+        if let terminal_check_tables::TerminalCompilation::Prepared(prepared) =
+            &mut completed.program
+        {
+            prepared.synchronization_providers = synchronization_providers;
+        }
         crate::compilation::bind_source(
             self.owner.clone(),
             publication,
-            self.prepared.complete(purpose, mutable_stubs),
+            completed,
             Some(self.roster),
         )
     }
