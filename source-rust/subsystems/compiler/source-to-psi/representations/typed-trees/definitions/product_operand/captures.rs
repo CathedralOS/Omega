@@ -51,7 +51,6 @@ impl TypedTrees {
             .application
             .as_ref()
             .ok_or_else(|| unserved("selected provider lost its static arguments"))?;
-        let arguments = tuple.arguments.clone();
         let encoding = applied_index_identity(
             self,
             IndexIdentityArgument::StaticArgument(argument),
@@ -63,12 +62,15 @@ impl TypedTrees {
         let definition = self
             .conformance_by_symbol(declaration)
             .ok_or_else(|| unserved("selected provider lost its implementation declaration"))?;
-        let parameters = self.conformance_type_parameters(definition).to_vec();
-        if !tuple.lifetime_arguments.is_empty() || parameters.len() != arguments.len() {
+        if !tuple.lifetime_arguments.is_empty()
+            || self.conformance_type_parameters(definition).len() != tuple.arguments.len()
+        {
             return Err(unserved(
                 "selected provider arguments differ from its declared parameters",
             ));
         }
+        let arguments = tuple.arguments.clone();
+        let parameters = self.conformance_type_parameters(definition).to_vec();
         let mut operands = Vec::with_capacity(parameters.len());
         let mut type_arguments = Vec::new();
         let mut const_arguments = Vec::new();
@@ -89,29 +91,8 @@ impl TypedTrees {
                     use application_identity::const_value::{
                         CanonicalConstIdentity, CanonicalConstValue,
                     };
-                    let value = match value {
-                        Value::QualifiedScalar { scalar, .. } => match scalar.as_ref() {
-                            Value::Integer(literal) => CanonicalConstIdentity::integer(
-                                literal
-                                    .landing()
-                                    .ok_or_else(|| {
-                                        unserved("selected provider integer has no carrier")
-                                    })?
-                                    .landed_type,
-                                literal.value_bignum().ok_or_else(|| {
-                                    unserved("selected provider integer has no value")
-                                })?,
-                            ),
-                            Value::Boolean(value) => {
-                                CanonicalConstValue::boolean(*value).identity()
-                            }
-                            _ => {
-                                return Err(unserved(
-                                    "selected provider qualified scalar is neither integer nor bool",
-                                ));
-                            }
-                        },
-                        Value::Integer(literal) => CanonicalConstIdentity::integer(
+                    let decode_integer = |literal: &numeric_literals::IntegerLiteral| {
+                        Ok(CanonicalConstIdentity::integer(
                             literal
                                 .landing()
                                 .ok_or_else(|| {
@@ -121,7 +102,21 @@ impl TypedTrees {
                             literal.value_bignum().ok_or_else(|| {
                                 unserved("selected provider integer has no value")
                             })?,
-                        ),
+                        ))
+                    };
+                    let value = match value {
+                        Value::QualifiedScalar { scalar, .. } => match scalar.as_ref() {
+                            Value::Integer(literal) => decode_integer(literal)?,
+                            Value::Boolean(value) => {
+                                CanonicalConstValue::boolean(*value).identity()
+                            }
+                            _ => {
+                                return Err(unserved(
+                                    "selected provider qualified scalar is neither integer nor bool",
+                                ));
+                            }
+                        },
+                        Value::Integer(literal) => decode_integer(literal)?,
                         Value::Boolean(value) => CanonicalConstValue::boolean(*value).identity(),
                         Value::Aggregate { value, .. } => value.identity(),
                         Value::SourceExpression { .. } => {

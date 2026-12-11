@@ -123,24 +123,28 @@ impl ProductInputSelection {
                         false
                     }
                 }
-                let mut inputs = Inputs {
-                    target: *reference,
-                    found: false,
-                    types: Default::default(),
-                    expressions: Default::default(),
-                };
-                crate::source_state::references::visit_static_argument(
-                    program,
-                    &mut inputs,
-                    actual,
-                );
-                if !inputs.found {
-                    return Err(
-                        "Product type selection is not a retained input of its actual argument",
+                if !(actual.type_reference == *reference
+                    && program.contains_type_reference(*reference))
+                {
+                    let mut inputs = Inputs {
+                        target: *reference,
+                        found: false,
+                        types: Default::default(),
+                        expressions: Default::default(),
+                    };
+                    crate::source_state::references::visit_static_argument(
+                        program,
+                        &mut inputs,
+                        actual,
                     );
-                }
-                if !program.contains_type_reference(*reference) {
-                    return Err("Product input selection has a foreign type reference");
+                    if !inputs.found {
+                        return Err(
+                            "Product type selection is not a retained input of its actual argument",
+                        );
+                    }
+                    if !program.contains_type_reference(*reference) {
+                        return Err("Product input selection has a foreign type reference");
+                    }
                 }
                 match (
                     slot,
