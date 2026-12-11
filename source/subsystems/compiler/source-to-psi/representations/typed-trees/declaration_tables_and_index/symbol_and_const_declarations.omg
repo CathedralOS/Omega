@@ -1,0 +1,385 @@
+/*
+    1:1 Omega port of `symbol_declarations.rs` and `const_declarations.rs` over
+    the shared `flat_handle_index.omg` open-addressed flat handle index.
+*/
+
+use flat_handle_index.omg as handle_index;
+
+public data SymbolIndexCounts [copy] {
+    inserted: bool;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+}
+
+public data ConstIndexCounts [copy] {
+    inserted: bool;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+    evaluation_entry_count: u64;
+    evaluation_overflow_used: u64;
+}
+
+public data ConstRemoveCounts [copy] {
+    removed_symbol: bool;
+    removed_evaluation_entry: bool;
+    symbol_entry_count: u64;
+    evaluation_entry_count: u64;
+}
+
+// =========================================================================
+// SymbolDeclarationTable operations (1:1 with `symbol_declarations.rs`)
+// =========================================================================
+
+public machine record_symbol_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    declaration_symbol: |handle_index|::ArenaHandle,
+    declaration_handle: |handle_index|::ArenaHandle
+) -> SymbolIndexCounts
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+{
+    match |handle_index|::is_valid_handle(declaration_symbol) {
+        false -> SymbolIndexCounts {
+                inserted: true,
+                symbol_entry_count: symbol_entry_count,
+                symbol_overflow_used: symbol_overflow_used
+            },
+        true -> {
+            let outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                symbol_overflow_used,
+                declaration_symbol.arena_index,
+                declaration_symbol.generation,
+                declaration_handle
+            );
+            SymbolIndexCounts {
+                inserted: outcome.inserted,
+                symbol_entry_count: outcome.entry_count,
+                symbol_overflow_used: outcome.overflow_used
+            }
+        }
+    }
+}
+
+public machine reindex_symbol_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    declaration_handle: |handle_index|::ArenaHandle,
+    previous_symbol: |handle_index|::ArenaHandle,
+    updated_symbol: |handle_index|::ArenaHandle
+) -> SymbolIndexCounts
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+{
+    match |handle_index|::handles_equal(previous_symbol, updated_symbol) {
+        true -> SymbolIndexCounts {
+                inserted: true,
+                symbol_entry_count: symbol_entry_count,
+                symbol_overflow_used: symbol_overflow_used
+            },
+        false ->
+            match |handle_index|::is_valid_handle(previous_symbol) {
+                true -> {
+                    let remove_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        symbol_entry_count,
+                        previous_symbol.arena_index,
+                        previous_symbol.generation,
+                        declaration_handle
+                    );
+                    record_symbol_declaration(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        remove_outcome.entry_count,
+                        symbol_overflow_used,
+                        updated_symbol,
+                        declaration_handle
+                    )
+                },
+                false ->
+                    record_symbol_declaration(
+                        symbol_entries,
+                        symbol_buckets,
+                        symbol_overflow,
+                        symbol_entry_count,
+                        symbol_overflow_used,
+                        updated_symbol,
+                        declaration_handle
+                    )
+            }
+    }
+}
+
+public machine first_symbol_declaration_position(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    declaration_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::RosterOffsetMatch {
+    match |handle_index|::is_valid_handle(declaration_symbol) {
+        false -> |handle_index|::RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        true ->
+            |handle_index|::first_roster_position_for_key(
+                symbol_entries,
+                symbol_buckets,
+                symbol_overflow,
+                symbol_entry_count,
+                declaration_symbol.arena_index,
+                declaration_symbol.generation,
+                roster
+            )
+    }
+}
+
+// =========================================================================
+// ConstDeclarationTable operations (1:1 with `const_declarations.rs`)
+// =========================================================================
+
+public machine record_const_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    evaluation_entries: @mutable [|handle_index|::HandleIndexEntry],
+    evaluation_buckets: @mutable [u32],
+    evaluation_overflow: @mutable [|handle_index|::ArenaHandle],
+    evaluation_entry_count: u64,
+    evaluation_overflow_used: u64,
+    declaration_symbol: |handle_index|::ArenaHandle,
+    evaluation_entry_handle: |handle_index|::ArenaHandle,
+    declaration_handle: |handle_index|::ArenaHandle
+) -> ConstIndexCounts
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    requires evaluation_entry_count <= evaluation_entries.length
+    requires evaluation_overflow_used <= evaluation_overflow.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+    ensures result.evaluation_entry_count <= evaluation_entries.length
+    ensures result.evaluation_overflow_used <= evaluation_overflow.length
+{
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        symbol_overflow_used,
+        declaration_symbol.arena_index,
+        declaration_symbol.generation,
+        declaration_handle
+    );
+    match |handle_index|::is_valid_handle(evaluation_entry_handle) {
+        false ->
+            ConstIndexCounts {
+                inserted: symbol_outcome.inserted,
+                symbol_entry_count: symbol_outcome.entry_count,
+                symbol_overflow_used: symbol_outcome.overflow_used,
+                evaluation_entry_count: evaluation_entry_count,
+                evaluation_overflow_used: evaluation_overflow_used
+            },
+        true -> {
+            let evaluation_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                evaluation_entries,
+                evaluation_buckets,
+                evaluation_overflow,
+                evaluation_entry_count,
+                evaluation_overflow_used,
+                evaluation_entry_handle.arena_index,
+                evaluation_entry_handle.generation,
+                declaration_handle
+            );
+            ConstIndexCounts {
+                inserted: symbol_outcome.inserted && evaluation_outcome.inserted,
+                symbol_entry_count: symbol_outcome.entry_count,
+                symbol_overflow_used: symbol_outcome.overflow_used,
+                evaluation_entry_count: evaluation_outcome.entry_count,
+                evaluation_overflow_used: evaluation_outcome.overflow_used
+            }
+        }
+    }
+}
+
+public machine remove_const_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    evaluation_entries: @mutable [|handle_index|::HandleIndexEntry],
+    evaluation_buckets: @mutable [u32],
+    evaluation_overflow: @mutable [|handle_index|::ArenaHandle],
+    evaluation_entry_count: u64,
+    declaration_symbol: |handle_index|::ArenaHandle,
+    evaluation_entry_handle: |handle_index|::ArenaHandle,
+    declaration_handle: |handle_index|::ArenaHandle
+) -> ConstRemoveCounts
+    requires symbol_entry_count <= symbol_entries.length
+    requires evaluation_entry_count <= evaluation_entries.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.evaluation_entry_count <= evaluation_entries.length
+{
+    let symbol_remove: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        declaration_symbol.arena_index,
+        declaration_symbol.generation,
+        declaration_handle
+    );
+    match |handle_index|::is_valid_handle(evaluation_entry_handle) {
+        false ->
+            ConstRemoveCounts {
+                removed_symbol: symbol_remove.removed,
+                removed_evaluation_entry: false,
+                symbol_entry_count: symbol_remove.entry_count,
+                evaluation_entry_count: evaluation_entry_count
+            },
+        true -> {
+            let evaluation_remove: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                evaluation_entries,
+                evaluation_buckets,
+                evaluation_overflow,
+                evaluation_entry_count,
+                evaluation_entry_handle.arena_index,
+                evaluation_entry_handle.generation,
+                declaration_handle
+            );
+            ConstRemoveCounts {
+                removed_symbol: symbol_remove.removed,
+                removed_evaluation_entry: evaluation_remove.removed,
+                symbol_entry_count: symbol_remove.entry_count,
+                evaluation_entry_count: evaluation_remove.entry_count
+            }
+        }
+    }
+}
+
+public machine reindex_const_evaluation_entry(
+    evaluation_entries: @mutable [|handle_index|::HandleIndexEntry],
+    evaluation_buckets: @mutable [u32],
+    evaluation_overflow: @mutable [|handle_index|::ArenaHandle],
+    evaluation_entry_count: u64,
+    evaluation_overflow_used: u64,
+    declaration_handle: |handle_index|::ArenaHandle,
+    previous_evaluation_entry: |handle_index|::ArenaHandle,
+    updated_evaluation_entry: |handle_index|::ArenaHandle
+) -> SymbolIndexCounts
+    requires evaluation_entry_count <= evaluation_entries.length
+    requires evaluation_overflow_used <= evaluation_overflow.length
+    ensures result.symbol_entry_count <= evaluation_entries.length
+    ensures result.symbol_overflow_used <= evaluation_overflow.length
+{
+    match |handle_index|::handles_equal(previous_evaluation_entry, updated_evaluation_entry) {
+        true -> SymbolIndexCounts {
+                inserted: true,
+                symbol_entry_count: evaluation_entry_count,
+                symbol_overflow_used: evaluation_overflow_used
+            },
+        false ->
+            match |handle_index|::is_valid_handle(previous_evaluation_entry) {
+                true -> {
+                    let remove_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+                        evaluation_entries,
+                        evaluation_buckets,
+                        evaluation_overflow,
+                        evaluation_entry_count,
+                        previous_evaluation_entry.arena_index,
+                        previous_evaluation_entry.generation,
+                        declaration_handle
+                    );
+                    record_symbol_declaration(
+                        evaluation_entries,
+                        evaluation_buckets,
+                        evaluation_overflow,
+                        remove_outcome.entry_count,
+                        evaluation_overflow_used,
+                        updated_evaluation_entry,
+                        declaration_handle
+                    )
+                },
+                false ->
+                    record_symbol_declaration(
+                        evaluation_entries,
+                        evaluation_buckets,
+                        evaluation_overflow,
+                        evaluation_entry_count,
+                        evaluation_overflow_used,
+                        updated_evaluation_entry,
+                        declaration_handle
+                    )
+            }
+    }
+}
+
+public machine first_const_position_for_symbol(
+    symbol_entries: @[|handle_index|::HandleIndexEntry],
+    symbol_buckets: @[u32],
+    symbol_overflow: @[|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    roster: |handle_index|::HandleSpanWindow,
+    declaration_symbol: |handle_index|::ArenaHandle
+) -> |handle_index|::RosterOffsetMatch {
+    |handle_index|::first_roster_position_for_key(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        declaration_symbol.arena_index,
+        declaration_symbol.generation,
+        roster
+    )
+}
+
+public machine count_const_handles_for_evaluation_entry(
+    evaluation_entries: @[|handle_index|::HandleIndexEntry],
+    evaluation_buckets: @[u32],
+    evaluation_entry_count: u64,
+    evaluation_entry_handle: |handle_index|::ArenaHandle
+) -> u64 {
+    |handle_index|::count_handles_for_key(
+        evaluation_entries,
+        evaluation_buckets,
+        evaluation_entry_count,
+        evaluation_entry_handle.arena_index,
+        evaluation_entry_handle.generation
+    )
+}
+
+public machine const_handle_for_evaluation_entry_at(
+    evaluation_entries: @[|handle_index|::HandleIndexEntry],
+    evaluation_buckets: @[u32],
+    evaluation_overflow: @[|handle_index|::ArenaHandle],
+    evaluation_entry_count: u64,
+    evaluation_entry_handle: |handle_index|::ArenaHandle,
+    handle_position: u64
+) -> |handle_index|::ArenaHandle {
+    |handle_index|::handle_at_key_position(
+        evaluation_entries,
+        evaluation_buckets,
+        evaluation_overflow,
+        evaluation_entry_count,
+        evaluation_entry_handle.arena_index,
+        evaluation_entry_handle.generation,
+        handle_position
+    )
+}

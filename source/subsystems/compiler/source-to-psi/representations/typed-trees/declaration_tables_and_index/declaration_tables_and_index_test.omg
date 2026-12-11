@@ -1,0 +1,454 @@
+use flat_handle_index.omg as handle_index;
+use symbol_and_const_declarations.omg as declarations;
+
+public trait DeclarationTablesAndIndexTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_flat_handle_index_ordering_collisions_and_backward_shift()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+    mutable entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable overflow_handles: [|handle_index|::ArenaHandle; 16] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable buckets[..]);
+
+    let first_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 5u32, generation: 1u32 };
+    let second_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 12u32, generation: 1u32 };
+    let third_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 8u32, generation: 1u32 };
+    let fourth_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 20u32, generation: 1u32 };
+    let fifth_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 21u32, generation: 1u32 };
+    let sixth_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 22u32, generation: 1u32 };
+
+    // Insert three handles under key (10, 1) out of order and verify ascending arena_index order.
+    let step_one: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        0u64,
+        0u64,
+        10u32,
+        1u32,
+        second_handle
+    );
+    require_true(step_one.inserted && step_one.entry_count == 1u64 && step_one.overflow_used == 0u64);
+
+    let step_two: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_one.entry_count,
+        step_one.overflow_used,
+        10u32,
+        1u32,
+        first_handle
+    );
+    require_true(step_two.inserted && step_two.entry_count == 1u64 && step_two.overflow_used == 2u64);
+
+    let step_three: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_two.entry_count,
+        step_two.overflow_used,
+        10u32,
+        1u32,
+        third_handle
+    );
+    require_true(step_three.inserted && step_three.entry_count == 1u64 && step_three.overflow_used == 5u64);
+
+    // Duplicate handle insert is a no-op.
+    let step_duplicate: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_three.entry_count,
+        step_three.overflow_used,
+        10u32,
+        1u32,
+        third_handle
+    );
+    require_true(step_duplicate.inserted && step_duplicate.entry_count == 1u64 && step_duplicate.overflow_used == 5u64);
+
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], step_duplicate.entry_count, 10u32, 1u32) == 3u64);
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], step_duplicate.entry_count, 10u32, 1u32, 0u64),
+        first_handle
+    ));
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], step_duplicate.entry_count, 10u32, 1u32, 1u64),
+        third_handle
+    ));
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], step_duplicate.entry_count, 10u32, 1u32, 2u64),
+        second_handle
+    ));
+
+    // Insert additional keys to exercise probe chains and backward-shift deletion.
+    let step_four: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_duplicate.entry_count,
+        step_duplicate.overflow_used,
+        11u32,
+        1u32,
+        fourth_handle
+    );
+    let step_five: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_four.entry_count,
+        step_four.overflow_used,
+        12u32,
+        1u32,
+        fifth_handle
+    );
+    let step_six: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_five.entry_count,
+        step_five.overflow_used,
+        13u32,
+        1u32,
+        sixth_handle
+    );
+    require_true(step_six.inserted && step_six.entry_count == 4u64);
+
+    // Remove middle single-handle key and verify every other key remains reachable.
+    let removed_middle: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        step_six.entry_count,
+        11u32,
+        1u32,
+        fourth_handle
+    );
+    require_true(removed_middle.removed && removed_middle.entry_count == 3u64);
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], removed_middle.entry_count, 11u32, 1u32) == 0u64);
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], removed_middle.entry_count, 12u32, 1u32) == 1u64);
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], removed_middle.entry_count, 13u32, 1u32) == 1u64);
+
+    // Demote multi-handle bucket back to inline primary_handle, then remove completely.
+    let removed_one: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        removed_middle.entry_count,
+        10u32,
+        1u32,
+        third_handle
+    );
+    let removed_two: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        removed_one.entry_count,
+        10u32,
+        1u32,
+        first_handle
+    );
+    require_true(removed_two.removed && removed_two.entry_count == 3u64);
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], removed_two.entry_count, 10u32, 1u32) == 1u64);
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], removed_two.entry_count, 10u32, 1u32, 0u64),
+        second_handle
+    ));
+
+    let removed_last: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow_handles[..],
+        removed_two.entry_count,
+        10u32,
+        1u32,
+        second_handle
+    );
+    require_true(removed_last.removed && removed_last.entry_count == 2u64);
+    require_true(|handle_index|::count_handles_for_key(@entries[..], @buckets[..], removed_last.entry_count, 10u32, 1u32) == 0u64);
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], removed_last.entry_count, 12u32, 1u32, 0u64),
+        fifth_handle
+    ));
+    require_true(|handle_index|::handles_equal(
+        |handle_index|::handle_at_key_position(@entries[..], @buckets[..], @overflow_handles[..], removed_last.entry_count, 13u32, 1u32, 0u64),
+        sixth_handle
+    ));
+}
+
+public machine test_symbol_and_const_declaration_indexing_and_reindexing()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+    mutable symbol_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable symbol_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable symbol_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable evaluation_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable evaluation_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable evaluation_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable symbol_buckets[..]);
+    |handle_index|::clear_buckets(@mutable evaluation_buckets[..]);
+
+    let first_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 10u32, generation: 1u32 };
+    let second_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 20u32, generation: 1u32 };
+    let moved_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 30u32, generation: 1u32 };
+    let first_entry_machine: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 50u32, generation: 2u32 };
+    let moved_entry_machine: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 60u32, generation: 2u32 };
+    let first_declaration: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 100u32, generation: 1u32 };
+    let second_declaration: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 101u32, generation: 1u32 };
+    let roster: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 100u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+
+    // Record two const declarations (one with a valid evaluation entry, one without).
+    let after_first: |declarations|::ConstIndexCounts = |declarations|::record_const_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        0u64,
+        0u64,
+        @mutable evaluation_entries[..],
+        @mutable evaluation_buckets[..],
+        @mutable evaluation_overflow[..],
+        0u64,
+        0u64,
+        first_symbol,
+        first_entry_machine,
+        first_declaration
+    );
+    require_true(after_first.inserted && after_first.symbol_entry_count == 1u64 && after_first.evaluation_entry_count == 1u64);
+
+    let after_second: |declarations|::ConstIndexCounts = |declarations|::record_const_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_first.symbol_entry_count,
+        after_first.symbol_overflow_used,
+        @mutable evaluation_entries[..],
+        @mutable evaluation_buckets[..],
+        @mutable evaluation_overflow[..],
+        after_first.evaluation_entry_count,
+        after_first.evaluation_overflow_used,
+        second_symbol,
+        empty_handle,
+        second_declaration
+    );
+    require_true(after_second.inserted && after_second.symbol_entry_count == 2u64 && after_second.evaluation_entry_count == 1u64);
+
+    let first_match: |handle_index|::RosterOffsetMatch = |declarations|::first_const_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_second.symbol_entry_count,
+        roster,
+        first_symbol
+    );
+    let second_match: |handle_index|::RosterOffsetMatch = |declarations|::first_const_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_second.symbol_entry_count,
+        roster,
+        second_symbol
+    );
+    let invalid_match: |handle_index|::RosterOffsetMatch = |declarations|::first_symbol_declaration_position(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_second.symbol_entry_count,
+        roster,
+        empty_handle
+    );
+    require_true(first_match.found && first_match.roster_offset == 0u32);
+    require_true(second_match.found && second_match.roster_offset == 1u32);
+    require_true(!invalid_match.found);
+
+    // Reindex symbol and evaluation entry on mutation.
+    let after_symbol_reindex: |declarations|::SymbolIndexCounts = |declarations|::reindex_symbol_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_second.symbol_entry_count,
+        after_second.symbol_overflow_used,
+        first_declaration,
+        first_symbol,
+        moved_symbol
+    );
+    require_true(after_symbol_reindex.inserted);
+    require_true(!|declarations|::first_const_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_symbol_reindex.symbol_entry_count,
+        roster,
+        first_symbol
+    ).found);
+    let moved_match: |handle_index|::RosterOffsetMatch = |declarations|::first_const_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_symbol_reindex.symbol_entry_count,
+        roster,
+        moved_symbol
+    );
+    require_true(moved_match.found && moved_match.roster_offset == 0u32);
+
+    let after_eval_reindex: |declarations|::SymbolIndexCounts = |declarations|::reindex_const_evaluation_entry(
+        @mutable evaluation_entries[..],
+        @mutable evaluation_buckets[..],
+        @mutable evaluation_overflow[..],
+        after_second.evaluation_entry_count,
+        after_second.evaluation_overflow_used,
+        first_declaration,
+        first_entry_machine,
+        moved_entry_machine
+    );
+    require_true(after_eval_reindex.inserted);
+    require_true(|declarations|::count_const_handles_for_evaluation_entry(
+        @evaluation_entries[..],
+        @evaluation_buckets[..],
+        after_eval_reindex.symbol_entry_count,
+        first_entry_machine
+    ) == 0u64);
+    require_true(|declarations|::count_const_handles_for_evaluation_entry(
+        @evaluation_entries[..],
+        @evaluation_buckets[..],
+        after_eval_reindex.symbol_entry_count,
+        moved_entry_machine
+    ) == 1u64);
+    require_true(|handle_index|::handles_equal(
+        |declarations|::const_handle_for_evaluation_entry_at(
+            @evaluation_entries[..],
+            @evaluation_buckets[..],
+            @evaluation_overflow[..],
+            after_eval_reindex.symbol_entry_count,
+            moved_entry_machine,
+            0u64
+        ),
+        first_declaration
+    ));
+
+    // Freeing removes from both symbol and evaluation_entry indices.
+    let after_free: |declarations|::ConstRemoveCounts = |declarations|::remove_const_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        after_symbol_reindex.symbol_entry_count,
+        @mutable evaluation_entries[..],
+        @mutable evaluation_buckets[..],
+        @mutable evaluation_overflow[..],
+        after_eval_reindex.symbol_entry_count,
+        moved_symbol,
+        moved_entry_machine,
+        first_declaration
+    );
+    require_true(after_free.removed_symbol && after_free.removed_evaluation_entry);
+    require_true(after_free.symbol_entry_count == 1u64 && after_free.evaluation_entry_count == 0u64);
+
+    // Wrong generation roster must not match remaining handle.
+    let wrong_generation_roster: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 100u32,
+        generation: 99u32,
+        live_length: 2u32
+    };
+    require_true(!|declarations|::first_const_position_for_symbol(
+        @symbol_entries[..],
+        @symbol_buckets[..],
+        @symbol_overflow[..],
+        after_free.symbol_entry_count,
+        wrong_generation_roster,
+        second_symbol
+    ).found);
+}

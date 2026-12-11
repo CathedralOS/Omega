@@ -1,6 +1,9 @@
-use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_mut, shared_index_remove,
+};
+use super::spelled_declarations::roster_offset;
 use crate::source_state::{mathematical, proposition, trait_definition};
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -34,7 +37,7 @@ impl SymbolKeyed for mathematical::MathematicalDefinition {
 #[derive(Clone)]
 pub struct SymbolDeclarationTable<T: SymbolKeyed> {
     arena: RootedArena<T>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<T>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, T>>>,
 }
 
 impl<T: SymbolKeyed + Default> Default for SymbolDeclarationTable<T> {
@@ -130,24 +133,24 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<T>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<T>>> = HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
-        }
-        for (handle, row) in arena.iter() {
-            let symbol = row.declaration_symbol();
-            if symbol.is_valid() {
-                by_symbol.entry(symbol).or_default().push(handle);
+        let by_symbol = if arena.is_empty() {
+            None
+        } else {
+            let mut index = FlatHandleIndex::new();
+            index.reserve(arena.len());
+            for (handle, row) in arena.iter() {
+                let symbol = row.declaration_symbol();
+                if symbol.is_valid() {
+                    index.insert_ordered(symbol, handle);
+                }
             }
-        }
-        Self {
-            arena,
-            by_symbol: Arc::new(by_symbol),
-        }
+            (!index.is_empty()).then(|| Arc::new(index))
+        };
+        Self { arena, by_symbol }
     }
 
     pub fn insert(&mut self, value: T) -> Handle<T> {
@@ -210,8 +213,7 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
@@ -220,12 +222,7 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
     fn record_handle(&mut self, handle: Handle<T>) {
         let symbol = self.arena.get(handle).declaration_symbol();
         if symbol.is_valid() {
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         }
     }
 
@@ -233,15 +230,12 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
         if span.is_empty() {
             return;
         }
-        for (offset, row) in self.arena.span_or_empty(span).iter().enumerate() {
+        let rows = self.arena.span_or_empty(span);
+        for (offset, row) in rows.iter().enumerate() {
             let symbol = row.declaration_symbol();
             if symbol.is_valid() {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.by_symbol)
-                        .entry(symbol)
-                        .or_default(),
-                    span.handle_at(offset as u32),
-                );
+                shared_index_mut(&mut self.by_symbol)
+                    .insert_ordered(symbol, span.handle_at(offset as u32));
             }
         }
     }
@@ -252,17 +246,11 @@ impl<T: SymbolKeyed> SymbolDeclarationTable<T> {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if old_symbol.is_valid()
-            && let Some(rows) = map.get_mut(&old_symbol)
-        {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
+        if old_symbol.is_valid() {
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         if new_symbol.is_valid() {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
         }
     }
 }

@@ -1,7 +1,10 @@
-use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_mut, shared_index_remove,
+};
+use super::spelled_declarations::roster_offset;
 use crate::source_state::constant::ConstDeclaration;
 use crate::source_state::machine::Machine;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -9,8 +12,8 @@ use symbols::SymbolHandle;
 #[derive(Clone)]
 pub struct ConstDeclarationTable {
     arena: RootedArena<ConstDeclaration>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<ConstDeclaration>>>>,
-    by_evaluation_entry: Arc<HandleKeyMap<Handle<Machine>, Vec<Handle<ConstDeclaration>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, ConstDeclaration>>>,
+    by_evaluation_entry: Option<Arc<FlatHandleIndex<Handle<Machine>, ConstDeclaration>>>,
 }
 
 impl Default for ConstDeclarationTable {
@@ -118,33 +121,31 @@ impl ConstDeclarationTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<ConstDeclaration>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<ConstDeclaration>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_symbol: None,
+                by_evaluation_entry: None,
+            };
         }
-        let mut by_evaluation_entry: HandleKeyMap<Handle<Machine>, Vec<Handle<ConstDeclaration>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        by_symbol.reserve(arena.len());
+        let mut by_evaluation_entry = FlatHandleIndex::new();
         for (handle, declaration) in arena.iter() {
-            by_symbol
-                .entry(declaration.symbol)
-                .or_default()
-                .push(handle);
+            by_symbol.insert_ordered(declaration.symbol, handle);
             if declaration.evaluation_entry.is_valid() {
-                by_evaluation_entry
-                    .entry(declaration.evaluation_entry)
-                    .or_default()
-                    .push(handle);
+                by_evaluation_entry.insert_ordered(declaration.evaluation_entry, handle);
             }
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_evaluation_entry: Arc::new(by_evaluation_entry),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_evaluation_entry: (!by_evaluation_entry.is_empty())
+                .then(|| Arc::new(by_evaluation_entry)),
         }
     }
 
@@ -211,21 +212,9 @@ impl ConstDeclarationTable {
             .map(|row| (row.symbol, row.evaluation_entry));
         let freed = self.arena.free(handle);
         if freed && let Some((symbol, evaluation_entry)) = removed {
-            let by_symbol = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = by_symbol.get_mut(&symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    by_symbol.remove(&symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &symbol, handle);
             if evaluation_entry.is_valid() {
-                let by_entry = Arc::make_mut(&mut self.by_evaluation_entry);
-                if let Some(rows) = by_entry.get_mut(&evaluation_entry) {
-                    remove_handle_ordered(rows, handle);
-                    if rows.is_empty() {
-                        by_entry.remove(&evaluation_entry);
-                    }
-                }
+                shared_index_remove(&mut self.by_evaluation_entry, &evaluation_entry, handle);
             }
         }
         freed
@@ -244,8 +233,7 @@ impl ConstDeclarationTable {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|offset| offset as usize)
@@ -255,10 +243,7 @@ impl ConstDeclarationTable {
         &self,
         entry: Handle<Machine>,
     ) -> &[Handle<ConstDeclaration>] {
-        self.by_evaluation_entry
-            .get(&entry)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_evaluation_entry, &entry)
     }
 
     fn record_handle(&mut self, handle: Handle<ConstDeclaration>) {
@@ -266,19 +251,10 @@ impl ConstDeclarationTable {
             let row = self.arena.get(handle);
             (row.symbol, row.evaluation_entry)
         };
-        insert_handle_ordered(
-            Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default(),
-            handle,
-        );
+        shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         if evaluation_entry.is_valid() {
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_evaluation_entry)
-                    .entry(evaluation_entry)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_evaluation_entry)
+                .insert_ordered(evaluation_entry, handle);
         }
     }
 
@@ -296,14 +272,8 @@ impl ConstDeclarationTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        if let Some(rows) = by_symbol.get_mut(&old_symbol) {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                by_symbol.remove(&old_symbol);
-            }
-        }
-        insert_handle_ordered(by_symbol.entry(new_symbol).or_default(), handle);
+        shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
+        shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
     }
 
     fn reindex_evaluation_entry_change(
@@ -312,17 +282,11 @@ impl ConstDeclarationTable {
         old_entry: Handle<Machine>,
         new_entry: Handle<Machine>,
     ) {
-        let by_entry = Arc::make_mut(&mut self.by_evaluation_entry);
-        if old_entry.is_valid()
-            && let Some(rows) = by_entry.get_mut(&old_entry)
-        {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                by_entry.remove(&old_entry);
-            }
+        if old_entry.is_valid() {
+            shared_index_remove(&mut self.by_evaluation_entry, &old_entry, handle);
         }
         if new_entry.is_valid() {
-            insert_handle_ordered(by_entry.entry(new_entry).or_default(), handle);
+            shared_index_mut(&mut self.by_evaluation_entry).insert_ordered(new_entry, handle);
         }
     }
 }

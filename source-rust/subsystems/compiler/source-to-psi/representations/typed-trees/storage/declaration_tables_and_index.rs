@@ -14,6 +14,8 @@ pub mod declaration_index;
 
 pub(crate) mod declaration_tables;
 
+pub(crate) mod flat_handle_index;
+
 pub(crate) mod machine_declarations;
 
 pub(crate) mod machine_parameter_signatures;
