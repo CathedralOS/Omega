@@ -6,8 +6,7 @@ use relocation_free_object.omg as rfo;
 
 public trait ObjectFileTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_target_matrix_and_symbol_names()
     satisfies ObjectFileTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u8; 128];
 
@@ -98,7 +96,6 @@ public machine test_target_matrix_and_symbol_names()
 public machine test_validate_relocation_free_object()
     satisfies ObjectFileTests::run
     crashes? Trap
-    terminates?
 {
     let text_name: [u8; 5] = ".text";
     let pool: [u8; 72] = "__omega_terminal_machine_7__omega_terminal_normalized_foreign_import_9_0";
@@ -222,7 +219,6 @@ public machine test_validate_relocation_free_object()
 public machine test_object_plan_origins_bindings_and_relocations()
     satisfies ObjectFileTests::run
     crashes? Trap
-    terminates?
 {
     // 1. SemanticOperation and SemanticEdge keep disjoint identities.
     let op_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_OPERATION, 7u64);

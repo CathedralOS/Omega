@@ -75,7 +75,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -91,9 +91,7 @@ machine copy_bytes(
 public machine write_literal(
     src: @[u8],
     out: @mutable [u8]
-) -> WriteNameResult
-    terminates?
-{
+) -> WriteNameResult {
     match src.length <= out.length {
         true -> {
             copy_bytes(out, src, 0u64);
@@ -107,9 +105,7 @@ public machine write_entry_symbol_name(
     arch: u8,
     format: u8,
     out: @mutable [u8]
-) -> WriteNameResult
-    terminates?
-{
+) -> WriteNameResult {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
     match policy.entry_symbol {
         0u8 -> {
@@ -132,9 +128,7 @@ public machine write_section_name(
     format: u8,
     kind: u8,
     out: @mutable [u8]
-) -> WriteNameResult
-    terminates?
-{
+) -> WriteNameResult {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
     match policy.section_family {
         1u8 ->
@@ -173,9 +167,7 @@ public machine write_section_name(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         false -> false,
         true -> eq_loop(a, b, 0u64)
@@ -188,7 +180,7 @@ public machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -205,9 +197,7 @@ public machine text_section_name_matches_policy(
     arch: u8,
     format: u8,
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
     match policy.section_family {
         1u8 -> {

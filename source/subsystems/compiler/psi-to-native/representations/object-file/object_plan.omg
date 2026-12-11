@@ -159,9 +159,7 @@ public machine relocation_origin_eq(
 public machine digest32_cmp(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     walk(a, b, 0u64)
 
     machine walk(
@@ -170,7 +168,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -194,7 +192,7 @@ machine copy_digests(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -208,9 +206,7 @@ machine copy_digests(
 
 machine sort_digests(
     buf: @mutable [[u8; 32]]
-)
-    terminates?
-{
+) {
     match buf.length > 1u64 {
         true -> outer(buf, 1u64),
         _ -> {
@@ -222,7 +218,7 @@ machine sort_digests(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -241,7 +237,7 @@ machine sort_digests(
         j: u64
     )
         requires j < buf.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -266,9 +262,7 @@ machine sort_digests(
 machine digests_equal_and_strictly_increasing(
     a: @[[u8; 32]],
     b: @[[u8; 32]]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -281,7 +275,7 @@ machine digests_equal_and_strictly_increasing(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -306,9 +300,7 @@ machine digests_equal_and_strictly_increasing(
 machine u64_slices_eq(
     a: @[u64],
     b: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -321,7 +313,7 @@ machine u64_slices_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -341,7 +333,7 @@ machine copy_u64s(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -355,9 +347,7 @@ machine copy_u64s(
 
 machine sort_u64s(
     buf: @mutable [u64]
-)
-    terminates?
-{
+) {
     match buf.length > 1u64 {
         true -> outer(buf, 1u64),
         _ -> {
@@ -369,7 +359,7 @@ machine sort_u64s(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -388,7 +378,7 @@ machine sort_u64s(
         j: u64
     )
         requires j < buf.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -420,9 +410,7 @@ public machine check_bindings(
     function_ref_hashes: @[u64],
     expected_private_refs: @[u64],
     scratch_refs: @mutable [u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n_imp: u64 = encoded_import_digests.length;
     match n_imp == symbol_import_digests.length {
         false -> BINDINGS_ERR_IMPORTS_MISMATCH,
@@ -460,9 +448,7 @@ public machine check_bindings(
         function_ref_hashes: @[u64],
         expected_private_refs: @[u64],
         scratch_refs: @mutable [u64]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let n_ref: u64 = function_ref_hashes.length;
         match n_ref == expected_private_refs.length {
             false -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
@@ -494,9 +480,7 @@ public machine emit_import_relocations(
     function_symbols: @[|nm|::FunctionSymbolRow],
     imports: @[|nm|::NormalizedImportRow],
     out_records: @mutable [RelocationRecord]
-) -> ImportRelocationsResult
-    terminates?
-{
+) -> ImportRelocationsResult {
     walk_calls(calls, callbacks, symbols, function_symbols, imports, out_records, 0u64, 0u64)
 
     machine walk_calls(
@@ -511,7 +495,7 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires call_idx <= calls.length
         requires written <= out_records.length
-        terminates?
+        terminates by calls.length - call_idx
     {
         transition call_idx < calls.length {
             true -> {
@@ -592,7 +576,7 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires i <= cbs.length
         requires written <= dst.length
-        terminates?
+        terminates by cbs.length - i
     {
         transition i < cbs.length {
             true -> {

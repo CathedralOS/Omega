@@ -7,7 +7,9 @@ use crate::resolution::graph::{
 };
 use crate::resolution::source::ResolvePackageSourceError;
 use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use build_consent::source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
+use build_consent::source_acquisition::{
+    GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -84,6 +86,8 @@ impl<'a> GitDependencyPins<'a> {
         updates: &'a [PackageKey],
         acquisition: GitExactRevisionAcquisition,
     ) -> Result<Self, GitDependencyPinsError> {
+        let mut updates_strictly_ascending = true;
+        let mut seen_updates: Option<std::collections::BTreeSet<&PackageKey>> = None;
         for (index, package) in updates.iter().enumerate() {
             if !accepted
                 .execution_source_graphs()
@@ -91,7 +95,12 @@ impl<'a> GitDependencyPins<'a> {
             {
                 return Err(GitDependencyPinsError::UnknownPackage(package.clone()));
             }
-            if updates[..index].contains(package) {
+            if is_duplicate_package(
+                updates,
+                index,
+                &mut updates_strictly_ascending,
+                &mut seen_updates,
+            ) {
                 return Err(GitDependencyPinsError::DuplicatePackage(package.clone()));
             }
         }
@@ -154,6 +163,32 @@ impl<'a> GitDependencyPins<'a> {
             }
         }
         Ok(retained)
+    }
+}
+
+fn is_duplicate_package<'a, K: Ord>(
+    items: &'a [K],
+    index: usize,
+    strictly_ascending: &mut bool,
+    seen: &mut Option<std::collections::BTreeSet<&'a K>>,
+) -> bool {
+    if index == 0 {
+        return false;
+    }
+    let previous = &items[index - 1];
+    let current = &items[index];
+    if *strictly_ascending && previous < current {
+        return false;
+    }
+    if previous == current {
+        return true;
+    }
+    *strictly_ascending = false;
+    if items.len() > 16 {
+        let key_set = seen.get_or_insert_with(|| items[..index].iter().collect());
+        !key_set.insert(current)
+    } else {
+        items[..index].contains(current)
     }
 }
 
@@ -220,5 +255,30 @@ mod tests {
             assert!(error.to_string().contains("full commit ID"), "{error}");
             assert!(online.exact_revision(&request(floating)).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn duplicate_package_check_handles_sorted_and_large_unsorted_slices() {
+        let first_dup = |keys: &[u32]| {
+            let mut strictly_ascending = true;
+            let mut seen = None;
+            (0..keys.len()).find(|&index| {
+                is_duplicate_package(keys, index, &mut strictly_ascending, &mut seen)
+            })
+        };
+
+        let ascending: Vec<u32> = (0..24).collect();
+        assert_eq!(first_dup(&ascending), None);
+
+        let mut unsorted_unique: Vec<u32> = (0..24).collect();
+        unsorted_unique.swap(1, 20);
+        assert_eq!(first_dup(&unsorted_unique), None);
+
+        let mut unsorted_dup: Vec<u32> = (0..24).collect();
+        unsorted_dup[21] = unsorted_dup[4];
+        assert_eq!(first_dup(&unsorted_dup), Some(21));
+
+        let small_dup = [7, 2, 9, 2];
+        assert_eq!(first_dup(&small_dup), Some(3));
     }
 }
