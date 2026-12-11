@@ -28,14 +28,17 @@ fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-fn read_bytes(cursor: &mut Cursor<'_>) -> io::Result<Vec<u8>> {
+fn read_slice<'a>(cursor: &mut Cursor<'a>) -> io::Result<&'a [u8]> {
     let len = cursor
         .counted(1)
         .map_err(|_| invalid_ipc("truncated IPC byte field length"))?;
-    let bytes = cursor
+    cursor
         .take(len)
-        .map_err(|_| invalid_ipc("truncated IPC byte field payload"))?;
-    Ok(bytes.to_vec())
+        .map_err(|_| invalid_ipc("truncated IPC byte field payload"))
+}
+
+fn read_bytes(cursor: &mut Cursor<'_>) -> io::Result<Vec<u8>> {
+    Ok(read_slice(cursor)?.to_vec())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -119,10 +122,10 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
         .try_reserve_exact(arg_count)
         .map_err(|_| invalid_ipc("IPC argument count exceeds capacity"))?;
     for _ in 0..arg_count {
-        let raw = read_bytes(&mut cursor)?;
+        let raw = read_slice(&mut cursor)?;
         let text =
-            String::from_utf8(raw).map_err(|_| invalid_ipc("invalid UTF-8 in IPC argument"))?;
-        arguments.push(text);
+            std::str::from_utf8(raw).map_err(|_| invalid_ipc("invalid UTF-8 in IPC argument"))?;
+        arguments.push(text.to_owned());
     }
     let input_count = cursor
         .counted(4)

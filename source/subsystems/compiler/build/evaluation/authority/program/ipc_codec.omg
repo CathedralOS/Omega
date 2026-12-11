@@ -67,16 +67,16 @@ machine status_magic(
 machine copy_bytes(
     dst: @mutable [u8],
     src: @[u8],
-    i: u64
+    byte_index: u64
 )
     requires src.length <= dst.length
-    requires i <= src.length
-    terminates?
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
 {
-    transition i < src.length {
+    transition byte_index < src.length {
         true -> {
-            dst[i] = src[i];
-            copy_bytes(dst, src, i + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_bytes(dst, src, byte_index + 1u64)
         },
         _ -> done()
     }
@@ -89,23 +89,22 @@ machine bytes_eq8(
     b: [u8; 8]
 ) -> bool
     requires a.length == 8u64
-    terminates?
 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: @[u8],
         b: [u8; 8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires a.length == 8u64
-        requires i <= 8u64
-        terminates?
+        requires byte_index <= 8u64
+        terminates by 8u64 - byte_index
     {
-        transition i < 8u64 {
+        transition byte_index < 8u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -116,10 +115,8 @@ machine bytes_eq8(
 // Validates RFC 3629 UTF-8 byte sequence.
 public machine is_valid_utf8(
     bytes: @[u8]
-) -> bool
-    terminates?
-{
-    scan(bytes)
+) -> bool {
+    scan(bytes, 0u64)
 
     machine is_cont(
         b: u8
@@ -128,49 +125,76 @@ public machine is_valid_utf8(
     }
 
     machine scan(
-        s: @[u8]
+        s: @[u8],
+        byte_index: u64
     ) -> bool
-        terminates?
+        requires byte_index <= s.length
+        terminates by s.length - byte_index
     {
-        transition s.length > 0u64 {
+        transition byte_index < s.length {
             true -> {
-                let b0: u8 = s[0u64];
+                let b0: u8 = s[byte_index];
+                let index1: u64 = byte_index + 1u64;
                 match b0 < 128u8 {
-                    true -> scan(@s[1u64..s.length]),
+                    true -> scan(s, index1),
                     _ ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true ->
-                                match s.length >= 2u64 && is_cont(s[1u64]) {
-                                    true -> scan(@s[2u64..s.length]),
+                                match index1 < s.length {
+                                    true ->
+                                        match is_cont(s[index1]) {
+                                            true -> scan(s, index1 + 1u64),
+                                            _ -> false
+                                        },
                                     _ -> false
                                 },
                             _ ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true ->
-                                        match s.length >= 3u64 && is_cont(s[1u64]) && is_cont(s[2u64]) {
-                                            false -> false,
+                                        match index1 < s.length {
                                             true -> {
-                                                let b1: u8 = s[1u64];
-                                                let ok3: bool = !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8 && b1 >= 160u8);
-                                                match ok3 {
-                                                    true -> scan(@s[3u64..s.length]),
+                                                let index2: u64 = index1 + 1u64;
+                                                match index2 < s.length {
+                                                    true -> {
+                                                        let b1: u8 = s[index1];
+                                                        let ok3: bool = is_cont(b1) && is_cont(s[index2]) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8
+                                                            && b1 >= 160u8);
+                                                        match ok3 {
+                                                            true -> scan(s, index2 + 1u64),
+                                                            _ -> false
+                                                        }
+                                                    },
                                                     _ -> false
                                                 }
-                                            }
+                                            },
+                                            _ -> false
                                         },
                                     _ ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true ->
-                                                match s.length >= 4u64 && is_cont(s[1u64]) && is_cont(s[2u64]) && is_cont(s[3u64]) {
-                                                    false -> false,
+                                                match index1 < s.length {
                                                     true -> {
-                                                        let b1: u8 = s[1u64];
-                                                        let ok4: bool = !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
-                                                        match ok4 {
-                                                            true -> scan(@s[4u64..s.length]),
+                                                        let index2: u64 = index1 + 1u64;
+                                                        match index2 < s.length {
+                                                            true -> {
+                                                                let index3: u64 = index2 + 1u64;
+                                                                match index3 < s.length {
+                                                                    true -> {
+                                                                        let b1: u8 = s[index1];
+                                                                        let ok4: bool = is_cont(b1) && is_cont(s[index2]) && is_cont(s[index3])
+                                                                            && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
+                                                                        match ok4 {
+                                                                            true -> scan(s, index3 + 1u64),
+                                                                            _ -> false
+                                                                        }
+                                                                    },
+                                                                    _ -> false
+                                                                }
+                                                            },
                                                             _ -> false
                                                         }
-                                                    }
+                                                    },
+                                                    _ -> false
                                                 },
                                             _ -> false
                                         }
@@ -186,23 +210,21 @@ public machine is_valid_utf8(
 // Mirrors `ReviewedProgram::run` argument check: valid UTF-8 and no interior NUL byte.
 public machine validate_launch_argument(
     arg: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     no_nul(arg, 0u64) && is_valid_utf8(arg)
 
     machine no_nul(
         s: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= s.length
-        terminates?
+        requires byte_index <= s.length
+        terminates by s.length - byte_index
     {
-        transition i < s.length {
+        transition byte_index < s.length {
             true ->
-                match s[i] == 0u8 {
+                match s[byte_index] == 0u8 {
                     true -> false,
-                    _ -> no_nul(s, i + 1u64)
+                    _ -> no_nul(s, byte_index + 1u64)
                 },
             _ -> true
         }
@@ -219,9 +241,7 @@ public machine image_budget_valid(
 public machine encode_status(
     status: RunStatus,
     out: @mutable [u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let cap: u64 = out.length;
     let needed: u64 = match status.tag == STATUS_EXITED {
         true -> 17u64,
@@ -248,9 +268,7 @@ public machine encode_status(
 // Mirrors `decode_status`.
 public machine decode_status(
     bytes: @[u8]
-) -> DecodeStatusResult
-    terminates?
-{
+) -> DecodeStatusResult {
     let empty: RunStatus = RunStatus { tag: STATUS_START_FAILED, exit_code: 0u32 };
     match bytes.length < 13u64 {
         true -> DecodeStatusResult { err: IPC_ERR_TRUNCATED, status: empty },
@@ -319,7 +337,6 @@ machine encode_span_list(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match spans.length > 4294967295u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -336,16 +353,16 @@ machine encode_span_list(
         xs: @[ByteSpan],
         pool: @[u8],
         buf: @mutable [u8],
-        i: u64,
+        span_index: u64,
         p: u64
     ) -> |cb|::WriteResult
-        requires i <= xs.length
+        requires span_index <= xs.length
         requires p <= buf.length
-        terminates?
+        terminates by xs.length - span_index
     {
-        transition i < xs.length {
+        transition span_index < xs.length {
             true -> {
-                let s: ByteSpan = xs[i];
+                let s: ByteSpan = xs[span_index];
                 match s.len > 4294967295u64 || s.start > pool.length || s.len > pool.length - s.start || s.start > U64_MAX - s.len {
                     true -> |cb|::WriteResult { ok: false, next_pos: p },
                     _ -> {
@@ -356,7 +373,7 @@ machine encode_span_list(
                                 let start_p: u64 = wl.next_pos;
                                 let end_p: u64 = start_p + s.len;
                                 copy_bytes(@mutable buf[start_p..end_p], @pool[s.start..s.start + s.len], 0u64);
-                                write_items(xs, pool, buf, i + 1u64, end_p)
+                                write_items(xs, pool, buf, span_index + 1u64, end_p)
                             }
                         }
                     }
@@ -376,9 +393,7 @@ public machine encode_request(
     observation_socket_bits: u32,
     admission_probe: bool,
     out: @mutable [u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     match out.length < 12u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
@@ -430,7 +445,6 @@ machine decode_span_list(
     out_spans: @mutable [ByteSpan]
 ) -> DecodeListResult
     requires pos <= bytes.length
-    terminates?
 {
     match 4u64 > bytes.length - pos {
         true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: pos },
@@ -457,14 +471,14 @@ machine decode_span_list(
         cnt: u64,
         utf8_only: bool,
         out: @mutable [ByteSpan],
-        i: u64
+        span_index: u64
     ) -> DecodeListResult
         requires p <= bs.length
         requires cnt <= out.length
-        requires i <= cnt
-        terminates?
+        requires span_index <= cnt
+        terminates by cnt - span_index
     {
-        transition i < cnt {
+        transition span_index < cnt {
             true ->
                 match 4u64 > bs.length - p {
                     true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: p },
@@ -479,8 +493,8 @@ machine decode_span_list(
                                 match utf8_only && !is_valid_utf8(@bs[data_start..data_end]) {
                                     true -> DecodeListResult { err: IPC_ERR_INVALID_UTF8, count: 0u64, next_pos: data_start },
                                     _ -> {
-                                        out[i] = ByteSpan { start: data_start, len: len };
-                                        read_items(bs, data_end, cnt, utf8_only, out, i + 1u64)
+                                        out[span_index] = ByteSpan { start: data_start, len: len };
+                                        read_items(bs, data_end, cnt, utf8_only, out, span_index + 1u64)
                                     }
                                 }
                             }
@@ -498,9 +512,7 @@ public machine decode_request(
     out_args: @mutable [ByteSpan],
     out_inputs: @mutable [ByteSpan],
     out_outputs: @mutable [ByteSpan]
-) -> DecodeRequestResult
-    terminates?
-{
+) -> DecodeRequestResult {
     let fail_empty: DecodeRequestResult = DecodeRequestResult {
         err: IPC_ERR_TRUNCATED,
         arg_count: 0u64,

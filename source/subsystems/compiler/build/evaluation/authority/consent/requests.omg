@@ -310,18 +310,45 @@ public machine peer_physical_authority_mask(
     }
 }
 
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> scan(a, b, 0u64),
+        _ -> false
+    }
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length
+        requires byte_index <= left.length
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> scan(left, right, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
 public machine peer_eq(
     a: @BuildNetworkPeer,
     b: @BuildNetworkPeer
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.family == b.family && a.port == b.port && a.flowinfo == b.flowinfo && a.scope_id == b.scope_id && a.max_datagram_bytes == b.max_datagram_bytes {
         true ->
             match a.family {
                 0u8 ->
                     a.v4_octets[0] == b.v4_octets[0] && a.v4_octets[1] == b.v4_octets[1] && a.v4_octets[2] == b.v4_octets[2] && a.v4_octets[3] == b.v4_octets[3],
-                1u8 -> |tp|::bytes_eq(@a.v6_octets[..], @b.v6_octets[..]),
+                1u8 -> bytes_eq(@a.v6_octets[..], @b.v6_octets[..]),
                 _ -> false
             },
         _ -> false
@@ -335,9 +362,7 @@ public machine write_network_peer(
     peer: @BuildNetworkPeer,
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
-) -> PeerCodecStatus
-    terminates?
-{
+) -> PeerCodecStatus {
     let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
     match enter.code == |lim|::REC_OK {
         true -> {
@@ -356,9 +381,7 @@ public machine write_network_peer(
         peer: @BuildNetworkPeer,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         match peer.family {
             0u8 -> write_v4(peer, w, out),
             1u8 -> write_v6(peer, w, out),
@@ -374,9 +397,7 @@ public machine write_network_peer(
         peer: @BuildNetworkPeer,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
         match s0.code == |lim|::REC_OK {
             true -> {
@@ -422,9 +443,7 @@ public machine write_network_peer(
         peer: @BuildNetworkPeer,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
         match s0.code == |lim|::REC_OK {
             true -> {
@@ -490,9 +509,7 @@ public machine write_network_peer(
         peer: @BuildNetworkPeer,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let s: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.max_datagram_bytes);
         match s.code == |lim|::REC_OK {
             true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: w.pos },
@@ -510,22 +527,21 @@ machine copy_v6_octets(
     out: @mutable [u8; 16]
 )
     requires src.length == 16u64
-    terminates?
 {
     walk(src, out, 0u64)
 
     machine walk(
         src: @[u8],
         out: @mutable [u8; 16],
-        i: u64
+        byte_index: u64
     )
-        requires src.length == 16u64 && i <= 16u64
-        terminates?
+        requires src.length == 16u64 && byte_index <= 16u64
+        terminates by 16u64 - byte_index
     {
-        transition i < 16u64 {
+        transition byte_index < 16u64 {
             true -> {
-                out[i] = src[i];
-                walk(src, out, i + 1u64)
+                out[byte_index] = src[byte_index];
+                walk(src, out, byte_index + 1u64)
             },
             _ -> done()
         }
@@ -540,9 +556,7 @@ public machine read_network_peer(
     r: @mutable |rr|::RecordReader,
     bytes: @[u8],
     out_peer: @mutable BuildNetworkPeer
-) -> PeerCodecStatus
-    terminates?
-{
+) -> PeerCodecStatus {
     let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
     match enter.code == |lim|::REC_OK {
         true -> {
@@ -561,9 +575,7 @@ public machine read_network_peer(
         r: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
         match tag.status.code == |lim|::REC_OK {
             true ->
@@ -601,9 +613,7 @@ public machine read_network_peer(
         r: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
         match seq.status.code == |lim|::REC_OK {
             true ->
@@ -680,9 +690,7 @@ public machine read_network_peer(
         r: @mutable |rr|::RecordReader,
         bytes: @[u8],
         out_peer: @mutable BuildNetworkPeer
-    ) -> PeerCodecStatus
-        terminates?
-    {
+    ) -> PeerCodecStatus {
         let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 1u64);
         match seq.status.code == |lim|::REC_OK {
             true ->

@@ -19,15 +19,13 @@ public trait BuildConsentTests {
     machine run(
         bufs: @mutable ConsentTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ConsentTestFn = machine(bufs: @mutable ConsentTestBufs) crashes? Trap terminates?;
+public data ConsentTestFn = machine(bufs: @mutable ConsentTestBufs) crashes? Trap;
 
 public machine with_consent_bufs<const Test: ConsentTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ConsentTestBufs;
     Test(@mutable bufs);
@@ -56,7 +54,6 @@ public machine test_network_scope_validation_and_canonical_loopback(
 )
     satisfies BuildConsentTests::run
     crashes? Trap
-    terminates?
 {
     // Valid IPv4 loopback with 0-byte payload limit.
     let p_v4_lo: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 0u16);
@@ -169,7 +166,6 @@ public machine test_network_peer_record_storage_wire_roundtrip(
 )
     satisfies BuildConsentTests::run
     crashes? Trap
-    terminates?
 {
     // IPv4 wire layout check: tag(0) + seq(4) + 127.0.0.1 + port(8080 = 0x1f90) + max(512 = 0x0200).
     let p4: |req|::NetworkPeerResult = |req|::peer_new_v4([127u8, 0u8, 0u8, 1u8], 8080u16, 512u16);
@@ -179,7 +175,7 @@ public machine test_network_peer_record_storage_wire_roundtrip(
     require_true(w4.code == |req|::PEER_CODEC_OK);
     require_true(w4.bytes_written == 10u64);
     let expected_v4: [u8; 10] = [0u8, 4u8, 127u8, 0u8, 0u8, 1u8, 0x90u8, 0x1fu8, 0u8, 2u8];
-    require_true(|tp|::bytes_eq(@bufs.wire_buf[0u64..10u64], @expected_v4[..]));
+    require_true(|req|::bytes_eq(@bufs.wire_buf[0u64..10u64], @expected_v4[..]));
 
     let init4: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, 10u64, |lim|::record_limits_default());
     require_true(init4.code == |lim|::REC_OK);
@@ -244,7 +240,6 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
 )
     satisfies BuildConsentTests::run
     crashes? Trap
-    terminates?
 {
     mutable base_bounds: |req|::RestrictedBuildBounds;
     base_bounds.required_outputs = |req|::TextRange { start: 0u64, end: 11u64 };

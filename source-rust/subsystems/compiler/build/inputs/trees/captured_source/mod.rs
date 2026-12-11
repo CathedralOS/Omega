@@ -180,22 +180,25 @@ impl CapturedBuildSourceInput {
                     .checked_add(bytes.len() as u64)
                     .ok_or_else(|| diagnostics("captured build input file bytes exceed u64"))?;
             }
-            if retained.contains_key(&relative_path) {
-                return Err(diagnostics(format!(
-                    "captured build input duplicates relative path: {relative_path:?}"
-                )));
+            match retained.entry(relative_path) {
+                std::collections::btree_map::Entry::Occupied(existing) => {
+                    return Err(diagnostics(format!(
+                        "captured build input duplicates relative path: {:?}",
+                        existing.key()
+                    )));
+                }
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(entry);
+                }
             }
-            retained.insert(relative_path, entry);
         }
         let expected_non_empty = canonical_source_metadata
-            .rows()
-            .len()
+            .row_count()
             .saturating_sub(usize::from(canonical_source_metadata.row(b"").is_some()));
         if retained.len() != expected_non_empty {
-            for row in canonical_source_metadata.rows() {
-                let relative_path = row.relative_path();
+            for (relative_path, kind) in canonical_source_metadata.row_entries() {
                 if !relative_path.is_empty() && !retained.contains_key(relative_path) {
-                    let kind_name = match row.kind() {
+                    let kind_name = match kind {
                         CanonicalFilesystemMetadataRowKind::Directory => "directory",
                         CanonicalFilesystemMetadataRowKind::File { .. } => "file",
                         CanonicalFilesystemMetadataRowKind::Symlink { .. } => "symlink",
@@ -232,7 +235,7 @@ impl CapturedBuildSourceInput {
     }
 
     pub fn entry_count(&self) -> u64 {
-        self.canonical_source_metadata.rows().len() as u64
+        self.canonical_source_metadata.row_count() as u64
     }
 
     pub const fn file_bytes(&self) -> u64 {

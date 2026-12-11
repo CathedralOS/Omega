@@ -10,8 +10,7 @@ use staging.omg as st;
 
 public trait FilesystemAuthorityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -35,7 +34,6 @@ machine require_true(
 public machine test_operations_codec_and_grants()
     satisfies FilesystemAuthorityTests::run
     crashes? Trap
-    terminates?
 {
     // Spot-check operation table across every length bucket + result kinds
     let n_open: [u8; 4] = "open";
@@ -97,7 +95,6 @@ public machine test_operations_codec_and_grants()
 public machine test_metadata_index_and_staging()
     satisfies FilesystemAuthorityTests::run
     crashes? Trap
-    terminates?
 {
     // Valid metadata index: "", "kit", "kit/api.omg", "kit/sub", "kit/sub/a.omg", "kit/sub/b.omg"
     let paths: [u8; 47] = "kitkit/api.omgkit/subkit/sub/a.omgkit/sub/b.omg";

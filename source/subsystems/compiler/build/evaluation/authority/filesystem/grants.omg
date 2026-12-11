@@ -50,25 +50,19 @@ public data FilesystemMetadataFieldLayout [copy] {
 
 public machine grant_root_identity_is_valid(
     value: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     value != 0u32
 }
 
 public machine logical_handle_identity_is_valid(
     value: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     value != 0
 }
 
 public machine field_semantic_width_bits(
     field: u8
-) -> u16
-    terminates?
-{
+) -> u16 {
     match field {
         1u8 -> 32u16,
         4u8 -> 32u16,
@@ -79,28 +73,29 @@ public machine field_semantic_width_bits(
 
 machine is_valid_utf8(
     bytes: @[u8]
-) -> bool
-    terminates?
-{
-    scan(bytes)
+) -> bool {
+    scan(bytes, 0)
 
     machine scan(
-        s: @[u8]
+        s: @[u8],
+        byte_index: u64
     ) -> bool
-        terminates?
+        requires byte_index <= s.length
+        terminates by s.length - byte_index
     {
-        transition s.length > 0 {
+        transition byte_index < s.length {
             true -> {
-                let b0: u8 = s[0];
+                let b0: u8 = s[byte_index];
+                let index1: u64 = byte_index + 1;
                 match b0 < 128u8 {
-                    true -> scan(@s[1..s.length]),
+                    true -> scan(s, index1),
                     _ ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true ->
-                                match s.length >= 2 {
+                                match index1 < s.length {
                                     true ->
-                                        match (s[1] & 192u8) == 128u8 {
-                                            true -> scan(@s[2..s.length]),
+                                        match (s[index1] & 192u8) == 128u8 {
+                                            true -> scan(s, index1 + 1),
                                             _ -> false
                                         },
                                     _ -> false
@@ -108,20 +103,26 @@ machine is_valid_utf8(
                             _ ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true ->
-                                        match s.length >= 3 {
+                                        match index1 < s.length {
                                             true -> {
-                                                let b1: u8 = s[1];
-                                                let b2: u8 = s[2];
-                                                let b1_ok: bool = match b0 == 224u8 {
-                                                    true -> b1 >= 160u8 && b1 <= 191u8,
-                                                    _ ->
-                                                        match b0 == 237u8 {
-                                                            true -> b1 >= 128u8 && b1 <= 159u8,
-                                                            _ -> (b1 & 192u8) == 128u8
+                                                let index2: u64 = index1 + 1;
+                                                match index2 < s.length {
+                                                    true -> {
+                                                        let b1: u8 = s[index1];
+                                                        let b2: u8 = s[index2];
+                                                        let b1_ok: bool = match b0 == 224u8 {
+                                                            true -> b1 >= 160u8 && b1 <= 191u8,
+                                                            _ ->
+                                                                match b0 == 237u8 {
+                                                                    true -> b1 >= 128u8 && b1 <= 159u8,
+                                                                    _ -> (b1 & 192u8) == 128u8
+                                                                }
+                                                        };
+                                                        match b1_ok && (b2 & 192u8) == 128u8 {
+                                                            true -> scan(s, index2 + 1),
+                                                            _ -> false
                                                         }
-                                                };
-                                                match b1_ok && (b2 & 192u8) == 128u8 {
-                                                    true -> scan(@s[3..s.length]),
+                                                    },
                                                     _ -> false
                                                 }
                                             },
@@ -130,21 +131,33 @@ machine is_valid_utf8(
                                     _ ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true ->
-                                                match s.length >= 4 {
+                                                match index1 < s.length {
                                                     true -> {
-                                                        let b1: u8 = s[1];
-                                                        let b2: u8 = s[2];
-                                                        let b3: u8 = s[3];
-                                                        let b1_ok: bool = match b0 == 240u8 {
-                                                            true -> b1 >= 144u8 && b1 <= 191u8,
-                                                            _ ->
-                                                                match b0 == 244u8 {
-                                                                    true -> b1 >= 128u8 && b1 <= 143u8,
-                                                                    _ -> (b1 & 192u8) == 128u8
+                                                        let index2: u64 = index1 + 1;
+                                                        match index2 < s.length {
+                                                            true -> {
+                                                                let index3: u64 = index2 + 1;
+                                                                match index3 < s.length {
+                                                                    true -> {
+                                                                        let b1: u8 = s[index1];
+                                                                        let b2: u8 = s[index2];
+                                                                        let b3: u8 = s[index3];
+                                                                        let b1_ok: bool = match b0 == 240u8 {
+                                                                            true -> b1 >= 144u8 && b1 <= 191u8,
+                                                                            _ ->
+                                                                                match b0 == 244u8 {
+                                                                                    true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                                    _ -> (b1 & 192u8) == 128u8
+                                                                                }
+                                                                        };
+                                                                        match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
+                                                                            true -> scan(s, index3 + 1),
+                                                                            _ -> false
+                                                                        }
+                                                                    },
+                                                                    _ -> false
                                                                 }
-                                                        };
-                                                        match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
-                                                            true -> scan(@s[4..s.length]),
+                                                            },
                                                             _ -> false
                                                         }
                                                     },
@@ -161,50 +174,41 @@ machine is_valid_utf8(
     }
 }
 
-machine find_slash_or_bad(
-    s: @[u8]
+machine find_slash_from(
+    bytes: @[u8],
+    byte_index: u64
 ) -> u64
-    terminates?
+    requires byte_index <= bytes.length
+    ensures result >= byte_index && result <= bytes.length
+    terminates by bytes.length - byte_index
 {
-    scan(s, 0)
-
-    machine scan(
-        bytes: @[u8],
-        i: u64
-    ) -> u64
-        requires i <= bytes.length
-        terminates?
-    {
-        transition i < bytes.length {
-            true ->
-                match bytes[i] == 47u8 {
-                    true -> i,
-                    _ -> scan(bytes, i + 1)
-                },
-            _ -> bytes.length
-        }
+    transition byte_index < bytes.length {
+        true ->
+            match bytes[byte_index] == 47u8 {
+                true -> byte_index,
+                _ -> find_slash_from(bytes, byte_index + 1)
+            },
+        _ -> bytes.length
     }
 }
 
 machine has_nul_or_backslash(
     s: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(s, 0)
 
     machine scan(
         bytes: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= bytes.length
-        terminates?
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
     {
-        transition i < bytes.length {
+        transition byte_index < bytes.length {
             true ->
-                match bytes[i] == 0u8 || bytes[i] == 92u8 {
+                match bytes[byte_index] == 0u8 || bytes[byte_index] == 92u8 {
                     true -> true,
-                    _ -> scan(bytes, i + 1)
+                    _ -> scan(bytes, byte_index + 1)
                 },
             _ -> false
         }
@@ -213,9 +217,7 @@ machine has_nul_or_backslash(
 
 machine component_is_dot_or_dotdot(
     c: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match c.length {
         0 -> true,
         1 -> c[0] == 46u8,
@@ -226,34 +228,30 @@ machine component_is_dot_or_dotdot(
 
 public machine canonical_slash_components_valid(
     path: @[u8]
-) -> bool
-    terminates?
-{
-    walk(path)
+) -> bool {
+    walk(path, 0)
 
     machine walk(
-        rem: @[u8]
+        full: @[u8],
+        byte_offset: u64
     ) -> bool
-        terminates?
+        requires byte_offset <= full.length
+        terminates by full.length - byte_offset
     {
-        let sep: u64 = find_slash_or_bad(rem);
-        match sep <= rem.length {
-            true ->
-                match component_is_dot_or_dotdot(@rem[0..sep]) {
-                    true -> false,
-                    _ ->
-                        match sep == rem.length {
-                            true -> true,
-                            _ -> {
-                                let next_start: u64 = sep + 1;
-                                match next_start < rem.length {
-                                    true -> walk(@rem[next_start..rem.length]),
-                                    _ -> false
-                                }
-                            }
+        let sep: u64 = find_slash_from(full, byte_offset);
+        match component_is_dot_or_dotdot(@full[byte_offset..sep]) {
+            true -> false,
+            _ ->
+                match sep == full.length {
+                    true -> true,
+                    _ -> {
+                        let next_start: u64 = sep + 1;
+                        transition next_start < full.length && full.length - next_start < full.length - byte_offset {
+                            true -> walk(full, next_start),
+                            _ -> false
                         }
-                },
-            _ -> false
+                    }
+                }
         }
     }
 }
@@ -261,9 +259,7 @@ public machine canonical_slash_components_valid(
 public machine filesystem_root_relative_path_is_canonical(
     relative: @[u8],
     allow_empty: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         true -> false,
         _ ->
@@ -294,9 +290,7 @@ public machine filesystem_root_relative_path_is_canonical(
 public machine validate_metadata_layout(
     record_size: u64,
     fields: @[FilesystemMetadataFieldLayout]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match record_size == 0 {
         true -> LAYOUT_EMPTY_RECORD,
         _ ->
@@ -309,16 +303,16 @@ public machine validate_metadata_layout(
     machine check_fields(
         rec_size: u64,
         fs: @[FilesystemMetadataFieldLayout],
-        i: u64,
+        field_index: u64,
         seen_mask: u32
     ) -> u8
         requires fs.length == FIELD_COUNT
-        requires i <= fs.length
-        terminates?
+        requires field_index <= fs.length
+        terminates by fs.length - field_index
     {
-        transition i < fs.length {
+        transition field_index < fs.length {
             true -> {
-                let f: FilesystemMetadataFieldLayout = fs[i];
+                let f: FilesystemMetadataFieldLayout = fs[field_index];
                 match f.field < 14u8 {
                     true -> {
                         let bit: u32 = 1u32 << (f.field as u32);
@@ -331,7 +325,7 @@ public machine validate_metadata_layout(
                                     true -> {
                                         let width_bytes: u64 = (f.stored_width_bits / 8u16) as u64;
                                         match f.offset <= U64_MAX - width_bytes && f.offset + width_bytes <= rec_size {
-                                            true -> check_fields(rec_size, fs, i + 1, seen_mask | bit),
+                                            true -> check_fields(rec_size, fs, field_index + 1, seen_mask | bit),
                                             _ -> LAYOUT_OUT_OF_BOUNDS
                                         }
                                     },
@@ -351,20 +345,28 @@ public machine validate_metadata_layout(
         }
     }
 
-    machine check_overlaps(
+    machine check_pair(
         fs: @[FilesystemMetadataFieldLayout],
-        i: u64
+        left_start: u64,
+        left_end: u64,
+        right_index: u64
     ) -> u8
         requires fs.length == FIELD_COUNT
-        requires i <= fs.length
-        terminates?
+        requires right_index <= fs.length
+        terminates by fs.length - right_index
     {
-        transition i < fs.length {
+        transition right_index < fs.length {
             true -> {
-                let left: FilesystemMetadataFieldLayout = fs[i];
-                let lw: u64 = (left.stored_width_bits / 8u16) as u64;
-                match left.offset <= U64_MAX - lw {
-                    true -> check_pair(fs, i, left.offset, left.offset + lw, i + 1),
+                let right: FilesystemMetadataFieldLayout = fs[right_index];
+                let rw: u64 = (right.stored_width_bits / 8u16) as u64;
+                match right.offset <= U64_MAX - rw {
+                    true -> {
+                        let right_end: u64 = right.offset + rw;
+                        match left_start < right_end && right.offset < left_end {
+                            true -> LAYOUT_OVERLAPPING_FIELDS,
+                            _ -> check_pair(fs, left_start, left_end, right_index + 1)
+                        }
+                    },
                     _ -> LAYOUT_OUT_OF_BOUNDS
                 }
             },
@@ -372,43 +374,37 @@ public machine validate_metadata_layout(
         }
     }
 
-    machine check_pair(
+    machine check_overlaps(
         fs: @[FilesystemMetadataFieldLayout],
-        i: u64,
-        left_start: u64,
-        left_end: u64,
-        j: u64
+        left_index: u64
     ) -> u8
         requires fs.length == FIELD_COUNT
-        requires i < fs.length
-        requires j <= fs.length
-        terminates?
+        requires left_index <= fs.length
+        terminates by fs.length - left_index
     {
-        transition j < fs.length {
+        transition left_index < fs.length {
             true -> {
-                let right: FilesystemMetadataFieldLayout = fs[j];
-                let rw: u64 = (right.stored_width_bits / 8u16) as u64;
-                match right.offset <= U64_MAX - rw {
+                let left: FilesystemMetadataFieldLayout = fs[left_index];
+                let lw: u64 = (left.stored_width_bits / 8u16) as u64;
+                match left.offset <= U64_MAX - lw {
                     true -> {
-                        let right_end: u64 = right.offset + rw;
-                        match left_start < right_end && right.offset < left_end {
-                            true -> LAYOUT_OVERLAPPING_FIELDS,
-                            _ -> check_pair(fs, i, left_start, left_end, j + 1)
+                        let pair_status: u8 = check_pair(fs, left.offset, left.offset + lw, left_index + 1);
+                        match pair_status == LAYOUT_OK {
+                            true -> check_overlaps(fs, left_index + 1),
+                            _ -> pair_status
                         }
                     },
                     _ -> LAYOUT_OUT_OF_BOUNDS
                 }
             },
-            _ -> check_overlaps(fs, i + 1)
+            _ -> LAYOUT_OK
         }
     }
 }
 
 public machine host_layout_record_size(
     host: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     match host {
         1u8 -> 128,
         _ -> 144
@@ -417,9 +413,7 @@ public machine host_layout_record_size(
 
 public machine host_layout_fields(
     host: u8
-) -> [FilesystemMetadataFieldLayout; 14]
-    terminates?
-{
+) -> [FilesystemMetadataFieldLayout; 14] {
     match host {
         0u8 ->
             [

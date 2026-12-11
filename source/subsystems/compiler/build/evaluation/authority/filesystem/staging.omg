@@ -26,9 +26,7 @@ public data StagingAccountState [copy] {
 }
 
 public machine default_sponsor_limits(
-) -> FilesystemSponsorLimits
-    terminates?
-{
+) -> FilesystemSponsorLimits {
     FilesystemSponsorLimits {
         maximum_entries: COMPILER_DEFAULT_STAGING_ENTRY_LIMIT,
         maximum_total_logical_bytes: COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES,
@@ -41,9 +39,7 @@ public machine admit_growth(
     add_entries: u64,
     add_bytes: u64,
     extent: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match state.entries <= U64_MAX - add_entries {
         true -> {
             let next_entries: u64 = state.entries + add_entries;

@@ -5,8 +5,7 @@ use host_binding_and_case_index.omg as hbc;
 
 public trait ProgramLaunchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_ipc_request_and_status_round_trip()
     satisfies ProgramLaunchTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "--flag" (6) + "value" (5) + "in/a.txt" (8) + "in/b.bin" (8) + "out/result" (10) = 37 bytes.
     let pool: [u8; 37] = "--flagvaluein/a.txtin/b.binout/result";
@@ -123,7 +121,6 @@ public machine test_ipc_request_and_status_round_trip()
 public machine test_elf_pe_image_and_safe_relative_path_guards()
     satisfies ProgramLaunchTests::run
     crashes? Trap
-    terminates?
 {
     // Build a valid minimal static x86_64 ELF64 image with 1 executable PT_LOAD (64 + 56 = 120 bytes).
     mutable elf: [u8; 120];
@@ -199,7 +196,6 @@ public machine test_elf_pe_image_and_safe_relative_path_guards()
 public machine test_case_stem_and_host_binding_indexes()
     satisfies ProgramLaunchTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "zeta"(0..4) + "alpha"(4..9) + "mid"(9..12) + "alpha"(12..17) + "a\tb"(17..20)
     let pool: [u8; 20] = "zetaalphamidalphaa\tb";
