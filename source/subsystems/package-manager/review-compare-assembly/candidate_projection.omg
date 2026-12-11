@@ -105,16 +105,16 @@ machine sort_reviews_inner(
 machine sort_reviews_loop(
     reviews: @mutable [CandidateReviewRow; 16],
     i: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires i <= 16u64
+    terminates by 16u64 - i
 {
-    transition (rem > 0u64 && i < count && i < 16u64) {
+    transition (i < count && i < 16u64) {
         true -> {
             let key: CandidateReviewRow = reviews[i];
             _ = sort_reviews_inner(reviews, i, key);
-            sort_reviews_loop(reviews, i + 1u64, count, rem - 1u64)
+            sort_reviews_loop(reviews, i + 1u64, count)
         },
         false -> {
             0u64
@@ -161,16 +161,16 @@ machine sort_custodies_inner(
 machine sort_custodies_loop(
     custodies: @mutable [CustodyRow; 16],
     i: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires i <= 16u64
+    terminates by 16u64 - i
 {
-    transition (rem > 0u64 && i < count && i < 16u64) {
+    transition (i < count && i < 16u64) {
         true -> {
             let key: CustodyRow = custodies[i];
             _ = sort_custodies_inner(custodies, i, key);
-            sort_custodies_loop(custodies, i + 1u64, count, rem - 1u64)
+            sort_custodies_loop(custodies, i + 1u64, count)
         },
         false -> {
             0u64
@@ -184,7 +184,7 @@ machine maybe_sort_reviews(
 ) -> u64 {
     transition (count > 1u64) {
         true -> {
-            _ = sort_reviews_loop(reviews, 1u64, count, 16u64);
+            _ = sort_reviews_loop(reviews, 1u64, count);
             1u64
         },
         false -> {
@@ -199,7 +199,7 @@ machine maybe_sort_custodies(
 ) -> u64 {
     transition (count > 1u64) {
         true -> {
-            _ = sort_custodies_loop(custodies, 1u64, count, 16u64);
+            _ = sort_custodies_loop(custodies, 1u64, count);
             1u64
         },
         false -> {
@@ -216,12 +216,12 @@ data CheckError [copy] {
 machine check_duplicates_loop(
     reviews: @[CandidateReviewRow; 16],
     idx: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> CheckError
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64 && idx > 0u64) {
+    transition (idx < count && idx < 16u64 && idx > 0u64) {
         true -> {
             let prev: CandidateReviewRow = reviews[idx - 1u64];
             let cur: CandidateReviewRow = reviews[idx];
@@ -230,7 +230,7 @@ machine check_duplicates_loop(
                     CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
                 },
                 false -> {
-                    check_duplicates_loop(reviews, idx + 1u64, count, rem - 1u64)
+                    check_duplicates_loop(reviews, idx + 1u64, count)
                 }
             }
         },
@@ -244,14 +244,14 @@ machine check_reviews_loop(
     reviews: @[CandidateReviewRow; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     target_profile: u64,
     has_exec: bool,
     exec_profile: u64
 ) -> CheckError
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let r: CandidateReviewRow = reviews[idx];
             transition (r.policy_owner_id != r.key_id) {
@@ -276,7 +276,7 @@ machine check_reviews_loop(
                                             CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: r.key_id }
                                         },
                                         false -> {
-                                            check_reviews_loop(reviews, idx + 1u64, count, rem - 1u64, target_profile, has_exec, exec_profile)
+                                            check_reviews_loop(reviews, idx + 1u64, count, target_profile, has_exec, exec_profile)
                                         }
                                     }
                                 }
@@ -333,19 +333,20 @@ machine skip_smaller_reviews_loop(
     custody_key: u64,
     has_unexp: bool,
     unexp_key: u64,
-    steps: u64,
-    rem: u64
+    steps: u64
 ) -> SkipUnexpectedOutcome
-    terminates by rem
+    requires ri <= 16u64
+    ensures result.ri <= 16u64
+    terminates by 16u64 - ri
 {
-    transition (rem > 0u64 && ri < rcount && ri < 16u64 && steps < 64u64) {
+    transition (ri < rcount && ri < 16u64 && steps < 64u64) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
             transition (r.key_id < custody_key) {
                 true -> {
                     let next_has: bool = true;
                     let next_key: u64 = select_first_u64(has_unexp, unexp_key, r.key_id);
-                    skip_smaller_reviews_loop(reviews, ri + 1u64, rcount, custody_key, next_has, next_key, steps + 1u64, rem - 1u64)
+                    skip_smaller_reviews_loop(reviews, ri + 1u64, rcount, custody_key, next_has, next_key, steps + 1u64)
                 },
                 false -> {
                     SkipUnexpectedOutcome {
@@ -395,12 +396,13 @@ machine match_equal_reviews_loop(
     rcount: u64,
     custody_key: u64,
     custody_res: u64,
-    steps: u64,
-    rem: u64
+    steps: u64
 ) -> MatchCustodyOutcome
-    terminates by rem
+    requires ri <= 16u64
+    ensures result.ri <= 16u64
+    terminates by 16u64 - ri
 {
-    transition (rem > 0u64 && ri < rcount && ri < 16u64 && steps < 64u64) {
+    transition (ri < rcount && ri < 16u64 && steps < 64u64) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
             transition (r.key_id == custody_key) {
@@ -410,7 +412,7 @@ machine match_equal_reviews_loop(
                             MatchCustodyOutcome { status: ERR_RESOLUTION_DIFFERS, ri: ri, steps: steps + 1u64 }
                         },
                         false -> {
-                            match_equal_reviews_loop(reviews, ri + 1u64, rcount, custody_key, custody_res, steps + 1u64, rem - 1u64)
+                            match_equal_reviews_loop(reviews, ri + 1u64, rcount, custody_key, custody_res, steps + 1u64)
                         }
                     }
                 },
@@ -435,18 +437,19 @@ machine merge_custodies_and_reviews_loop(
     has_unexp: bool,
     unexp_key: u64,
     steps: u64,
-    rem: u64,
     review_sorts: u64,
     custody_sorts: u64
 ) -> ProjectionOutcome
-    terminates by rem
+    requires ci <= 16u64
+    requires ri <= 16u64
+    terminates by 16u64 - ci
 {
-    transition (rem > 0u64 && ci < ccount && ci < 16u64 && steps < 64u64) {
+    transition (ci < ccount && ci < 16u64 && steps < 64u64) {
         true -> {
             let c: CustodyRow = custodies[ci];
-            let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, c.key_id, has_unexp, unexp_key, steps, 16u64);
+            let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, c.key_id, has_unexp, unexp_key, steps);
             let start_ri: u64 = sk.ri;
-            let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, c.key_id, c.resolution_id, sk.steps, 16u64);
+            let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, c.key_id, c.resolution_id, sk.steps);
             transition (mt.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
@@ -479,7 +482,6 @@ machine merge_custodies_and_reviews_loop(
                                 sk.has_unexpected,
                                 sk.unexpected_key,
                                 mt.steps,
-                                rem - 1u64,
                                 review_sorts,
                                 custody_sorts
                             )
@@ -539,7 +541,7 @@ public machine validate_candidate_reviews(
         true -> {
             let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
             let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
-            let dup: CheckError = check_duplicates_loop(reviews, 1u64, review_count, 16u64);
+            let dup: CheckError = check_duplicates_loop(reviews, 1u64, review_count);
             transition (dup.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
@@ -564,7 +566,7 @@ public machine validate_candidate_reviews(
                         false -> {
                             let first_has_exec: bool = review_count > 0u64 && reviews[0].has_exec_profile;
                             let first_exec_id: u64 = select_first_u64(review_count > 0u64, reviews[0].exec_profile_id, 0u64);
-                            let rev_err: CheckError = check_reviews_loop(reviews, 0u64, review_count, 16u64, target_profile, first_has_exec, first_exec_id);
+                            let rev_err: CheckError = check_reviews_loop(reviews, 0u64, review_count, target_profile, first_has_exec, first_exec_id);
                             transition (rev_err.status != PROJ_OK) {
                                 true -> {
                                     ProjectionOutcome {
@@ -586,7 +588,6 @@ public machine validate_candidate_reviews(
                                         false,
                                         0u64,
                                         0u64,
-                                        16u64,
                                         r_sorts,
                                         c_sorts
                                     )

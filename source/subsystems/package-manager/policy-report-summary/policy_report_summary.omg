@@ -123,31 +123,32 @@ machine binary_search_digest(
     target: Digest32,
     sorted_digests: @[Digest32],
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> bool
-    requires hi <= sorted_digests.length, lo <= hi
-    terminates by rem
+    requires lo <= sorted_digests.length && span <= sorted_digests.length - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+    transition span == 0 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            transition half <= span_minus_one && half < sorted_digests.length - lo {
+                false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let cmp: i8 = compare_digest32(sorted_digests[mid], target, 0);
                     match cmp == 0 {
                         true -> true,
                         false ->
                             match cmp < 0 {
-                                true -> binary_search_digest(target, sorted_digests, mid + 1, hi, rem - 1),
-                                false -> binary_search_digest(target, sorted_digests, lo, mid, rem - 1)
+                                true -> binary_search_digest(target, sorted_digests, mid + 1, span_minus_one - half),
+                                false -> binary_search_digest(target, sorted_digests, lo, half)
                             }
                     }
-                },
-                false -> false
+                }
             }
-        },
-        false -> false
+        }
     }
 }
 
@@ -157,7 +158,7 @@ public machine is_accepted_restricted_domain(
 ) -> bool {
     transition accepted_restricted_digests.length == 0 {
         true -> false,
-        false -> binary_search_digest(domain_digest, accepted_restricted_digests, 0, accepted_restricted_digests.length, accepted_restricted_digests.length)
+        false -> binary_search_digest(domain_digest, accepted_restricted_digests, 0, accepted_restricted_digests.length)
     }
 }
 
@@ -203,31 +204,32 @@ machine u64_binary_search(
     count: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> bool
-    requires count <= items.length, hi <= count, lo <= hi
-    terminates by rem
+    requires count <= items.length && lo <= count && span <= count - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+    transition span == 0 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            transition half <= span_minus_one && half < count - lo {
+                false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let val: u64 = items[mid];
                     match val == target {
                         true -> true,
                         false ->
                             match val < target {
-                                true -> u64_binary_search(items, count, target, mid + 1, hi, rem - 1),
-                                false -> u64_binary_search(items, count, target, lo, mid, rem - 1)
+                                true -> u64_binary_search(items, count, target, mid + 1, span_minus_one - half),
+                                false -> u64_binary_search(items, count, target, lo, half)
                             }
                     }
-                },
-                false -> false
+                }
             }
-        },
-        false -> false
+        }
     }
 }
 
@@ -273,7 +275,7 @@ machine collect_unique_sorted_services_loop(
     transition idx < raw_services.length {
         true -> {
             let svc: u64 = raw_services[idx];
-            let present: bool = u64_binary_search(out, out_len, svc, 0, out_len, out_len);
+            let present: bool = u64_binary_search(out, out_len, svc, 0, out_len);
             match present {
                 true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
                 false -> {
@@ -313,31 +315,32 @@ machine pair_binary_search(
     count: u64,
     target: DangerousExposurePair,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> bool
-    requires count <= items.length, hi <= count, lo <= hi
-    terminates by rem
+    requires count <= items.length && lo <= count && span <= count - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+    transition span == 0 {
+        true -> false,
+        false -> {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            transition half <= span_minus_one && half < count - lo {
+                false -> false,
                 true -> {
+                    let mid: u64 = lo + half;
                     let val: DangerousExposurePair = items[mid];
                     match pair_eq(val, target) {
                         true -> true,
                         false ->
                             match pair_less(val, target) {
-                                true -> pair_binary_search(items, count, target, mid + 1, hi, rem - 1),
-                                false -> pair_binary_search(items, count, target, lo, mid, rem - 1)
+                                true -> pair_binary_search(items, count, target, mid + 1, span_minus_one - half),
+                                false -> pair_binary_search(items, count, target, lo, half)
                             }
                     }
-                },
-                false -> false
+                }
             }
-        },
-        false -> false
+        }
     }
 }
 
@@ -384,11 +387,11 @@ machine map_dangerous_exposures_loop(
     transition idx < exposures.length {
         true -> {
             let ex: CallableServiceExposure = exposures[idx];
-            let is_danger: bool = u64_binary_search(sorted_danger_services, danger_count, ex.service_id, 0, danger_count, danger_count);
+            let is_danger: bool = u64_binary_search(sorted_danger_services, danger_count, ex.service_id, 0, danger_count);
             match is_danger {
                 true -> {
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
-                    let dup: bool = pair_binary_search(out_pairs, out_len, pair, 0, out_len, out_len);
+                    let dup: bool = pair_binary_search(out_pairs, out_len, pair, 0, out_len);
                     match dup {
                         true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
                         false -> {
