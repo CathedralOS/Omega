@@ -1796,3 +1796,71 @@ machine lower_slice_length_after_argument_call(
         @mutable cs
     ));
 }
+
+machine lower_linear_argument_postcondition(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 391] = "data Buffer [linear] dropped by drop_buffer { value: u64; } machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; } machine carry(root: Buffer) -> Buffer ensures result.value == root.value { root } machine observe() -> u64 ensures result == 37 { let root: Buffer = Buffer { value: 37 }; let kept: Buffer = carry(root); let n: u64 = kept.value; drop_buffer(kept); n }";
+    let invalid: [u8; 391] = "data Buffer [linear] dropped by drop_buffer { value: u64; } machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; } machine carry(root: Buffer) -> Buffer ensures result.value == root.value { root } machine observe() -> u64 ensures result == 38 { let root: Buffer = Buffer { value: 37 }; let kept: Buffer = carry(root); let n: u64 = kept.value; drop_buffer(kept); n }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_deep_record_initializer(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 321] = "data Leaf [copy] { n: u64; } data Mid [copy] { prefix: u64; leaf: Leaf; suffix: u64; } data Root [copy] { mid: Mid; } machine bound(x: Root) -> u64 requires x.mid.leaf.n <= 80 { 80 - x.mid.leaf.n } machine observe() -> u64 { let root: Root = Root { mid: Mid { prefix: 5, leaf: Leaf { n: 60 }, suffix: 6 } }; bound(root) }";
+    let invalid: [u8; 321] = "data Leaf [copy] { n: u64; } data Mid [copy] { prefix: u64; leaf: Leaf; suffix: u64; } data Root [copy] { mid: Mid; } machine bound(x: Root) -> u64 requires x.mid.leaf.n <= 80 { 80 - x.mid.leaf.n } machine observe() -> u64 { let root: Root = Root { mid: Mid { prefix: 5, leaf: Leaf { n: 90 }, suffix: 6 } }; bound(root) }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_qualified_domain_membership(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: [u8; 309] = "dep.omgmain.omgpublic data Parcel [copy] { value: u64; } public domain Parcel::Ready requires self.value > 0; public data Other [copy] { value: u64; } public domain Other::Ready requires self.value > 0;use dep.omg; machine probe(item: |dep|::Parcel) -> u64 requires item in |dep|::Parcel::Ready { item.value }";
+    let invalid: [u8; 308] = "dep.omgmain.omgpublic data Parcel [copy] { value: u64; } public domain Parcel::Ready requires self.value > 0; public data Other [copy] { value: u64; } public domain Other::Ready requires self.value > 0;use dep.omg; machine probe(item: |dep|::Parcel) -> u64 requires item in |dep|::Other::Ready { item.value }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@valid[..], 0, 7, 15, 187, ts, prog));
+    require_true(|index|::scan_file_append(@valid[..], 7, 8, 202, 107, ts, prog));
+    require_true(|index|::resolve_layouts(@valid[..], prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@invalid[..], 0, 7, 15, 187, ts, prog));
+    require_true(|index|::scan_file_append(@invalid[..], 7, 8, 202, 106, ts, prog));
+    require_true(|index|::resolve_layouts(@invalid[..], prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
+}

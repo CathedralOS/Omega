@@ -2155,7 +2155,13 @@ machine lower_nested_field_init(
     }
 }
 
-// Parse nested record literal `[|alias|::]Inner [::<...>] { field: expr, ... }` (stops after `}`, returns next token, 0 = fail).
+data NestedRecordFrame [copy] {
+    decl_id: u64;
+    leaf: u64;
+    offset: u64;
+}
+
+// Walk nested record literals with explicit parent frames and a forward-only token cursor.
 machine lower_nested_record_init(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2172,42 +2178,63 @@ machine lower_nested_record_init(
 ) -> u64
     terminates?
 {
-    let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-    let len: u64 = |lcor|::tok_len(ts, i);
-    let is_q: bool = |llfp|::qual_name_matches_data(src, prog, ts, i, base, did);
-    let name_ok: bool = is_q || (i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::decl_name_matches_data(src, prog, pos, len, did));
-    let head_end: u64 = match is_q && i < 4090 {
-        true -> i + 5,
-        _ ->
-            match i < |lex|::TOK_LAST {
-                true -> i + 1,
-                _ -> 4095
-            }
-    };
-    let lb_i: u64 = match {
-        !name_ok || head_end >= 4093 -> head_end,
-        |lcor|::tok_kind(ts, head_end) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_end + 1) == |lex|::TOK_LT ->
-            |llfp|::scan_angle_close(ts, head_end + 1, base).next_tok,
-        |lcor|::tok_kind(ts, head_end) == |lex|::TOK_LT -> |llfp|::scan_angle_close(ts, head_end, base).next_tok,
-        _ -> head_end
-    };
-    let hdr_ok: bool = name_ok && lb_i < 4094 && |lcor|::tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
-    let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
-        true -> |ro|::scan_record_omission(ts, lb_i + 1),
-        _ -> |ro|::RecordOmissionScan {
-                ok: false,
-                has_dot2: false,
-                close_brace_tok: 0,
-                explicit_fields: 0
-            }
-    };
-    let zii_ok: bool = match hdr_ok && o_scan.ok && o_scan.has_dot2 {
-        true -> |ro|::emit_nested_zero_fields(prog, pid, did, base_leaf, base_off, pos, ir),
-        _ -> hdr_ok && o_scan.ok
-    };
-    transition hdr_ok && zii_ok {
-        true -> walk(src, prog, mono, prov, ts, lb_i + 1, pid, did, base_leaf, base_off, base, ir),
-        _ -> |lcor|::fail_zero_d(ir, 183, pos)
+    mutable parents: [NestedRecordFrame; 32];
+    let frame: NestedRecordFrame = NestedRecordFrame { decl_id: did, leaf: base_leaf, offset: base_off };
+    let cur: u64 = open_record(src, prog, ts, i, pid, frame, base, ir);
+    transition cur > i {
+        true -> walk(src, prog, mono, prov, ts, cur, pid, frame, base, 0, @mutable parents, ir),
+        _ -> 0
+    }
+    machine open_record(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        pid: u64,
+        frame: NestedRecordFrame,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> u64
+        terminates?
+    {
+        let did: u64 = frame.decl_id;
+        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let len: u64 = |lcor|::tok_len(ts, i);
+        let is_q: bool = |llfp|::qual_name_matches_data(src, prog, ts, i, base, did);
+        let name_ok: bool = is_q || (i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::decl_name_matches_data(src, prog, pos, len, did));
+        let head_end: u64 = match is_q && i < 4090 {
+            true -> i + 5,
+            _ ->
+                match i < |lex|::TOK_LAST {
+                    true -> i + 1,
+                    _ -> 4095
+                }
+        };
+        let lb_i: u64 = match {
+            !name_ok || head_end >= 4093 -> head_end,
+            |lcor|::tok_kind(ts, head_end) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_end + 1) == |lex|::TOK_LT ->
+                |llfp|::scan_angle_close(ts, head_end + 1, base).next_tok,
+            |lcor|::tok_kind(ts, head_end) == |lex|::TOK_LT -> |llfp|::scan_angle_close(ts, head_end, base).next_tok,
+            _ -> head_end
+        };
+        let hdr_ok: bool = name_ok && lb_i < 4094 && |lcor|::tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
+        let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
+            true -> |ro|::scan_record_omission(ts, lb_i + 1),
+            _ -> |ro|::RecordOmissionScan {
+                    ok: false,
+                    has_dot2: false,
+                    close_brace_tok: 0,
+                    explicit_fields: 0
+                }
+        };
+        let zii_ok: bool = match hdr_ok && o_scan.ok && o_scan.has_dot2 {
+            true -> |ro|::emit_nested_zero_fields(prog, pid, did, frame.leaf, frame.offset, pos, ir),
+            _ -> hdr_ok && o_scan.ok
+        };
+        transition hdr_ok && zii_ok && lb_i < 4094 {
+            true -> (lb_i + 1),
+            _ -> |lcor|::fail_zero_d(ir, 183, pos)
+        }
     }
     machine walk(
         src: @[u8],
@@ -2217,18 +2244,38 @@ machine lower_nested_record_init(
         ts: @|lex|::TokenStream,
         cur: u64,
         pid: u64,
-        did: u64,
-        base_leaf: u64,
-        base_off: u64,
+        frame: NestedRecordFrame,
         base: u64,
+        depth: u64,
+        parents: @mutable [NestedRecordFrame; 32],
         ir: @mutable |fir|::FlatIR
     ) -> u64
         terminates?
     {
+        let kind: u16 = |lcor|::tok_kind(ts, cur);
+        let close: u64 = match {
+            cur < 4095 && kind == |lex|::TOK_RBRACE -> cur + 1,
+            cur < 4094 && kind == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE -> cur + 2,
+            _ -> 0
+        };
         transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> (cur + 1),
-            cur < 4094 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE -> (cur + 2),
-            true -> step(src, prog, mono, prov, ts, cur, pid, did, base_leaf, base_off, base, ir)
+            close > 0 && depth == 0 -> close,
+            close > 0 && depth > 0 && depth <= 32 ->
+                walk(src, prog, mono, prov, ts, skip_comma(ts, close), pid, parents[depth - 1], base, depth - 1, parents, ir),
+            cur < 4093 && depth <= 32 && kind == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+                step(src, prog, mono, prov, ts, cur, pid, frame, base, depth, parents, ir),
+            _ -> |lcor|::fail_zero_d(ir, 182, |lcor|::tok_abs_start(ts, cur, base))
+        }
+    }
+    machine skip_comma(
+        ts: @|lex|::TokenStream,
+        cur: u64
+    ) -> u64
+        terminates?
+    {
+        match cur < |lex|::TOK_LAST && |lcor|::tok_kind(ts, cur) == |lex|::TOK_COMMA {
+            true -> (cur + 1),
+            _ -> cur
         }
     }
     machine step(
@@ -2239,18 +2286,43 @@ machine lower_nested_record_init(
         ts: @|lex|::TokenStream,
         cur: u64,
         pid: u64,
-        did: u64,
-        base_leaf: u64,
-        base_off: u64,
+        frame: NestedRecordFrame,
         base: u64,
+        depth: u64,
+        parents: @mutable [NestedRecordFrame; 32],
         ir: @mutable |fir|::FlatIR
     ) -> u64
+        requires cur < 4093
         terminates?
     {
-        let next_i: u64 = lower_nested_field_init(src, prog, mono, prov, ts, cur, pid, did, base_leaf, base_off, base, ir);
-        transition next_i > cur {
-            true -> walk(src, prog, mono, prov, ts, next_i, pid, did, base_leaf, base_off, base, ir),
-            _ -> 0
+        let pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
+        let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, frame.decl_id, pos, |lcor|::tok_len(ts, cur));
+        let sub: u64 = |fir|::data_decl_id(fi.type_id);
+        let nested: bool = fi.found && sub > 0 && sub < |arena|::MAX_DECLS && !|lcor|::is_sum_decl(prog, sub);
+        transition {
+            nested && depth < 32 && frame.leaf <= 64 && fi.leaf_slot <= 64 && frame.offset <= 1000000 && fi.byte_off <= 1000000 -> {
+                let child: NestedRecordFrame = NestedRecordFrame {
+                    decl_id: sub,
+                    leaf: frame.leaf + fi.leaf_slot,
+                    offset: frame.offset + fi.byte_off
+                };
+                let next_i: u64 = open_record(src, prog, ts, cur + 2, pid, child, base, ir);
+                transition next_i > cur + 2 {
+                    true -> {
+                        parents[depth] = frame;
+                        walk(src, prog, mono, prov, ts, next_i, pid, child, base, depth + 1, parents, ir)
+                    },
+                    _ -> 0
+                }
+            },
+            nested -> |lcor|::fail_zero_d(ir, 182, pos),
+            _ -> {
+                let next_i: u64 = lower_nested_field_init(src, prog, mono, prov, ts, cur, pid, frame.decl_id, frame.leaf, frame.offset, base, ir);
+                transition next_i > cur {
+                    true -> walk(src, prog, mono, prov, ts, next_i, pid, frame, base, depth, parents, ir),
+                    _ -> 0
+                }
+            }
         }
     }
 }

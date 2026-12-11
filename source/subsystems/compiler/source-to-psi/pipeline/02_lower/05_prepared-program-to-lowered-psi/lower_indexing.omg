@@ -515,7 +515,7 @@ machine lower_contract_plain_leaf(
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
         let record_did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ins.type_id));
-        let copy_record: bool = record_did > 0 && record_did < |arena|::MAX_DECLS && prog.decls[record_did].copy_kind == |arena|::COPY_COPY && (prog.decls[record_did].flags & |arena|::FLAG_IS_SUM) == 0;
+        let record: bool = record_did > 0 && record_did < |arena|::MAX_DECLS && (prog.decls[record_did].flags & |arena|::FLAG_IS_SUM) == 0;
         let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
             true -> |lcor|::saved_record_place(ir, ins.dst, di + 1),
             false -> 0
@@ -566,7 +566,7 @@ machine lower_contract_plain_leaf(
             saved > 0 && saved < 128 -> chk_place_field(src, prog, ts, i, saved, exp_ty, pos, base, owner, actuals, ir),
             // The argument value is materialized before the proof reads it.
             // Project that value without reopening the caller's source place.
-            ir.erased_mode != 0 && copy_record && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && (ins.op == |fir|::OP_CALL || observes_value) ->
+            ir.erased_mode != 0 && record && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && (ins.op == |fir|::OP_CALL || observes_value) ->
                 try_result_field_chain(src, prog, ts, i + 1, ins.dst, exp_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -1983,9 +1983,10 @@ machine lower_contract_plain_leaf(
                 check_slot: 0,
                 field_count: fc
             };
-            let pid: u64 = match use_erased {
-                true -> |fir|::push_place_erased(ir, pl, pos),
-                _ -> |fir|::push_place_sized_anon(ir, pl, d.byte_size, d.align, pos)
+            let pid: u64 = match {
+                use_erased -> |fir|::push_place_erased(ir, pl, pos),
+                ir.erased_mode == 0 || d.copy_kind == |arena|::COPY_COPY -> |fir|::push_place_sized_anon(ir, pl, d.byte_size, d.align, pos),
+                _ -> 0
             };
             let sid: u64 = match pid > 0 {
                 true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: rty, dst: pid, arg0: rv, arg1: 0, imm: 0, src_tok: pos }, pos),
