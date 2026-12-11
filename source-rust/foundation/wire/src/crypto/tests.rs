@@ -18,15 +18,17 @@ fn from_hex(hex: &str) -> Vec<u8> {
         .0
         .iter()
         .map(|pair| {
-            let hi = (pair[0] as char).to_digit(16).expect("hex digit") as u8;
-            let lo = (pair[1] as char).to_digit(16).expect("hex digit") as u8;
-            (hi << 4) | lo
+            let high_digit = (pair[0] as char).to_digit(16).expect("hex digit") as u8;
+            let low_digit = (pair[1] as char).to_digit(16).expect("hex digit") as u8;
+            (high_digit << 4) | low_digit
         })
         .collect()
 }
 
-fn blake3_pattern(len: usize) -> Vec<u8> {
-    (0..len).map(|i| (i % 251) as u8).collect()
+fn blake3_pattern(byte_count: usize) -> Vec<u8> {
+    (0..byte_count)
+        .map(|byte_index| (byte_index % 251) as u8)
+        .collect()
 }
 
 #[test]
@@ -55,11 +57,11 @@ fn sha256_matches_nist_fips_180_4_vectors() {
     // 1,000,000 'a' bytes streamed in uneven chunks.
     let mut hasher = Sha256::new();
     let chunk = [b'a'; 137];
-    let mut rem = 1_000_000usize;
-    while rem > 0 {
-        let take = rem.min(chunk.len());
-        hasher.update(&chunk[..take]);
-        rem -= take;
+    let mut remaining_byte_count = 1_000_000usize;
+    while remaining_byte_count > 0 {
+        let chunk_byte_count = remaining_byte_count.min(chunk.len());
+        hasher.update(&chunk[..chunk_byte_count]);
+        remaining_byte_count -= chunk_byte_count;
     }
     assert_eq!(
         to_hex(&hasher.finalize()),

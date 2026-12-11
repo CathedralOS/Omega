@@ -271,10 +271,10 @@ impl Hasher {
         }
 
         if self.chunk_state.len() > 0 {
-            let want = CHUNK_LEN - self.chunk_state.len();
-            let take = want.min(input.len());
-            self.chunk_state.update(&input[..take]);
-            input = &input[take..];
+            let available_chunk_bytes = CHUNK_LEN - self.chunk_state.len();
+            let chunk_fill_byte_count = available_chunk_bytes.min(input.len());
+            self.chunk_state.update(&input[..chunk_fill_byte_count]);
+            input = &input[chunk_fill_byte_count..];
             if !input.is_empty() {
                 let chunk_cv = self.chunk_state.output().chaining_value();
                 let total_chunks = self.chunk_state.chunk_counter + 1;
@@ -286,24 +286,32 @@ impl Hasher {
         }
 
         if input.len() > CHUNK_LEN {
-            let full_chunks = (input.len() - 1) / CHUNK_LEN;
-            let mut processed = 0usize;
-            let mut cvs_buf = [[0u32; 8]; 8];
+            let full_chunk_count = (input.len() - 1) / CHUNK_LEN;
+            let mut processed_chunk_count = 0usize;
+            let mut chaining_values = [[0u32; 8]; 8];
 
-            while processed < full_chunks {
-                let remaining = full_chunks - processed;
-                let batch = remaining.min(8);
-                let batch_bytes = &input[processed * CHUNK_LEN..(processed + batch) * CHUNK_LEN];
-                let base_counter = self.chunk_state.chunk_counter;
-                hash_full_chunks(batch_bytes, base_counter, &mut cvs_buf[..batch]);
-                for (i, &cv) in cvs_buf[..batch].iter().enumerate() {
-                    let total_chunks = base_counter + (i as u64) + 1;
-                    self.add_chunk_chaining_value(cv, total_chunks);
+            while processed_chunk_count < full_chunk_count {
+                let remaining_chunk_count = full_chunk_count - processed_chunk_count;
+                let batch_chunk_count = remaining_chunk_count.min(8);
+                let batch_bytes = &input[processed_chunk_count * CHUNK_LEN
+                    ..(processed_chunk_count + batch_chunk_count) * CHUNK_LEN];
+                let batch_start_chunk_counter = self.chunk_state.chunk_counter;
+                hash_full_chunks(
+                    batch_bytes,
+                    batch_start_chunk_counter,
+                    &mut chaining_values[..batch_chunk_count],
+                );
+                for (batch_chunk_index, &chaining_value) in
+                    chaining_values[..batch_chunk_count].iter().enumerate()
+                {
+                    let total_chunks = batch_start_chunk_counter + (batch_chunk_index as u64) + 1;
+                    self.add_chunk_chaining_value(chaining_value, total_chunks);
                 }
-                self.chunk_state = ChunkState::new(base_counter + batch as u64);
-                processed += batch;
+                self.chunk_state =
+                    ChunkState::new(batch_start_chunk_counter + batch_chunk_count as u64);
+                processed_chunk_count += batch_chunk_count;
             }
-            input = &input[full_chunks * CHUNK_LEN..];
+            input = &input[full_chunk_count * CHUNK_LEN..];
         }
 
         if !input.is_empty() {
@@ -396,11 +404,11 @@ impl ChunkState {
                 self.block_len = 0;
             }
 
-            let take = (BLOCK_LEN - self.block_len as usize).min(input.len());
-            self.block[self.block_len as usize..self.block_len as usize + take]
-                .copy_from_slice(&input[..take]);
-            self.block_len += take as u8;
-            input = &input[take..];
+            let block_fill_byte_count = (BLOCK_LEN - self.block_len as usize).min(input.len());
+            self.block[self.block_len as usize..self.block_len as usize + block_fill_byte_count]
+                .copy_from_slice(&input[..block_fill_byte_count]);
+            self.block_len += block_fill_byte_count as u8;
+            input = &input[block_fill_byte_count..];
         }
     }
 
