@@ -1,0 +1,179 @@
+public const SYM_KIND_DATA: u8 = 0u8;
+public const SYM_KIND_TYPE_PARAM: u8 = 1u8;
+public const SYM_KIND_MACHINE_PARAM: u8 = 2u8;
+public const SYM_KIND_CONFORMANCE_PARAM: u8 = 3u8;
+public const SYM_KIND_LOCAL: u8 = 4u8;
+
+public const CLOSURE_OK: u8 = 0u8;
+public const CLOSURE_ERR_OPEN_OPERAND: u8 = 1u8;
+public const CLOSURE_ERR_OMITTED_TELESCOPE: u8 = 2u8;
+
+public data SymbolNode [copy] {
+    symbol: u64;
+    kind: u8;
+    parent: u64;
+    is_type_or_const_param: bool;
+    realization_owner: u64;
+}
+
+public data TypeOperandNode [copy] {
+    symbol: u64;
+    is_named_nominal: bool;
+    required_type_param_count: u64;
+}
+
+public machine is_open_binder_kind(
+    kind: u8
+) -> bool {
+    kind == SYM_KIND_TYPE_PARAM || kind == SYM_KIND_MACHINE_PARAM || kind == SYM_KIND_CONFORMANCE_PARAM || kind == SYM_KIND_LOCAL
+}
+
+public machine find_symbol_node_loop(
+    nodes: @[SymbolNode],
+    count: u64,
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires count <= nodes.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match nodes[idx].symbol == symbol {
+                true -> idx,
+                false -> find_symbol_node_loop(nodes, count, symbol, idx + 1u64)
+            }
+    }
+}
+
+public machine is_declared_in_owner_chain_loop(
+    nodes: @[SymbolNode],
+    node_count: u64,
+    param_parent: u64,
+    curr_owner: u64,
+    fuel: u64
+) -> bool
+    requires node_count <= nodes.length
+    terminates by fuel
+{
+    match fuel == 0u64 || curr_owner == 0u64 {
+        true -> false,
+        false ->
+            match param_parent == curr_owner {
+                true -> true,
+                false -> {
+                    let pos: u64 = find_symbol_node_loop(nodes, node_count, curr_owner, 0u64);
+                    match pos < node_count {
+                        false -> false,
+                        true -> {
+                            let node: SymbolNode = nodes[pos];
+                            match node.realization_owner != 0u64 && node.realization_owner == param_parent {
+                                true -> true,
+                                false -> is_declared_in_owner_chain_loop(nodes, node_count, param_parent, node.parent, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine check_closed_operand_symbols_loop(
+    nodes: @[SymbolNode],
+    node_count: u64,
+    operand_symbols: @[u64],
+    operand_count: u64,
+    lexical_owner: u64,
+    allow_declared_binders: bool,
+    idx: u64
+) -> u8
+    requires node_count <= nodes.length
+    requires operand_count <= operand_symbols.length
+    requires idx <= operand_count
+    terminates by operand_count - idx
+{
+    match idx == operand_count {
+        true -> CLOSURE_OK,
+        false -> {
+            let sym: u64 = operand_symbols[idx];
+            match sym == 0u64 {
+                true -> check_closed_operand_symbols_loop(nodes, node_count, operand_symbols, operand_count, lexical_owner, allow_declared_binders, idx + 1u64),
+                false -> {
+                    let pos: u64 = find_symbol_node_loop(nodes, node_count, sym, 0u64);
+                    match pos < node_count {
+                        false ->
+                            check_closed_operand_symbols_loop(
+                                nodes,
+                                node_count,
+                                operand_symbols,
+                                operand_count,
+                                lexical_owner,
+                                allow_declared_binders,
+                                idx + 1u64
+                            ),
+                        true -> {
+                            let node: SymbolNode = nodes[pos];
+                            match is_open_binder_kind(node.kind) {
+                                false ->
+                                    check_closed_operand_symbols_loop(
+                                        nodes,
+                                        node_count,
+                                        operand_symbols,
+                                        operand_count,
+                                        lexical_owner,
+                                        allow_declared_binders,
+                                        idx + 1u64
+                                    ),
+                                true -> {
+                                    let permitted: bool = allow_declared_binders && node.is_type_or_const_param && is_declared_in_owner_chain_loop(
+                                        nodes,
+                                        node_count,
+                                        node.parent,
+                                        lexical_owner,
+                                        node_count
+                                    );
+                                    match permitted {
+                                        true ->
+                                            check_closed_operand_symbols_loop(
+                                                nodes,
+                                                node_count,
+                                                operand_symbols,
+                                                operand_count,
+                                                lexical_owner,
+                                                allow_declared_binders,
+                                                idx + 1u64
+                                            ),
+                                        false -> CLOSURE_ERR_OPEN_OPERAND
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_nominal_telescopes_loop(
+    type_nodes: @[TypeOperandNode],
+    count: u64,
+    idx: u64
+) -> u8
+    requires count <= type_nodes.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> CLOSURE_OK,
+        false -> {
+            let entry: TypeOperandNode = type_nodes[idx];
+            match entry.is_named_nominal && entry.required_type_param_count > 0u64 {
+                true -> CLOSURE_ERR_OMITTED_TELESCOPE,
+                false -> check_nominal_telescopes_loop(type_nodes, count, idx + 1u64)
+            }
+        }
+    }
+}

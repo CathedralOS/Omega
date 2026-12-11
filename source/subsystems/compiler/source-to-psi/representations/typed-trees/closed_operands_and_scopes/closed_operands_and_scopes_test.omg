@@ -1,0 +1,162 @@
+use closed_operands_check.omg as coc;
+use namespace_and_trait_scopes.omg as nts;
+
+public trait ClosedOperandsAndScopesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_closed_operand_binders_and_telescopes()
+    satisfies ClosedOperandsAndScopesTests::run
+    crashes? Trap
+{
+    let nodes: [|coc|::SymbolNode; 4] = [
+        |coc|::SymbolNode {
+            symbol: 10u64,
+            kind: |coc|::SYM_KIND_DATA,
+            parent: 0u64,
+            is_type_or_const_param: false,
+            realization_owner: 0u64
+        },
+        |coc|::SymbolNode {
+            symbol: 20u64,
+            kind: |coc|::SYM_KIND_DATA,
+            parent: 10u64,
+            is_type_or_const_param: false,
+            realization_owner: 50u64
+        },
+        |coc|::SymbolNode {
+            symbol: 30u64,
+            kind: |coc|::SYM_KIND_TYPE_PARAM,
+            parent: 50u64,
+            is_type_or_const_param: true,
+            realization_owner: 0u64
+        },
+        |coc|::SymbolNode {
+            symbol: 40u64,
+            kind: |coc|::SYM_KIND_LOCAL,
+            parent: 20u64,
+            is_type_or_const_param: false,
+            realization_owner: 0u64
+        }
+    ];
+    let ops_concrete: [u64; 2] = [10u64, 20u64];
+    let ops_declared_param: [u64; 2] = [10u64, 30u64];
+    let ops_local: [u64; 2] = [10u64, 40u64];
+
+    require_true(|coc|::check_closed_operand_symbols_loop(@nodes[..], 4u64, @ops_concrete[..], 2u64, 20u64, false, 0u64) == |coc|::CLOSURE_OK);
+    require_true(|coc|::check_closed_operand_symbols_loop(@nodes[..], 4u64, @ops_declared_param[..], 2u64, 20u64, true, 0u64) == |coc|::CLOSURE_OK);
+    require_true(|coc|::check_closed_operand_symbols_loop(@nodes[..], 4u64, @ops_declared_param[..], 2u64, 20u64, false, 0u64) == |coc|::CLOSURE_ERR_OPEN_OPERAND);
+    require_true(|coc|::check_closed_operand_symbols_loop(@nodes[..], 4u64, @ops_local[..], 2u64, 20u64, true, 0u64) == |coc|::CLOSURE_ERR_OPEN_OPERAND);
+
+    let types_ok: [|coc|::TypeOperandNode; 2] = [
+        |coc|::TypeOperandNode {
+            symbol: 10u64,
+            is_named_nominal: true,
+            required_type_param_count: 0u64
+        },
+        |coc|::TypeOperandNode {
+            symbol: 20u64,
+            is_named_nominal: false,
+            required_type_param_count: 2u64
+        }
+    ];
+    let types_omitted: [|coc|::TypeOperandNode; 2] = [
+        |coc|::TypeOperandNode {
+            symbol: 10u64,
+            is_named_nominal: true,
+            required_type_param_count: 0u64
+        },
+        |coc|::TypeOperandNode {
+            symbol: 20u64,
+            is_named_nominal: true,
+            required_type_param_count: 1u64
+        }
+    ];
+    require_true(|coc|::check_nominal_telescopes_loop(@types_ok[..], 2u64, 0u64) == |coc|::CLOSURE_OK);
+    require_true(|coc|::check_nominal_telescopes_loop(@types_omitted[..], 2u64, 0u64) == |coc|::CLOSURE_ERR_OMITTED_TELESCOPE);
+}
+
+public machine test_namespace_uniqueness_and_trait_request_dedup()
+    satisfies ClosedOperandsAndScopesTests::run
+    crashes? Trap
+{
+    let rows: [|nts|::ConformanceRowEntry; 3] = [
+        |nts|::ConformanceRowEntry { declaring_trait: 1u64, requirement: 10u64, target: 100u64 },
+        |nts|::ConformanceRowEntry { declaring_trait: 1u64, requirement: 20u64, target: 200u64 },
+        |nts|::ConformanceRowEntry { declaring_trait: 1u64, requirement: 20u64, target: 201u64 }
+    ];
+    let uniq: |nts|::UniqueMatchResult = |nts|::find_unique_conformance_row_loop(@rows[..], 3u64, 1u64, 10u64, 0u64, false, 0u64);
+    require_true(uniq.status == |nts|::UNIQUE_OK && uniq.target == 100u64);
+
+    let ambig: |nts|::UniqueMatchResult = |nts|::find_unique_conformance_row_loop(@rows[..], 3u64, 1u64, 20u64, 0u64, false, 0u64);
+    require_true(ambig.status == |nts|::UNIQUE_AMBIGUOUS);
+
+    let missing: |nts|::UniqueMatchResult = |nts|::find_unique_conformance_row_loop(@rows[..], 3u64, 2u64, 10u64, 0u64, false, 0u64);
+    require_true(missing.status == |nts|::UNIQUE_NONE);
+
+    let requests: [|nts|::SignatureRequestItem; 3] = [
+        |nts|::SignatureRequestItem {
+            trait_symbol: 1u64,
+            owner: 2u64,
+            identity: 50u64,
+            requirement: 10u64,
+            has_clauses: true,
+            has_type_params: true,
+            is_closed: false
+        },
+        |nts|::SignatureRequestItem {
+            trait_symbol: 1u64,
+            owner: 2u64,
+            identity: 50u64,
+            requirement: 10u64,
+            has_clauses: true,
+            has_type_params: true,
+            is_closed: false
+        },
+        |nts|::SignatureRequestItem {
+            trait_symbol: 1u64,
+            owner: 2u64,
+            identity: 51u64,
+            requirement: 11u64,
+            has_clauses: true,
+            has_type_params: true,
+            is_closed: true
+        }
+    ];
+    mutable prepared: [|nts|::PreparedTraitRowKey; 4] = [
+        |nts|::PreparedTraitRowKey { requirement: 0u64, declaration: 0u64, identity: 0u64 },
+        |nts|::PreparedTraitRowKey { requirement: 0u64, declaration: 0u64, identity: 0u64 },
+        |nts|::PreparedTraitRowKey { requirement: 0u64, declaration: 0u64, identity: 0u64 },
+        |nts|::PreparedTraitRowKey { requirement: 0u64, declaration: 0u64, identity: 0u64 }
+    ];
+    let summary: |nts|::ApplyRequestsSummary = |nts|::apply_signature_requests_loop(
+        @requests[..],
+        3u64,
+        @mutable prepared[..],
+        4u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(summary.inserted_count == 2u64);
+    require_true(summary.skipped_duplicate_count == 1u64);
+    require_true(summary.witness_minted_count == 1u64);
+}

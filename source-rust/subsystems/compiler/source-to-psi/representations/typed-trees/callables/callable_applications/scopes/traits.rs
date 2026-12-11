@@ -197,26 +197,32 @@ impl TypedTrees {
         only: Option<SymbolHandle>,
     ) -> Result<(), &'static str> {
         use crate::source_state::data::TypeParameterKind;
-        let roots = self
-            .conformances()
-            .iter()
-            .filter(|edge| only.is_none_or(|symbol| symbol == edge.symbol))
-            .filter(|edge| {
-                self.trait_definition_by_symbol(edge.trait_symbol)
-                    .is_some_and(|declaration| {
-                        self.trait_type_parameters(declaration)
-                            .iter()
-                            .any(|parameter| {
-                                matches!(
-                                    parameter.kind,
-                                    TypeParameterKind::Const { .. }
-                                        | TypeParameterKind::Implementation
-                                )
-                            })
-                    })
-            })
-            .filter_map(|edge| AppliedTraitScope::from_conformance(self, edge))
-            .collect::<Vec<_>>();
+        let takes_record_arg = |edge: &crate::source_state::trait_definition::Conformance| {
+            self.trait_definition_by_symbol(edge.trait_symbol)
+                .is_some_and(|declaration| {
+                    self.trait_type_parameters(declaration)
+                        .iter()
+                        .any(|parameter| {
+                            matches!(
+                                parameter.kind,
+                                TypeParameterKind::Const { .. } | TypeParameterKind::Implementation
+                            )
+                        })
+                })
+        };
+        let roots = if let Some(symbol) = only {
+            self.conformance_by_symbol(symbol)
+                .filter(|edge| takes_record_arg(edge))
+                .and_then(|edge| AppliedTraitScope::from_conformance(self, edge))
+                .into_iter()
+                .collect::<Vec<_>>()
+        } else {
+            self.conformances()
+                .iter()
+                .filter(|edge| takes_record_arg(edge))
+                .filter_map(|edge| AppliedTraitScope::from_conformance(self, edge))
+                .collect::<Vec<_>>()
+        };
         if roots.is_empty() {
             return Ok(());
         }
@@ -253,6 +259,12 @@ impl TypedTrees {
         for scope in roots {
             scope.visit(self, &mut |scope| {
                 let mut scope_deferred = false;
+                let mut contract_key: Option<
+                    Option<(
+                        SymbolHandle,
+                        crate::source_state::type_identity::NormalizedTypeIdentity,
+                    )>,
+                > = None;
                 for signature in self.trait_machine_signatures(scope.declaration) {
                     let clauses = scope.callable_refinement_clauses(self, signature.name.as_str());
                     if signature.type_parameters.is_empty()
@@ -262,7 +274,9 @@ impl TypedTrees {
                     {
                         continue;
                     }
-                    let Some((owner, identity)) = scope.callable_contract_key(self) else {
+                    let Some((owner, identity)) =
+                        *contract_key.get_or_insert_with(|| scope.callable_contract_key(self))
+                    else {
                         if !scope_deferred {
                             deferred.push(scope.environment());
                             scope_deferred = true;
@@ -270,17 +284,18 @@ impl TypedTrees {
                         continue;
                     };
                     if !clauses.is_empty() {
-                        for closed in self.closed_requirement_applications().filter(|closed| {
-                            closed.template == signature.symbol
-                                && self.requirement_application_matches_scope(
+                        for closed in self
+                            .closed_requirement_applications_for_template(signature.symbol)
+                            .filter(|closed| {
+                                self.requirement_application_matches_scope(
+                                    closed.signature.symbol,
+                                    scope,
+                                ) && !self.requirement_application_matches_contract_scope(
                                     closed.signature.symbol,
                                     scope,
                                 )
-                                && !self.requirement_application_matches_contract_scope(
-                                    closed.signature.symbol,
-                                    scope,
-                                )
-                        }) {
+                            })
+                        {
                             pending.push((
                                 scope.declaration.symbol,
                                 owner,
@@ -313,101 +328,106 @@ impl CallableSignatureRequests {
             let initial_revision = program.applied_callable_signatures.revision();
             let pending = current.pending;
             let deferred = current.deferred;
-            let row_key =
-                |requirement: SymbolHandle,
-                 declaration: SymbolHandle,
-                 identity: crate::source_state::type_identity::NormalizedTypeIdentity| {
-                    (
-                        (requirement.arena_index(), requirement.generation()),
-                        (declaration.arena_index(), declaration.generation()),
-                        identity,
-                    )
-                };
-            let index_rows = |program: &TypedTrees| {
-                let mut rows = program
-                    .applied_callable_signatures
-                    .iter()
-                    .filter_map(|(_, prepared)| match prepared.owner {
-                        AppliedCallableOwner::Trait {
-                            declaration,
-                            application,
-                            ..
-                        } => Some(row_key(prepared.signature.symbol, declaration, application)),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                rows.sort_unstable();
-                (rows, program.applied_callable_signatures.revision())
-            };
-            let (mut prepared_rows, mut indexed_revision) = index_rows(program);
-            for (trait_symbol, owner, identity, requirement, environment, clauses) in pending {
-                if program.applied_callable_signatures.revision() != indexed_revision {
-                    (prepared_rows, indexed_revision) = index_rows(program);
-                }
-                if prepared_rows
-                    .binary_search(&row_key(requirement, owner, identity))
-                    .is_ok()
-                {
-                    continue;
-                }
-                let mut applied = if let Some(closed) =
-                    program.closed_requirement_application(requirement)
-                {
-                    closed.signature.clone()
-                } else {
-                    let application = program.materialize_trait_application(&environment)?;
-                    let arguments =
-                        program.trait_application_arguments(trait_symbol, &application)?;
-                    let Some(applied) = CallableApplication {
-                        trait_region_application: Some((
-                            environment.clone(),
-                            environment.frame_count(),
-                        )),
-                        ..CallableApplication::default()
-                    }
-                    .nominal(program, trait_symbol, requirement, &arguments)?
-                    else {
-                        continue;
+            if !pending.is_empty() {
+                let row_key =
+                    |requirement: SymbolHandle,
+                     declaration: SymbolHandle,
+                     identity: crate::source_state::type_identity::NormalizedTypeIdentity| {
+                        (
+                            (requirement.arena_index(), requirement.generation()),
+                            (declaration.arena_index(), declaration.generation()),
+                            identity,
+                        )
                     };
-                    applied
-                };
-                program.apply_callable_refinements(&mut applied, &clauses)?;
-                let scope = environment.retain(program)?;
-                let inserted = row_key(applied.symbol, owner, identity);
-                let before_insert = program.applied_callable_signatures.revision();
-                let witness = if clauses.is_empty()
-                    || applied.type_parameters.is_empty()
-                    || program
-                        .closed_requirement_application(requirement)
-                        .is_some()
-                {
-                    SymbolHandle::invalid()
-                } else {
-                    program.symbols.insert_generated_root_from(
-                        requirement,
-                        program.symbols.get(requirement).kind,
-                        applied.name.as_str(),
-                    )
-                };
-                program
-                    .applied_callable_signatures
-                    .insert(AppliedCallableSignature {
-                        owner: AppliedCallableOwner::Trait {
-                            declaration: owner,
-                            witness,
-                            application: identity,
-                            scope,
-                        },
-                        signature: applied,
-                    });
-                let after_insert = program.applied_callable_signatures.revision();
-                if before_insert == indexed_revision && after_insert == before_insert + 1 {
-                    if let Err(position) = prepared_rows.binary_search(&inserted) {
-                        prepared_rows.insert(position, inserted);
+                let index_rows = |program: &TypedTrees| {
+                    let mut rows = program
+                        .applied_callable_signatures
+                        .iter()
+                        .filter_map(|(_, prepared)| match prepared.owner {
+                            AppliedCallableOwner::Trait {
+                                declaration,
+                                application,
+                                ..
+                            } => Some(row_key(prepared.signature.symbol, declaration, application)),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if rows.len() > 1 {
+                        rows.sort_unstable();
                     }
-                    indexed_revision = after_insert;
-                } else {
-                    (prepared_rows, indexed_revision) = index_rows(program);
+                    (rows, program.applied_callable_signatures.revision())
+                };
+                let (mut prepared_rows, mut indexed_revision) = index_rows(program);
+                for (trait_symbol, owner, identity, requirement, environment, clauses) in pending {
+                    if program.applied_callable_signatures.revision() != indexed_revision {
+                        (prepared_rows, indexed_revision) = index_rows(program);
+                    }
+                    if prepared_rows
+                        .binary_search(&row_key(requirement, owner, identity))
+                        .is_ok()
+                    {
+                        continue;
+                    }
+                    let (mut applied, is_closed) = if let Some(closed) =
+                        program.closed_requirement_application(requirement)
+                    {
+                        (closed.signature.clone(), true)
+                    } else {
+                        let application = program.materialize_trait_application(&environment)?;
+                        let arguments =
+                            program.trait_application_arguments(trait_symbol, &application)?;
+                        let Some(applied) = CallableApplication {
+                            trait_region_application: Some((
+                                environment.clone(),
+                                environment.frame_count(),
+                            )),
+                            ..CallableApplication::default()
+                        }
+                        .nominal(
+                            program,
+                            trait_symbol,
+                            requirement,
+                            &arguments,
+                        )?
+                        else {
+                            continue;
+                        };
+                        (applied, false)
+                    };
+                    program.apply_callable_refinements(&mut applied, &clauses)?;
+                    let scope = environment.retain(program)?;
+                    let inserted = row_key(applied.symbol, owner, identity);
+                    let before_insert = program.applied_callable_signatures.revision();
+                    let witness =
+                        if clauses.is_empty() || applied.type_parameters.is_empty() || is_closed {
+                            SymbolHandle::invalid()
+                        } else {
+                            program.symbols.insert_generated_root_from(
+                                requirement,
+                                program.symbols.get(requirement).kind,
+                                applied.name.as_str(),
+                            )
+                        };
+                    program
+                        .applied_callable_signatures
+                        .insert(AppliedCallableSignature {
+                            owner: AppliedCallableOwner::Trait {
+                                declaration: owner,
+                                witness,
+                                application: identity,
+                                scope,
+                            },
+                            signature: applied,
+                        });
+                    let after_insert = program.applied_callable_signatures.revision();
+                    if before_insert == indexed_revision && after_insert == before_insert + 1 {
+                        if let Err(position) = prepared_rows.binary_search(&inserted) {
+                            prepared_rows.insert(position, inserted);
+                        }
+                        indexed_revision = after_insert;
+                    } else {
+                        (prepared_rows, indexed_revision) = index_rows(program);
+                    }
                 }
             }
             if deferred.is_empty()
@@ -493,27 +513,22 @@ impl TypedTrees {
         trait_symbol: SymbolHandle,
         application: &CallableApplication,
     ) -> Result<Vec<crate::source_state::types::TypeReferenceHandle>, &'static str> {
-        let parameters = self
+        let declaration = self
             .trait_definition_by_symbol(trait_symbol)
-            .map(|declaration| {
-                self.trait_type_parameters(declaration)
-                    .iter()
-                    .map(|parameter| parameter.symbol)
-                    .collect::<Vec<_>>()
-            })
             .ok_or("applied callable lost its declaring trait")?;
-        let arguments = parameters
-            .into_iter()
-            .map(|symbol| {
-                application
-                    .types
-                    .iter()
-                    .rev()
-                    .find(|(parameter, _)| *parameter == symbol)
-                    .map(|(_, argument)| *argument)
-                    .ok_or("applied callable lost a trait argument")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let parameters = self.trait_type_parameters(declaration);
+        let mut arguments = Vec::with_capacity(parameters.len());
+        for parameter in parameters.iter() {
+            let symbol = parameter.symbol;
+            let argument = application
+                .types
+                .iter()
+                .rev()
+                .find(|(candidate, _)| *candidate == symbol)
+                .map(|(_, argument)| *argument)
+                .ok_or("applied callable lost a trait argument")?;
+            arguments.push(argument);
+        }
         Ok(arguments)
     }
 }
