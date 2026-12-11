@@ -1,0 +1,151 @@
+use conformance_commitments.omg as cc;
+use access_lifecycle_auth.omg as ala;
+
+public trait CommitmentsAndStaticEnvTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_conformance_commitments_and_captured_lookups()
+    satisfies CommitmentsAndStaticEnvTests::run
+    crashes? Trap
+{
+    let enc_a: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    let enc_b: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    let enc_c: [u8; 4] = [65u8, 66u8, 67u8, 69u8];
+
+    let m1: |cc|::ConformanceAppMeta = |cc|::ConformanceAppMeta {
+        report_fingerprint: 12345u64,
+        declaration: 7u64,
+        trait_definition: 9u64,
+        commitment_lo: 111u64,
+        commitment_hi: 222u64,
+        arg_count: 2u64,
+        encoding_len: 4u64
+    };
+    let m2: |cc|::ConformanceAppMeta = |cc|::ConformanceAppMeta {
+        report_fingerprint: 99999u64,
+        declaration: 7u64,
+        trait_definition: 9u64,
+        commitment_lo: 111u64,
+        commitment_hi: 222u64,
+        arg_count: 2u64,
+        encoding_len: 4u64
+    };
+
+    require_true(|cc|::same_conformance_metadata(m1, m1, @enc_a[..], @enc_b[..]));
+    require_true(!|cc|::same_conformance_metadata(m1, m2, @enc_a[..], @enc_b[..]));
+    require_true(!|cc|::same_conformance_metadata(m1, m1, @enc_a[..], @enc_c[..]));
+
+    // Captured declaration lookup: unique hit, miss, and duplicate rejection
+    let rows: [|cc|::CapturedDeclRow; 3] = [
+        |cc|::CapturedDeclRow { template_id: 10u64, body_id: 100u64 },
+        |cc|::CapturedDeclRow { template_id: 20u64, body_id: 200u64 },
+        |cc|::CapturedDeclRow { template_id: 20u64, body_id: 201u64 }
+    ];
+    let hit: |cc|::CapturedDeclLookup = |cc|::lookup_captured_declaration(@rows[..], 10u64);
+    require_true(hit.found && !hit.duplicate && hit.body_id == 100u64);
+
+    let dup: |cc|::CapturedDeclLookup = |cc|::lookup_captured_declaration(@rows[..], 20u64);
+    require_true(!dup.found && dup.duplicate);
+
+    let miss: |cc|::CapturedDeclLookup = |cc|::lookup_captured_declaration(@rows[..], 30u64);
+    require_true(!miss.found && !miss.duplicate);
+
+    // Closed member closure lookup
+    let closures: [|cc|::CapturedMemberClosure; 2] = [
+        |cc|::CapturedMemberClosure { application_id: 1u64, instance_id: 50u64, closed_id: 500u64 },
+        |cc|::CapturedMemberClosure { application_id: 2u64, instance_id: 50u64, closed_id: 501u64 }
+    ];
+    let cm: |cc|::ClosedMemberLookup = |cc|::lookup_closed_member(@closures[..], 2u64, 50u64);
+    require_true(cm.found && cm.closed_id == 501u64);
+}
+
+public machine test_access_lifecycle_authentication()
+    satisfies CommitmentsAndStaticEnvTests::run
+    crashes? Trap
+{
+    // Valid Resident::View (1 lifetime, 2 state params, 2 template type params)
+    let view_ok: |ala|::AccessDeclEnvelope = |ala|::AccessDeclEnvelope {
+        content: |ala|::AccessContentShape::Resident,
+        operation: |ala|::AccessLifecycleOp::View,
+        is_borrow_factory: false,
+        body_is_present: false,
+        is_boundary_supply: true,
+        lifetime_param_count: 1u64,
+        has_spelling: false,
+        suspends: false,
+        blocks: false,
+        conformance_count: 0u64,
+        invoke_count: 0u64,
+        installation_bound: false,
+        state_count: 1u64,
+        target_matches_machine_or_state: true,
+        param_count: 2u64,
+        any_param_const_or_erased: false,
+        template_type_param_count: 2u64
+    };
+    let r_ok: |ala|::AccessAuthResult = |ala|::authenticate_access_execution(view_ok);
+    require_true(r_ok.authenticated && !r_ok.skipped && r_ok.err_code == 0u8);
+
+    // Borrow factory skips cleanly
+    let mut_borrow: |ala|::AccessDeclEnvelope = |ala|::AccessDeclEnvelope {
+        content: |ala|::AccessContentShape::Resident,
+        operation: |ala|::AccessLifecycleOp::View,
+        is_borrow_factory: true,
+        body_is_present: false,
+        is_boundary_supply: true,
+        lifetime_param_count: 1u64,
+        has_spelling: false,
+        suspends: false,
+        blocks: false,
+        conformance_count: 0u64,
+        invoke_count: 0u64,
+        installation_bound: false,
+        state_count: 1u64,
+        target_matches_machine_or_state: true,
+        param_count: 2u64,
+        any_param_const_or_erased: false,
+        template_type_param_count: 2u64
+    };
+    let r_skip: |ala|::AccessAuthResult = |ala|::authenticate_access_execution(mut_borrow);
+    require_true(!r_skip.authenticated && r_skip.skipped);
+
+    // Resident::Relocate is unsupported content/op pair -> err_code 5
+    let bad_pair: |ala|::AccessDeclEnvelope = |ala|::AccessDeclEnvelope {
+        content: |ala|::AccessContentShape::Resident,
+        operation: |ala|::AccessLifecycleOp::Relocate,
+        is_borrow_factory: false,
+        body_is_present: false,
+        is_boundary_supply: true,
+        lifetime_param_count: 0u64,
+        has_spelling: false,
+        suspends: false,
+        blocks: false,
+        conformance_count: 0u64,
+        invoke_count: 0u64,
+        installation_bound: false,
+        state_count: 1u64,
+        target_matches_machine_or_state: true,
+        param_count: 4u64,
+        any_param_const_or_erased: false,
+        template_type_param_count: 4u64
+    };
+    let r_pair: |ala|::AccessAuthResult = |ala|::authenticate_access_execution(bad_pair);
+    require_true(!r_pair.authenticated && r_pair.err_code == 5u8);
+}

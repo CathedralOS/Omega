@@ -146,13 +146,13 @@ struct Capture<'a> {
     active_expressions: Vec<expr::ExpressionHandle>,
 }
 impl Capture<'_> {
-    fn name(&mut self, text: &str, symbol: SymbolHandle) -> Handle<ProductOperandName> {
+    fn build_name(&self, text: &str, symbol: SymbolHandle) -> ProductOperandName {
         let program = self.program;
         let declaration = symbol
             .is_valid()
             .then(|| program.symbols.symbol_provenance_source_span(symbol))
             .flatten();
-        self.environment.graph.names.insert(ProductOperandName {
+        ProductOperandName {
             authored_selection: Handle::invalid(),
             text: text.to_owned(),
             source_span: declaration.unwrap_or(self.owner),
@@ -165,7 +165,11 @@ impl Capture<'_> {
                 .is_valid()
                 .then(|| program.symbols.builtin_function_for_symbol(symbol))
                 .flatten(),
-        })
+        }
+    }
+    fn name(&mut self, text: &str, symbol: SymbolHandle) -> Handle<ProductOperandName> {
+        let built = self.build_name(text, symbol);
+        self.environment.graph.names.insert(built)
     }
     fn names(
         &mut self,
@@ -173,10 +177,7 @@ impl Capture<'_> {
     ) -> HandleSpan<ProductOperandName> {
         let values = names
             .iter()
-            .map(|name| {
-                let handle = self.name(name.as_str(), SymbolHandle::invalid());
-                self.environment.graph.names.get(handle).clone()
-            })
+            .map(|name| self.build_name(name.as_str(), SymbolHandle::invalid()))
             .collect::<Vec<_>>();
         self.environment.graph.names.insert_many(values)
     }
@@ -212,15 +213,14 @@ impl Capture<'_> {
             .iter()
             .enumerate()
             .map(|(index, name)| {
-                let h = self.name(
+                self.build_name(
                     name.as_str(),
                     if index + 1 == argument.path.len() {
                         argument.symbol
                     } else {
                         SymbolHandle::invalid()
                     },
-                );
-                self.environment.graph.names.get(h).clone()
+                )
             })
             .collect::<Vec<_>>();
         let path = self.environment.graph.names.insert_many(names);
@@ -568,15 +568,14 @@ impl Capture<'_> {
                     .iter()
                     .enumerate()
                     .map(|(index, name)| {
-                        let h = self.name(
+                        self.build_name(
                             name.as_str(),
                             if index + 1 == members.len() {
                                 path.symbol
                             } else {
                                 SymbolHandle::invalid()
                             },
-                        );
-                        self.environment.graph.names.get(h).clone()
+                        )
                     })
                     .collect::<Vec<_>>();
                 ProductExpressionKind::Name(self.environment.graph.names.insert_many(values))

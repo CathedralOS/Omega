@@ -1,0 +1,125 @@
+public data AccessContentShape [copy] {
+    case Resident;
+    case Run;
+}
+
+public data AccessLifecycleOp [copy] {
+    case Initialize;
+    case MoveOut;
+    case View;
+    case Relocate;
+}
+
+public data AccessDeclEnvelope [copy] {
+    content: AccessContentShape;
+    operation: AccessLifecycleOp;
+    is_borrow_factory: bool;
+    body_is_present: bool;
+    is_boundary_supply: bool;
+    lifetime_param_count: u64;
+    has_spelling: bool;
+    suspends: bool;
+    blocks: bool;
+    conformance_count: u64;
+    invoke_count: u64;
+    installation_bound: bool;
+    state_count: u64;
+    target_matches_machine_or_state: bool;
+    param_count: u64;
+    any_param_const_or_erased: bool;
+    template_type_param_count: u64;
+}
+
+public data AccessAuthResult [copy] {
+    authenticated: bool;
+    skipped: bool;
+    err_code: u8;
+}
+
+// err_code:
+// 0 = Ok / Skipped
+// 1 = LostCanonicalEnvelope
+// 2 = MustRetainOneEntryState
+// 3 = CallTargetNotEntryState
+// 4 = LostCompleteParamRoster
+// 5 = UnsupportedContentOpPair
+// 6 = LostCompleteTypeArgRoster
+
+public machine expected_type_param_count(
+    content: AccessContentShape,
+    op: AccessLifecycleOp
+) -> u64 {
+    match content {
+        AccessContentShape::Resident ->
+            match op {
+                AccessLifecycleOp::View -> 2u64,
+                AccessLifecycleOp::Initialize -> 4u64,
+                AccessLifecycleOp::MoveOut -> 4u64,
+                AccessLifecycleOp::Relocate -> 0u64
+            },
+        AccessContentShape::Run ->
+            match op {
+                AccessLifecycleOp::Initialize -> 3u64,
+                AccessLifecycleOp::MoveOut -> 3u64,
+                AccessLifecycleOp::Relocate -> 4u64,
+                AccessLifecycleOp::View -> 0u64
+            }
+    }
+}
+
+public machine expected_state_param_count(
+    op: AccessLifecycleOp
+) -> u64 {
+    match op {
+        AccessLifecycleOp::Initialize -> 3u64,
+        AccessLifecycleOp::MoveOut -> 2u64,
+        AccessLifecycleOp::View -> 2u64,
+        AccessLifecycleOp::Relocate -> 4u64
+    }
+}
+
+public machine authenticate_access_execution(
+    env: AccessDeclEnvelope
+) -> AccessAuthResult {
+    match env.is_borrow_factory {
+        true -> AccessAuthResult { authenticated: false, skipped: true, err_code: 0u8 },
+        false -> {
+            let expected_lifetimes: u64 = match env.operation {
+                AccessLifecycleOp::View -> 1u64,
+                AccessLifecycleOp::Initialize -> 0u64,
+                AccessLifecycleOp::MoveOut -> 0u64,
+                AccessLifecycleOp::Relocate -> 0u64
+            };
+            let bad_envelope: bool = env.body_is_present || !env.is_boundary_supply || env.lifetime_param_count != expected_lifetimes || env.has_spelling
+                || env.suspends || env.blocks || env.conformance_count != 0u64 || env.invoke_count != 0u64 || env.installation_bound;
+            match bad_envelope {
+                true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 1u8 },
+                false ->
+                    match env.state_count != 1u64 {
+                        true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 2u8 },
+                        false ->
+                            match !env.target_matches_machine_or_state {
+                                true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 3u8 },
+                                false -> {
+                                    let need_params: u64 = expected_state_param_count(env.operation);
+                                    match env.param_count != need_params || env.any_param_const_or_erased {
+                                        true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 4u8 },
+                                        false -> {
+                                            let need_type_params: u64 = expected_type_param_count(env.content, env.operation);
+                                            match need_type_params == 0u64 {
+                                                true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 5u8 },
+                                                false ->
+                                                    match env.template_type_param_count != need_type_params {
+                                                        true -> AccessAuthResult { authenticated: false, skipped: false, err_code: 6u8 },
+                                                        false -> AccessAuthResult { authenticated: true, skipped: false, err_code: 0u8 }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
