@@ -1,8 +1,10 @@
 use rendering.omg as ren;
 use source_request.omg as sreq;
+use source_report.omg as srep;
 use package_change.omg as pchk;
 use restricted_build_grants.omg as rbg;
 use package_report.omg as prep;
+use policy_rendering.omg as pol;
 
 public data ReviewInspectTestBufs {
     out_buf: [u8; 2048];
@@ -624,4 +626,131 @@ public machine test_package_display_index_disambiguation_and_binary_lookup(
     let expected_unresolved: [u8; 17] = "unresolved::\"Run\"";
     assert_true(indexed_unresolved.writer.len == 17u64);
     assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..17u64], @expected_unresolved[..]));
+}
+
+public machine test_source_inspection_and_policy_rendering(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    // 1. Source inspection report rendering (`inspect_source/report.rs`).
+    // Pool: "./pkg"(0..5) + "sha256:abc"(5..15) + "https"(15..20) + "main"(20..24) + "c1"(24..26) + "t1"(26..28).
+    let src_pool: [u8; 28] = "./pkgsha256:abchttpsmainc1t1";
+    let empty_sp: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+    let local_sum: |srep|::SourceInspectionSummary = |srep|::SourceInspectionSummary {
+        source_kind: |srep|::SOURCE_KIND_LOCAL_PATH,
+        locator: |ren|::TextSpan { start: 0u64, len: 5u64 },
+        has_transport_profile: false,
+        transport_profile: empty_sp,
+        has_requested_rev: false,
+        requested_rev: empty_sp,
+        has_resolved_commit: false,
+        resolved_commit: empty_sp,
+        has_resolved_tree: false,
+        resolved_tree: empty_sp,
+        content_identity: |ren|::TextSpan { start: 5u64, len: 10u64 },
+        file_count: 3u64,
+        byte_count: 128u64
+    };
+    mutable sw: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|srep|::render_source_inspection(@mutable sw, @mutable bufs.out_buf[..], @local_sum, @src_pool[..]) == |srep|::SOURCE_REPORT_OK);
+    let exp_local: [u8; 114] = "package source inspection\nsource kind: local-path\nlocator: ./pkg\ncontent identity: sha256:abc\nfiles: 3\nbytes: 128\n";
+    assert_true(sw.len == 114u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..114u64], @exp_local[..]));
+
+    // 2. Native binding summary rendering (`report/policy/native.rs`).
+    // Pool: "libc::read"(0..10) + "u64"(10..13) + "libc.so.6"(13..22) + "read"(22..26) + "GLIBC_2.2.5"(26..37) + "build::bind"(37..48)
+    let nat_pool: [u8; 48] = "libc::readu64libc.so.6readGLIBC_2.2.5build::bind";
+    let nat_in: |pol|::NativeBindingRenderInput = |pol|::NativeBindingRenderInput {
+        requirement_name: |ren|::TextSpan { start: 0u64, len: 10u64 },
+        app_kind: |pol|::NATIVE_APP_CONCRETE_APPLIED,
+        calling_plan_count: 1u64,
+        binding_kind: |pol|::NATIVE_BIND_ELF_VERSIONED,
+        primary_text: |ren|::TextSpan { start: 13u64, len: 9u64 },
+        secondary_text: |ren|::TextSpan { start: 22u64, len: 4u64 },
+        tertiary_text: |ren|::TextSpan { start: 26u64, len: 11u64 },
+        numeric_value: 0u64,
+        has_producer: true,
+        producer_name: |ren|::TextSpan { start: 37u64, len: 11u64 }
+    };
+    let angle_ops: [|ren|::TextSpan; 1] = [|ren|::TextSpan { start: 10u64, len: 3u64 }];
+    mutable bo_nat: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_nat, @mutable bufs.out_buf[..], @nat_in, @angle_ops[..], @nat_pool[..]) == |pol|::POLICY_RENDER_OK);
+    let exp_elf: [u8; 116] = "  native binding libc::read<u64> -> ELF \"libc.so.6\" symbol \"read\" version \"GLIBC_2.2.5\"\n    supplied by build::bind\n";
+    assert_true(bo_nat.writer.len == 116u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..116u64], @exp_elf[..]));
+
+    // Missing unique calling plan & missing producer must be refused.
+    let nat_bad_plan: |pol|::NativeBindingRenderInput = |pol|::NativeBindingRenderInput {
+        requirement_name: nat_in.requirement_name,
+        app_kind: |pol|::NATIVE_APP_CONCRETE_APPLIED,
+        calling_plan_count: 2u64,
+        binding_kind: |pol|::NATIVE_BIND_SYSCALL,
+        primary_text: empty_sp,
+        secondary_text: empty_sp,
+        tertiary_text: empty_sp,
+        numeric_value: 60u64,
+        has_producer: true,
+        producer_name: nat_in.producer_name
+    };
+    mutable bo_err: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_err, @mutable bufs.out_buf[..], @nat_bad_plan, @angle_ops[..], @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_MISSING_CALLING_PLAN);
+
+    // 3. Domain use sites & findings (`report/policy/domains.rs`).
+    // Pool: "app::run"(0..8)
+    let dom_pool: [u8; 8] = "app::run";
+    let uses: [|pol|::DomainUseSiteRow; 1] = [|pol|::DomainUseSiteRow { position: |pol|::USE_POS_PARAMETER, owner_name: |ren|::TextSpan { start: 0u64, len: 8u64 }, at_boundary_or_service: true }];
+    mutable bo_dom: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    let flags: |pol|::DomainFindingFlags = |pol|::render_domain_uses_and_findings(
+        @mutable bo_dom,
+        @mutable bufs.out_buf[..],
+        false,
+        true,
+        @uses[..],
+        @dom_pool[..]
+    );
+    assert_true(flags.status == |pol|::POLICY_RENDER_OK && flags.unrestricted_at_boundary && flags.downgraded_from_restricted);
+
+    // 4. Callable reach & synchronous invocation rendering (`report/policy/callables.rs`).
+    // Pool: "fs"(0..2) + "net"(2..5) + ".run"(5..9)
+    let call_pool: [u8; 9] = "fsnet.run";
+    let svcs: [|ren|::TextSpan; 2] = [
+        |ren|::TextSpan { start: 0u64, len: 2u64 },
+        |ren|::TextSpan { start: 2u64, len: 3u64 }
+    ];
+    let lbl_reach: [u8; 14] = "declared-reach";
+    let absent_msg: [u8; 12] = "not declared";
+    mutable bo_r1: |prep|::BoundedOutput = |prep|::bounded_output_new(256u64);
+    assert_true(|pol|::render_reach_line(@mutable bo_r1, @mutable bufs.out_buf[..], @lbl_reach[..], true, @svcs[..], @absent_msg[..], @call_pool[..]) == |pol|::POLICY_RENDER_OK);
+    let exp_r1: [u8; 27] = "    declared-reach fs, net\n";
+    assert_true(bo_r1.writer.len == 27u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..27u64], @exp_r1[..]));
+
+    mutable bo_r2: |prep|::BoundedOutput = |prep|::bounded_output_new(256u64);
+    assert_true(|pol|::render_reach_line(@mutable bo_r2, @mutable bufs.out_buf[..], @lbl_reach[..], false, @svcs[..], @absent_msg[..], @call_pool[..]) == |pol|::POLICY_RENDER_OK);
+    let exp_r2: [u8; 32] = "    declared-reach not declared\n";
+    assert_true(bo_r2.writer.len == 32u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..32u64], @exp_r2[..]));
+
+    let invs: [|pol|::InvocationRenderRow; 3] = [
+        |pol|::InvocationRenderRow {
+            kind: |pol|::INVOC_PARAMETER,
+            parameter_ordinal: 0u64,
+            text: empty_sp
+        },
+        |pol|::InvocationRenderRow {
+            kind: |pol|::INVOC_PROJECTED_PARAMETER,
+            parameter_ordinal: 1u64,
+            text: |ren|::TextSpan { start: 5u64, len: 4u64 }
+        },
+        |pol|::InvocationRenderRow {
+            kind: |pol|::INVOC_SERVICE,
+            parameter_ordinal: 0u64,
+            text: |ren|::TextSpan { start: 2u64, len: 3u64 }
+        }
+    ];
+    let lbl_inv: [u8; 19] = "checked-invocations";
+    mutable bo_inv: |prep|::BoundedOutput = |prep|::bounded_output_new(256u64);
+    assert_true(|pol|::render_invocations_line(@mutable bo_inv, @mutable bufs.out_buf[..], @lbl_inv[..], true, @invs[..], @absent_msg[..], @call_pool[..]) == |pol|::POLICY_RENDER_OK);
+    let exp_inv: [u8; 58] = "    checked-invocations parameter 0, parameter 1.run, net\n";
+    assert_true(bo_inv.writer.len == 58u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..58u64], @exp_inv[..]));
 }

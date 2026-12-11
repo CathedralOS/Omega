@@ -1,0 +1,140 @@
+// Structured summary and text rendering (`PackageSourceInspection`) for an
+// inspected local or Git package source.
+// Mirrors `source-rust/subsystems/package-manager/review/inspect_source/{report.rs, inspect_source.rs}`.
+
+use rendering.omg as ren;
+
+public const SOURCE_KIND_LOCAL_PATH: u8 = 0u8;
+public const SOURCE_KIND_GIT: u8 = 1u8;
+
+public const SOURCE_REPORT_OK: u8 = 0u8;
+public const SOURCE_REPORT_ERR_CAPACITY: u8 = 1u8;
+public const SOURCE_REPORT_ERR_INVALID_SPAN: u8 = 2u8;
+
+public data SourceInspectionSummary [copy] {
+    source_kind: u8;
+    locator: |ren|::TextSpan;
+    has_transport_profile: bool;
+    transport_profile: |ren|::TextSpan;
+    has_requested_rev: bool;
+    requested_rev: |ren|::TextSpan;
+    has_resolved_commit: bool;
+    resolved_commit: |ren|::TextSpan;
+    has_resolved_tree: bool;
+    resolved_tree: |ren|::TextSpan;
+    content_identity: |ren|::TextSpan;
+    file_count: u64;
+    byte_count: u64;
+}
+
+machine push_optional_row(
+    w: @mutable |ren|::TextWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    span: |ren|::TextSpan,
+    pool: @[u8]
+) -> u8 {
+    match !present {
+        true -> SOURCE_REPORT_OK,
+        _ ->
+            match span.start <= pool.length && span.len <= pool.length - span.start {
+                true ->
+                    match |ren|::writer_push(w, out, label) == |ren|::RENDER_OK && |ren|::writer_push(w, out, @pool[span.start..span.start + span.len]) == |ren|::RENDER_OK
+                            && |ren|::writer_push_byte(w, out, 10u8) == |ren|::RENDER_OK {
+                        true -> SOURCE_REPORT_OK,
+                        _ -> SOURCE_REPORT_ERR_CAPACITY
+                    },
+                _ -> SOURCE_REPORT_ERR_INVALID_SPAN
+            }
+    }
+}
+
+machine push_u64_row(
+    w: @mutable |ren|::TextWriter,
+    out: @mutable [u8],
+    label: @[u8],
+    value: u64
+) -> u8 {
+    match |ren|::writer_push(w, out, label) == |ren|::RENDER_OK && |ren|::writer_push_u64(w, out, value) == |ren|::RENDER_OK && |ren|::writer_push_byte(
+            w,
+            out,
+            10u8
+        ) == |ren|::RENDER_OK {
+        true -> SOURCE_REPORT_OK,
+        _ -> SOURCE_REPORT_ERR_CAPACITY
+    }
+}
+
+// Mirrors `inspect_source/report.rs::PackageSourceInspection::to_text`.
+public machine render_source_inspection(
+    w: @mutable |ren|::TextWriter,
+    out: @mutable [u8],
+    summary: @SourceInspectionSummary,
+    pool: @[u8]
+) -> u8 {
+    let header: [u8; 26] = "package source inspection\n";
+    let kind_label: [u8; 13] = "source kind: ";
+    let kind_local: [u8; 11] = "local-path\n";
+    let kind_git: [u8; 4] = "git\n";
+    let loc_label: [u8; 9] = "locator: ";
+    let tr_label: [u8; 19] = "transport profile: ";
+    let rev_label: [u8; 15] = "requested rev: ";
+    let commit_label: [u8; 17] = "resolved commit: ";
+    let tree_label: [u8; 15] = "resolved tree: ";
+    let cid_label: [u8; 18] = "content identity: ";
+    let files_label: [u8; 7] = "files: ";
+    let bytes_label: [u8; 7] = "bytes: ";
+
+    let kind_ok: bool = |ren|::writer_push(w, out, @header[..]) == |ren|::RENDER_OK && |ren|::writer_push(w, out, @kind_label[..]) == |ren|::RENDER_OK
+        && match summary.source_kind == SOURCE_KIND_GIT {
+        true -> |ren|::writer_push(w, out, @kind_git[..]) == |ren|::RENDER_OK,
+        _ -> |ren|::writer_push(w, out, @kind_local[..]) == |ren|::RENDER_OK
+    };
+    match !kind_ok {
+        true -> SOURCE_REPORT_ERR_CAPACITY,
+        _ -> {
+            let st1: u8 = push_optional_row(w, out, @loc_label[..], true, summary.locator, pool);
+            match st1 != SOURCE_REPORT_OK {
+                true -> st1,
+                _ -> {
+                    let st2: u8 = push_optional_row(w, out, @tr_label[..], summary.has_transport_profile, summary.transport_profile, pool);
+                    match st2 != SOURCE_REPORT_OK {
+                        true -> st2,
+                        _ -> {
+                            let st3: u8 = push_optional_row(w, out, @rev_label[..], summary.has_requested_rev, summary.requested_rev, pool);
+                            match st3 != SOURCE_REPORT_OK {
+                                true -> st3,
+                                _ -> {
+                                    let st4: u8 = push_optional_row(w, out, @commit_label[..], summary.has_resolved_commit, summary.resolved_commit, pool);
+                                    match st4 != SOURCE_REPORT_OK {
+                                        true -> st4,
+                                        _ -> {
+                                            let st5: u8 = push_optional_row(w, out, @tree_label[..], summary.has_resolved_tree, summary.resolved_tree, pool);
+                                            match st5 != SOURCE_REPORT_OK {
+                                                true -> st5,
+                                                _ -> {
+                                                    let st6: u8 = push_optional_row(w, out, @cid_label[..], true, summary.content_identity, pool);
+                                                    match st6 != SOURCE_REPORT_OK {
+                                                        true -> st6,
+                                                        _ -> {
+                                                            let st7: u8 = push_u64_row(w, out, @files_label[..], summary.file_count);
+                                                            match st7 != SOURCE_REPORT_OK {
+                                                                true -> st7,
+                                                                _ -> push_u64_row(w, out, @bytes_label[..], summary.byte_count)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

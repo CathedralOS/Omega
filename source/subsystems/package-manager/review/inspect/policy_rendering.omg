@@ -1,0 +1,552 @@
+// Bounded summary rendering for package-inspection native bindings, domain
+// issuance/access/findings, and callable reach/invocation lists.
+// Mirrors `source-rust/subsystems/package-manager/review/inspect_packages/report/policy/`:
+// - `native.rs`
+// - `domains.rs`
+// - `callables.rs`
+
+use package_report.omg as prep;
+use rendering.omg as ren;
+
+// Policy rendering error codes (extending `package_report.omg`).
+public const POLICY_RENDER_OK: u8 = 0u8;
+public const POLICY_RENDER_ERR_BYTE_LIMIT: u8 = 1u8;
+public const POLICY_RENDER_ERR_MISSING_CALLING_PLAN: u8 = 2u8;
+public const POLICY_RENDER_ERR_UNRECOGNIZED_BINDING: u8 = 3u8;
+public const POLICY_RENDER_ERR_MISSING_PRODUCER: u8 = 4u8;
+public const POLICY_RENDER_ERR_INVALID_SPAN: u8 = 5u8;
+
+// `PackagePolicyNativeApplication` kinds (`native.rs`).
+public const NATIVE_APP_CONCRETE_PLAIN: u8 = 0u8;
+public const NATIVE_APP_CONCRETE_APPLIED: u8 = 1u8;
+public const NATIVE_APP_UNUSED_GENERIC: u8 = 2u8;
+
+// `PackagePolicyProviderBinding` + `PackageReviewForeignLocator` kinds (`native.rs`).
+public const NATIVE_BIND_PE_BY_NAME: u8 = 1u8;
+public const NATIVE_BIND_PE_BY_ORDINAL: u8 = 2u8;
+public const NATIVE_BIND_ELF_VERSIONED: u8 = 3u8;
+public const NATIVE_BIND_MACHO_DYLIB: u8 = 4u8;
+public const NATIVE_BIND_WASM_IMPORT: u8 = 5u8;
+public const NATIVE_BIND_SYSCALL: u8 = 6u8;
+public const NATIVE_BIND_FUNCTION_FIELD: u8 = 7u8;
+public const NATIVE_BIND_OTHER: u8 = 8u8;
+
+// Domain use positions (`domains.rs`).
+public const USE_POS_PARAMETER: u8 = 1u8;
+public const USE_POS_RESULT: u8 = 2u8;
+public const USE_POS_FIELD: u8 = 3u8;
+public const USE_POS_PREDICATE: u8 = 4u8;
+
+// Domain observation demand kinds (`domains.rs`).
+public const OBS_INACCESSIBLE: u8 = 0u8;
+public const OBS_STABLE: u8 = 1u8;
+public const OBS_EXTERNAL: u8 = 2u8;
+public const OBS_ATOMIC: u8 = 3u8;
+
+public const EXT_READ_NONE: u8 = 0u8;
+public const EXT_READ_READ: u8 = 1u8;
+public const EXT_READ_TAKE: u8 = 2u8;
+
+public const EXP_EXPORTED: u8 = 0u8;
+public const EXP_BINDING_PRIVATE: u8 = 1u8;
+
+// `PackageReviewSynchronousInvocation` kinds (`callables.rs`).
+public const INVOC_PARAMETER: u8 = 1u8;
+public const INVOC_PROJECTED_PARAMETER: u8 = 2u8;
+public const INVOC_SERVICE: u8 = 3u8;
+
+// ---------------------------------------------------------------------------
+// 1. Native binding rendering (`report/policy/native.rs`)
+// ---------------------------------------------------------------------------
+
+public data NativeBindingRenderInput [copy] {
+    requirement_name: |ren|::TextSpan;
+    app_kind: u8;
+    calling_plan_count: u64;
+    binding_kind: u8;
+    primary_text: |ren|::TextSpan;
+    secondary_text: |ren|::TextSpan;
+    tertiary_text: |ren|::TextSpan;
+    numeric_value: u64;
+    has_producer: bool;
+    producer_name: |ren|::TextSpan;
+}
+
+machine push_comma_spans(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    items: @[|ren|::TextSpan],
+    pool: @[u8],
+    idx: u64
+) -> u8
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        true -> {
+            let comma: [u8; 2] = ", ";
+            let sep_ok: bool = match idx != 0u64 {
+                true -> |prep|::bounded_push(bo, buf, @comma[..]) == |prep|::REPORT_OK,
+                _ -> true
+            };
+            match !sep_ok {
+                true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+                _ -> {
+                    let sp: |ren|::TextSpan = items[idx];
+                    match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+                        true ->
+                            match |prep|::bounded_push(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
+                                true -> push_comma_spans(bo, buf, items, pool, idx + 1u64),
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            },
+                        _ -> POLICY_RENDER_ERR_INVALID_SPAN
+                    }
+                }
+            }
+        },
+        _ -> POLICY_RENDER_OK
+    }
+}
+
+machine push_span(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    sp: |ren|::TextSpan,
+    pool: @[u8]
+) -> u8 {
+    match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+        true ->
+            match |prep|::bounded_push(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
+                true -> POLICY_RENDER_OK,
+                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+            },
+        _ -> POLICY_RENDER_ERR_INVALID_SPAN
+    }
+}
+
+machine push_quoted_span(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    sp: |ren|::TextSpan,
+    pool: @[u8]
+) -> u8 {
+    match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+        true ->
+            match |prep|::bounded_push_quoted(bo, buf, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
+                true -> POLICY_RENDER_OK,
+                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+            },
+        _ -> POLICY_RENDER_ERR_INVALID_SPAN
+    }
+}
+
+// Mirrors `report/policy/native.rs::Names::native_binding`.
+public machine render_native_binding_summary(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    input: @NativeBindingRenderInput,
+    angle_items: @[|ren|::TextSpan],
+    pool: @[u8]
+) -> u8 {
+    let pfx_concrete: [u8; 17] = "  native binding ";
+    let pfx_unused: [u8; 31] = "  unused generic native import ";
+    let lt: [u8; 1] = "<";
+    let gt: [u8; 1] = ">";
+    let nl: [u8; 1] = "\n";
+    let dll_pfx: [u8; 8] = " -> DLL ";
+    let export_mid: [u8; 8] = " export ";
+    let ord_mid: [u8; 9] = " ordinal ";
+    let elf_pfx: [u8; 8] = " -> ELF ";
+    let sym_mid: [u8; 8] = " symbol ";
+    let ver_mid: [u8; 9] = " version ";
+    let dylib_pfx: [u8; 10] = " -> dylib ";
+    let wasm_pfx: [u8; 9] = " -> wasm ";
+    let imp_mid: [u8; 8] = " import ";
+    let sys_pfx: [u8; 12] = " -> syscall ";
+    let param_pfx: [u8; 14] = " -> parameter ";
+    let field_mid: [u8; 7] = " field ";
+    let sup_pfx: [u8; 16] = "    supplied by ";
+
+    let head_st: u8 = match input.app_kind == NATIVE_APP_UNUSED_GENERIC {
+        true ->
+            match |prep|::bounded_push(bo, buf, @pfx_unused[..]) == |prep|::REPORT_OK {
+                true -> {
+                    let s1: u8 = push_span(bo, buf, input.requirement_name, pool);
+                    match s1 != POLICY_RENDER_OK {
+                        true -> s1,
+                        _ ->
+                            match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
+                                true -> {
+                                    let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
+                                    match s2 != POLICY_RENDER_OK {
+                                        true -> s2,
+                                        _ ->
+                                            match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
+                                                true -> POLICY_RENDER_OK,
+                                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                                            }
+                                    }
+                                },
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            }
+                    }
+                },
+                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+            },
+        _ ->
+            match |prep|::bounded_push(bo, buf, @pfx_concrete[..]) == |prep|::REPORT_OK {
+                true -> {
+                    let s1: u8 = push_span(bo, buf, input.requirement_name, pool);
+                    match s1 != POLICY_RENDER_OK {
+                        true -> s1,
+                        _ ->
+                            match input.app_kind == NATIVE_APP_CONCRETE_APPLIED {
+                                true ->
+                                    match input.calling_plan_count != 1u64 {
+                                        true -> POLICY_RENDER_ERR_MISSING_CALLING_PLAN,
+                                        _ ->
+                                            match |prep|::bounded_push(bo, buf, @lt[..]) == |prep|::REPORT_OK {
+                                                true -> {
+                                                    let s2: u8 = push_comma_spans(bo, buf, angle_items, pool, 0u64);
+                                                    match s2 != POLICY_RENDER_OK {
+                                                        true -> s2,
+                                                        _ ->
+                                                            match |prep|::bounded_push(bo, buf, @gt[..]) == |prep|::REPORT_OK {
+                                                                true -> POLICY_RENDER_OK,
+                                                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                                                            }
+                                                    }
+                                                },
+                                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                                            }
+                                    },
+                                _ -> POLICY_RENDER_OK
+                            }
+                    }
+                },
+                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+            }
+    };
+    match head_st != POLICY_RENDER_OK {
+        true -> head_st,
+        _ -> {
+            let bind_st: u8 = match input.binding_kind {
+                1u8 ->
+                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @export_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                2u8 ->
+                    match |prep|::bounded_push(bo, buf, @dll_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @ord_mid[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                3u8 ->
+                    match |prep|::bounded_push(bo, buf, @elf_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @ver_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.tertiary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                4u8 ->
+                    match |prep|::bounded_push(bo, buf, @dylib_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @sym_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                5u8 ->
+                    match |prep|::bounded_push(bo, buf, @wasm_pfx[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @imp_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.secondary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                6u8 ->
+                    match |prep|::bounded_push(bo, buf, @sys_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                7u8 ->
+                    match |prep|::bounded_push(bo, buf, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(bo, buf, input.numeric_value) == |prep|::REPORT_OK
+                            && |prep|::bounded_push(bo, buf, @field_mid[..]) == |prep|::REPORT_OK && push_quoted_span(bo, buf, input.primary_text, pool) == POLICY_RENDER_OK
+                            && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                _ -> POLICY_RENDER_ERR_UNRECOGNIZED_BINDING
+            };
+            match bind_st != POLICY_RENDER_OK {
+                true -> bind_st,
+                _ ->
+                    match !input.has_producer {
+                        true -> POLICY_RENDER_ERR_MISSING_PRODUCER,
+                        _ ->
+                            match |prep|::bounded_push(bo, buf, @sup_pfx[..]) == |prep|::REPORT_OK && push_span(bo, buf, input.producer_name, pool) == POLICY_RENDER_OK
+                                    && |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                                true -> POLICY_RENDER_OK,
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Domain use sites, findings, and observation rendering (`domains.rs`)
+// ---------------------------------------------------------------------------
+
+public data DomainUseSiteRow [copy] {
+    position: u8;
+    owner_name: |ren|::TextSpan;
+    at_boundary_or_service: bool;
+}
+
+public data DomainFindingFlags [copy] {
+    status: u8;
+    unrestricted_at_boundary: bool;
+    downgraded_from_restricted: bool;
+}
+
+// Mirrors `report/policy/domains.rs::Names::domain` use-site loop & findings.
+public machine render_domain_uses_and_findings(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    is_restricted: bool,
+    was_restricted: bool,
+    uses: @[DomainUseSiteRow],
+    pool: @[u8]
+) -> DomainFindingFlags {
+    let found_bs: u8 = emit_uses(bo, buf, uses, pool, 0u64, false);
+    match found_bs == 2u8 {
+        true -> DomainFindingFlags {
+                status: POLICY_RENDER_ERR_BYTE_LIMIT,
+                unrestricted_at_boundary: false,
+                downgraded_from_restricted: false
+            },
+        _ -> {
+            let has_bs: bool = found_bs == 1u8;
+            let f_unrest: bool = !is_restricted && has_bs;
+            let f_down: bool = was_restricted && !is_restricted;
+            let msg_unrest: [u8; 68] = "    finding: unrestricted issuance at boundary or service interface\n";
+            let msg_down: [u8; 62] = "    finding: issuance changed from restricted to unrestricted\n";
+            let ok1: bool = match f_unrest {
+                true -> |prep|::bounded_push(bo, buf, @msg_unrest[..]) == |prep|::REPORT_OK,
+                _ -> true
+            };
+            let ok2: bool = match ok1 && f_down {
+                true -> |prep|::bounded_push(bo, buf, @msg_down[..]) == |prep|::REPORT_OK,
+                _ -> ok1
+            };
+            match ok2 {
+                true -> DomainFindingFlags {
+                        status: POLICY_RENDER_OK,
+                        unrestricted_at_boundary: f_unrest,
+                        downgraded_from_restricted: f_down
+                    },
+                _ -> DomainFindingFlags {
+                        status: POLICY_RENDER_ERR_BYTE_LIMIT,
+                        unrestricted_at_boundary: f_unrest,
+                        downgraded_from_restricted: f_down
+                    }
+            }
+        }
+    }
+
+    // Returns 0 (ok, no boundary/service), 1 (ok, saw boundary/service), 2 (error).
+    machine emit_uses(
+        b: @mutable |prep|::BoundedOutput,
+        out: @mutable [u8],
+        us: @[DomainUseSiteRow],
+        p: @[u8],
+        idx: u64,
+        saw_bs: bool
+    ) -> u8
+        requires idx <= us.length
+        terminates by us.length - idx
+    {
+        transition idx < us.length {
+            true -> {
+                let u: DomainUseSiteRow = us[idx];
+                let pfx: [u8; 12] = "    used in ";
+                let pos_param: [u8; 9] = "parameter";
+                let pos_res: [u8; 6] = "result";
+                let pos_fld: [u8; 5] = "field";
+                let pos_pred: [u8; 9] = "predicate";
+                let mid: [u8; 4] = " of ";
+                let sfx_bs: [u8; 20] = " [boundary/service]\n";
+                let nl: [u8; 1] = "\n";
+                let pos_ok: bool = |prep|::bounded_push(b, out, @pfx[..]) == |prep|::REPORT_OK && match u.position {
+                    1u8 -> |prep|::bounded_push(b, out, @pos_param[..]) == |prep|::REPORT_OK,
+                    2u8 -> |prep|::bounded_push(b, out, @pos_res[..]) == |prep|::REPORT_OK,
+                    3u8 -> |prep|::bounded_push(b, out, @pos_fld[..]) == |prep|::REPORT_OK,
+                    _ -> |prep|::bounded_push(b, out, @pos_pred[..]) == |prep|::REPORT_OK
+                } && |prep|::bounded_push(b, out, @mid[..]) == |prep|::REPORT_OK && push_span(b, out, u.owner_name, p) == POLICY_RENDER_OK && match u.at_boundary_or_service {
+                    true -> |prep|::bounded_push(b, out, @sfx_bs[..]) == |prep|::REPORT_OK,
+                    _ -> |prep|::bounded_push(b, out, @nl[..]) == |prep|::REPORT_OK
+                };
+                match pos_ok {
+                    true -> emit_uses(b, out, us, p, idx + 1u64, saw_bs || u.at_boundary_or_service),
+                    _ -> 2u8
+                }
+            },
+            _ ->
+                match saw_bs {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Callable reach & synchronous invocation list rendering (`callables.rs`)
+// ---------------------------------------------------------------------------
+
+public data InvocationRenderRow [copy] {
+    kind: u8;
+    parameter_ordinal: u64;
+    text: |ren|::TextSpan;
+}
+
+// Mirrors `report/policy/callables.rs::Names::reach`.
+public machine render_reach_line(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    services: @[|ren|::TextSpan],
+    absent: @[u8],
+    pool: @[u8]
+) -> u8 {
+    let ind: [u8; 4] = "    ";
+    let sp: [u8; 1] = " ";
+    let empty: [u8; 2] = "[]";
+    let nl: [u8; 1] = "\n";
+    let pfx_ok: bool = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
+        && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
+    match !pfx_ok {
+        true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+        _ -> {
+            let body_st: u8 = match !present {
+                true ->
+                    match |prep|::bounded_push(bo, buf, absent) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                _ ->
+                    match services.length == 0u64 {
+                        true ->
+                            match |prep|::bounded_push(bo, buf, @empty[..]) == |prep|::REPORT_OK {
+                                true -> POLICY_RENDER_OK,
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            },
+                        _ -> push_comma_spans(bo, buf, services, pool, 0u64)
+                    }
+            };
+            match body_st != POLICY_RENDER_OK {
+                true -> body_st,
+                _ ->
+                    match |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `report/policy/callables.rs::Names::invocations`.
+public machine render_invocations_line(
+    bo: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    invocations: @[InvocationRenderRow],
+    absent: @[u8],
+    pool: @[u8]
+) -> u8 {
+    let ind: [u8; 4] = "    ";
+    let sp: [u8; 1] = " ";
+    let empty: [u8; 2] = "[]";
+    let nl: [u8; 1] = "\n";
+    let pfx_ok: bool = |prep|::bounded_push(bo, buf, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buf, label) == |prep|::REPORT_OK
+        && |prep|::bounded_push(bo, buf, @sp[..]) == |prep|::REPORT_OK;
+    match !pfx_ok {
+        true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+        _ -> {
+            let body_st: u8 = match !present {
+                true ->
+                    match |prep|::bounded_push(bo, buf, absent) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    },
+                _ ->
+                    match invocations.length == 0u64 {
+                        true ->
+                            match |prep|::bounded_push(bo, buf, @empty[..]) == |prep|::REPORT_OK {
+                                true -> POLICY_RENDER_OK,
+                                _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                            },
+                        _ -> emit_invocs(bo, buf, invocations, pool, 0u64)
+                    }
+            };
+            match body_st != POLICY_RENDER_OK {
+                true -> body_st,
+                _ ->
+                    match |prep|::bounded_push(bo, buf, @nl[..]) == |prep|::REPORT_OK {
+                        true -> POLICY_RENDER_OK,
+                        _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                    }
+            }
+        }
+    }
+
+    machine emit_invocs(
+        b: @mutable |prep|::BoundedOutput,
+        out: @mutable [u8],
+        invs: @[InvocationRenderRow],
+        p: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx <= invs.length
+        terminates by invs.length - idx
+    {
+        transition idx < invs.length {
+            true -> {
+                let comma: [u8; 2] = ", ";
+                let param_pfx: [u8; 10] = "parameter ";
+                let sep_ok: bool = match idx != 0u64 {
+                    true -> |prep|::bounded_push(b, out, @comma[..]) == |prep|::REPORT_OK,
+                    _ -> true
+                };
+                match !sep_ok {
+                    true -> POLICY_RENDER_ERR_BYTE_LIMIT,
+                    _ -> {
+                        let inv: InvocationRenderRow = invs[idx];
+                        let item_ok: bool = match inv.kind {
+                            1u8 ->
+                                |prep|::bounded_push(b, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(b, out, inv.parameter_ordinal) == |prep|::REPORT_OK,
+                            2u8 ->
+                                |prep|::bounded_push(b, out, @param_pfx[..]) == |prep|::REPORT_OK && |prep|::bounded_push_u64(b, out, inv.parameter_ordinal) == |prep|::REPORT_OK
+                                    && push_span(b, out, inv.text, p) == POLICY_RENDER_OK,
+                            _ -> push_span(b, out, inv.text, p) == POLICY_RENDER_OK
+                        };
+                        match item_ok {
+                            true -> emit_invocs(b, out, invs, p, idx + 1u64),
+                            _ -> POLICY_RENDER_ERR_BYTE_LIMIT
+                        }
+                    }
+                }
+            },
+            _ -> POLICY_RENDER_OK
+        }
+    }
+}
