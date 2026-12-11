@@ -179,6 +179,35 @@ public machine test_handle_set_inline_spill_and_unique_order(
     require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(20u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[14u64], |h|::handle_from_parts(6u32, 1u32)));
 
+    // Canonical sorted order check and pre-spilling bulk extend (`hset_extend_slice`).
+    require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_a));
+    require_true(!|hs|::hset_is_sorted_canonical(@bufs.hset_b));
+    |hs|::hset_reset(@mutable bufs.hset_b);
+    require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_b));
+    let batch: [|h|::Handle; 18] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(2u32, 1u32),
+        |h|::handle_from_parts(3u32, 1u32),
+        |h|::handle_from_parts(4u32, 1u32),
+        |h|::handle_from_parts(5u32, 1u32),
+        |h|::handle_from_parts(6u32, 1u32),
+        |h|::handle_from_parts(7u32, 1u32),
+        |h|::handle_from_parts(8u32, 1u32),
+        |h|::handle_from_parts(9u32, 1u32),
+        |h|::handle_from_parts(10u32, 1u32),
+        |h|::handle_from_parts(11u32, 1u32),
+        |h|::handle_from_parts(12u32, 1u32),
+        |h|::handle_from_parts(13u32, 1u32),
+        |h|::handle_from_parts(14u32, 1u32),
+        |h|::handle_from_parts(15u32, 1u32),
+        |h|::handle_from_parts(16u32, 1u32),
+        |h|::handle_from_parts(17u32, 1u32),
+        |h|::handle_from_parts(17u32, 1u32)
+    ];
+    let added: u64 = |hs|::hset_extend_slice(@mutable bufs.hset_b, @batch[..]);
+    require_true(added == 17u64 && bufs.hset_b.spilled && bufs.hset_b.len == 17u64);
+    require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_b));
+
     // unique_handles_in_order preserves first-appearance order and generations.
     let seq: [|h|::Handle; 6] = [
         |h|::handle_from_parts(8u32, 1u32),
