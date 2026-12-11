@@ -644,24 +644,24 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             ChainKind::Arithmetic => input.take_right_shift(),
             ChainKind::Logical | ChainKind::StaticArgument => None,
         };
-        let next = if let Some((span, rest)) = right_shift {
-            let (policy, rest) = take_right_shift_policy(span, rest)?;
+        let next_operator = if let Some((right_shift_span, rest)) = right_shift {
+            let (policy, rest) = take_right_shift_policy(right_shift_span, rest)?;
             Some((
                 BinaryOperator::ShiftRight,
                 RIGHT_SHIFT_PRECEDENCE,
-                span,
+                right_shift_span,
                 policy,
                 rest,
             ))
         } else if let Some(punctuation) = input.first_punctuation() {
-            let matched = match kind {
+            let operator_metadata = match kind {
                 ChainKind::Logical => lookup_logical_operator(punctuation)
                     .map(|(operator, precedence)| (operator, precedence, ArithmeticDomain::Exact)),
                 ChainKind::Arithmetic | ChainKind::StaticArgument => {
                     lookup_arithmetic_operator(punctuation)
                 }
             };
-            match matched {
+            match operator_metadata {
                 Some((operator, precedence, policy)) => Some((
                     operator,
                     precedence,
@@ -674,7 +674,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         } else {
             None
         };
-        let Some((operator, precedence, operator_span, policy, after_operator)) = next else {
+        let Some((operator, precedence, operator_span, policy, after_operator)) = next_operator
+        else {
             while self.operators.len() > base {
                 let pending = self.operators.pop().expect("operator above its base");
                 expression = insert_binary_expression(

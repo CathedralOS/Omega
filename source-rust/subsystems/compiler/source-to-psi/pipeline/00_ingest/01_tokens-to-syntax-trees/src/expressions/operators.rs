@@ -326,10 +326,10 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         )));
     }
     if input.at_punctuation(PunctuationKind::At) {
-        let span = input.current_source_span();
+        let borrow_span = input.current_source_span();
         let input = input.take_punctuation(PunctuationKind::At, "@")?;
         let (access, input) = input.take_reference_access()?;
-        return Ok(Some((UnaryPrefix::Borrow(access, span), input)));
+        return Ok(Some((UnaryPrefix::Borrow(access, borrow_span), input)));
     }
     for (punctuation, operator, label) in [
         (PunctuationKind::Exclamation, UnaryOperator::LogicalNot, "!"),
