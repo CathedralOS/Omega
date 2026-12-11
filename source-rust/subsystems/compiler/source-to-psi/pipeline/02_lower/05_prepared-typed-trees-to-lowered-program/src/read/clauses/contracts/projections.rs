@@ -18,6 +18,9 @@ impl Program<'_> {
         let Some((root, path, ty)) = self.read_projection(id, scope, expression, None)? else {
             return Ok(None);
         };
+        if path.is_empty() {
+            return Ok(Some((root, Vec::new(), ty)));
+        }
         let path = static_read_path(&path).ok_or_else(|| {
             refuse_at(
                 id,
@@ -346,13 +349,7 @@ impl Program<'_> {
                     ));
                 };
                 path.push(ScalarReadProjection::Referent);
-                let nested = self
-                    .region_tuple(regions)
-                    .split_first()
-                    .map(|(_, nested)| nested.to_vec());
-                let inner_regions = nested
-                    .map(|nested| self.intern_regions(nested))
-                    .unwrap_or(crate::body::Regions::NONE);
+                let inner_regions = self.peel_leading_region(regions);
                 let value_type = crate::read::places::with_regions(
                     self.storage_value_type(id, referent, Qualification::NONE)?,
                     inner_regions,
@@ -541,13 +538,7 @@ impl Program<'_> {
             return Ok((record, regions));
         };
         path.push(ScalarReadProjection::Referent);
-        let nested = self
-            .region_tuple(regions)
-            .split_first()
-            .map(|(_, nested)| nested.to_vec());
-        let inner_regions = nested
-            .map(|nested| self.intern_regions(nested))
-            .unwrap_or(crate::body::Regions::NONE);
+        let inner_regions = self.peel_leading_region(regions);
         let opened = self
             .opened(
                 id,
@@ -560,6 +551,16 @@ impl Program<'_> {
             )?
             .expect("ValueType::Record always opens when authorized");
         Ok((opened, inner_regions))
+    }
+
+    fn peel_leading_region(&mut self, regions: crate::body::Regions) -> crate::body::Regions {
+        match self.region_tuple(regions).split_first() {
+            Some((_, nested)) if !nested.is_empty() => {
+                let nested = nested.to_vec();
+                self.intern_regions(nested)
+            }
+            _ => crate::body::Regions::NONE,
+        }
     }
 }
 
@@ -584,9 +585,14 @@ pub(in crate::read) fn stored_referent_read(
 pub(in crate::read) fn static_read_path(
     path: &[ScalarReadProjection],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
-    path.iter()
-        .map(ScalarReadProjection::static_segment)
-        .collect()
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut segments = Vec::with_capacity(path.len());
+    for step in path {
+        segments.push(step.static_segment()?);
+    }
+    Some(segments)
 }
 
 #[cfg(test)]

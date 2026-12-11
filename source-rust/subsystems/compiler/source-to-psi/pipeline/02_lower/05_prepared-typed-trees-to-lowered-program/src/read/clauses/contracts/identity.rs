@@ -130,14 +130,22 @@ impl Program<'_> {
                     // call's argument and its application's apart: the same
                     // written type in two rows.
                     let retained = applied.type_reference;
-                    let mut applied = applied.clone();
-                    applied.type_reference = argument.type_reference;
-                    applied == *argument
-                        && typed.contains_type_reference(retained)
-                        && (typed.type_reference_table.type_reference(retained)
-                            == typed.type_reference_table.type_reference(argument.type_reference)
-                            || matches!(typed.type_reference_table.type_reference(retained), TypeReferenceNode::Generic {..})
-                                && typed.normalized_type_identity(retained) == typed.normalized_type_identity(argument.type_reference))
+                    if !typed.contains_type_reference(retained) {
+                        false
+                    } else {
+                        let mut applied = applied.clone();
+                        applied.type_reference = argument.type_reference;
+                        applied == *argument
+                            && (typed.type_reference_table.type_reference(retained)
+                                == typed
+                                    .type_reference_table
+                                    .type_reference(argument.type_reference)
+                                || matches!(
+                                    typed.type_reference_table.type_reference(retained),
+                                    TypeReferenceNode::Generic { .. }
+                                ) && typed.normalized_type_identity(retained)
+                                    == typed.normalized_type_identity(argument.type_reference))
+                    }
                 }
             )
         {
@@ -323,6 +331,10 @@ impl Program<'_> {
         let copied_requirement = !parameter_in_scope
             && !supplied_type
             && specialized_type.is_none()
+            && written_type.is_none_or(|row| {
+                let typed_source = row.source_span();
+                !within_call(typed_source) || typed_source.span.start < call_source.span.end
+            })
             && [owner, typed.symbols.get(owner).parent]
                 .into_iter()
                 .filter_map(|member| typed.owned_conformance_realization(member))
@@ -488,6 +500,10 @@ impl Program<'_> {
         let [written] = inner.machine_arguments.as_ref() else {
             return Ok(None);
         };
+        let [inner_left, inner_right] = typed.expression_table.expression_handles(inner.arguments)
+        else {
+            return Ok(None);
+        };
         // The body names its binder by symbol; a written type names it
         // through a named reference.
         let binder = if typed.contains_type_reference(written.type_reference) {
@@ -511,10 +527,6 @@ impl Program<'_> {
                 .iter()
                 .position(|formal| formal.symbol == path.symbol),
             _ => None,
-        };
-        let inner_arguments = typed.expression_table.expression_handles(inner.arguments);
-        let [inner_left, inner_right] = inner_arguments else {
-            return Ok(None);
         };
         let (Some(left_formal), Some(right_formal)) = (formal(*inner_left), formal(*inner_right))
         else {
