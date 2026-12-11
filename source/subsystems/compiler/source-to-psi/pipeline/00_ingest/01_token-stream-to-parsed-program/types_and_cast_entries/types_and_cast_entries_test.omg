@@ -1,0 +1,211 @@
+use type_reference_dispatch.omg;
+use cast_entries_and_suffixes.omg;
+
+public trait Stage01TypesAndCastEntriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_enter_type_and_static_argument_dispatch()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let empty_word: [u8; 1] = [0u8];
+    let dyn_word: [u8; 3] = [100u8, 121u8, 110u8];
+    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
+    let true_word: [u8; 4] = [116u8, 114u8, 117u8, 101u8];
+    let false_word: [u8; 5] = [102u8, 97u8, 108u8, 115u8, 101u8];
+    let named_word: [u8; 3] = [117u8, 54u8, 52u8];
+
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_AT, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_BORROW);
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_PAREN, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_UNIT);
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_BRACKET, @empty_word[0u64..0u64]) == |type_reference_dispatch|::ENTER_TYPE_BRACKET);
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @dyn_word[0u64..3u64]) == |type_reference_dispatch|::ENTER_TYPE_RETIRED_DYN);
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @machine_word[0u64..7u64]) == |type_reference_dispatch|::ENTER_TYPE_RETIRED_MACHINE);
+    assert_true(|type_reference_dispatch|::classify_enter_type_head(|type_reference_dispatch|::TYPE_PUNCTUATION_OTHER, @named_word[0u64..3u64]) == |type_reference_dispatch|::ENTER_TYPE_NAMED);
+
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
+        false,
+        true,
+        @machine_word[0u64..7u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_RETIRED_MACHINE);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        true,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
+        false,
+        false,
+        @empty_word[0u64..0u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
+        false,
+        true,
+        @true_word[0u64..4u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
+        false,
+        true,
+        @false_word[0u64..5u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_LEFT_PAREN,
+        true,
+        false,
+        @empty_word[0u64..0u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_CONST_EXPRESSION);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_OTHER,
+        false,
+        true,
+        @named_word[0u64..3u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_PATH_PROBE);
+    assert_true(|type_reference_dispatch|::classify_static_argument_head(
+        false,
+        |type_reference_dispatch|::TYPE_PUNCTUATION_AT,
+        false,
+        false,
+        @empty_word[0u64..0u64]
+    ) == |type_reference_dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE);
+}
+
+public machine test_generic_completion_and_operand_terminators()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let join_word: [u8; 4] = [74u8, 111u8, 105u8, 110u8];
+    let slice_word: [u8; 5] = [83u8, 108u8, 105u8, 99u8, 101u8];
+    let vector_word: [u8; 6] = [86u8, 101u8, 99u8, 116u8, 111u8, 114u8];
+
+    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@join_word[0u64..4u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_RETIRED_JOIN);
+    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@slice_word[0u64..5u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_SLICE);
+    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@slice_word[0u64..5u64], 1u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_GENERIC);
+    assert_true(|type_reference_dispatch|::classify_generic_type_completion(@vector_word[0u64..6u64], 0u64, 1u64) == |type_reference_dispatch|::GENERIC_COMPLETION_GENERIC);
+
+    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(true, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, false, false));
+    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(
+        false,
+        |type_reference_dispatch|::OPERAND_PUNCTUATION_EQUAL_EQUAL,
+        false,
+        false
+    ));
+    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(false, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, true, false));
+    assert_true(|type_reference_dispatch|::accepts_generic_type_operand_terminator(
+        false,
+        |type_reference_dispatch|::OPERAND_PUNCTUATION_LEFT_BRACE,
+        false,
+        true
+    ));
+    assert_true(!|type_reference_dispatch|::accepts_generic_type_operand_terminator(
+        false,
+        |type_reference_dispatch|::OPERAND_PUNCTUATION_LEFT_BRACE,
+        false,
+        false
+    ));
+    assert_true(!|type_reference_dispatch|::accepts_generic_type_operand_terminator(false, |type_reference_dispatch|::OPERAND_PUNCTUATION_OTHER, false, true));
+}
+
+public machine test_cast_suffix_and_entry_validation()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_PLUS) == |cast_entries_and_suffixes|::CAST_ENTRY_ADD);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_MINUS) == |cast_entries_and_suffixes|::CAST_ENTRY_REMOVE);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_EQUAL) == |cast_entries_and_suffixes|::CAST_ENTRY_KEEP);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_entry_punctuation(|cast_entries_and_suffixes|::CAST_PUNCTUATION_OTHER) == |cast_entries_and_suffixes|::CAST_ENTRY_NONE);
+
+    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_PLUS, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_DOMAIN_ENTRIES);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_LEFT_BRACKET, true) == |cast_entries_and_suffixes|::CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_LEFT_BRACKET, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_VALUE_TYPE);
+    assert_true(|cast_entries_and_suffixes|::classify_cast_suffix_head(|cast_entries_and_suffixes|::CAST_PUNCTUATION_AT, false) == |cast_entries_and_suffixes|::CAST_SUFFIX_RECAST);
+
+    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_REMOVE, true, true) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD);
+    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_ADD, true, false) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH);
+    assert_true(|cast_entries_and_suffixes|::validate_cast_entry(|cast_entries_and_suffixes|::CAST_ENTRY_ADD, true, true) == |cast_entries_and_suffixes|::CAST_ENTRY_CHECK_OK);
+    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(false, true, false) == |cast_entries_and_suffixes|::CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST);
+    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(true, false, true) == |cast_entries_and_suffixes|::CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST);
+    assert_true(|cast_entries_and_suffixes|::validate_cast_trailing_modifiers(true, true, false) == |cast_entries_and_suffixes|::CAST_TRAILING_OK);
+}
+
+public machine test_retired_receiver_build_members()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let accept_boundary: [u8; 15] = [
+        97u8,
+        99u8,
+        99u8,
+        101u8,
+        112u8,
+        116u8,
+        95u8,
+        98u8,
+        111u8,
+        117u8,
+        110u8,
+        100u8,
+        97u8,
+        114u8,
+        121u8
+    ];
+    let select_provider: [u8; 15] = [
+        115u8,
+        101u8,
+        108u8,
+        101u8,
+        99u8,
+        116u8,
+        95u8,
+        112u8,
+        114u8,
+        111u8,
+        118u8,
+        105u8,
+        100u8,
+        101u8,
+        114u8
+    ];
+    let exclude_service: [u8; 15] = [
+        101u8,
+        120u8,
+        99u8,
+        108u8,
+        117u8,
+        100u8,
+        101u8,
+        95u8,
+        115u8,
+        101u8,
+        114u8,
+        118u8,
+        105u8,
+        99u8,
+        101u8
+    ];
+    let ordinary_method: [u8; 5] = [103u8, 114u8, 111u8, 117u8, 112u8];
+
+    assert_true(|cast_entries_and_suffixes|::is_retired_receiver_build_member(@accept_boundary[0u64..15u64]));
+    assert_true(|cast_entries_and_suffixes|::is_retired_receiver_build_member(@select_provider[0u64..15u64]));
+    assert_true(|cast_entries_and_suffixes|::is_retired_receiver_build_member(@exclude_service[0u64..15u64]));
+    assert_true(!|cast_entries_and_suffixes|::is_retired_receiver_build_member(@ordinary_method[0u64..5u64]));
+}

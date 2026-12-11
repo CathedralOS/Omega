@@ -1,0 +1,171 @@
+// Stage 01 type-reference prefix dispatch, static argument entry classification,
+// generic type completion, and generic-type operand terminator checks.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/{types/references.rs,expressions/primary.rs}.
+
+public const TYPE_PUNCTUATION_OTHER: u32 = 0u32;
+public const TYPE_PUNCTUATION_AT: u32 = 1u32;
+public const TYPE_PUNCTUATION_LEFT_PAREN: u32 = 2u32;
+public const TYPE_PUNCTUATION_LEFT_BRACKET: u32 = 3u32;
+public const TYPE_PUNCTUATION_MINUS: u32 = 4u32;
+public const TYPE_PUNCTUATION_EXCLAMATION: u32 = 5u32;
+public const TYPE_PUNCTUATION_TILDE: u32 = 6u32;
+
+public const ENTER_TYPE_NAMED: u32 = 0u32;
+public const ENTER_TYPE_BORROW: u32 = 1u32;
+public const ENTER_TYPE_UNIT: u32 = 2u32;
+public const ENTER_TYPE_BRACKET: u32 = 3u32;
+public const ENTER_TYPE_RETIRED_MACHINE: u32 = 4u32;
+public const ENTER_TYPE_RETIRED_DYN: u32 = 5u32;
+
+public const STATIC_ARGUMENT_ORDINARY_TYPE: u32 = 0u32;
+public const STATIC_ARGUMENT_CONST_EXPRESSION: u32 = 1u32;
+public const STATIC_ARGUMENT_PATH_PROBE: u32 = 2u32;
+public const STATIC_ARGUMENT_RETIRED_MACHINE: u32 = 3u32;
+
+public const GENERIC_COMPLETION_GENERIC: u32 = 0u32;
+public const GENERIC_COMPLETION_SLICE: u32 = 1u32;
+public const GENERIC_COMPLETION_RETIRED_JOIN: u32 = 2u32;
+
+public const OPERAND_PUNCTUATION_OTHER: u32 = 0u32;
+public const OPERAND_PUNCTUATION_ARROW: u32 = 1u32;
+public const OPERAND_PUNCTUATION_EQUAL_EQUAL: u32 = 2u32;
+public const OPERAND_PUNCTUATION_NOT_EQUAL: u32 = 3u32;
+public const OPERAND_PUNCTUATION_PIPE_PIPE: u32 = 4u32;
+public const OPERAND_PUNCTUATION_AND_AND: u32 = 5u32;
+public const OPERAND_PUNCTUATION_COMMA: u32 = 6u32;
+public const OPERAND_PUNCTUATION_SEMICOLON: u32 = 7u32;
+public const OPERAND_PUNCTUATION_LEFT_BRACE: u32 = 8u32;
+public const OPERAND_PUNCTUATION_RIGHT_BRACE: u32 = 9u32;
+public const OPERAND_PUNCTUATION_RIGHT_PAREN: u32 = 10u32;
+
+// Single-lookup classification of an `EnterType` leading token.
+public machine classify_enter_type_head(
+    punctuation_kind: u32,
+    word_bytes: @[u8]
+) -> u32 {
+    match punctuation_kind {
+        1u32 -> ENTER_TYPE_BORROW,
+        2u32 -> ENTER_TYPE_UNIT,
+        3u32 -> ENTER_TYPE_BRACKET,
+        _ -> {
+            transition word_bytes.length == 3u64 {
+                true -> {
+                    let is_dyn: bool = word_bytes[0u64] == 100u8 && word_bytes[1u64] == 121u8 && word_bytes[2u64] == 110u8;
+                    match is_dyn {
+                        true -> ENTER_TYPE_RETIRED_DYN,
+                        false -> ENTER_TYPE_NAMED
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 7u64 {
+                        true -> {
+                            let is_machine: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8
+                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8;
+                            match is_machine {
+                                true -> ENTER_TYPE_RETIRED_MACHINE,
+                                false -> ENTER_TYPE_NAMED
+                            }
+                        },
+                        false -> ENTER_TYPE_NAMED
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-lookup classification of a `StaticArg` leading token.
+public machine classify_static_argument_head(
+    is_numeric_literal: bool,
+    punctuation_kind: u32,
+    is_non_unit_parenthesis: bool,
+    is_path_head: bool,
+    word_bytes: @[u8]
+) -> u32 {
+    let is_machine_word: bool = match word_bytes.length == 7u64 {
+        true -> {
+            word_bytes[0u64] == 109u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8 && word_bytes[4u64] == 105u8
+                && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8
+        },
+        false -> false
+    };
+    transition is_machine_word {
+        true -> STATIC_ARGUMENT_RETIRED_MACHINE,
+        false -> {
+            let is_boolean_literal: bool = match word_bytes.length == 4u64 {
+                true -> {
+                    word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 101u8
+                },
+                false -> {
+                    match word_bytes.length == 5u64 {
+                        true -> {
+                            word_bytes[0u64] == 102u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 108u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 101u8
+                        },
+                        false -> false
+                    }
+                }
+            };
+            let is_const_start: bool = is_numeric_literal || is_boolean_literal || punctuation_kind == TYPE_PUNCTUATION_MINUS || punctuation_kind == TYPE_PUNCTUATION_EXCLAMATION
+                || punctuation_kind == TYPE_PUNCTUATION_TILDE || (punctuation_kind == TYPE_PUNCTUATION_LEFT_PAREN && is_non_unit_parenthesis);
+            transition is_const_start {
+                true -> STATIC_ARGUMENT_CONST_EXPRESSION,
+                false -> {
+                    transition is_path_head {
+                        true -> STATIC_ARGUMENT_PATH_PROBE,
+                        false -> STATIC_ARGUMENT_ORDINARY_TYPE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify completion of `BaseName<...>` into retired `Join<T>`, `Slice<T>`, or ordinary `Generic`.
+public machine classify_generic_type_completion(
+    base_name_bytes: @[u8],
+    lifetime_count: u64,
+    argument_count: u64
+) -> u32 {
+    transition base_name_bytes.length == 4u64 {
+        true -> {
+            let is_join: bool = base_name_bytes[0u64] == 74u8 && base_name_bytes[1u64] == 111u8 && base_name_bytes[2u64] == 105u8 && base_name_bytes[3u64] == 110u8;
+            match is_join {
+                true -> GENERIC_COMPLETION_RETIRED_JOIN,
+                false -> GENERIC_COMPLETION_GENERIC
+            }
+        },
+        false -> {
+            transition base_name_bytes.length == 5u64 && lifetime_count == 0u64 && argument_count == 1u64 {
+                true -> {
+                    let is_slice: bool = base_name_bytes[0u64] == 83u8 && base_name_bytes[1u64] == 108u8 && base_name_bytes[2u64] == 105u8 && base_name_bytes[3u64] == 99u8
+                        && base_name_bytes[4u64] == 101u8;
+                    match is_slice {
+                        true -> GENERIC_COMPLETION_SLICE,
+                        false -> GENERIC_COMPLETION_GENERIC
+                    }
+                },
+                false -> GENERIC_COMPLETION_GENERIC
+            }
+        }
+    }
+}
+
+// Single-lookup check for whether a generic-type operand terminates cleanly at the following token.
+public machine accepts_generic_type_operand_terminator(
+    is_empty: bool,
+    punctuation_kind: u32,
+    is_clause_terminator_word: bool,
+    allow_body_delimiter: bool
+) -> bool {
+    transition !allow_body_delimiter && punctuation_kind == OPERAND_PUNCTUATION_LEFT_BRACE {
+        true -> false,
+        false -> {
+            transition is_empty || is_clause_terminator_word {
+                true -> true,
+                false -> {
+                    punctuation_kind != OPERAND_PUNCTUATION_OTHER
+                }
+            }
+        }
+    }
+}
