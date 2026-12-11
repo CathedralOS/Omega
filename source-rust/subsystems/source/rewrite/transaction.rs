@@ -114,16 +114,16 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
 
     // Persist backups and manifest durably before modifying any original file.
     let mut manifest = String::new();
-    for (idx, item) in commits.iter().enumerate() {
-        let backup_name = format!("backup_{idx:06}.orig");
+    for (backup_index, file_edit) in commits.iter().enumerate() {
+        let backup_name = format!("backup_{backup_index:06}.orig");
         let backup_path = journal_dir.join(&backup_name);
-        if let Err(error) = write_and_sync(&backup_path, &item.original_bytes) {
+        if let Err(error) = write_and_sync(&backup_path, &file_edit.original_bytes) {
             let _ = fs::remove_dir_all(&journal_dir);
             return Err(error);
         }
         manifest.push_str(&backup_name);
         manifest.push('\t');
-        manifest.push_str(&item.path.to_string_lossy());
+        manifest.push_str(&file_edit.path.to_string_lossy());
         manifest.push('\n');
     }
     if let Err(error) = write_and_sync(&journal_dir.join(MANIFEST_NAME), manifest.as_bytes()) {
