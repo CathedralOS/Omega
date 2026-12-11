@@ -1,0 +1,8 @@
+use operator_spellings_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_operator_spellings" };
+    _ = builder.tests.group::<|tests|::OperatorSpellingsTests::run>();
+}

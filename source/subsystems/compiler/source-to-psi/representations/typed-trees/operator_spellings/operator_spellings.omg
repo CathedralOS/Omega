@@ -1,0 +1,234 @@
+// Pure-Omega port of typed-trees operator spelling parameter/actual filters,
+// boundary trait operator bitmask probing, binary/comparison spelling maps,
+// and core integer policy resolution.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/operator_declarations/operator/spellings.rs`
+
+public const FILTER_ANY: u8 = 0u8;
+public const FILTER_REQUIRES_QUALIFICATION: u8 = 1u8;
+public const FILTER_UNQUALIFIED_NAMED: u8 = 2u8;
+public const FILTER_UNQUALIFIED_NON_NAMED: u8 = 3u8;
+
+public const ACTUAL_UNKNOWN: u8 = 0u8;
+public const ACTUAL_UNQUALIFIED_BUILTIN: u8 = 1u8;
+public const ACTUAL_UNQUALIFIED_OTHER: u8 = 2u8;
+public const ACTUAL_QUALIFIED: u8 = 3u8;
+
+public const POLICY_EXACT: u8 = 0u8;
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+public const POLICY_CONFLICT: u8 = 255u8;
+
+public const SPELLING_NONE: u8 = 0u8;
+public const SPELLING_ADD: u8 = 1u8;
+public const SPELLING_SUB: u8 = 2u8;
+public const SPELLING_MUL: u8 = 3u8;
+public const SPELLING_DIV: u8 = 4u8;
+public const SPELLING_MOD: u8 = 5u8;
+public const SPELLING_BIT_AND: u8 = 6u8;
+public const SPELLING_BIT_OR: u8 = 7u8;
+public const SPELLING_BIT_XOR: u8 = 8u8;
+public const SPELLING_SHL: u8 = 9u8;
+public const SPELLING_SHR: u8 = 10u8;
+public const SPELLING_EQ: u8 = 11u8;
+public const SPELLING_NE: u8 = 12u8;
+public const SPELLING_LT: u8 = 13u8;
+public const SPELLING_LE: u8 = 14u8;
+public const SPELLING_GT: u8 = 15u8;
+public const SPELLING_GE: u8 = 16u8;
+
+public data ParameterFilter [copy] {
+    kind: u8;
+    expected_symbol: u64;
+}
+
+public data ActualFilter [copy] {
+    kind: u8;
+    actual_symbol: u64;
+}
+
+public data CachedRowHeader [copy] {
+    arity: u8;
+    is_sealed_collection: bool;
+    f0: ParameterFilter;
+    f1: ParameterFilter;
+    f2: ParameterFilter;
+}
+
+// 1:1 port of `ParameterFilter::may_match`.
+public machine parameter_filter_may_match(
+    expected: ParameterFilter,
+    actual: ActualFilter
+) -> bool
+    reaches none
+{
+    match expected.kind == FILTER_ANY {
+        true -> true,
+        false ->
+            match expected.kind == FILTER_REQUIRES_QUALIFICATION {
+                true -> actual.kind == ACTUAL_QUALIFIED,
+                false ->
+                    match expected.kind == FILTER_UNQUALIFIED_NAMED {
+                        true ->
+                            match actual.kind == ACTUAL_QUALIFIED {
+                                true -> false,
+                                false ->
+                                    match actual.kind == ACTUAL_UNQUALIFIED_BUILTIN {
+                                        true -> expected.expected_symbol == actual.actual_symbol,
+                                        false -> true
+                                    }
+                            },
+                        false -> actual.kind != ACTUAL_UNQUALIFIED_BUILTIN
+                    }
+            }
+    }
+}
+
+// 1:1 port of `VisibleOperatorIndex::resolve_spelling_for_operands` filter check.
+public machine cached_row_may_match_ordinary(
+    row: CachedRowHeader,
+    arity: u8,
+    a0: ActualFilter,
+    a1: ActualFilter,
+    a2: ActualFilter
+) -> bool
+    reaches none
+{
+    match row.arity != arity {
+        true -> false,
+        false -> {
+            let ok0: bool = arity < 1u8 || parameter_filter_may_match(row.f0, a0);
+            let ok1: bool = arity < 2u8 || parameter_filter_may_match(row.f1, a1);
+            let ok2: bool = arity < 3u8 || parameter_filter_may_match(row.f2, a2);
+            ok0 && ok1 && ok2
+        }
+    }
+}
+
+// 1:1 port of `VisibleOperatorIndex::resolve_indexed_spelling_for_operands` filter check:
+// rejects sealed collection rows and filters slots `1..arity`.
+public machine cached_row_may_match_indexed(
+    row: CachedRowHeader,
+    arity: u8,
+    a1: ActualFilter,
+    a2: ActualFilter
+) -> bool
+    reaches none
+{
+    match row.is_sealed_collection || row.arity != arity {
+        true -> false,
+        false -> {
+            let ok1: bool = arity < 2u8 || parameter_filter_may_match(row.f1, a1);
+            let ok2: bool = arity < 3u8 || parameter_filter_may_match(row.f2, a2);
+            ok1 && ok2
+        }
+    }
+}
+
+// O(1) bitmask test mirroring `VisibleOperatorIndex::has_boundary_trait_operator`.
+public machine boundary_operator_bit_present(
+    mask: u32,
+    spelling_ordinal: u32
+) -> bool
+    reaches none
+{
+    match spelling_ordinal >= 32u32 {
+        true -> false,
+        false -> ((mask >> spelling_ordinal) & 1u32) != 0u32
+    }
+}
+
+public machine build_boundary_operator_mask(
+    spellings: @[u32],
+    idx: u64,
+    acc: u32
+) -> u32
+    requires idx <= spellings.length
+    reaches none
+    terminates by spellings.length - idx
+{
+    match idx == spellings.length {
+        true -> acc,
+        false -> {
+            let ord: u32 = spellings[idx];
+            let next_acc: u32 = match ord < 32u32 {
+                true -> acc | (1u32 << ord),
+                false -> acc
+            };
+            build_boundary_operator_mask(spellings, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// 1:1 port of core integer arithmetic policy merging in `core_integer_result`.
+public machine merge_core_integer_policy(
+    written: u8,
+    left_policy: u8,
+    right_policy: u8,
+    is_shift: bool
+) -> u8
+    reaches none
+{
+    match written != POLICY_EXACT && (left_policy != POLICY_EXACT || right_policy != POLICY_EXACT) {
+        true -> POLICY_CONFLICT,
+        false ->
+            match is_shift {
+                true ->
+                    match written != POLICY_EXACT {
+                        true -> written,
+                        false -> left_policy
+                    },
+                false ->
+                    match left_policy == POLICY_EXACT {
+                        true ->
+                            match written != POLICY_EXACT {
+                                true -> written,
+                                false -> right_policy
+                            },
+                        false ->
+                            match right_policy == POLICY_EXACT || right_policy == left_policy {
+                                true -> left_policy,
+                                false -> POLICY_CONFLICT
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `comparison_operator_spelling` & `binary_operator_spelling`.
+public machine comparison_operator_spelling(
+    op_tag: u8
+) -> u8
+    reaches none
+{
+    match op_tag {
+        11u8 -> SPELLING_EQ,
+        12u8 -> SPELLING_NE,
+        13u8 -> SPELLING_LT,
+        14u8 -> SPELLING_LE,
+        15u8 -> SPELLING_GT,
+        16u8 -> SPELLING_GE,
+        _ -> SPELLING_NONE
+    }
+}
+
+public machine binary_operator_spelling(
+    op_tag: u8
+) -> u8
+    reaches none
+{
+    match op_tag {
+        1u8 -> SPELLING_ADD,
+        2u8 -> SPELLING_SUB,
+        3u8 -> SPELLING_MUL,
+        4u8 -> SPELLING_DIV,
+        5u8 -> SPELLING_MOD,
+        6u8 -> SPELLING_BIT_AND,
+        7u8 -> SPELLING_BIT_OR,
+        8u8 -> SPELLING_BIT_XOR,
+        9u8 -> SPELLING_SHL,
+        10u8 -> SPELLING_SHR,
+        _ -> comparison_operator_spelling(op_tag)
+    }
+}

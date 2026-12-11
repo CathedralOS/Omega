@@ -1,0 +1,112 @@
+use operator_spellings.omg as ops;
+
+public trait OperatorSpellingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_parameter_and_actual_filters()
+    satisfies OperatorSpellingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let any_f: |ops|::ParameterFilter = |ops|::ParameterFilter { kind: |ops|::FILTER_ANY, expected_symbol: 0u64 };
+    let qual_f: |ops|::ParameterFilter = |ops|::ParameterFilter {
+        kind: |ops|::FILTER_REQUIRES_QUALIFICATION,
+        expected_symbol: 0u64
+    };
+    let u64_f: |ops|::ParameterFilter = |ops|::ParameterFilter {
+        kind: |ops|::FILTER_UNQUALIFIED_NAMED,
+        expected_symbol: 42u64
+    };
+    let non_named_f: |ops|::ParameterFilter = |ops|::ParameterFilter {
+        kind: |ops|::FILTER_UNQUALIFIED_NON_NAMED,
+        expected_symbol: 0u64
+    };
+
+    let act_unknown: |ops|::ActualFilter = |ops|::ActualFilter { kind: |ops|::ACTUAL_UNKNOWN, actual_symbol: 0u64 };
+    let act_u64: |ops|::ActualFilter = |ops|::ActualFilter {
+        kind: |ops|::ACTUAL_UNQUALIFIED_BUILTIN,
+        actual_symbol: 42u64
+    };
+    let act_i64: |ops|::ActualFilter = |ops|::ActualFilter {
+        kind: |ops|::ACTUAL_UNQUALIFIED_BUILTIN,
+        actual_symbol: 99u64
+    };
+    let act_qual: |ops|::ActualFilter = |ops|::ActualFilter { kind: |ops|::ACTUAL_QUALIFIED, actual_symbol: 0u64 };
+
+    require_true(|ops|::parameter_filter_may_match(any_f, act_qual));
+    require_true(|ops|::parameter_filter_may_match(qual_f, act_qual));
+    require_true(!|ops|::parameter_filter_may_match(qual_f, act_u64));
+    require_true(!|ops|::parameter_filter_may_match(qual_f, act_unknown));
+
+    require_true(|ops|::parameter_filter_may_match(u64_f, act_u64));
+    require_true(!|ops|::parameter_filter_may_match(u64_f, act_i64));
+    require_true(!|ops|::parameter_filter_may_match(u64_f, act_qual));
+    require_true(|ops|::parameter_filter_may_match(u64_f, act_unknown));
+
+    require_true(!|ops|::parameter_filter_may_match(non_named_f, act_u64));
+    require_true(|ops|::parameter_filter_may_match(non_named_f, act_qual));
+
+    let binary_row: |ops|::CachedRowHeader = |ops|::CachedRowHeader {
+        arity: 2u8,
+        is_sealed_collection: false,
+        f0: u64_f,
+        f1: u64_f,
+        f2: any_f
+    };
+    require_true(|ops|::cached_row_may_match_ordinary(binary_row, 2u8, act_u64, act_u64, act_unknown));
+    require_true(!|ops|::cached_row_may_match_ordinary(binary_row, 2u8, act_u64, act_i64, act_unknown));
+    require_true(!|ops|::cached_row_may_match_ordinary(binary_row, 1u8, act_u64, act_u64, act_unknown));
+
+    // Indexed lookup ignores slot 0 (collection) and filters slots 1..arity, rejecting sealed rows.
+    let sealed_row: |ops|::CachedRowHeader = |ops|::CachedRowHeader {
+        arity: 2u8,
+        is_sealed_collection: true,
+        f0: non_named_f,
+        f1: u64_f,
+        f2: any_f
+    };
+    require_true(!|ops|::cached_row_may_match_indexed(sealed_row, 2u8, act_u64, act_unknown));
+    require_true(|ops|::cached_row_may_match_indexed(binary_row, 2u8, act_u64, act_unknown));
+    require_true(!|ops|::cached_row_may_match_indexed(binary_row, 2u8, act_i64, act_unknown));
+}
+
+machine test_boundary_mask_and_policy_merge()
+    satisfies OperatorSpellingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let spellings: [u32; 3] = [1u32, 9u32, 15u32];
+    let mask: u32 = |ops|::build_boundary_operator_mask(@spellings[..], 0u64, 0u32);
+    require_true(|ops|::boundary_operator_bit_present(mask, 1u32));
+    require_true(|ops|::boundary_operator_bit_present(mask, 9u32));
+    require_true(|ops|::boundary_operator_bit_present(mask, 15u32));
+    require_true(!|ops|::boundary_operator_bit_present(mask, 2u32));
+    require_true(!|ops|::boundary_operator_bit_present(mask, 32u32));
+
+    require_true(|ops|::merge_core_integer_policy(|ops|::POLICY_EXACT, |ops|::POLICY_WRAPPING, |ops|::POLICY_EXACT, false) == |ops|::POLICY_WRAPPING);
+    require_true(|ops|::merge_core_integer_policy(|ops|::POLICY_EXACT, |ops|::POLICY_WRAPPING, |ops|::POLICY_SATURATING, false) == |ops|::POLICY_CONFLICT);
+    require_true(|ops|::merge_core_integer_policy(|ops|::POLICY_WRAPPING, |ops|::POLICY_WRAPPING, |ops|::POLICY_EXACT, false) == |ops|::POLICY_CONFLICT);
+    require_true(|ops|::merge_core_integer_policy(|ops|::POLICY_EXACT, |ops|::POLICY_WRAPPING, |ops|::POLICY_SATURATING, true) == |ops|::POLICY_WRAPPING);
+
+    require_true(|ops|::binary_operator_spelling(1u8) == |ops|::SPELLING_ADD);
+    require_true(|ops|::binary_operator_spelling(11u8) == |ops|::SPELLING_EQ);
+    require_true(|ops|::binary_operator_spelling(99u8) == |ops|::SPELLING_NONE);
+}
