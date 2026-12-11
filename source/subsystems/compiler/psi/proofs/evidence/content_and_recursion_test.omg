@@ -1,0 +1,149 @@
+use content_and_recursion.omg as cr;
+
+public trait ContentAndRecursionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_content_map_places_and_canonical_sort()
+    satisfies ContentAndRecursionTests::run
+    crashes? Trap
+{
+    mutable st: |cr|::ContentTransformationState;
+    st.conservation = |cr|::ContentConservationPair {
+        algebra: 1u64,
+        left_proj: 5u64,
+        left_root: 10u64,
+        right_proj: 5u64,
+        right_root: 20u64
+    };
+    st.inputs[0u64] = |cr|::ContentClaimProjection {
+        claim: 1u64,
+        projection: 2u64,
+        place_root: 10u64,
+        path_hash: 0u64
+    };
+    st.inputs[1u64] = |cr|::ContentClaimProjection {
+        claim: 1u64,
+        projection: 2u64,
+        place_root: 20u64,
+        path_hash: 0u64
+    };
+    st.input_len = 2u32;
+    st.outputs[0u64] = |cr|::ContentClaimProjection {
+        claim: 2u64,
+        projection: 2u64,
+        place_root: 10u64,
+        path_hash: 0u64
+    };
+    st.output_len = 1u32;
+    st.custody_kind = |cr|::CUSTODY_BOUNDARY;
+    st.addresses[0u64] = |cr|::ContentBackingAddressTransport {
+        in_claim: 1u64,
+        in_place_root: 10u64,
+        out_claim: 2u64,
+        out_place_root: 20u64
+    };
+    st.addresses[1u64] = |cr|::ContentBackingAddressTransport {
+        in_claim: 1u64,
+        in_place_root: 20u64,
+        out_claim: 2u64,
+        out_place_root: 10u64
+    };
+    st.address_len = 2u32;
+
+    // Remap place 10 -> 99 and 20 -> 5: reverses conservation pair & re-sorts inputs and addresses!
+    mutable keys: [u64; 2];
+    mutable vals: [u64; 2];
+    keys[0u64] = 10u64;
+    vals[0u64] = 99u64;
+    keys[1u64] = 20u64;
+    vals[1u64] = 5u64;
+
+    |cr|::content_derivation_map_places(@mutable st, @keys[..], @vals[..]);
+    require_true(st.conservation.left_root == 5u64 && st.conservation.right_root == 99u64);
+    require_true(st.inputs[0u64].place_root == 5u64 && st.inputs[1u64].place_root == 99u64);
+    require_true(st.outputs[0u64].place_root == 99u64);
+    require_true(st.addresses[0u64].in_place_root == 5u64 && st.addresses[0u64].out_place_root == 99u64);
+    require_true(st.addresses[1u64].in_place_root == 99u64 && st.addresses[1u64].out_place_root == 5u64);
+}
+
+public machine test_recursion_crash_contracts_and_theorems()
+    satisfies ContentAndRecursionTests::run
+    crashes? Trap
+{
+    let cc: |cr|::OperationCrashContractHeader = |cr|::OperationCrashContractHeader {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        published_routes_mask: 1u32,
+        crash_continuations_mask: 2u32
+    };
+    require_true(|cr|::crash_contract_covers_routes(cc, 3u32));
+    require_true(!|cr|::crash_contract_covers_routes(cc, 5u32));
+
+    let s1: |cr|::ProofRecursiveCallSite = |cr|::ProofRecursiveCallSite {
+        kind: |cr|::SITE_TRANSITION,
+        state_identity: 1u32,
+        statement_index: 4u64,
+        expression_ordinal: 0u64,
+        lane: |cr|::LANE_TARGET
+    };
+    let s2: |cr|::ProofRecursiveCallSite = |cr|::ProofRecursiveCallSite {
+        kind: |cr|::SITE_TRANSITION,
+        state_identity: 1u32,
+        statement_index: 4u64,
+        expression_ordinal: 0u64,
+        lane: |cr|::LANE_CONTINUATION
+    };
+    require_true(|cr|::recursive_call_site_cmp(s1, s2) < 0i8);
+
+    let edge_ok: |cr|::ProofRecursiveEdgeHeader = |cr|::ProofRecursiveEdgeHeader {
+        caller: 1u64,
+        callee: 1u64,
+        site: s1,
+        strict_member_depth: 1u32
+    };
+    require_true(|cr|::recursive_edge_is_strictly_decreasing(|cr|::RANK_STRUCTURAL_SUBTERM, edge_ok));
+
+    let tc: |cr|::TheoremContractHeader = |cr|::TheoremContractHeader {
+        parameter_count: 2u32,
+        data_subject_count: 1u32,
+        requires_count: 3u32,
+        ensures_count: 1u32,
+        proof_parameter_count: 1u32
+    };
+    let ta_ok: |cr|::TheoremApplicationHeader = |cr|::TheoremApplicationHeader {
+        machine_id: 7u64,
+        edge_id: 8u64,
+        successor_block: 9u64,
+        source: |cr|::TheoremSource {
+            kind: |cr|::THEOREM_SOURCE_FORMAL,
+            machine_id: 0u64,
+            formal_position: 0u32
+        },
+        arg_count: 2u32,
+        data_arg_count: 1u32,
+        requirement_count: 3u32,
+        instantiation_count: 1u32
+    };
+    require_true(|cr|::theorem_application_arity_matches(tc, ta_ok));
+
+    mutable ta_bad: |cr|::TheoremApplicationHeader = ta_ok;
+    ta_bad.instantiation_count = 0u32;
+    require_true(!|cr|::theorem_application_arity_matches(tc, ta_bad));
+}
