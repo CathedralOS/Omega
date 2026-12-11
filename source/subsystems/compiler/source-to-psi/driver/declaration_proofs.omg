@@ -378,7 +378,7 @@ public machine resolve_indexed_imports(source: @[u8], program: @|pops|::ProgramA
                     && is_omega_fnd_path(source, ps);
                 let rel_fnd: bool = is_omega_rel_fnd(source, program, owner, i);
                 targets.is_foundation[i] = direct_fnd || rel_fnd;
-                targets.is_nat_core[i] = is_omega_nat_import(source, program, owner, i);
+                targets.is_nat_core[i] = |pops|::is_core_natural_import(source, program, owner, i);
                 walk(source, program, targets, i + 1)
             },
             false -> {}
@@ -386,27 +386,6 @@ public machine resolve_indexed_imports(source: @[u8], program: @|pops|::ProgramA
         machine is_omega_fnd_path(source: @[u8], ps: u64) -> bool
         requires ps <= source.length, 34 <= source.length - ps terminates? {
             bytes_equal(@source[ps..ps + 34], "language/core/proof/foundation.omg")
-        }
-        machine is_omega_nat_import(source: @[u8], program: @|pops|::ProgramArena, owner: u64, i: u64) -> bool
-        requires i < |arena|::MAX_IMPORTS terminates? {
-            let rs: u64 = program.mods.imp_root_start[i];
-            let rl: u64 = program.mods.imp_root_len[i];
-            let rel_s: u64 = match program.mods.imp_rel_len[i] > 0 { true -> program.mods.imp_rel_start[i], _ -> program.imports[i].path_start };
-            let rel_l: u64 = match program.mods.imp_rel_len[i] > 0 { true -> program.mods.imp_rel_len[i], _ -> program.imports[i].path_len };
-            let explicit_nat: bool = rl == 5 && rs <= source.length && 5 <= source.length - rs
-                && bytes_equal(@source[rs..rs + 5], "omega")
-                && rel_l == 26 && rel_s <= source.length && 26 <= source.length - rel_s
-                && bytes_equal(@source[rel_s..rel_s + 26], "language/core/math/nat.omg");
-            let op_s: u64 = match owner > 0 && owner < |arena|::MAX_FILES { true -> program.files[owner].path_start, _ -> 0 };
-            let op_l: u64 = match owner > 0 && owner < |arena|::MAX_FILES { true -> program.files[owner].path_len, _ -> 0 };
-            let in_core: bool = owner > 0 && owner < |arena|::MAX_FILES
-                && program.mods.file_pkg_id[owner] == |arena|::PKG_OMEGA
-                && rl == 0 && op_s <= source.length && op_l <= source.length - op_s
-                && !(op_l >= 7 && starts_with_lit(source, op_s, "system/"))
-                && !(op_l >= 6 && starts_with_lit(source, op_s, "build/"));
-            let rel_nat: bool = in_core && rel_l == 12 && rel_s <= source.length && 12 <= source.length - rel_s
-                && bytes_equal(@source[rel_s..rel_s + 12], "math/nat.omg");
-            explicit_nat || rel_nat
         }
         machine is_omega_rel_fnd(source: @[u8], program: @|pops|::ProgramArena, owner: u64, i: u64) -> bool
         requires i < |arena|::MAX_IMPORTS terminates? {

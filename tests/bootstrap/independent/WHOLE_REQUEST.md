@@ -161,6 +161,38 @@ can therefore be checked separately on the complete deployment while the
 compiler's 192 KiB retained-source limit still applies to code generation.
 Running the Build bodies and checking platform services remain later stages.
 
+### Rebuild the ordinary CLI with its published Linux executable
+
+At `094f0e9697e7de699934b49cb311cca3f14a9f3e`, the Rust compiler built
+the ordinary Omega-written Linux CLI from `source/application/build.omg`. All
+259 registered tests in eighteen groups passed in Psi and native execution.
+The published CLI was 12,147,592 bytes, SHA-256
+`d45e300bbaa6f5098615e123f0d946872faa330a7d9d91fb6af103c66617edbb`.
+
+To repeat the recursive build, point `checkout` at that clean revision and
+`published_omega` at the absolute path of that Linux executable.
+
+```sh
+trial=$(mktemp -d)
+ln -s "$checkout/source" "$trial/source"
+mkdir "$trial/build"
+(cd "$trial" && "$published_omega" build --target linux_x86_64 \
+    --build-dir build source/application/build.omg)
+```
+
+The published CLI loaded 199 files (13,972,087 bytes, eleven packages) and
+indexed 45 files with 6,321 declarations. It exited 1 without an output
+executable. Index error 237 pointed to byte 34,360 in the streaming arena,
+byte 1,592 of `language/core/cryptography/blake3.omg` (line 54, column 26).
+The source selected `|nat|::Nat::IncreasingTo(64u64)` through a core-relative
+`use math/nat.omg`.
+
+In a diagnostic copy, qualifying just that import as
+`{omega}/language/core/math/nat.omg` let the same binary index 197 files
+with 25,013 declarations. It next refused a bounds check in `lexer.omg`.
+The reproducible optimized rebuild of the ordinary CLI still requires an
+executable that can publish and run the unmodified Product again.
+
 ### Replay the selected hosted Build
 
 The production Build opened the complete Git source at `a675929dc4bc`,

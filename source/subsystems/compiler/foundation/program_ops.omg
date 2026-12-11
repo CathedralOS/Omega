@@ -2754,6 +2754,56 @@ public machine lookup_file_in_pkg(
     }
 }
 
+// Resolve the natural-ranking module in the same owner and package scope as the import.
+public machine is_core_natural_import(
+    src: @[u8],
+    prog: @ProgramArena,
+    owner: u64,
+    imp: u64
+) -> bool
+    terminates?
+{
+    transition owner <= prog.file_count && owner < |ptab|::MAX_FILES && imp > 0 && imp <= prog.import_count && imp < |ptab|::MAX_IMPORTS && prog.imports[imp].file_id == owner {
+        true -> in_scope(src, prog, owner, imp),
+        _ -> false
+    }
+
+    machine in_scope(
+        src: @[u8],
+        prog: @ProgramArena,
+        owner: u64,
+        imp: u64
+    ) -> bool
+        requires owner < |ptab|::MAX_FILES, imp < |ptab|::MAX_IMPORTS
+        terminates?
+    {
+        let pkg: u16 = prog.mods.file_pkg_id[owner];
+        let root_len: u64 = prog.mods.imp_root_len[imp];
+        let rel: u64 = match prog.mods.imp_rel_len[imp] > 0 {
+            true -> prog.mods.imp_rel_start[imp],
+            _ -> prog.imports[imp].path_start
+        };
+        let len: u64 = match prog.mods.imp_rel_len[imp] > 0 {
+            true -> prog.mods.imp_rel_len[imp],
+            _ -> prog.imports[imp].path_len
+        };
+        let full: bool = |ptab|::canon_span_eq_lit(src, rel, len, "language/core/math/nat.omg");
+        transition {
+            root_len > 0 -> (full && resolve_pkg_dep(src, prog, pkg, prog.mods.imp_root_start[imp], root_len) == |ptab|::PKG_OMEGA),
+            owner == 0 || pkg != |ptab|::PKG_OMEGA -> false,
+            full -> true,
+            _ -> {
+                let path: u64 = prog.files[owner].path_start;
+                let path_len: u64 = prog.files[owner].path_len;
+                let in_system: bool = path_len >= 7 && |ptab|::canon_span_eq_lit(src, path, 7, "system/");
+                let in_build: bool = path_len >= 6 && |ptab|::canon_span_eq_lit(src, path, 6, "build/");
+                let core_owner: bool = path_len > 0 && path <= src.length && path_len <= src.length - path && !in_system && !in_build;
+                core_owner && |ptab|::canon_span_eq_lit(src, rel, len, "math/nat.omg")
+            }
+        }
+    }
+}
+
 public machine find_file_import(
     src: @[u8],
     prog: @ProgramArena,
