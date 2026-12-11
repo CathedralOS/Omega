@@ -35,9 +35,16 @@ pub fn bind_hosted_program_entry(
     Ok(())
 }
 
-pub(crate) fn prepare(
+pub(crate) struct PreparedEntryShim {
+    pub object: native_object::ObjectPlan,
+    pub shim_bytes: Vec<u8>,
+    pub relocations: native_object::RelocationPlan,
+    pub shim: hosted_unit_entry::EntryShim,
+}
+
+pub(crate) fn prepare_shim(
     artifact: &crate::ObjectArtifact,
-) -> Result<Option<hosted_unit_entry::PreparedEntry>, Diagnostic> {
+) -> Result<Option<PreparedEntryShim>, Diagnostic> {
     let Some(binding) = &artifact.hosted_entry else {
         return Ok(None);
     };
@@ -190,9 +197,13 @@ pub(crate) fn prepare(
         }
         _ => (form.name, form.surface),
     };
-    let mut text = artifact.text_bytes.clone();
-    let (symbol, offset) =
-        hosted_unit_entry::install_entry_shim(&mut object, &mut text, &bytes, name, &invalid)?;
+    let (symbol, offset) = hosted_unit_entry::install_entry_shim_metadata(
+        &mut object,
+        start,
+        bytes.len(),
+        name,
+        &invalid,
+    )?;
     for (fixup, kind, destination) in symbolic {
         relocations.push_record(RelocationRecord {
             origin: RelocationOrigin::Materialization {
@@ -213,10 +224,27 @@ pub(crate) fn prepare(
             placed.ok_or_else(invalid)?.0,
         );
     }
-    Ok(Some(hosted_unit_entry::PreparedEntry {
+    Ok(Some(PreparedEntryShim {
         object,
-        text,
+        shim_bytes: bytes,
         relocations,
         shim,
+    }))
+}
+
+pub(crate) fn prepare(
+    artifact: &crate::ObjectArtifact,
+) -> Result<Option<hosted_unit_entry::PreparedEntry>, Diagnostic> {
+    let Some(prepared) = prepare_shim(artifact)? else {
+        return Ok(None);
+    };
+    let mut text = Vec::with_capacity(artifact.text_bytes.len() + prepared.shim_bytes.len());
+    text.extend_from_slice(&artifact.text_bytes);
+    text.extend_from_slice(&prepared.shim_bytes);
+    Ok(Some(hosted_unit_entry::PreparedEntry {
+        object: prepared.object,
+        text,
+        relocations: prepared.relocations,
+        shim: prepared.shim,
     }))
 }

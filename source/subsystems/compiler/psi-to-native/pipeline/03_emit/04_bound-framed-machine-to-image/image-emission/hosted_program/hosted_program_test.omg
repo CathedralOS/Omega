@@ -1,0 +1,149 @@
+use hosted_program.omg as hp;
+
+public trait HostedProgramTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine put_u32_le(
+    buf: @mutable [u8],
+    off: u64,
+    val: u32
+)
+    crashes? Trap
+{
+    match off <= 0xffffffffffffffffu64 - 4u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+        }
+    };
+    match off + 4u64 <= buf.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+        }
+    };
+    buf[off] = (val & 0xffu32) as u8;
+    buf[off + 1u64] = ((val >> 8u32) & 0xffu32) as u8;
+    buf[off + 2u64] = ((val >> 16u32) & 0xffu32) as u8;
+    buf[off + 3u64] = ((val >> 24u32) & 0xffu32) as u8;
+}
+
+public machine test_hosted_loader_entry_targets()
+    satisfies HostedProgramTests::run
+    crashes? Trap
+{
+    // 1. macOS ARM64 loader entry calling backward to entry=0x40 from start=0x100.
+    // Branch instruction sits at start + 8 = 0x108; target = 0x40 -> delta = -0xc8 (-50 words).
+    let bl_mac: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x40u64, 0x100u64, 8u64);
+    assert_true(bl_mac.ok);
+    mutable mac_arm: [u8; 24];
+    put_u32_le(@mutable mac_arm[..], 0u64, 0xa9bf7bfdu32);
+    put_u32_le(@mutable mac_arm[..], 4u64, 0x910003fdu32);
+    put_u32_le(@mutable mac_arm[..], 8u64, bl_mac.value);
+    put_u32_le(@mutable mac_arm[..], 12u64, 0xa8c17bfdu32);
+    put_u32_le(@mutable mac_arm[..], 16u64, 0x52800000u32);
+    put_u32_le(@mutable mac_arm[..], 20u64, 0xd65f03c0u32);
+    assert_true(|hp|::matches_hosted_loader_entry(|hp|::TARGET_MACOS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
+    assert_true(|hp|::matches_hosted_loader_entry(|hp|::TARGET_WINDOWS_ARM64, 0x100u64, 0x40u64, @mac_arm[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|hp|::TARGET_MACOS_ARM64, 0x102u64, 0x40u64, @mac_arm[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|hp|::TARGET_MACOS_ARM64, 0x100u64, 0x44u64, @mac_arm[..]));
+
+    // 2. Linux ARM64 loader entry calling forward to entry=0x200 from start=0x100.
+    let bl_lin: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x200u64, 0x100u64, 0u64);
+    assert_true(bl_lin.ok);
+    mutable lin_arm: [u8; 20];
+    put_u32_le(@mutable lin_arm[..], 0u64, bl_lin.value);
+    put_u32_le(@mutable lin_arm[..], 4u64, 0xd2800000u32);
+    put_u32_le(@mutable lin_arm[..], 8u64, 0xd2800bc8u32);
+    put_u32_le(@mutable lin_arm[..], 12u64, 0xd4000001u32);
+    put_u32_le(@mutable lin_arm[..], 16u64, 0xd4200000u32);
+    assert_true(|hp|::matches_hosted_loader_entry(|hp|::TARGET_LINUX_ARM64, 0x100u64, 0x200u64, @lin_arm[..]));
+
+    // 3. Windows x64 loader entry calling backward to entry=0x20 from start=0x80.
+    // Prefix is 4 bytes, opcode 0xe8 at +4, disp32 at +5.
+    let call_win: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x20u64, 0x80u64, 5u64);
+    assert_true(call_win.ok);
+    mutable win_x64: [u8; 16];
+    win_x64[0] = 0x48u8;
+    win_x64[1] = 0x83u8;
+    win_x64[2] = 0xecu8;
+    win_x64[3] = 40u8;
+    win_x64[4] = 0xe8u8;
+    put_u32_le(@mutable win_x64[..], 5u64, call_win.value);
+    win_x64[9] = 0x48u8;
+    win_x64[10] = 0x83u8;
+    win_x64[11] = 0xc4u8;
+    win_x64[12] = 40u8;
+    win_x64[13] = 0x31u8;
+    win_x64[14] = 0xc0u8;
+    win_x64[15] = 0xc3u8;
+    assert_true(|hp|::matches_hosted_loader_entry(|hp|::TARGET_WINDOWS_X64, 0x80u64, 0x20u64, @win_x64[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|hp|::TARGET_MACOS_X64, 0x80u64, 0x20u64, @win_x64[..]));
+
+    // 4. Linux x64 loader entry with LINUX_X64_EXIT_ZERO suffix.
+    let call_lin: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x140u64, 0x80u64, 1u64);
+    assert_true(call_lin.ok);
+    mutable lin_x64: [u8; 19];
+    lin_x64[0] = 0xe8u8;
+    put_u32_le(@mutable lin_x64[..], 1u64, call_lin.value);
+    lin_x64[5] = 0xbfu8;
+    lin_x64[10] = 0xb8u8;
+    lin_x64[11] = 231u8;
+    lin_x64[15] = 0x0fu8;
+    lin_x64[16] = 5u8;
+    lin_x64[17] = 0x0fu8;
+    lin_x64[18] = 0x0bu8;
+    assert_true(|hp|::matches_hosted_loader_entry(|hp|::TARGET_LINUX_X64, 0x80u64, 0x140u64, @lin_x64[..]));
+}
+
+public machine test_mode_surface_and_fixup_bounds()
+    satisfies HostedProgramTests::run
+    crashes? Trap
+{
+    assert_true(|hp|::mode_matches_backing(|hp|::MODE_LOADER_STACK, |hp|::BACKING_LOADER));
+    assert_true(|hp|::mode_matches_backing(|hp|::MODE_LINUX_ARGUMENTS, |hp|::BACKING_LINUX_ARGUMENTS));
+    assert_true(|hp|::mode_matches_backing(|hp|::MODE_OWNED_STACK, |hp|::BACKING_OWNED));
+    assert_true(|hp|::mode_matches_backing(|hp|::MODE_RECEIVER, |hp|::BACKING_RECEIVER));
+    assert_true(!|hp|::mode_matches_backing(|hp|::MODE_RECEIVER, |hp|::BACKING_LOADER));
+
+    assert_true(|hp|::is_internal_body_fixup(true, |hp|::MODE_LOADER_STACK, false));
+    assert_true(!|hp|::is_internal_body_fixup(true, |hp|::MODE_RECEIVER, false));
+    assert_true(|hp|::is_internal_body_fixup(true, |hp|::MODE_RECEIVER, true));
+    assert_true(!|hp|::is_internal_body_fixup(false, |hp|::MODE_LOADER_STACK, true));
+
+    let s1: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_OWNED_STACK, |hp|::TARGET_MACOS_ARM64);
+    assert_true(s1.ok && s1.value == |hp|::SURFACE_DARWIN_RECEIVER);
+    let s2: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_LOADER_STACK, |hp|::TARGET_WINDOWS_X64);
+    assert_true(s2.ok && s2.value == |hp|::SURFACE_WINDOWS_UNIT);
+    let s3: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_LINUX_ARGUMENTS, |hp|::TARGET_LINUX_X64);
+    assert_true(s3.ok && s3.value == |hp|::SURFACE_LINUX_ARGUMENTS);
+    let s4: |hp|::U64Result = |hp|::select_entry_surface(|hp|::MODE_RECEIVER, |hp|::TARGET_UNSUPPORTED);
+    assert_true(!s4.ok);
+
+    // Out-of-range and unaligned AArch64 BL26 fixups reject.
+    let bad_align: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x42u64, 0x100u64, 0u64);
+    assert_true(!bad_align.ok);
+    let too_far_bl: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x10000000u64, 0u64, 0u64);
+    assert_true(!too_far_bl.ok);
+    // Out-of-range x86 rel32 fixup rejects.
+    let too_far_x86: |hp|::U32Result = |hp|::encode_x86_rel32_fixup(0x100000000u64, 0u64, 0u64);
+    assert_true(!too_far_x86.ok);
+}

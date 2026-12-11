@@ -225,18 +225,6 @@ pub(crate) fn install_entry_shim_metadata(
     Ok((symbol, offset))
 }
 
-pub(crate) fn install_entry_shim(
-    object: &mut ObjectPlan,
-    text: &mut Vec<u8>,
-    bytes: &[u8],
-    name: &str,
-    missing_text_section: &dyn Fn() -> Diagnostic,
-) -> Result<(ObjectSymbolHandle, usize), Diagnostic> {
-    let offset = text.len();
-    text.extend_from_slice(bytes);
-    install_entry_shim_metadata(object, offset, bytes.len(), name, missing_text_section)
-}
-
 pub(crate) fn unique_region(
     object: &ObjectPlan,
     symbol: ObjectSymbolHandle,
