@@ -1,0 +1,1048 @@
+// Native Stage 03 target frame layout across System V AMD64, Microsoft x64,
+// AAPCS64, and Darwin ARM64.
+// 1:1 port of `03_selected-instructions-to-bound-framed-machine/src/frame_planning/frame_layout/frame_layout.rs`.
+
+public const ABI_SYSV_AMD64: u8 = 0u8;
+public const ABI_MICROSOFT_X64: u8 = 1u8;
+public const ABI_AAPCS64: u8 = 2u8;
+public const ABI_DARWIN_ARM64: u8 = 3u8;
+
+public const CUSTODY_CALLER_STACK: u8 = 0u8;
+public const CUSTODY_LINK_REGISTER: u8 = 1u8;
+
+public const PRESERVE_ABOVE_LOCALS: u8 = 0u8;
+public const PRESERVE_BELOW_LOCALS: u8 = 1u8;
+
+public const POLICY_STANDARD: u8 = 0u8;
+public const POLICY_CANONICAL_SAVED_RETURN: u8 = 1u8;
+
+public const RET_CALLER_STACK: u8 = 0u8;
+public const RET_SAVED_LINK: u8 = 1u8;
+public const RET_LIVE_LINK: u8 = 2u8;
+
+public const LAYOUT_OK: u8 = 0u8;
+public const LAYOUT_ERR_NON_CANONICAL: u8 = 1u8;
+public const LAYOUT_ERR_OVERFLOW: u8 = 2u8;
+public const LAYOUT_ERR_EXCEEDS_MAX_FRAME: u8 = 3u8;
+public const LAYOUT_ERR_CAPACITY: u8 = 4u8;
+
+// 2 GiB addressable frame ceiling (matches `MAX_FRAME_BYTES`).
+public const MAX_FRAME_BYTES: u64 = 2147483648u64;
+
+public data TargetFrameContract [copy] {
+    abi: u8;
+    continuation_kind: u8;
+    preservation_placement: u8;
+    stack_alignment_bytes: u32;
+    entry_residue_bytes: u64;
+    red_zone_bytes: u64;
+    return_or_link_size_bytes: u32;
+    commit_granule_bytes: u64;
+}
+
+public data OutgoingArgSlotIn [copy] {
+    slot_id: u64;
+    invocation_site: u64;
+    is_value_copy: bool;
+    abi_stack_byte_offset: u32;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data LocalSlotIn [copy] {
+    slot_id: u64;
+    is_spill: bool;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data PlacedLocalSlot [copy] {
+    slot_id: u64;
+    frame_offset_bytes: u64;
+    size_bytes: u32;
+    alignment_bytes: u32;
+}
+
+public data CalleeSaveFrameSlot [copy] {
+    abstract_slot: u16;
+    storage_view: u16;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+}
+
+public data FunctionFrameLayoutResult [copy] {
+    status: u8;
+    outgoing_byte_size: u64;
+    outgoing_shadow_bytes: u32;
+    frame_size_bytes: u64;
+    red_zone_resident_bytes: u64;
+    committed_bytes: u64;
+    return_custody_kind: u8;
+    return_offset_bytes: u64;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+}
+
+public data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data LowPreservationArea [copy] {
+    ok: bool;
+    preservation_offset: u64;
+    has_link: bool;
+    link_offset: u64;
+    locals_offset: u64;
+}
+
+public machine is_power_of_two_u64(
+    v: u64
+) -> bool {
+    match v == 0u64 {
+        true -> false,
+        false -> {
+            (v & (v - 1u64)) == 0u64
+        }
+    }
+}
+
+public machine align_up_frame(
+    value: u64,
+    alignment: u64
+) -> CheckedU64 {
+    match alignment == 0u64 {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> {
+            let rem: u64 = value % alignment;
+            match rem == 0u64 {
+                true -> CheckedU64 { ok: true, value: value },
+                false -> {
+                    let add: u64 = alignment - rem;
+                    match value <= 18446744073709551615u64 - add {
+                        true -> CheckedU64 { ok: true, value: value + add },
+                        false -> CheckedU64 { ok: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine align_to_residue(
+    value: u64,
+    alignment: u64,
+    residue: u64
+) -> CheckedU64 {
+    match alignment == 0u64 || residue > 18446744073709551615u64 - alignment {
+        true -> CheckedU64 { ok: false, value: 0u64 },
+        false -> {
+            let current: u64 = value % alignment;
+            let sum: u64 = residue + alignment;
+            match sum >= current {
+                true -> {
+                    let padding: u64 = (sum - current) % alignment;
+                    match value <= 18446744073709551615u64 - padding {
+                        true -> CheckedU64 { ok: true, value: value + padding },
+                        false -> CheckedU64 { ok: false, value: 0u64 }
+                    }
+                },
+                false -> CheckedU64 { ok: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+// Reserved byte size of a local or outgoing slot when its alignment exceeds stack alignment
+// (over-aligned slots reserve `size + (align - stack_align)` so runtime masking fits inside).
+machine reserved_slot_bytes(
+    byte_size: u64,
+    alignment: u64,
+    stack_align: u64
+) -> CheckedU64 {
+    match alignment > stack_align {
+        true -> {
+            let pad: u64 = alignment - stack_align;
+            match byte_size <= 18446744073709551615u64 - pad {
+                true -> CheckedU64 { ok: true, value: byte_size + pad },
+                false -> CheckedU64 { ok: false, value: 0u64 }
+            }
+        },
+        false -> CheckedU64 { ok: true, value: byte_size }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a < b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a > b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine err_layout(
+    code: u8
+) -> FunctionFrameLayoutResult {
+    FunctionFrameLayoutResult {
+        status: code,
+        outgoing_byte_size: 0u64,
+        outgoing_shadow_bytes: 0u32,
+        frame_size_bytes: 0u64,
+        red_zone_resident_bytes: 0u64,
+        committed_bytes: 0u64,
+        return_custody_kind: RET_CALLER_STACK,
+        return_offset_bytes: 0u64,
+        probe_interval_bytes: 0u64,
+        probe_touches: 0u32
+    }
+}
+
+// 1:1 port of `frame_layout.rs::function_layout`.
+public machine plan_function_frame_layout(
+    contract: TargetFrameContract,
+    policy: u8,
+    contains_call: bool,
+    writes_link_register: bool,
+    outgoing_args: @[OutgoingArgSlotIn],
+    outgoing_count: u64,
+    local_slots: @[LocalSlotIn],
+    local_count: u64,
+    stable_loans: @[u64],
+    stable_loan_count: u64,
+    callee_save_area_bytes: u64,
+    callee_save_slots: @mutable [CalleeSaveFrameSlot],
+    callee_save_count: u64,
+    out_locals: @mutable [PlacedLocalSlot]
+) -> FunctionFrameLayoutResult
+    requires outgoing_count <= outgoing_args.length
+    requires local_count <= local_slots.length
+    requires stable_loan_count <= stable_loans.length
+    requires callee_save_count <= callee_save_slots.length
+    requires local_count <= out_locals.length
+{
+    let stack_align: u64 = contract.stack_alignment_bytes as u64;
+    match stack_align == 0u64 || !is_power_of_two_u64(stack_align) || contract.commit_granule_bytes == 0u64 {
+        true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
+        false -> {
+            let shadow_bytes: u32 = match contains_call && contract.abi == ABI_MICROSOFT_X64 {
+                true -> 32u32,
+                false -> 0u32
+            };
+            let out_res: OutgoingScan = scan_outgoing_args(0u64, outgoing_count, shadow_bytes as u64, contains_call, stack_align, outgoing_args);
+            match out_res.status != LAYOUT_OK {
+                true -> err_layout(out_res.status),
+                false -> {
+                    let pres_align: u64 = max_callee_save_alignment(0u64, callee_save_count, 8u64, callee_save_slots);
+                    match !is_power_of_two_u64(pres_align) {
+                        true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
+                        false -> {
+                            let need_saved_link: bool = contract.continuation_kind == CUSTODY_LINK_REGISTER && (contains_call || writes_link_register
+                                || policy == POLICY_CANONICAL_SAVED_RETURN);
+                            let saved_link_size: u64 = contract.return_or_link_size_bytes as u64;
+                            let low_pres: LowPreservationArea = match contract.preservation_placement == PRESERVE_BELOW_LOCALS {
+                                true ->
+                                    compute_low_preservation_area(
+                                        out_res.extent,
+                                        pres_align,
+                                        callee_save_count == 0u64,
+                                        callee_save_area_bytes,
+                                        need_saved_link,
+                                        saved_link_size
+                                    ),
+                                false ->
+                                    LowPreservationArea {
+                                        ok: true,
+                                        preservation_offset: 0u64,
+                                        has_link: false,
+                                        link_offset: 0u64,
+                                        locals_offset: out_res.extent
+                                    }
+                            };
+                            match !low_pres.ok {
+                                true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                                false -> {
+                                    let loc_res: LocalPlaceRes = place_local_slots(
+                                        0u64,
+                                        local_count,
+                                        low_pres.locals_offset,
+                                        stack_align,
+                                        local_slots,
+                                        out_locals
+                                    );
+                                    match loc_res.status != LAYOUT_OK {
+                                        true -> err_layout(loc_res.status),
+                                        false -> {
+                                            let loans_ok: bool = check_stable_loans(0u64, stable_loan_count, stable_loans, out_locals, local_count);
+                                            match !loans_ok {
+                                                true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
+                                                false ->
+                                                    finalize_frame_geometry(
+                                                        contract,
+                                                        contains_call,
+                                                        need_saved_link,
+                                                        saved_link_size,
+                                                        out_res.extent,
+                                                        shadow_bytes,
+                                                        pres_align,
+                                                        low_pres,
+                                                        loc_res.extent,
+                                                        local_slots,
+                                                        local_count,
+                                                        callee_save_area_bytes,
+                                                        callee_save_slots,
+                                                        callee_save_count,
+                                                        out_locals
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data OutgoingScan [copy] {
+    status: u8;
+    extent: u64;
+}
+
+machine scan_outgoing_args(
+    idx: u64,
+    count: u64,
+    extent: u64,
+    contains_call: bool,
+    stack_align: u64,
+    outgoing_args: @[OutgoingArgSlotIn]
+) -> OutgoingScan
+    requires idx <= count
+    requires count <= outgoing_args.length
+    requires stack_align > 0u64
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> OutgoingScan { status: LAYOUT_OK, extent: extent },
+        false -> {
+            let slot: OutgoingArgSlotIn = outgoing_args[idx];
+            let s_size: u64 = slot.byte_size as u64;
+            let s_align: u64 = slot.alignment as u64;
+            let res_align: u64 = min_u64(s_align, stack_align);
+            let s_off: u64 = slot.abi_stack_byte_offset as u64;
+            let basic_bad: bool = !contains_call || s_size == 0u64 || !is_power_of_two_u64(s_align) || res_align == 0u64 || (s_align > stack_align
+                && !slot.is_value_copy);
+            match basic_bad {
+                true -> OutgoingScan { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
+                false -> {
+                    match (s_off % res_align) != 0u64 {
+                        true -> OutgoingScan { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
+                        false -> {
+                            let res_bytes: CheckedU64 = reserved_slot_bytes(s_size, s_align, stack_align);
+                            let rv: u64 = res_bytes.value;
+                            match !res_bytes.ok || rv > 4294967295u64 {
+                                true -> OutgoingScan { status: LAYOUT_ERR_OVERFLOW, extent: extent },
+                                false -> {
+                                    match s_off > 4294967295u64 - rv {
+                                        true -> OutgoingScan { status: LAYOUT_ERR_OVERFLOW, extent: extent },
+                                        false -> {
+                                            let end_off: u64 = s_off + rv;
+                                            let overlaps: bool = outgoing_overlaps_earlier(
+                                                0u64,
+                                                idx,
+                                                slot.slot_id,
+                                                slot.invocation_site,
+                                                s_off,
+                                                end_off,
+                                                stack_align,
+                                                outgoing_args
+                                            );
+                                            match overlaps {
+                                                true -> OutgoingScan { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
+                                                false ->
+                                                    scan_outgoing_args(idx + 1u64, count, max_u64(extent, end_off), contains_call, stack_align, outgoing_args)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine outgoing_overlaps_earlier(
+    j: u64,
+    limit: u64,
+    slot_id: u64,
+    invocation_site: u64,
+    s_off: u64,
+    s_end: u64,
+    stack_align: u64,
+    outgoing_args: @[OutgoingArgSlotIn]
+) -> bool
+    requires j <= limit
+    requires limit <= outgoing_args.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false -> {
+            let earlier: OutgoingArgSlotIn = outgoing_args[j];
+            let dup_id: bool = earlier.slot_id == slot_id;
+            let same_site_overlap: bool = match earlier.invocation_site == invocation_site {
+                true -> {
+                    let e_off: u64 = earlier.abi_stack_byte_offset as u64;
+                    let e_res: CheckedU64 = reserved_slot_bytes(earlier.byte_size as u64, earlier.alignment as u64, stack_align);
+                    let e_size: u64 = match e_res.ok {
+                        true -> e_res.value,
+                        false -> 4294967295u64
+                    };
+                    let e_end: u64 = match e_off <= 18446744073709551615u64 - e_size {
+                        true -> {
+                            e_off + e_size
+                        },
+                        false -> 18446744073709551615u64
+                    };
+                    e_off < s_end && s_off < e_end
+                },
+                false -> false
+            };
+            match dup_id || same_site_overlap {
+                true -> true,
+                false -> outgoing_overlaps_earlier(j + 1u64, limit, slot_id, invocation_site, s_off, s_end, stack_align, outgoing_args)
+            }
+        }
+    }
+}
+
+machine max_callee_save_alignment(
+    idx: u64,
+    count: u64,
+    cur_max: u64,
+    slots: @[CalleeSaveFrameSlot]
+) -> u64
+    requires idx <= count
+    requires count <= slots.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> cur_max,
+        false -> {
+            let a: u64 = slots[idx].alignment_bytes;
+            max_callee_save_alignment(idx + 1u64, count, max_u64(cur_max, a), slots)
+        }
+    }
+}
+
+machine compute_low_preservation_area(
+    outgoing_extent: u64,
+    preservation_alignment: u64,
+    no_preserved_registers: bool,
+    callee_save_area_bytes: u64,
+    has_saved_link: bool,
+    saved_link_bytes: u64
+) -> LowPreservationArea {
+    let pres_res: CheckedU64 = match no_preserved_registers {
+        true -> CheckedU64 { ok: true, value: outgoing_extent },
+        false -> align_up_frame(outgoing_extent, preservation_alignment)
+    };
+    match !pres_res.ok || pres_res.value > 18446744073709551615u64 - callee_save_area_bytes {
+        true -> LowPreservationArea {
+                ok: false,
+                preservation_offset: 0u64,
+                has_link: false,
+                link_offset: 0u64,
+                locals_offset: 0u64
+            },
+        false -> {
+            let pres_end: u64 = pres_res.value + callee_save_area_bytes;
+            match has_saved_link {
+                true -> {
+                    let link_res: CheckedU64 = align_up_frame(pres_end, saved_link_bytes);
+                    match !link_res.ok || link_res.value > 18446744073709551615u64 - saved_link_bytes {
+                        true -> LowPreservationArea {
+                                ok: false,
+                                preservation_offset: 0u64,
+                                has_link: false,
+                                link_offset: 0u64,
+                                locals_offset: 0u64
+                            },
+                        false ->
+                            LowPreservationArea {
+                                ok: true,
+                                preservation_offset: pres_res.value,
+                                has_link: true,
+                                link_offset: link_res.value,
+                                locals_offset: link_res.value + saved_link_bytes
+                            }
+                    }
+                },
+                false -> LowPreservationArea {
+                        ok: true,
+                        preservation_offset: pres_res.value,
+                        has_link: false,
+                        link_offset: 0u64,
+                        locals_offset: pres_end
+                    }
+            }
+        }
+    }
+}
+
+data LocalPlaceRes [copy] {
+    status: u8;
+    extent: u64;
+}
+
+machine place_local_slots(
+    idx: u64,
+    count: u64,
+    extent: u64,
+    stack_align: u64,
+    local_slots: @[LocalSlotIn],
+    out_locals: @mutable [PlacedLocalSlot]
+) -> LocalPlaceRes
+    requires idx <= count
+    requires count <= local_slots.length
+    requires count <= out_locals.length
+    requires stack_align > 0u64
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> LocalPlaceRes { status: LAYOUT_OK, extent: extent },
+        false -> {
+            let slot: LocalSlotIn = local_slots[idx];
+            let s_size: u64 = slot.byte_size as u64;
+            let s_align: u64 = slot.alignment as u64;
+            let dup: bool = local_id_seen_earlier(0u64, idx, slot.slot_id, local_slots);
+            match s_size == 0u64 || !is_power_of_two_u64(s_align) || dup {
+                true -> LocalPlaceRes { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
+                false -> {
+                    let eff_align: u64 = min_u64(s_align, stack_align);
+                    let aligned: CheckedU64 = align_up_frame(extent, eff_align);
+                    let res_bytes: CheckedU64 = reserved_slot_bytes(s_size, s_align, stack_align);
+                    match !aligned.ok || !res_bytes.ok || aligned.value > 18446744073709551615u64 - res_bytes.value {
+                        true -> LocalPlaceRes { status: LAYOUT_ERR_OVERFLOW, extent: extent },
+                        false -> {
+                            out_locals[idx] = PlacedLocalSlot {
+                                slot_id: slot.slot_id,
+                                frame_offset_bytes: aligned.value,
+                                size_bytes: slot.byte_size,
+                                alignment_bytes: slot.alignment
+                            };
+                            place_local_slots(idx + 1u64, count, aligned.value + res_bytes.value, stack_align, local_slots, out_locals)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine local_id_seen_earlier(
+    j: u64,
+    limit: u64,
+    slot_id: u64,
+    local_slots: @[LocalSlotIn]
+) -> bool
+    requires j <= limit
+    requires limit <= local_slots.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false -> {
+            match local_slots[j].slot_id == slot_id {
+                true -> true,
+                false -> local_id_seen_earlier(j + 1u64, limit, slot_id, local_slots)
+            }
+        }
+    }
+}
+
+machine check_stable_loans(
+    idx: u64,
+    loan_count: u64,
+    stable_loans: @[u64],
+    placed_locals: @[PlacedLocalSlot],
+    local_count: u64
+) -> bool
+    requires idx <= loan_count
+    requires loan_count <= stable_loans.length
+    requires local_count <= placed_locals.length
+    terminates by loan_count - idx
+{
+    match idx >= loan_count {
+        true -> true,
+        false -> {
+            let loan_id: u64 = stable_loans[idx];
+            match placed_contains_id(0u64, local_count, loan_id, placed_locals) {
+                true -> check_stable_loans(idx + 1u64, loan_count, stable_loans, placed_locals, local_count),
+                false -> false
+            }
+        }
+    }
+}
+
+machine placed_contains_id(
+    idx: u64,
+    count: u64,
+    needle: u64,
+    placed_locals: @[PlacedLocalSlot]
+) -> bool
+    requires idx <= count
+    requires count <= placed_locals.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false -> {
+            match placed_locals[idx].slot_id == needle {
+                true -> true,
+                false -> placed_contains_id(idx + 1u64, count, needle, placed_locals)
+            }
+        }
+    }
+}
+
+machine shift_callee_save_slots(
+    idx: u64,
+    count: u64,
+    base_offset: u64,
+    slots: @mutable [CalleeSaveFrameSlot]
+) -> bool
+    requires idx <= count
+    requires count <= slots.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let s: CalleeSaveFrameSlot = slots[idx];
+            match s.frame_offset_bytes > 18446744073709551615u64 - base_offset {
+                true -> false,
+                false -> {
+                    slots[idx] = CalleeSaveFrameSlot {
+                        abstract_slot: s.abstract_slot,
+                        storage_view: s.storage_view,
+                        frame_offset_bytes: s.frame_offset_bytes + base_offset,
+                        size_bytes: s.size_bytes,
+                        alignment_bytes: s.alignment_bytes
+                    };
+                    shift_callee_save_slots(idx + 1u64, count, base_offset, slots)
+                }
+            }
+        }
+    }
+}
+
+machine any_local_needs_aligned_activation(
+    idx: u64,
+    count: u64,
+    entry_residue: u64,
+    local_slots: @[LocalSlotIn]
+) -> bool
+    requires idx <= count
+    requires count <= local_slots.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false -> {
+            let align: u64 = local_slots[idx].alignment as u64;
+            match align > 0u64 && (entry_residue % align) != 0u64 {
+                true -> true,
+                false -> any_local_needs_aligned_activation(idx + 1u64, count, entry_residue, local_slots)
+            }
+        }
+    }
+}
+
+machine all_locals_are_spills(
+    idx: u64,
+    count: u64,
+    local_slots: @[LocalSlotIn]
+) -> bool
+    requires idx <= count
+    requires count <= local_slots.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            match !local_slots[idx].is_spill {
+                true -> false,
+                false -> all_locals_are_spills(idx + 1u64, count, local_slots)
+            }
+        }
+    }
+}
+
+machine compute_probe_touches(
+    committed: u64,
+    granule: u64
+) -> u64
+    requires granule > 0u64
+{
+    match committed > granule {
+        true -> {
+            let q: u64 = committed / granule;
+            let r: u64 = committed % granule;
+            match r == 0u64 {
+                true -> q,
+                false -> inc_capped_u32_plus_one(q)
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine inc_capped_u32_plus_one(
+    v: u64
+) -> u64 {
+    match v < 4294967295u64 {
+        true -> v + 1u64,
+        false -> 4294967296u64
+    }
+}
+
+machine verify_locals_disjoint_and_in_bounds(
+    idx: u64,
+    count: u64,
+    frame_size: u64,
+    placed_locals: @[PlacedLocalSlot]
+) -> bool
+    requires idx <= count
+    requires count <= placed_locals.length
+    requires frame_size <= MAX_FRAME_BYTES
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let slot: PlacedLocalSlot = placed_locals[idx];
+            let s_off: u64 = slot.frame_offset_bytes;
+            let s_size: u64 = slot.size_bytes as u64;
+            match s_off > frame_size {
+                true -> false,
+                false -> {
+                    match s_size > frame_size - s_off {
+                        true -> false,
+                        false -> {
+                            let s_end: u64 = s_off + s_size;
+                            match local_overlaps_earlier(0u64, idx, s_off, s_end, placed_locals) {
+                                true -> false,
+                                false -> verify_locals_disjoint_and_in_bounds(idx + 1u64, count, frame_size, placed_locals)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine local_overlaps_earlier(
+    j: u64,
+    limit: u64,
+    s_off: u64,
+    s_end: u64,
+    placed_locals: @[PlacedLocalSlot]
+) -> bool
+    requires j <= limit
+    requires limit <= placed_locals.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false -> {
+            let e: PlacedLocalSlot = placed_locals[j];
+            let e_size: u64 = e.size_bytes as u64;
+            let e_end: u64 = match e.frame_offset_bytes <= 18446744073709551615u64 - e_size {
+                true -> {
+                    e.frame_offset_bytes + e_size
+                },
+                false -> 18446744073709551615u64
+            };
+            match e.frame_offset_bytes < s_end && s_off < e_end {
+                true -> true,
+                false -> local_overlaps_earlier(j + 1u64, limit, s_off, s_end, placed_locals)
+            }
+        }
+    }
+}
+
+machine finalize_frame_geometry(
+    contract: TargetFrameContract,
+    contains_call: bool,
+    need_saved_link: bool,
+    saved_link_size: u64,
+    outgoing_extent: u64,
+    shadow_bytes: u32,
+    pres_align: u64,
+    low_pres: LowPreservationArea,
+    local_extent: u64,
+    local_slots: @[LocalSlotIn],
+    local_count: u64,
+    callee_save_area_bytes: u64,
+    callee_save_slots: @mutable [CalleeSaveFrameSlot],
+    callee_save_count: u64,
+    out_locals: @[PlacedLocalSlot]
+) -> FunctionFrameLayoutResult
+    requires local_count <= local_slots.length
+    requires local_count <= out_locals.length
+    requires callee_save_count <= callee_save_slots.length
+    requires contract.stack_alignment_bytes > 0u32
+    requires contract.commit_granule_bytes > 0u64
+{
+    let stack_align: u64 = contract.stack_alignment_bytes as u64;
+    let is_low_pres: bool = contract.preservation_placement == PRESERVE_BELOW_LOCALS;
+    let pres_off_res: CheckedU64 = match is_low_pres {
+        true -> CheckedU64 { ok: true, value: low_pres.preservation_offset },
+        false -> {
+            match local_count == 0u64 && callee_save_count == 0u64 {
+                true -> CheckedU64 { ok: true, value: outgoing_extent },
+                false -> align_up_frame(local_extent, pres_align)
+            }
+        }
+    };
+    match !pres_off_res.ok {
+        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+        false -> {
+            let shifted_ok: bool = shift_callee_save_slots(0u64, callee_save_count, pres_off_res.value, callee_save_slots);
+            match !shifted_ok {
+                true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                false -> {
+                    let used_res: CheckedU64 = match is_low_pres {
+                        true -> CheckedU64 { ok: true, value: local_extent },
+                        false -> {
+                            match callee_save_area_bytes <= 18446744073709551615u64 - pres_off_res.value {
+                                true -> CheckedU64 { ok: true, value: callee_save_area_bytes + pres_off_res.value },
+                                false -> CheckedU64 { ok: false, value: 0u64 }
+                            }
+                        }
+                    };
+                    match !used_res.ok {
+                        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                        false ->
+                            finalize_custody_and_probe(
+                                contract,
+                                contains_call,
+                                need_saved_link,
+                                saved_link_size,
+                                outgoing_extent,
+                                shadow_bytes,
+                                is_low_pres,
+                                low_pres,
+                                used_res.value,
+                                stack_align,
+                                local_slots,
+                                local_count,
+                                callee_save_count,
+                                out_locals
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_custody_and_probe(
+    contract: TargetFrameContract,
+    contains_call: bool,
+    need_saved_link: bool,
+    saved_link_size: u64,
+    outgoing_extent: u64,
+    shadow_bytes: u32,
+    is_low_pres: bool,
+    low_pres: LowPreservationArea,
+    used_area_bytes: u64,
+    stack_align: u64,
+    local_slots: @[LocalSlotIn],
+    local_count: u64,
+    callee_save_count: u64,
+    out_locals: @[PlacedLocalSlot]
+) -> FunctionFrameLayoutResult
+    requires local_count <= local_slots.length
+    requires local_count <= out_locals.length
+    requires stack_align > 0u64
+    requires contract.commit_granule_bytes > 0u64
+{
+    match contract.continuation_kind {
+        0u8 -> {
+            let locals_need_aligned: bool = any_local_needs_aligned_activation(0u64, local_count, contract.entry_residue_bytes, local_slots);
+            let need_residue: bool = contains_call || locals_need_aligned || (contract.abi == ABI_MICROSOFT_X64 && used_area_bytes != 0u64);
+            let frame_res: CheckedU64 = match need_residue {
+                true -> align_to_residue(used_area_bytes, stack_align, contract.entry_residue_bytes),
+                false -> align_up_frame(used_area_bytes, 8u64)
+            };
+            match !frame_res.ok {
+                true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                false -> {
+                    let frame_size: u64 = frame_res.value;
+                    let red_zone_eligible: bool = contract.abi == ABI_SYSV_AMD64 && !contains_call && callee_save_count == 0u64 && frame_size != 0u64
+                        && frame_size <= contract.red_zone_bytes && all_locals_are_spills(0u64, local_count, local_slots);
+                    let red_zone_resident: u64 = match red_zone_eligible {
+                        true -> frame_size,
+                        false -> 0u64
+                    };
+                    let committed: u64 = frame_size - red_zone_resident;
+                    finish_layout_checks(
+                        contract.commit_granule_bytes,
+                        outgoing_extent,
+                        shadow_bytes,
+                        frame_size,
+                        red_zone_resident,
+                        committed,
+                        RET_CALLER_STACK,
+                        committed,
+                        local_count,
+                        out_locals
+                    )
+                }
+            }
+        },
+        1u8 -> {
+            match need_saved_link {
+                true -> {
+                    match is_low_pres {
+                        true -> {
+                            match !low_pres.has_link {
+                                true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
+                                false -> {
+                                    let frame_res: CheckedU64 = align_up_frame(used_area_bytes, stack_align);
+                                    match !frame_res.ok {
+                                        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                                        false ->
+                                            finish_layout_checks(
+                                                contract.commit_granule_bytes,
+                                                outgoing_extent,
+                                                shadow_bytes,
+                                                frame_res.value,
+                                                0u64,
+                                                frame_res.value,
+                                                RET_SAVED_LINK,
+                                                low_pres.link_offset,
+                                                local_count,
+                                                out_locals
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let link_res: CheckedU64 = align_up_frame(used_area_bytes, saved_link_size);
+                            match !link_res.ok || link_res.value > 18446744073709551615u64 - saved_link_size {
+                                true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                                false -> {
+                                    let used_with_link: u64 = link_res.value + saved_link_size;
+                                    let frame_res: CheckedU64 = align_up_frame(used_with_link, stack_align);
+                                    match !frame_res.ok {
+                                        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                                        false ->
+                                            finish_layout_checks(
+                                                contract.commit_granule_bytes,
+                                                outgoing_extent,
+                                                shadow_bytes,
+                                                frame_res.value,
+                                                0u64,
+                                                frame_res.value,
+                                                RET_SAVED_LINK,
+                                                link_res.value,
+                                                local_count,
+                                                out_locals
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let frame_res: CheckedU64 = align_up_frame(used_area_bytes, stack_align);
+                    match !frame_res.ok {
+                        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                        false ->
+                            finish_layout_checks(
+                                contract.commit_granule_bytes,
+                                outgoing_extent,
+                                shadow_bytes,
+                                frame_res.value,
+                                0u64,
+                                frame_res.value,
+                                RET_LIVE_LINK,
+                                0u64,
+                                local_count,
+                                out_locals
+                            )
+                    }
+                }
+            }
+        },
+        _ -> err_layout(LAYOUT_ERR_NON_CANONICAL)
+    }
+}
+
+machine finish_layout_checks(
+    granule: u64,
+    outgoing_extent: u64,
+    shadow_bytes: u32,
+    frame_size: u64,
+    red_zone_resident: u64,
+    committed: u64,
+    ret_kind: u8,
+    ret_offset: u64,
+    local_count: u64,
+    out_locals: @[PlacedLocalSlot]
+) -> FunctionFrameLayoutResult
+    requires granule > 0u64
+    requires local_count <= out_locals.length
+{
+    match frame_size > MAX_FRAME_BYTES {
+        true -> err_layout(LAYOUT_ERR_EXCEEDS_MAX_FRAME),
+        false -> {
+            match !verify_locals_disjoint_and_in_bounds(0u64, local_count, frame_size, out_locals) {
+                true -> err_layout(LAYOUT_ERR_NON_CANONICAL),
+                false -> {
+                    let touches_u64: u64 = compute_probe_touches(committed, granule);
+                    match touches_u64 > 4294967295u64 {
+                        true -> err_layout(LAYOUT_ERR_OVERFLOW),
+                        false ->
+                            FunctionFrameLayoutResult {
+                                status: LAYOUT_OK,
+                                outgoing_byte_size: outgoing_extent,
+                                outgoing_shadow_bytes: shadow_bytes,
+                                frame_size_bytes: frame_size,
+                                red_zone_resident_bytes: red_zone_resident,
+                                committed_bytes: committed,
+                                return_custody_kind: ret_kind,
+                                return_offset_bytes: ret_offset,
+                                probe_interval_bytes: granule,
+                                probe_touches: touches_u64 as u32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
