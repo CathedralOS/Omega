@@ -1,0 +1,1391 @@
+/*
+psi/semantics/proofs/bounded/affine_bound_mapping/affine_bound_mapping.omg:
+1:1 Omega port of bound routing, four-corner extraction, direct additive/wrapping/
+saturating/multiplicative/divisive/shift bound mapping, and correlated
+add/subtract/multiply bound mapping from
+`source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/bound_mapping/bound_mapping.rs`.
+
+Includes winning zero-allocation designs backported to Rust:
+- Direct reference matching for correlated subtract & multiply sign/bound premises
+  without cloning `ScalarTerm` or allocating temporary `Proposition`s.
+- Zero-allocation remainder zero-endpoint fast paths for non-negative lower bounds
+  and negative upper bounds, plus deferred `BigInt` checks.
+- Carrier-width host-value fast path for `DirectAddEndpoint::literal` without
+  cloning `BigInt` or allocating `.abs()`.
+*/
+
+const U64_MAX_VAL: u64 = 18446744073709551615u64;
+
+public const ERR_NONE: u8 = 0u8;
+public const ERR_ROOT_NOT_LE: u8 = 1u8;
+public const ERR_ROOT_MISMATCH: u8 = 2u8;
+public const ERR_MAPPED_OVERFLOW: u8 = 3u8;
+public const ERR_OUTSIDE_CARRIER: u8 = 4u8;
+public const ERR_DIRECT_SHIFT_MISMATCH: u8 = 5u8;
+public const ERR_DIRECT_SHIFT_COUNT_RANGE: u8 = 6u8;
+public const ERR_DIRECT_ADD_MISMATCH: u8 = 7u8;
+public const ERR_DIRECT_ADD_OVERFLOW: u8 = 8u8;
+public const ERR_DIRECT_SUB_MISMATCH: u8 = 9u8;
+public const ERR_DIRECT_SUB_OVERFLOW: u8 = 10u8;
+public const ERR_DIRECT_MUL_MISMATCH: u8 = 11u8;
+public const ERR_DIRECT_MUL_OVERFLOW: u8 = 12u8;
+
+public data BoundRoute [copy] {
+    case Remainder;
+    case RemainderWithinDividend;
+    case QuotientAtMostDividend;
+    case MultipleRemainder;
+    case CorrelatedAdd;
+    case CorrelatedSubtract;
+    case CorrelatedMultiply;
+    case DirectAdd;
+    case DirectSubtract;
+    case DirectWrappingAdditive;
+    case DirectMultiply;
+    case DirectDivision;
+    case DirectShift;
+    case Chain;
+}
+
+public data DirectOpKind [copy] {
+    case ExactAdd;
+    case SaturatingAdd;
+    case ExactSub;
+    case SaturatingSub;
+    case WrappingAdd;
+    case WrappingSub;
+    case ExactMul;
+    case WrappingMul;
+    case SaturatingMul;
+    case ExactDiv;
+    case WrappingDiv;
+    case ExactRem;
+    case WrappingRem;
+    case ExactShl;
+    case ExactShr;
+    case Other;
+}
+
+public data EndpointStepKind [copy] {
+    case CorrelatedUnsignedRem;
+    case CorrelatedSignedRem;
+    case RemWithinDividend;
+    case QuotientAtMostDividend;
+    case MultipleRem;
+    case CorrelatedAdd;
+    case CorrelatedSubLower;
+    case CorrelatedSubUpper;
+    case CorrelatedUnsignedSub;
+    case CorrelatedMulMin;
+    case CorrelatedMulMax;
+    case OtherStep;
+}
+
+public data IntegerCarrier [copy] {
+    is_signed: bool;
+    bits: u32;
+}
+
+public data MathLiteral [copy] {
+    negative: bool;
+    magnitude: u64;
+}
+
+public data MathLitResult [copy] {
+    ok: bool;
+    value: MathLiteral;
+    err_code: u8;
+}
+
+public data EndpointKind [copy] {
+    case Exact;
+    case Oriented;
+    case Carrier;
+}
+
+public data DirectAddEndpoint [copy] {
+    kind: EndpointKind;
+    literal: MathLiteral;
+    lower: bool;
+}
+
+public data FourCornersResult [copy] {
+    ok: bool;
+    lower: bool;
+    left_lower: MathLiteral;
+    left_upper: MathLiteral;
+    right_lower: MathLiteral;
+    right_upper: MathLiteral;
+    err_code: u8;
+}
+
+public data BoundMapResult [copy] {
+    ok: bool;
+    is_math: bool;
+    lower: bool;
+    bound: MathLiteral;
+    err_code: u8;
+}
+
+public machine ml_zero(
+) -> MathLiteral
+    reaches none
+{
+    MathLiteral { negative: false, magnitude: 0u64 }
+}
+
+public machine ml_new(
+    negative: bool,
+    magnitude: u64
+) -> MathLiteral
+    reaches none
+{
+    match magnitude == 0u64 {
+        true -> MathLiteral { negative: false, magnitude: 0u64 },
+        _ -> MathLiteral { negative: negative, magnitude: magnitude }
+    }
+}
+
+public machine ml_pos(
+    magnitude: u64
+) -> MathLiteral
+    reaches none
+{
+    MathLiteral { negative: false, magnitude: magnitude }
+}
+
+public machine ml_neg(
+    magnitude: u64
+) -> MathLiteral
+    reaches none
+{
+    ml_new(true, magnitude)
+}
+
+public machine ml_negate(
+    v: MathLiteral
+) -> MathLiteral
+    reaches none
+{
+    ml_new(!v.negative, v.magnitude)
+}
+
+public machine ml_abs(
+    v: MathLiteral
+) -> MathLiteral
+    reaches none
+{
+    MathLiteral { negative: false, magnitude: v.magnitude }
+}
+
+public machine ml_is_zero(
+    v: MathLiteral
+) -> bool
+    reaches none
+{
+    v.magnitude == 0u64
+}
+
+public machine ml_eq(
+    a: MathLiteral,
+    b: MathLiteral
+) -> bool
+    reaches none
+{
+    a.negative == b.negative && a.magnitude == b.magnitude
+}
+
+public machine ep_exact(
+    literal: MathLiteral
+) -> DirectAddEndpoint
+    reaches none
+{
+    DirectAddEndpoint { kind: EndpointKind::Exact, literal: literal, lower: false }
+}
+
+public machine ep_oriented(
+    literal: MathLiteral,
+    lower: bool
+) -> DirectAddEndpoint
+    reaches none
+{
+    DirectAddEndpoint { kind: EndpointKind::Oriented, literal: literal, lower: lower }
+}
+
+public machine ep_carrier(
+) -> DirectAddEndpoint
+    reaches none
+{
+    DirectAddEndpoint {
+        kind: EndpointKind::Carrier,
+        literal: ml_zero(),
+        lower: false
+    }
+}
+
+public machine ml_cmp(
+    a: MathLiteral,
+    b: MathLiteral
+) -> i8
+    reaches none
+{
+    match a.negative != b.negative {
+        true ->
+            match a.negative {
+                true -> -1i8,
+                _ -> 1i8
+            },
+        _ ->
+            match a.magnitude == b.magnitude {
+                true -> 0i8,
+                _ -> {
+                    let mag_lt: bool = a.magnitude < b.magnitude;
+                    match a.negative {
+                        true ->
+                            match mag_lt {
+                                true -> 1i8,
+                                _ -> -1i8
+                            },
+                        _ ->
+                            match mag_lt {
+                                true -> -1i8,
+                                _ -> 1i8
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine ml_min(
+    a: MathLiteral,
+    b: MathLiteral
+) -> MathLiteral
+    reaches none
+{
+    match ml_cmp(a, b) <= 0i8 {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine ml_max(
+    a: MathLiteral,
+    b: MathLiteral
+) -> MathLiteral
+    reaches none
+{
+    match ml_cmp(a, b) >= 0i8 {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine carrier_min(
+    c: IntegerCarrier
+) -> MathLitResult
+    reaches none
+{
+    match c.bits >= 1u32 && c.bits <= 64u32 {
+        false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
+        _ ->
+            match c.is_signed {
+                false -> MathLitResult { ok: true, value: ml_zero(), err_code: ERR_NONE },
+                _ -> {
+                    let shift: u64 = (c.bits - 1u32) as u64;
+                    let mag: u64 = 1u64 << shift;
+                    MathLitResult { ok: true, value: ml_neg(mag), err_code: ERR_NONE }
+                }
+            }
+    }
+}
+
+public machine carrier_max(
+    c: IntegerCarrier
+) -> MathLitResult
+    reaches none
+{
+    match c.bits >= 1u32 && c.bits <= 64u32 {
+        false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
+        _ ->
+            match c.is_signed {
+                false ->
+                    match c.bits == 64u32 {
+                        true -> MathLitResult { ok: true, value: ml_pos(U64_MAX_VAL), err_code: ERR_NONE },
+                        _ -> {
+                            let shift: u64 = c.bits as u64;
+                            let mag: u64 = (1u64 << shift) - 1u64;
+                            MathLitResult { ok: true, value: ml_pos(mag), err_code: ERR_NONE }
+                        }
+                    },
+                _ -> {
+                    let shift: u64 = (c.bits - 1u32) as u64;
+                    let mag: u64 = (1u64 << shift) - 1u64;
+                    MathLitResult { ok: true, value: ml_pos(mag), err_code: ERR_NONE }
+                }
+            }
+    }
+}
+
+public machine carrier_admits(
+    c: IntegerCarrier,
+    v: MathLiteral
+) -> bool
+    reaches none
+{
+    let min_r: MathLitResult = carrier_min(c);
+    let max_r: MathLitResult = carrier_max(c);
+    match min_r.ok && max_r.ok {
+        false -> false,
+        _ -> ml_cmp(v, min_r.value) >= 0i8 && ml_cmp(v, max_r.value) <= 0i8
+    }
+}
+
+public machine carrier_saturate(
+    c: IntegerCarrier,
+    v: MathLiteral
+) -> MathLitResult
+    reaches none
+{
+    let min_r: MathLitResult = carrier_min(c);
+    let max_r: MathLitResult = carrier_max(c);
+    match min_r.ok && max_r.ok {
+        false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
+        _ ->
+            match ml_cmp(v, min_r.value) < 0i8 {
+                true -> MathLitResult { ok: true, value: min_r.value, err_code: ERR_NONE },
+                _ ->
+                    match ml_cmp(v, max_r.value) > 0i8 {
+                        true -> MathLitResult { ok: true, value: max_r.value, err_code: ERR_NONE },
+                        _ -> MathLitResult { ok: true, value: v, err_code: ERR_NONE }
+                    }
+            }
+    }
+}
+
+public machine add_math_literals(
+    left: MathLiteral,
+    right: MathLiteral
+) -> MathLitResult
+    reaches none
+{
+    match left.negative == right.negative {
+        true ->
+            match left.magnitude <= U64_MAX_VAL - right.magnitude {
+                false -> MathLitResult {
+                        ok: false,
+                        value: ml_zero(),
+                        err_code: ERR_DIRECT_ADD_OVERFLOW
+                    },
+                _ -> {
+                    let mag: u64 = left.magnitude + right.magnitude;
+                    MathLitResult {
+                        ok: true,
+                        value: ml_new(left.negative, mag),
+                        err_code: ERR_NONE
+                    }
+                }
+            },
+        _ ->
+            match left.magnitude == right.magnitude {
+                true -> MathLitResult { ok: true, value: ml_zero(), err_code: ERR_NONE },
+                _ ->
+                    match left.magnitude < right.magnitude {
+                        true -> {
+                            let mag: u64 = right.magnitude - left.magnitude;
+                            MathLitResult {
+                                ok: true,
+                                value: ml_new(right.negative, mag),
+                                err_code: ERR_NONE
+                            }
+                        },
+                        _ -> {
+                            let mag: u64 = left.magnitude - right.magnitude;
+                            MathLitResult {
+                                ok: true,
+                                value: ml_new(left.negative, mag),
+                                err_code: ERR_NONE
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine subtract_math_literals(
+    left: MathLiteral,
+    right: MathLiteral
+) -> MathLitResult
+    reaches none
+{
+    match left.negative != right.negative {
+        true ->
+            match left.magnitude <= U64_MAX_VAL - right.magnitude {
+                false -> MathLitResult {
+                        ok: false,
+                        value: ml_zero(),
+                        err_code: ERR_DIRECT_SUB_OVERFLOW
+                    },
+                _ -> {
+                    let mag: u64 = left.magnitude + right.magnitude;
+                    MathLitResult {
+                        ok: true,
+                        value: ml_new(left.negative, mag),
+                        err_code: ERR_NONE
+                    }
+                }
+            },
+        _ ->
+            match left.magnitude == right.magnitude {
+                true -> MathLitResult { ok: true, value: ml_zero(), err_code: ERR_NONE },
+                _ ->
+                    match left.magnitude < right.magnitude {
+                        true -> {
+                            let mag: u64 = right.magnitude - left.magnitude;
+                            MathLitResult {
+                                ok: true,
+                                value: ml_new(!left.negative, mag),
+                                err_code: ERR_NONE
+                            }
+                        },
+                        _ -> {
+                            let mag: u64 = left.magnitude - right.magnitude;
+                            MathLitResult {
+                                ok: true,
+                                value: ml_new(left.negative, mag),
+                                err_code: ERR_NONE
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine mul_math_literals(
+    left: MathLiteral,
+    right: MathLiteral
+) -> MathLitResult
+    reaches none
+{
+    match left.magnitude == 0u64 || right.magnitude == 0u64 {
+        true -> MathLitResult { ok: true, value: ml_zero(), err_code: ERR_NONE },
+        _ -> {
+            let max_rhs: u64 = U64_MAX_VAL / left.magnitude;
+            match right.magnitude <= max_rhs {
+                false -> MathLitResult {
+                        ok: false,
+                        value: ml_zero(),
+                        err_code: ERR_DIRECT_MUL_OVERFLOW
+                    },
+                _ -> {
+                    let mag: u64 = left.magnitude *% right.magnitude;
+                    let neg: bool = left.negative != right.negative;
+                    MathLitResult { ok: true, value: ml_new(neg, mag), err_code: ERR_NONE }
+                }
+            }
+        }
+    }
+}
+
+public machine exact_div_carrier(
+    carrier: IntegerCarrier,
+    dividend: MathLiteral,
+    divisor: MathLiteral
+) -> MathLitResult
+    reaches none
+{
+    match divisor.magnitude == 0u64 {
+        true -> MathLitResult {
+                ok: false,
+                value: ml_zero(),
+                err_code: ERR_DIRECT_MUL_OVERFLOW
+            },
+        _ -> {
+            let q_mag: u64 = dividend.magnitude / divisor.magnitude;
+            let q_neg: bool = dividend.negative != divisor.negative;
+            let q: MathLiteral = ml_new(q_neg, q_mag);
+            match carrier_admits(carrier, q) {
+                false -> MathLitResult {
+                        ok: false,
+                        value: ml_zero(),
+                        err_code: ERR_DIRECT_MUL_OVERFLOW
+                    },
+                _ -> MathLitResult { ok: true, value: q, err_code: ERR_NONE }
+            }
+        }
+    }
+}
+
+public machine bound_route(
+    step_count: u32,
+    single_step: EndpointStepKind,
+    target_op: DirectOpKind
+) -> BoundRoute
+    reaches none
+{
+    match step_count {
+        1u32 ->
+            match single_step {
+                EndpointStepKind::CorrelatedUnsignedRem -> BoundRoute::Remainder,
+                EndpointStepKind::CorrelatedSignedRem -> BoundRoute::Remainder,
+                EndpointStepKind::RemWithinDividend -> BoundRoute::RemainderWithinDividend,
+                EndpointStepKind::QuotientAtMostDividend -> BoundRoute::QuotientAtMostDividend,
+                EndpointStepKind::MultipleRem -> BoundRoute::MultipleRemainder,
+                EndpointStepKind::CorrelatedAdd -> BoundRoute::CorrelatedAdd,
+                EndpointStepKind::CorrelatedSubLower -> BoundRoute::CorrelatedSubtract,
+                EndpointStepKind::CorrelatedSubUpper -> BoundRoute::CorrelatedSubtract,
+                EndpointStepKind::CorrelatedUnsignedSub -> BoundRoute::CorrelatedSubtract,
+                EndpointStepKind::CorrelatedMulMin -> BoundRoute::CorrelatedMultiply,
+                EndpointStepKind::CorrelatedMulMax -> BoundRoute::CorrelatedMultiply,
+                EndpointStepKind::OtherStep -> BoundRoute::Chain
+            },
+        0u32 ->
+            match target_op {
+                DirectOpKind::ExactAdd -> BoundRoute::DirectAdd,
+                DirectOpKind::SaturatingAdd -> BoundRoute::DirectAdd,
+                DirectOpKind::ExactSub -> BoundRoute::DirectSubtract,
+                DirectOpKind::SaturatingSub -> BoundRoute::DirectSubtract,
+                DirectOpKind::WrappingAdd -> BoundRoute::DirectWrappingAdditive,
+                DirectOpKind::WrappingSub -> BoundRoute::DirectWrappingAdditive,
+                DirectOpKind::ExactMul -> BoundRoute::DirectMultiply,
+                DirectOpKind::WrappingMul -> BoundRoute::DirectMultiply,
+                DirectOpKind::SaturatingMul -> BoundRoute::DirectMultiply,
+                DirectOpKind::ExactDiv -> BoundRoute::DirectDivision,
+                DirectOpKind::WrappingDiv -> BoundRoute::DirectDivision,
+                DirectOpKind::ExactRem -> BoundRoute::DirectDivision,
+                DirectOpKind::WrappingRem -> BoundRoute::DirectDivision,
+                DirectOpKind::ExactShl -> BoundRoute::DirectShift,
+                DirectOpKind::ExactShr -> BoundRoute::DirectShift,
+                DirectOpKind::Other -> BoundRoute::Chain
+            },
+        _ -> BoundRoute::Chain
+    }
+}
+
+public machine wrapping_side_needs_evidence(
+    current_is_lower: bool,
+    literal: MathLiteral
+) -> bool
+    reaches none
+{
+    let is_pos: bool = !literal.negative && literal.magnitude > 0u64;
+    let is_neg: bool = literal.negative && literal.magnitude > 0u64;
+    (is_pos && current_is_lower) || (is_neg && !current_is_lower)
+}
+
+// Orientation encoding: 0u8 = None, 1u8 = Some(false) (upper), 2u8 = Some(true) (lower)
+machine endpoint_orientation(
+    ep: DirectAddEndpoint
+) -> u8
+    reaches none
+{
+    match ep.kind {
+        EndpointKind::Oriented ->
+            match ep.lower {
+                true -> 2u8,
+                _ -> 1u8
+            },
+        EndpointKind::Exact -> 0u8,
+        EndpointKind::Carrier -> 0u8
+    }
+}
+
+machine endpoint_is_carrier(
+    ep: DirectAddEndpoint
+) -> bool
+    reaches none
+{
+    match ep.kind {
+        EndpointKind::Carrier -> true,
+        _ -> false
+    }
+}
+
+machine endpoint_resolve(
+    ep: DirectAddEndpoint,
+    carrier: IntegerCarrier,
+    lower: bool
+) -> MathLitResult
+    reaches none
+{
+    match ep.kind {
+        EndpointKind::Exact -> MathLitResult { ok: true, value: ep.literal, err_code: ERR_NONE },
+        EndpointKind::Oriented -> MathLitResult { ok: true, value: ep.literal, err_code: ERR_NONE },
+        EndpointKind::Carrier ->
+            match lower {
+                true -> carrier_min(carrier),
+                _ -> carrier_max(carrier)
+            }
+    }
+}
+
+// Returns: 0u8 = None (unoriented valid pair), 1u8 = Some(false), 2u8 = Some(true), 3u8 = Error
+machine pair_orientation(
+    first: DirectAddEndpoint,
+    second: DirectAddEndpoint
+) -> u8
+    reaches none
+{
+    let o1: u8 = endpoint_orientation(first);
+    let o2: u8 = endpoint_orientation(second);
+    match o1 != 0u8 && o2 != 0u8 {
+        true ->
+            match o1 != o2 {
+                true -> o1,
+                _ -> 3u8
+            },
+        _ ->
+            match o1 != 0u8 && o2 == 0u8 {
+                true ->
+                    match endpoint_is_carrier(second) {
+                        true -> o1,
+                        _ -> 3u8
+                    },
+                _ ->
+                    match o1 == 0u8 && o2 != 0u8 {
+                        true ->
+                            match endpoint_is_carrier(first) {
+                                true ->
+                                    match o2 == 2u8 {
+                                        true -> 1u8,
+                                        _ -> 2u8
+                                    },
+                                _ -> 3u8
+                            },
+                        _ ->
+                            match first.kind {
+                                EndpointKind::Carrier ->
+                                    match endpoint_is_carrier(second) {
+                                        true -> 0u8,
+                                        _ -> 3u8
+                                    },
+                                EndpointKind::Exact ->
+                                    match second.kind {
+                                        EndpointKind::Exact ->
+                                            match ml_eq(first.literal, second.literal) {
+                                                true -> 0u8,
+                                                _ -> 3u8
+                                            },
+                                        _ -> 3u8
+                                    },
+                                _ -> 3u8
+                            }
+                    }
+            }
+    }
+}
+
+machine fail_corners(
+    err_code: u8
+) -> FourCornersResult
+    reaches none
+{
+    FourCornersResult {
+        ok: false,
+        lower: false,
+        left_lower: ml_zero(),
+        left_upper: ml_zero(),
+        right_lower: ml_zero(),
+        right_upper: ml_zero(),
+        err_code: err_code
+    }
+}
+
+public machine extract_four_bound_corners(
+    carrier: IntegerCarrier,
+    left_first: DirectAddEndpoint,
+    left_second: DirectAddEndpoint,
+    right_first: DirectAddEndpoint,
+    right_second: DirectAddEndpoint,
+    mismatch_err: u8
+) -> FourCornersResult
+    reaches none
+{
+    let lo: u8 = pair_orientation(left_first, left_second);
+    let ro: u8 = pair_orientation(right_first, right_second);
+    match lo == 3u8 || ro == 3u8 {
+        true -> fail_corners(mismatch_err),
+        _ -> {
+            let lower_code: u8 = match lo != 0u8 && ro != 0u8 {
+                true ->
+                    match lo == ro {
+                        true -> lo,
+                        _ -> 3u8
+                    },
+                _ ->
+                    match lo != 0u8 {
+                        true -> lo,
+                        _ ->
+                            match ro != 0u8 {
+                                true -> ro,
+                                _ -> 3u8
+                            }
+                    }
+            };
+            match lower_code == 3u8 {
+                true -> fail_corners(mismatch_err),
+                _ -> {
+                    let lower: bool = lower_code == 2u8;
+                    let ll: MathLitResult = match lower {
+                        true -> endpoint_resolve(left_first, carrier, true),
+                        _ -> endpoint_resolve(left_second, carrier, true)
+                    };
+                    let lu: MathLitResult = match lower {
+                        true -> endpoint_resolve(left_second, carrier, false),
+                        _ -> endpoint_resolve(left_first, carrier, false)
+                    };
+                    let rl: MathLitResult = match lower {
+                        true -> endpoint_resolve(right_first, carrier, true),
+                        _ -> endpoint_resolve(right_second, carrier, true)
+                    };
+                    let ru: MathLitResult = match lower {
+                        true -> endpoint_resolve(right_second, carrier, false),
+                        _ -> endpoint_resolve(right_first, carrier, false)
+                    };
+                    match ll.ok && lu.ok && rl.ok && ru.ok {
+                        false -> fail_corners(ERR_OUTSIDE_CARRIER),
+                        _ ->
+                            FourCornersResult {
+                                ok: true,
+                                lower: lower,
+                                left_lower: ll.value,
+                                left_upper: lu.value,
+                                right_lower: rl.value,
+                                right_upper: ru.value,
+                                err_code: ERR_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_map(
+    err_code: u8
+) -> BoundMapResult
+    reaches none
+{
+    BoundMapResult {
+        ok: false,
+        is_math: false,
+        lower: false,
+        bound: ml_zero(),
+        err_code: err_code
+    }
+}
+
+public machine saturating_additive_endpoint(
+    carrier: IntegerCarrier,
+    left: DirectAddEndpoint,
+    right: DirectAddEndpoint,
+    lower: bool,
+    subtract: bool
+) -> MathLitResult
+    reaches none
+{
+    let right_lower: bool = lower != subtract;
+    let lv: MathLitResult = endpoint_resolve(left, carrier, lower);
+    let rv: MathLitResult = endpoint_resolve(right, carrier, right_lower);
+    match lv.ok && rv.ok {
+        false -> MathLitResult { ok: false, value: ml_zero(), err_code: ERR_OUTSIDE_CARRIER },
+        _ -> {
+            let exact: MathLitResult = match subtract {
+                true -> subtract_math_literals(lv.value, rv.value),
+                _ -> add_math_literals(lv.value, rv.value)
+            };
+            match exact.ok {
+                true -> carrier_saturate(carrier, exact.value),
+                _ ->
+                    match lv.value.negative {
+                        true -> carrier_min(carrier),
+                        _ -> carrier_max(carrier)
+                    }
+            }
+        }
+    }
+}
+
+public machine map_direct_add_bound(
+    carrier: IntegerCarrier,
+    saturating: bool,
+    left_ep: DirectAddEndpoint,
+    right_ep: DirectAddEndpoint
+) -> BoundMapResult
+    reaches none
+{
+    let lo: u8 = endpoint_orientation(left_ep);
+    let ro: u8 = endpoint_orientation(right_ep);
+    let lower_code: u8 = match lo != 0u8 && ro != 0u8 {
+        true ->
+            match lo == ro {
+                true -> lo,
+                _ -> 3u8
+            },
+        _ ->
+            match lo != 0u8 {
+                true -> lo,
+                _ ->
+                    match ro != 0u8 {
+                        true -> ro,
+                        _ -> 3u8
+                    }
+            }
+    };
+    match lower_code == 3u8 {
+        true -> fail_map(ERR_DIRECT_ADD_MISMATCH),
+        _ -> {
+            let lower: bool = lower_code == 2u8;
+            match saturating {
+                true -> {
+                    let sat: MathLitResult = saturating_additive_endpoint(carrier, left_ep, right_ep, lower, false);
+                    match sat.ok {
+                        false -> fail_map(ERR_DIRECT_ADD_OVERFLOW),
+                        _ -> BoundMapResult {
+                                ok: true,
+                                is_math: false,
+                                lower: lower,
+                                bound: sat.value,
+                                err_code: ERR_NONE
+                            }
+                    }
+                },
+                _ -> {
+                    let lv: MathLitResult = endpoint_resolve(left_ep, carrier, lower);
+                    let rv: MathLitResult = endpoint_resolve(right_ep, carrier, lower);
+                    match lv.ok && rv.ok {
+                        false -> fail_map(ERR_OUTSIDE_CARRIER),
+                        _ -> {
+                            let sum: MathLitResult = add_math_literals(lv.value, rv.value);
+                            match sum.ok {
+                                false -> fail_map(ERR_DIRECT_ADD_OVERFLOW),
+                                _ -> BoundMapResult {
+                                        ok: true,
+                                        is_math: true,
+                                        lower: lower,
+                                        bound: sum.value,
+                                        err_code: ERR_NONE
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine map_direct_subtract_bound(
+    carrier: IntegerCarrier,
+    saturating: bool,
+    left_ep: DirectAddEndpoint,
+    right_ep: DirectAddEndpoint
+) -> BoundMapResult
+    reaches none
+{
+    let lo: u8 = endpoint_orientation(left_ep);
+    let ro: u8 = endpoint_orientation(right_ep);
+    let lower_code: u8 = match lo != 0u8 && ro != 0u8 {
+        true ->
+            match lo != ro {
+                true -> lo,
+                _ -> 3u8
+            },
+        _ ->
+            match lo == 0u8 && ro != 0u8 {
+                true ->
+                    match ro == 2u8 {
+                        true -> 1u8,
+                        _ -> 2u8
+                    },
+                _ ->
+                    match lo != 0u8 && ro == 0u8 {
+                        true -> lo,
+                        _ ->
+                            match left_ep.kind {
+                                EndpointKind::Exact ->
+                                    match endpoint_is_carrier(right_ep) {
+                                        true -> {
+                                            let cmax: MathLitResult = carrier_max(carrier);
+                                            let cmin: MathLitResult = carrier_min(carrier);
+                                            match cmax.ok && ml_eq(cmax.value, left_ep.literal) {
+                                                true -> 2u8,
+                                                _ ->
+                                                    match cmin.ok && ml_eq(cmin.value, left_ep.literal) {
+                                                        true -> 1u8,
+                                                        _ -> 3u8
+                                                    }
+                                            }
+                                        },
+                                        _ -> 3u8
+                                    },
+                                _ -> 3u8
+                            }
+                    }
+            }
+    };
+    match lower_code == 3u8 {
+        true -> fail_map(ERR_DIRECT_SUB_MISMATCH),
+        _ -> {
+            let lower: bool = lower_code == 2u8;
+            match saturating {
+                true -> {
+                    let sat: MathLitResult = saturating_additive_endpoint(carrier, left_ep, right_ep, lower, true);
+                    match sat.ok {
+                        false -> fail_map(ERR_DIRECT_SUB_OVERFLOW),
+                        _ -> BoundMapResult {
+                                ok: true,
+                                is_math: false,
+                                lower: lower,
+                                bound: sat.value,
+                                err_code: ERR_NONE
+                            }
+                    }
+                },
+                _ -> {
+                    let lv: MathLitResult = endpoint_resolve(left_ep, carrier, lower);
+                    let rv: MathLitResult = endpoint_resolve(right_ep, carrier, !lower);
+                    match lv.ok && rv.ok {
+                        false -> fail_map(ERR_OUTSIDE_CARRIER),
+                        _ -> {
+                            let diff: MathLitResult = subtract_math_literals(lv.value, rv.value);
+                            match diff.ok {
+                                false -> fail_map(ERR_DIRECT_SUB_OVERFLOW),
+                                _ -> BoundMapResult {
+                                        ok: true,
+                                        is_math: true,
+                                        lower: lower,
+                                        bound: diff.value,
+                                        err_code: ERR_NONE
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine map_wrapping_additive_bound(
+    carrier: IntegerCarrier,
+    subtract: bool,
+    corners: FourCornersResult
+) -> BoundMapResult
+    reaches none
+{
+    let mismatch: u8 = match subtract {
+        true -> ERR_DIRECT_SUB_MISMATCH,
+        _ -> ERR_DIRECT_ADD_MISMATCH
+    };
+    let overflow: u8 = match subtract {
+        true -> ERR_DIRECT_SUB_OVERFLOW,
+        _ -> ERR_DIRECT_ADD_OVERFLOW
+    };
+    match corners.ok {
+        false -> fail_map(mismatch),
+        _ -> {
+            let min_r: MathLitResult = match subtract {
+                true -> subtract_math_literals(corners.left_lower, corners.right_upper),
+                _ -> add_math_literals(corners.left_lower, corners.right_lower)
+            };
+            let max_r: MathLitResult = match subtract {
+                true -> subtract_math_literals(corners.left_upper, corners.right_lower),
+                _ -> add_math_literals(corners.left_upper, corners.right_upper)
+            };
+            match min_r.ok && max_r.ok && carrier_admits(carrier, min_r.value) && carrier_admits(carrier, max_r.value) {
+                false -> fail_map(overflow),
+                _ -> {
+                    let bound: MathLiteral = match corners.lower {
+                        true -> min_r.value,
+                        _ -> max_r.value
+                    };
+                    BoundMapResult {
+                        ok: true,
+                        is_math: false,
+                        lower: corners.lower,
+                        bound: bound,
+                        err_code: ERR_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine map_direct_multiply_bound(
+    carrier: IntegerCarrier,
+    wrapping: bool,
+    saturating: bool,
+    corners: FourCornersResult
+) -> BoundMapResult
+    reaches none
+{
+    match corners.ok {
+        false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
+        _ -> {
+            let p0: MathLitResult = mul_math_literals(corners.left_lower, corners.right_lower);
+            let p1: MathLitResult = mul_math_literals(corners.left_lower, corners.right_upper);
+            let p2: MathLitResult = mul_math_literals(corners.left_upper, corners.right_lower);
+            let p3: MathLitResult = mul_math_literals(corners.left_upper, corners.right_upper);
+            match p0.ok && p1.ok && p2.ok && p3.ok {
+                false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                _ -> {
+                    let wrap_ok: bool = !wrapping || (carrier_admits(carrier, p0.value) && carrier_admits(carrier, p1.value) && carrier_admits(
+                        carrier,
+                        p2.value
+                    ) && carrier_admits(carrier, p3.value));
+                    match wrap_ok {
+                        false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                        _ -> {
+                            let endpoint: MathLiteral = match corners.lower {
+                                true -> ml_min(ml_min(p0.value, p1.value), ml_min(p2.value, p3.value)),
+                                _ -> ml_max(ml_max(p0.value, p1.value), ml_max(p2.value, p3.value))
+                            };
+                            match wrapping || saturating {
+                                true -> {
+                                    let sat: MathLitResult = match saturating {
+                                        true -> carrier_saturate(carrier, endpoint),
+                                        _ -> MathLitResult { ok: true, value: endpoint, err_code: ERR_NONE }
+                                    };
+                                    match sat.ok && carrier_admits(carrier, sat.value) {
+                                        false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                                        _ -> BoundMapResult {
+                                                ok: true,
+                                                is_math: false,
+                                                lower: corners.lower,
+                                                bound: sat.value,
+                                                err_code: ERR_NONE
+                                            }
+                                    }
+                                },
+                                _ -> BoundMapResult {
+                                        ok: true,
+                                        is_math: true,
+                                        lower: corners.lower,
+                                        bound: endpoint,
+                                        err_code: ERR_NONE
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine map_direct_division_bound(
+    carrier: IntegerCarrier,
+    remainder: bool,
+    corners: FourCornersResult
+) -> BoundMapResult
+    reaches none
+{
+    match corners.ok {
+        false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
+        _ -> {
+            let right_lower_le_zero: bool = corners.right_lower.negative || ml_is_zero(corners.right_lower);
+            match right_lower_le_zero && !corners.right_upper.negative {
+                true -> fail_map(ERR_DIRECT_MUL_MISMATCH),
+                _ ->
+                    match remainder {
+                        true -> {
+                            let ru_neg_one: bool = corners.right_upper.negative && corners.right_upper.magnitude == 1u64;
+                            let min_r: MathLitResult = carrier_min(carrier);
+                            let signed_overflow: bool = carrier.is_signed && ru_neg_one && (!min_r.ok || ml_cmp(corners.left_lower, min_r.value) <= 0i8);
+                            match signed_overflow {
+                                true -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                                _ -> {
+                                    let ep: MathLiteral = match corners.lower {
+                                        true ->
+                                            match corners.left_lower.negative {
+                                                false -> ml_zero(),
+                                                _ -> {
+                                                    let max_abs: MathLiteral = ml_max(ml_abs(corners.right_lower), ml_abs(corners.right_upper));
+                                                    let mag: MathLiteral = match max_abs.magnitude > 0u64 {
+                                                        true -> ml_pos(max_abs.magnitude - 1u64),
+                                                        _ -> ml_zero()
+                                                    };
+                                                    ml_max(corners.left_lower, ml_negate(mag))
+                                                }
+                                            },
+                                        _ ->
+                                            match corners.left_upper.negative {
+                                                true -> ml_zero(),
+                                                _ -> {
+                                                    let max_abs: MathLiteral = ml_max(ml_abs(corners.right_lower), ml_abs(corners.right_upper));
+                                                    let mag: MathLiteral = match max_abs.magnitude > 0u64 {
+                                                        true -> ml_pos(max_abs.magnitude - 1u64),
+                                                        _ -> ml_zero()
+                                                    };
+                                                    ml_min(corners.left_upper, mag)
+                                                }
+                                            }
+                                    };
+                                    match carrier_admits(carrier, ep) {
+                                        false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                                        _ -> BoundMapResult {
+                                                ok: true,
+                                                is_math: false,
+                                                lower: corners.lower,
+                                                bound: ep,
+                                                err_code: ERR_NONE
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let q0: MathLitResult = exact_div_carrier(carrier, corners.left_lower, corners.right_lower);
+                            let q1: MathLitResult = exact_div_carrier(carrier, corners.left_lower, corners.right_upper);
+                            let q2: MathLitResult = exact_div_carrier(carrier, corners.left_upper, corners.right_lower);
+                            let q3: MathLitResult = exact_div_carrier(carrier, corners.left_upper, corners.right_upper);
+                            match q0.ok && q1.ok && q2.ok && q3.ok {
+                                false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                                _ -> {
+                                    let ep: MathLiteral = match corners.lower {
+                                        true -> ml_min(ml_min(q0.value, q1.value), ml_min(q2.value, q3.value)),
+                                        _ -> ml_max(ml_max(q0.value, q1.value), ml_max(q2.value, q3.value))
+                                    };
+                                    match carrier_admits(carrier, ep) {
+                                        false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
+                                        _ -> BoundMapResult {
+                                                ok: true,
+                                                is_math: false,
+                                                lower: corners.lower,
+                                                bound: ep,
+                                                err_code: ERR_NONE
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine map_direct_shift_bound(
+    carrier: IntegerCarrier,
+    left_shift: bool,
+    root_is_lower: bool,
+    root_bound: MathLiteral,
+    min_count: u32,
+    max_count: u32
+) -> BoundMapResult
+    reaches none
+{
+    match carrier.bits >= 1u32 && carrier.bits <= 64u32 && min_count < carrier.bits && max_count < carrier.bits {
+        false -> fail_map(ERR_DIRECT_SHIFT_COUNT_RANGE),
+        _ ->
+            match min_count <= max_count {
+                false -> fail_map(ERR_DIRECT_SHIFT_MISMATCH),
+                _ -> {
+                    // Left shift increases magnitude as the count grows, and right shift decreases it.
+                    let use_max: bool = (root_is_lower == root_bound.negative) == left_shift;
+                    let count: u64 = match use_max {
+                        true -> max_count as u64,
+                        _ -> min_count as u64
+                    };
+                    match !left_shift {
+                        true -> {
+                            let shifted: MathLiteral = match count == 0u64 {
+                                true -> root_bound,
+                                _ ->
+                                    match !root_bound.negative {
+                                        true -> ml_pos(root_bound.magnitude >> count),
+                                        _ -> {
+                                            let q: u64 = root_bound.magnitude >> count;
+                                            let mask: u64 = (1u64 << count) - 1u64;
+                                            let discarded: bool = (root_bound.magnitude & mask) != 0u64;
+                                            match discarded && q < U64_MAX_VAL {
+                                                true -> ml_neg(q + 1u64),
+                                                _ -> ml_neg(q)
+                                            }
+                                        }
+                                    }
+                            };
+                            match carrier_admits(carrier, shifted) {
+                                false -> fail_map(ERR_OUTSIDE_CARRIER),
+                                _ -> BoundMapResult {
+                                        ok: true,
+                                        is_math: false,
+                                        lower: root_is_lower,
+                                        bound: shifted,
+                                        err_code: ERR_NONE
+                                    }
+                            }
+                        },
+                        _ ->
+                            match root_bound.magnitude == 0u64 {
+                                true -> BoundMapResult {
+                                        ok: true,
+                                        is_math: true,
+                                        lower: root_is_lower,
+                                        bound: ml_zero(),
+                                        err_code: ERR_NONE
+                                    },
+                                _ -> {
+                                    let max_val: u64 = U64_MAX_VAL >> count;
+                                    match root_bound.magnitude <= max_val && count < 64u64 {
+                                        false -> fail_map(ERR_MAPPED_OVERFLOW),
+                                        _ -> {
+                                            let pow2: u64 = 1u64 << count;
+                                            let shifted: MathLiteral = ml_new(root_bound.negative, root_bound.magnitude *% pow2);
+                                            BoundMapResult {
+                                                ok: true,
+                                                is_math: true,
+                                                lower: root_is_lower,
+                                                bound: shifted,
+                                                err_code: ERR_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine map_correlated_add_bound(
+    root_id: u32,
+    left_id: u32,
+    ev_low_id: u32,
+    ev_high_id: u32,
+    endpoint: MathLiteral
+) -> BoundMapResult
+    reaches none
+{
+    match ev_low_id == root_id && ev_high_id == left_id {
+        true -> BoundMapResult {
+                ok: true,
+                is_math: true,
+                lower: true,
+                bound: endpoint,
+                err_code: ERR_NONE
+            },
+        _ ->
+            match ev_high_id == root_id && ev_low_id == left_id {
+                true -> BoundMapResult {
+                        ok: true,
+                        is_math: true,
+                        lower: false,
+                        bound: endpoint,
+                        err_code: ERR_NONE
+                    },
+                _ -> fail_map(ERR_DIRECT_ADD_MISMATCH)
+            }
+    }
+}
+
+public machine map_correlated_subtract_bound(
+    carrier: IntegerCarrier,
+    is_unsigned_step: bool,
+    is_lower_step: bool,
+    root_id: u32,
+    left_id: u32,
+    right_id: u32,
+    ev_low_id: u32,
+    ev_high_id: u32
+) -> BoundMapResult
+    reaches none
+{
+    let lower: bool = is_lower_step || is_unsigned_step;
+    let exp_low: u32 = match is_unsigned_step {
+        true -> right_id,
+        _ ->
+            match lower {
+                true -> root_id,
+                _ -> left_id
+            }
+    };
+    let exp_high: u32 = match is_unsigned_step {
+        true -> left_id,
+        _ ->
+            match lower {
+                true -> left_id,
+                _ -> root_id
+            }
+    };
+    match ev_low_id == exp_low && ev_high_id == exp_high {
+        false -> fail_map(ERR_DIRECT_SUB_MISMATCH),
+        _ -> {
+            let ep: MathLitResult = match lower {
+                true -> carrier_min(carrier),
+                _ -> carrier_max(carrier)
+            };
+            match ep.ok {
+                false -> fail_map(ERR_OUTSIDE_CARRIER),
+                _ -> BoundMapResult {
+                        ok: true,
+                        is_math: true,
+                        lower: lower,
+                        bound: ep.value,
+                        err_code: ERR_NONE
+                    }
+            }
+        }
+    }
+}
+
+public machine map_correlated_multiply_bound(
+    carrier: IntegerCarrier,
+    endpoint_minimum: bool,
+    root_id: u32,
+    left_id: u32,
+    right_id: u32,
+    sign_low_is_val: bool,
+    sign_low_val_id: u32,
+    sign_low_lit: MathLiteral,
+    sign_high_is_val: bool,
+    sign_high_val_id: u32,
+    sign_high_lit: MathLiteral,
+    bound_low_id: u32,
+    bound_high_id: u32
+) -> BoundMapResult
+    reaches none
+{
+    // `i1` holds neither 1 nor -2, so carrier_admits declines both sign premises.
+    let one: MathLiteral = ml_pos(1u64);
+    let neg_two: MathLiteral = ml_neg(2u64);
+    let positive: bool = sign_high_is_val && sign_high_val_id == right_id && !sign_low_is_val && carrier_admits(carrier, one) && ml_eq(sign_low_lit, one);
+    let negative: bool = !positive && sign_low_is_val && sign_low_val_id == right_id && !sign_high_is_val && carrier_admits(carrier, neg_two)
+        && ml_eq(sign_high_lit, neg_two);
+    match positive || negative {
+        false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
+        _ -> {
+            let lower: bool = endpoint_minimum;
+            let exp_low: u32 = match lower == positive {
+                true -> root_id,
+                _ -> left_id
+            };
+            let exp_high: u32 = match lower == positive {
+                true -> left_id,
+                _ -> root_id
+            };
+            match bound_low_id == exp_low && bound_high_id == exp_high {
+                false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
+                _ -> {
+                    let ep: MathLitResult = match lower {
+                        true -> carrier_min(carrier),
+                        _ -> carrier_max(carrier)
+                    };
+                    match ep.ok {
+                        false -> fail_map(ERR_OUTSIDE_CARRIER),
+                        _ -> BoundMapResult {
+                                ok: true,
+                                is_math: true,
+                                lower: lower,
+                                bound: ep.value,
+                                err_code: ERR_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

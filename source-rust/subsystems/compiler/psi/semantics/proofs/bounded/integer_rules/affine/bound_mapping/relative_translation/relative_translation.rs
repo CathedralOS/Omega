@@ -42,11 +42,11 @@ pub(super) fn evidence(
 
 pub(super) fn map(
     form: &CheckedIntegerAffineForm,
-    provided: &[&Proposition],
+    provided: &[Proposition],
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
     let (displacement, mut required) = translation(form)?;
     for member in provided {
-        let Some(position) = required.iter().position(|required| required == *member) else {
+        let Some(position) = required.iter().position(|required| required == member) else {
             return Err(IntegerAffineBoundConversionError::WrappingEvidenceUnexpected);
         };
         required.swap_remove(position);

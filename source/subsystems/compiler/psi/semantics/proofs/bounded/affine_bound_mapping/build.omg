@@ -1,0 +1,8 @@
+use affine_bound_mapping_test.omg as abmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_affine_bound_mapping" };
+    _ = builder.tests.group::<|abmtest|::AffineBoundMappingTests::run>();
+}

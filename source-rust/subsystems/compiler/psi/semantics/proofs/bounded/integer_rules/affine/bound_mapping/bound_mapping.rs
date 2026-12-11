@@ -176,7 +176,9 @@ fn walk_endpoint_steps(
                     } else {
                         BigInt::zero()
                     }
-                } else if integer.sign() == IntegerSign::Signed && mapped <= BigInt::zero() {
+                } else if integer.sign() == IntegerSign::Signed
+                    && (mapped.is_negative() || mapped.is_zero())
+                {
                     BigInt::zero()
                 } else if integer.sign() == IntegerSign::Unsigned
                     && matches!(
@@ -294,7 +296,7 @@ fn map_integer_affine_bound_with_remainder_policy(
         evidence_members,
     } = destructure_chain_root_bound(form, root_bound)?;
     if relative_translation::applies(form, strict, bound) {
-        return relative_translation::map(form, &evidence_members);
+        return relative_translation::map(form, evidence_members);
     }
     let mut walk = walk_endpoint_steps(
         form,
@@ -336,7 +338,7 @@ struct ChainRootBound<'a> {
     strict: bool,
     bound: &'a ScalarTerm,
     root_is_lower_endpoint: bool,
-    evidence_members: Vec<&'a Proposition>,
+    evidence_members: &'a [Proposition],
 }
 
 fn destructure_chain_root_bound<'a>(
@@ -348,9 +350,9 @@ fn destructure_chain_root_bound<'a>(
             let Some((relation, evidence)) = members.split_first() else {
                 return Err(IntegerAffineBoundConversionError::RootBoundNotLessOrEqual);
             };
-            (relation, evidence.iter().collect::<Vec<_>>())
+            (relation, evidence)
         }
-        _ => (root_bound, Vec::new()),
+        _ => (root_bound, &[][..]),
     };
     let (strict, bound_left, bound_right) = match relation {
         Proposition::LessOrEqual(left, right) => (false, left, right),
@@ -481,14 +483,17 @@ fn map_correlated_subtract_bound(
         form.endpoint_steps.as_slice(),
         [CheckedIntegerEndpointStep::CorrelatedUnsignedSubtract]
     );
-    let expected = if unsigned {
-        Proposition::LessOrEqual(right.as_ref().clone(), left.as_ref().clone())
+    let (expected_low, expected_high) = if unsigned {
+        (right.as_ref(), left.as_ref())
     } else if lower {
-        Proposition::LessOrEqual(form.root().clone(), left.as_ref().clone())
+        (form.root(), left.as_ref())
     } else {
-        Proposition::LessOrEqual(left.as_ref().clone(), form.root().clone())
+        (left.as_ref(), form.root())
     };
-    if evidence != &expected {
+    if !matches!(
+        evidence,
+        Proposition::LessOrEqual(low, high) if low == expected_low && high == expected_high
+    ) {
         return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch);
     }
     let difference = directed_op_term(
@@ -514,15 +519,18 @@ fn map_correlated_multiply_bound(
     let [sign_evidence, bound_evidence] = parts.as_slice() else {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     };
+    let Proposition::LessOrEqual(sign_low, sign_high) = sign_evidence else {
+        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
+    };
     // `i1` holds neither 1 nor -2, so no sign premise names its operand and the rule
     // declines below.
-    let one = ScalarTerm::integer(form.integer_type(), form.integer_type().one()).ok();
-    let positive = one
-        .is_some_and(|one| sign_evidence == &Proposition::LessOrEqual(one, right.as_ref().clone()));
-    let negative_two = ScalarTerm::integer(form.integer_type(), IntegerValue::Signed(-2)).ok();
-    let negative = negative_two.is_some_and(|negative_two| {
-        sign_evidence == &Proposition::LessOrEqual(right.as_ref().clone(), negative_two)
-    });
+    let positive = sign_high == right.as_ref()
+        && ScalarTerm::integer(form.integer_type(), form.integer_type().one())
+            .is_ok_and(|one| sign_low == &one);
+    let negative = !positive
+        && sign_low == right.as_ref()
+        && ScalarTerm::integer(form.integer_type(), IntegerValue::Signed(-2))
+            .is_ok_and(|negative_two| sign_high == &negative_two);
     if !positive && !negative {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
@@ -531,12 +539,15 @@ fn map_correlated_multiply_bound(
         [CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum]
     );
     let lower = endpoint_minimum;
-    let expected_bound = if lower == positive {
-        Proposition::LessOrEqual(form.root().clone(), left.as_ref().clone())
+    let (expected_low, expected_high) = if lower == positive {
+        (form.root(), left.as_ref())
     } else {
-        Proposition::LessOrEqual(left.as_ref().clone(), form.root().clone())
+        (left.as_ref(), form.root())
     };
-    if bound_evidence != &expected_bound {
+    if !matches!(
+        bound_evidence,
+        Proposition::LessOrEqual(low, high) if low == expected_low && high == expected_high
+    ) {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
     let product = directed_op_term(
@@ -942,27 +953,34 @@ fn map_direct_division_bound(
         evidence,
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
     )?;
-    let zero = BigInt::zero();
-    if right_lower <= zero && !right_upper.is_negative() {
+    if (right_lower.is_negative() || right_lower.is_zero()) && !right_upper.is_negative() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
     let endpoint = if remainder {
         // The dividend supplies the sign and one magnitude limit. The
         // remainder's magnitude is also strictly below the divisor's.
-        let one = BigInt::from_i64(1);
         if scalar_type.sign() == IntegerSign::Signed
-            && right_upper == one.negate()
+            && right_upper.to_i64() == Some(-1)
             && scalar_type
                 .minimum_big()
                 .is_none_or(|minimum| left_lower <= minimum)
         {
             return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
         }
-        let magnitude = right_lower.abs().max(right_upper.abs()).sub(&one);
         if lower {
-            left_lower.min(zero).max(magnitude.negate())
+            if left_lower.is_negative() {
+                let one = BigInt::from_i64(1);
+                let magnitude = right_lower.abs().max(right_upper.abs()).sub(&one);
+                left_lower.max(magnitude.negate())
+            } else {
+                BigInt::zero()
+            }
+        } else if left_upper.is_negative() {
+            BigInt::zero()
         } else {
-            left_upper.max(zero).min(magnitude)
+            let one = BigInt::from_i64(1);
+            let magnitude = right_lower.abs().max(right_upper.abs()).sub(&one);
+            left_upper.min(magnitude)
         }
     } else {
         // A constant-sign divisor makes the four corners bound every
@@ -1015,12 +1033,23 @@ impl DirectAddEndpoint {
         integer_type: IntegerType,
         lower: bool,
     ) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
-        let value = self.big(integer_type, lower)?;
-        value
-            .abs()
-            .to_u128()
-            .and_then(|magnitude| IntegerMathLiteral::new(value.is_negative(), magnitude).ok())
-            .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
+        match self {
+            Self::Exact(value) | Self::Oriented { literal: value, .. } => {
+                big_to_math_literal(value)
+            }
+            Self::Carrier => {
+                let host_value = if lower {
+                    integer_type.minimum_value()
+                } else {
+                    integer_type.maximum_value()
+                };
+                if let Some(value) = host_value {
+                    return Ok(IntegerMathLiteral::from_integer_value(value));
+                }
+                let value = self.big(integer_type, lower)?;
+                big_to_math_literal(&value)
+            }
+        }
     }
 
     fn big(
@@ -1038,6 +1067,22 @@ impl DirectAddEndpoint {
             .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
         }
     }
+}
+
+fn big_to_math_literal(
+    value: &BigInt,
+) -> Result<IntegerMathLiteral, IntegerAffineBoundConversionError> {
+    let magnitude = if value.is_negative() {
+        value
+            .to_i128()
+            .map(i128::unsigned_abs)
+            .or_else(|| value.abs().to_u128())
+    } else {
+        value.to_u128()
+    };
+    magnitude
+        .and_then(|magnitude| IntegerMathLiteral::new(value.is_negative(), magnitude).ok())
+        .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)
 }
 
 fn direct_operand_endpoint(
