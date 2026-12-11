@@ -582,6 +582,10 @@ fn sorted_get<'a, K: Ord, V>(rows: &'a [(K, V)], key: &K) -> Option<&'a V> {
 }
 
 fn sorted_set<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
+    if rows.last().is_some_and(|(last, _)| *last < key) {
+        rows.push((key, value));
+        return;
+    }
     match rows.binary_search_by_key(&&key, |(k, _)| k) {
         Ok(position) => rows[position].1 = value,
         Err(position) => rows.insert(position, (key, value)),
@@ -594,6 +598,13 @@ fn sorted_pair_contains<K: Ord>(rows: &[(K, K)], a: &K, b: &K) -> bool {
 }
 
 fn sorted_pair_insert<K: Ord>(rows: &mut Vec<(K, K)>, a: K, b: K) -> bool {
+    if rows
+        .last()
+        .is_some_and(|(last_a, last_b)| last_a.cmp(&a).then_with(|| last_b.cmp(&b)).is_lt())
+    {
+        rows.push((a, b));
+        return true;
+    }
     match rows.binary_search_by(|(x, y)| x.cmp(&a).then_with(|| y.cmp(&b))) {
         Ok(_) => false,
         Err(position) => {
