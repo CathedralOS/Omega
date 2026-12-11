@@ -1,5 +1,6 @@
 use build_recheck.omg;
 use product_queries.omg;
+use source_and_successors.omg;
 
 public trait BuildPlanningSourceTests {
     machine run()
@@ -131,4 +132,209 @@ public machine test_product_query_dependencies_and_frontiers()
         |product_queries|::QueryFrontierKey { base_inputs_digest: 33u64, frontier_digest: 99u64 },
         0u64
     ) == 2u64);
+}
+
+public machine test_source_orchestration_and_successor_providers()
+    satisfies BuildPlanningSourceTests::run
+    crashes? Trap
+{
+    // Rebind package inputs validation (`source.rs:136-157`)
+    require_true(|source_and_successors|::validate_rebind_package_inputs(1u64, true, true) == |source_and_successors|::REBIND_ERR_HAS_SUPPLIERS);
+    require_true(|source_and_successors|::validate_rebind_package_inputs(0u64, false, true) == |source_and_successors|::REBIND_ERR_NO_EXISTING_INPUTS);
+    require_true(|source_and_successors|::validate_rebind_package_inputs(0u64, true, false) == |source_and_successors|::REBIND_ERR_SOURCE_REVIEW_CHANGED);
+    require_true(|source_and_successors|::validate_rebind_package_inputs(0u64, true, true) == |source_and_successors|::REBIND_OK);
+    require_true(|source_and_successors|::handoff_uses_pre_seed_sources(|source_and_successors|::PURPOSE_BUILD));
+    require_true(!|source_and_successors|::handoff_uses_pre_seed_sources(|source_and_successors|::PURPOSE_PRODUCT));
+    require_true(!|source_and_successors|::build_handoff_needs_declarations(0u64, 0u64, 0u64, 0u64));
+    require_true(|source_and_successors|::build_handoff_needs_declarations(0u64, 0u64, 1u64, 0u64));
+
+    // Provisional subject check gating (`source.rs:545-591`)
+    let user_build: |source_and_successors|::BuildScopeSourceSummary = |source_and_successors|::BuildScopeSourceSummary {
+        in_build_scope: true,
+        origin_is_user: true
+    };
+    let std_build: |source_and_successors|::BuildScopeSourceSummary = |source_and_successors|::BuildScopeSourceSummary {
+        in_build_scope: true,
+        origin_is_user: false
+    };
+    let traits_clean: [|source_and_successors|::TraitSubjectSummary; 1] = [|source_and_successors|::TraitSubjectSummary { is_boundary: false, has_source: true, source: user_build }];
+    let traits_boundary: [|source_and_successors|::TraitSubjectSummary; 1] = [|source_and_successors|::TraitSubjectSummary { is_boundary: true, has_source: true, source: user_build }];
+    let confs_std: [|source_and_successors|::ConformanceSubjectSummary; 1] = [|source_and_successors|::ConformanceSubjectSummary { has_source: true, source: std_build }];
+    let machines_entry_only: [|source_and_successors|::MachineSubjectSummary; 2] = [
+        |source_and_successors|::MachineSubjectSummary {
+            has_valid_parent: false,
+            parent_is_machine_or_state: false,
+            has_source: true,
+            source: user_build,
+            matches_entry_span: true
+        },
+        |source_and_successors|::MachineSubjectSummary {
+            has_valid_parent: true,
+            parent_is_machine_or_state: true,
+            has_source: true,
+            source: user_build,
+            matches_entry_span: false
+        }
+    ];
+    let machines_extra_top: [|source_and_successors|::MachineSubjectSummary; 1] = [|source_and_successors|::MachineSubjectSummary { has_valid_parent: false, parent_is_machine_or_state: false, has_source: true, source: user_build, matches_entry_span: false }];
+    require_true(!|source_and_successors|::requires_provisional_subject_check(
+        true,
+        @traits_clean[..],
+        1u64,
+        @confs_std[..],
+        1u64,
+        @machines_entry_only[..],
+        2u64
+    ));
+    require_true(|source_and_successors|::requires_provisional_subject_check(
+        false,
+        @traits_clean[..],
+        1u64,
+        @confs_std[..],
+        1u64,
+        @machines_entry_only[..],
+        2u64
+    ));
+    require_true(|source_and_successors|::requires_provisional_subject_check(
+        true,
+        @traits_boundary[..],
+        1u64,
+        @confs_std[..],
+        1u64,
+        @machines_entry_only[..],
+        2u64
+    ));
+    require_true(|source_and_successors|::requires_provisional_subject_check(true, @traits_clean[..], 1u64, @confs_std[..], 1u64, @machines_extra_top[..], 1u64));
+
+    // Provider handoff agreement & named-source validation (`source.rs:659-734`)
+    let handoffs_ok: [|source_and_successors|::ProviderHandoffCandidate; 3] = [
+        |source_and_successors|::ProviderHandoffCandidate {
+            from_supplied_library: true,
+            purpose: |source_and_successors|::PURPOSE_PRODUCT,
+            owner_identity: 10u64,
+            handoff_digest: 555u64
+        },
+        |source_and_successors|::ProviderHandoffCandidate {
+            from_supplied_library: false,
+            purpose: |source_and_successors|::PURPOSE_PRODUCT,
+            owner_identity: 10u64,
+            handoff_digest: 999u64
+        },
+        |source_and_successors|::ProviderHandoffCandidate {
+            from_supplied_library: false,
+            purpose: |source_and_successors|::PURPOSE_BUILD,
+            owner_identity: 10u64,
+            handoff_digest: 555u64
+        }
+    ];
+    let sel_ok: |source_and_successors|::ProviderHandoffSelection = |source_and_successors|::select_provider_handoff_agreement(10u64, @handoffs_ok[..], 3u64);
+    require_true(sel_ok.status == |source_and_successors|::PROVIDE_OK && sel_ok.selected_digest == 555u64);
+    require_true(|source_and_successors|::verify_provider_product_handoff(555u64, 555u64) == |source_and_successors|::PROVIDE_OK);
+    require_true(|source_and_successors|::verify_provider_product_handoff(555u64, 556u64) == |source_and_successors|::PROVIDE_ERR_PRODUCT_HANDOFF_MISMATCH);
+    require_true(|source_and_successors|::select_provider_handoff_agreement(99u64, @handoffs_ok[..], 3u64).status == |source_and_successors|::PROVIDE_ERR_NO_SUPPLIED_HANDOFF);
+
+    let handoffs_conflict: [|source_and_successors|::ProviderHandoffCandidate; 2] = [
+        |source_and_successors|::ProviderHandoffCandidate {
+            from_supplied_library: true,
+            purpose: |source_and_successors|::PURPOSE_BUILD,
+            owner_identity: 10u64,
+            handoff_digest: 555u64
+        },
+        |source_and_successors|::ProviderHandoffCandidate {
+            from_supplied_library: false,
+            purpose: |source_and_successors|::PURPOSE_BUILD,
+            owner_identity: 10u64,
+            handoff_digest: 777u64
+        }
+    ];
+    require_true(|source_and_successors|::select_provider_handoff_agreement(10u64, @handoffs_conflict[..], 2u64).status == |source_and_successors|::PROVIDE_ERR_HANDOFF_DISAGREEMENT);
+
+    require_true(|source_and_successors|::validate_named_source_declaration(
+        false,
+        |source_and_successors|::BUILD_DECL_PACKAGE,
+        1u64,
+        true,
+        1u64,
+        |source_and_successors|::BUILD_DECL_PACKAGE
+    ) == |source_and_successors|::NAMED_ERR_MISSING_ACQUIRED_ROOT);
+    require_true(|source_and_successors|::validate_named_source_declaration(
+        true,
+        |source_and_successors|::BUILD_DECL_WORKSPACE,
+        1u64,
+        true,
+        1u64,
+        |source_and_successors|::BUILD_DECL_WORKSPACE
+    ) == |source_and_successors|::NAMED_ERR_WORKSPACE_NO_ROOT);
+    require_true(|source_and_successors|::validate_named_source_declaration(
+        true,
+        |source_and_successors|::BUILD_DECL_APPLICATION,
+        1u64,
+        true,
+        1u64,
+        |source_and_successors|::BUILD_DECL_PACKAGE
+    ) == |source_and_successors|::NAMED_ERR_ACQUIRED_MISMATCH);
+    require_true(|source_and_successors|::validate_named_source_declaration(
+        true,
+        |source_and_successors|::BUILD_DECL_APPLICATION,
+        42u64,
+        true,
+        42u64,
+        |source_and_successors|::BUILD_DECL_APPLICATION
+    ) == |source_and_successors|::NAMED_OK);
+
+    // Successor provider selection filtering, span rejoining, and entry-file deduplication
+    let events: [|source_and_successors|::SuccessorSelectionEvent; 3] = [
+        |source_and_successors|::SuccessorSelectionEvent {
+            has_target: true,
+            target_kind: |source_and_successors|::TARGET_OTHER,
+            has_request_rejoin: false,
+            rejoined_request_source_id: 0u64,
+            has_selecting_machine: false,
+            has_selecting_rejoin: false,
+            rejoined_selecting_source_id: 0u64,
+            has_static_environment: false,
+            all_env_spans_rejoin: false,
+            operand_count: 1u64,
+            all_operands_have_author: false
+        },
+        |source_and_successors|::SuccessorSelectionEvent {
+            has_target: false,
+            target_kind: |source_and_successors|::TARGET_INTERPRETER,
+            has_request_rejoin: true,
+            rejoined_request_source_id: 10u64,
+            has_selecting_machine: true,
+            has_selecting_rejoin: true,
+            rejoined_selecting_source_id: 20u64,
+            has_static_environment: true,
+            all_env_spans_rejoin: true,
+            operand_count: 2u64,
+            all_operands_have_author: true
+        },
+        |source_and_successors|::SuccessorSelectionEvent {
+            has_target: true,
+            target_kind: |source_and_successors|::TARGET_INTERPRETER,
+            has_request_rejoin: true,
+            rejoined_request_source_id: 20u64,
+            has_selecting_machine: true,
+            has_selecting_rejoin: true,
+            rejoined_selecting_source_id: 30u64,
+            has_static_environment: false,
+            all_env_spans_rejoin: true,
+            operand_count: 0u64,
+            all_operands_have_author: true
+        }
+    ];
+    mutable entry_files: [u64; 4];
+    let succ_ok: |source_and_successors|::SuccessorResolutionOutcome = |source_and_successors|::plan_successor_provider_selections(
+        @events[..],
+        3u64,
+        true,
+        true,
+        10u64,
+        @mutable entry_files[..]
+    );
+    require_true(succ_ok.status == |source_and_successors|::SUCCESSOR_OK && succ_ok.active_event_count == 2u64 && succ_ok.entry_file_count == 3u64);
+    require_true(entry_files[0u64] == 10u64 && entry_files[1u64] == 20u64 && entry_files[2u64] == 30u64);
+    require_true(|source_and_successors|::plan_successor_provider_selections(@events[..], 1u64, false, false, 0u64, @mutable entry_files[..]).status == |source_and_successors|::SUCCESSOR_OK);
+    require_true(|source_and_successors|::plan_successor_provider_selections(@events[..], 3u64, false, false, 0u64, @mutable entry_files[..]).status == |source_and_successors|::SUCCESSOR_ERR_NO_QUERY_AUTHORS);
 }

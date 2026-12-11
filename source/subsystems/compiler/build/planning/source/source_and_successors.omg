@@ -1,0 +1,511 @@
+// PlanningSource orchestration, provisional subject-check gating, provider handoff
+// agreement, named-source validation, and successor provider selection span rejoining.
+// Mirrors `source-rust/subsystems/compiler/build/planning/source/{source,successor_providers}.rs` 1:1.
+
+public const REBIND_OK: u8 = 0u8;
+public const REBIND_ERR_HAS_SUPPLIERS: u8 = 1u8;
+public const REBIND_ERR_NO_EXISTING_INPUTS: u8 = 2u8;
+public const REBIND_ERR_SOURCE_REVIEW_CHANGED: u8 = 3u8;
+
+public const PROVIDE_OK: u8 = 0u8;
+public const PROVIDE_ERR_NO_SUPPLIED_HANDOFF: u8 = 1u8;
+public const PROVIDE_ERR_HANDOFF_DISAGREEMENT: u8 = 2u8;
+public const PROVIDE_ERR_PRODUCT_HANDOFF_MISMATCH: u8 = 3u8;
+
+public const NAMED_OK: u8 = 0u8;
+public const NAMED_ERR_MISSING_ACQUIRED_ROOT: u8 = 1u8;
+public const NAMED_ERR_WORKSPACE_NO_ROOT: u8 = 2u8;
+public const NAMED_ERR_ACQUIRED_MISMATCH: u8 = 3u8;
+
+public const BUILD_DECL_PACKAGE: u8 = 0u8;
+public const BUILD_DECL_APPLICATION: u8 = 1u8;
+public const BUILD_DECL_SHARED_LIBRARY: u8 = 2u8;
+public const BUILD_DECL_WORKSPACE: u8 = 3u8;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const TARGET_INTERPRETER: u8 = 0u8;
+public const TARGET_OTHER: u8 = 1u8;
+
+public const SUCCESSOR_OK: u8 = 0u8;
+public const SUCCESSOR_ERR_NO_QUERY_AUTHORS: u8 = 1u8;
+public const SUCCESSOR_ERR_LOST_OPERAND_AUTHOR: u8 = 2u8;
+public const SUCCESSOR_ERR_LOST_SELECTION_SOURCE: u8 = 3u8;
+public const SUCCESSOR_ERR_CAPACITY_EXHAUSTED: u8 = 4u8;
+
+public data BuildScopeSourceSummary [copy] {
+    in_build_scope: bool;
+    origin_is_user: bool;
+}
+
+public data TraitSubjectSummary [copy] {
+    is_boundary: bool;
+    has_source: bool;
+    source: BuildScopeSourceSummary;
+}
+
+public data ConformanceSubjectSummary [copy] {
+    has_source: bool;
+    source: BuildScopeSourceSummary;
+}
+
+public data MachineSubjectSummary [copy] {
+    has_valid_parent: bool;
+    parent_is_machine_or_state: bool;
+    has_source: bool;
+    source: BuildScopeSourceSummary;
+    matches_entry_span: bool;
+}
+
+public data ProviderHandoffCandidate [copy] {
+    from_supplied_library: bool;
+    purpose: u8;
+    owner_identity: u64;
+    handoff_digest: u64;
+}
+
+public data ProviderHandoffSelection [copy] {
+    status: u8;
+    selected_digest: u64;
+}
+
+public data SuccessorSelectionEvent [copy] {
+    has_target: bool;
+    target_kind: u8;
+    has_request_rejoin: bool;
+    rejoined_request_source_id: u64;
+    has_selecting_machine: bool;
+    has_selecting_rejoin: bool;
+    rejoined_selecting_source_id: u64;
+    has_static_environment: bool;
+    all_env_spans_rejoin: bool;
+    operand_count: u64;
+    all_operands_have_author: bool;
+}
+
+public data SuccessorResolutionOutcome [copy] {
+    status: u8;
+    active_event_count: u64;
+    entry_file_count: u64;
+}
+
+// Mirrors `PlannedProduct::rebind_package_inputs` (`source.rs:136-157`).
+public machine validate_rebind_package_inputs(
+    supplier_count: u64,
+    has_existing_inputs: bool,
+    same_source_review_inputs: bool
+) -> u8 {
+    match supplier_count > 0u64 {
+        true -> REBIND_ERR_HAS_SUPPLIERS,
+        false ->
+            match !has_existing_inputs {
+                true -> REBIND_ERR_NO_EXISTING_INPUTS,
+                false ->
+                    match !same_source_review_inputs {
+                        true -> REBIND_ERR_SOURCE_REVIEW_CHANGED,
+                        false -> REBIND_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `PlannedProduct::handoff_subject` (`source.rs:170-186`):
+// Build-purpose handoffs use pre-seed handoff sources; Product handoffs use all selected sources.
+public machine handoff_uses_pre_seed_sources(
+    compilation_purpose: u8
+) -> bool {
+    compilation_purpose == PURPOSE_BUILD
+}
+
+// Mirrors `PlannedProduct::build_handoff_with_timings` fast-return guard (`source.rs:216-222`).
+public machine build_handoff_needs_declarations(
+    declared_selection_count: u64,
+    selection_request_count: u64,
+    native_formation_count: u64,
+    native_binding_request_count: u64
+) -> bool {
+    declared_selection_count > 0u64 || selection_request_count > 0u64 || native_formation_count > 0u64 || native_binding_request_count > 0u64
+}
+
+machine is_user_build_source(
+    has_source: bool,
+    source: BuildScopeSourceSummary
+) -> bool {
+    has_source && source.in_build_scope && source.origin_is_user
+}
+
+machine any_user_boundary_trait(
+    traits: @[TraitSubjectSummary],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= traits.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            let item: TraitSubjectSummary = traits[idx];
+            match item.is_boundary && is_user_build_source(item.has_source, item.source) {
+                true -> true,
+                false -> any_user_boundary_trait(traits, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine any_user_conformance(
+    conformances: @[ConformanceSubjectSummary],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= conformances.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            let item: ConformanceSubjectSummary = conformances[idx];
+            match is_user_build_source(item.has_source, item.source) {
+                true -> true,
+                false -> any_user_conformance(conformances, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine any_non_entry_top_level_machine(
+    machines: @[MachineSubjectSummary],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= machines.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            let item: MachineSubjectSummary = machines[idx];
+            let is_top_level: bool = !item.has_valid_parent || !item.parent_is_machine_or_state;
+            match is_top_level && is_user_build_source(item.has_source, item.source) && !item.matches_entry_span {
+                true -> true,
+                false -> any_non_entry_top_level_machine(machines, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Mirrors `requires_provisional_subject_check` (`source.rs:545-591`).
+public machine requires_provisional_subject_check(
+    has_source_map: bool,
+    traits: @[TraitSubjectSummary],
+    trait_count: u64,
+    conformances: @[ConformanceSubjectSummary],
+    conformance_count: u64,
+    machines: @[MachineSubjectSummary],
+    machine_count: u64
+) -> bool
+    requires trait_count <= traits.length && conformance_count <= conformances.length && machine_count <= machines.length
+{
+    match !has_source_map {
+        true -> true,
+        false ->
+            match any_user_boundary_trait(traits, trait_count, 0u64) {
+                true -> true,
+                false ->
+                    match any_user_conformance(conformances, conformance_count, 0u64) {
+                        true -> true,
+                        false -> any_non_entry_top_level_machine(machines, machine_count, 0u64)
+                    }
+            }
+    }
+}
+
+// Mirrors `PlanningSource::provide` handoff resolution and agreement checks (`source.rs:659-693`).
+public machine select_provider_handoff_agreement(
+    owner_identity: u64,
+    candidates: @[ProviderHandoffCandidate],
+    candidate_count: u64
+) -> ProviderHandoffSelection
+    requires candidate_count <= candidates.length
+{
+    scan(owner_identity, candidates, candidate_count, 0u64, false, 0u64)
+
+    machine scan(
+        owner: u64,
+        rows: @[ProviderHandoffCandidate],
+        count: u64,
+        idx: u64,
+        found_first: bool,
+        first_digest: u64
+    ) -> ProviderHandoffSelection
+        requires count <= rows.length && idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            true -> {
+                let row: ProviderHandoffCandidate = rows[idx];
+                let matches_owner: bool = row.owner_identity == owner && (row.from_supplied_library || row.purpose == PURPOSE_BUILD);
+                match !matches_owner {
+                    true -> scan(owner, rows, count, idx + 1u64, found_first, first_digest),
+                    false ->
+                        match !found_first {
+                            true -> scan(owner, rows, count, idx + 1u64, true, row.handoff_digest),
+                            false ->
+                                match row.handoff_digest != first_digest {
+                                    true -> ProviderHandoffSelection {
+                                            status: PROVIDE_ERR_HANDOFF_DISAGREEMENT,
+                                            selected_digest: 0u64
+                                        },
+                                    false -> scan(owner, rows, count, idx + 1u64, true, first_digest)
+                                }
+                        }
+                }
+            },
+            false ->
+                match found_first {
+                    true -> ProviderHandoffSelection { status: PROVIDE_OK, selected_digest: first_digest },
+                    false -> ProviderHandoffSelection {
+                            status: PROVIDE_ERR_NO_SUPPLIED_HANDOFF,
+                            selected_digest: 0u64
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `source.rs:689-693`: verifies the produced Build handoff matches the selected library handoff.
+public machine verify_provider_product_handoff(
+    selected_digest: u64,
+    produced_handoff_digest: u64
+) -> u8 {
+    match selected_digest == produced_handoff_digest {
+        true -> PROVIDE_OK,
+        false -> PROVIDE_ERR_PRODUCT_HANDOFF_MISMATCH
+    }
+}
+
+// Mirrors `PlanningSource::named_source` (`source.rs:700-734`).
+public machine validate_named_source_declaration(
+    has_acquired_graph: bool,
+    declaration_kind: u8,
+    declaration_name_hash: u64,
+    graph_has_root_name: bool,
+    graph_root_name_hash: u64,
+    graph_root_role: u8
+) -> u8 {
+    match !has_acquired_graph {
+        true -> NAMED_ERR_MISSING_ACQUIRED_ROOT,
+        false ->
+            match declaration_kind == BUILD_DECL_WORKSPACE {
+                true -> NAMED_ERR_WORKSPACE_NO_ROOT,
+                false ->
+                    match !graph_has_root_name || graph_root_name_hash != declaration_name_hash || graph_root_role != declaration_kind {
+                        true -> NAMED_ERR_ACQUIRED_MISMATCH,
+                        false -> NAMED_OK
+                    }
+            }
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    count: u64,
+    value: u64,
+    idx: u64
+) -> bool
+    requires count <= items.length && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true ->
+            match items[idx] == value {
+                true -> true,
+                false -> contains_u64(items, count, value, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine push_unique_entry_file(
+    entry_files: @mutable [u64],
+    count: u64,
+    source_id: u64
+) -> u64
+    requires count <= entry_files.length
+    ensures result <= entry_files.length
+{
+    match contains_u64(entry_files, count, source_id, 0u64) {
+        true -> count,
+        false ->
+            match count < entry_files.length {
+                true -> {
+                    entry_files[count] = source_id;
+                    count + 1u64
+                },
+                false -> count
+            }
+    }
+}
+
+// Mirrors `PlanningSource::successor_provider_selections` (`successor_providers.rs:11-120`):
+// filters interpreter-targeted events, verifies operand authors and span rejoining,
+// and deduplicates entry files starting from the Build activation declaration.
+public machine plan_successor_provider_selections(
+    events: @[SuccessorSelectionEvent],
+    event_count: u64,
+    has_query_authors: bool,
+    has_activation_source: bool,
+    activation_source_id: u64,
+    entry_files: @mutable [u64]
+) -> SuccessorResolutionOutcome
+    requires event_count <= events.length
+{
+    let active_count: u64 = count_interpreter_events(events, event_count, 0u64, 0u64);
+    match active_count == 0u64 {
+        true -> SuccessorResolutionOutcome {
+                status: SUCCESSOR_OK,
+                active_event_count: 0u64,
+                entry_file_count: 0u64
+            },
+        false ->
+            match !has_query_authors {
+                true -> SuccessorResolutionOutcome {
+                        status: SUCCESSOR_ERR_NO_QUERY_AUTHORS,
+                        active_event_count: active_count,
+                        entry_file_count: 0u64
+                    },
+                false -> {
+                    let initial_entries: u64 = match has_activation_source {
+                        true ->
+                            match entry_files.length > 0u64 {
+                                true -> {
+                                    entry_files[0u64] = activation_source_id;
+                                    1u64
+                                },
+                                false -> 0u64
+                            },
+                        false -> 0u64
+                    };
+                    match has_activation_source && initial_entries == 0u64 {
+                        true ->
+                            SuccessorResolutionOutcome {
+                                status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                                active_event_count: active_count,
+                                entry_file_count: 0u64
+                            },
+                        false -> process_events(events, event_count, 0u64, active_count, entry_files, initial_entries)
+                    }
+                }
+            }
+    }
+
+    machine count_interpreter_events(
+        rows: @[SuccessorSelectionEvent],
+        count: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires count <= rows.length && idx <= count && acc <= idx
+        ensures result <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let next_acc: u64 = match keep {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_interpreter_events(rows, count, idx + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+
+    machine process_events(
+        rows: @[SuccessorSelectionEvent],
+        count: u64,
+        idx: u64,
+        active_count: u64,
+        out_entries: @mutable [u64],
+        entry_count: u64
+    ) -> SuccessorResolutionOutcome
+        requires count <= rows.length && idx <= count && entry_count <= out_entries.length
+        terminates by count - idx
+    {
+        match idx < count {
+            true -> {
+                let ev: SuccessorSelectionEvent = rows[idx];
+                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                match !keep {
+                    true -> process_events(rows, count, idx + 1u64, active_count, out_entries, entry_count),
+                    false ->
+                        match ev.operand_count > 0u64 && !ev.all_operands_have_author {
+                            true ->
+                                SuccessorResolutionOutcome {
+                                    status: SUCCESSOR_ERR_LOST_OPERAND_AUTHOR,
+                                    active_event_count: active_count,
+                                    entry_file_count: entry_count
+                                },
+                            false -> {
+                                let spans_ok: bool = ev.has_request_rejoin && (!ev.has_selecting_machine || ev.has_selecting_rejoin) && (!ev.has_static_environment
+                                    || ev.all_env_spans_rejoin);
+                                match !spans_ok {
+                                    true ->
+                                        SuccessorResolutionOutcome {
+                                            status: SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
+                                            active_event_count: active_count,
+                                            entry_file_count: entry_count
+                                        },
+                                    false -> {
+                                        let need_req: bool = !contains_u64(out_entries, entry_count, ev.rejoined_request_source_id, 0u64);
+                                        match need_req && entry_count >= out_entries.length {
+                                            true ->
+                                                SuccessorResolutionOutcome {
+                                                    status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                                                    active_event_count: active_count,
+                                                    entry_file_count: entry_count
+                                                },
+                                            false -> {
+                                                let after_req: u64 = push_unique_entry_file(out_entries, entry_count, ev.rejoined_request_source_id);
+                                                match ev.has_selecting_machine {
+                                                    true -> {
+                                                        let need_sel: bool = !contains_u64(out_entries, after_req, ev.rejoined_selecting_source_id, 0u64);
+                                                        match need_sel && after_req >= out_entries.length {
+                                                            true ->
+                                                                SuccessorResolutionOutcome {
+                                                                    status: SUCCESSOR_ERR_CAPACITY_EXHAUSTED,
+                                                                    active_event_count: active_count,
+                                                                    entry_file_count: after_req
+                                                                },
+                                                            false -> {
+                                                                let after_sel: u64 = push_unique_entry_file(
+                                                                    out_entries,
+                                                                    after_req,
+                                                                    ev.rejoined_selecting_source_id
+                                                                );
+                                                                process_events(rows, count, idx + 1u64, active_count, out_entries, after_sel)
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> process_events(rows, count, idx + 1u64, active_count, out_entries, after_req)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            false -> SuccessorResolutionOutcome {
+                    status: SUCCESSOR_OK,
+                    active_event_count: active_count,
+                    entry_file_count: entry_count
+                }
+        }
+    }
+}
