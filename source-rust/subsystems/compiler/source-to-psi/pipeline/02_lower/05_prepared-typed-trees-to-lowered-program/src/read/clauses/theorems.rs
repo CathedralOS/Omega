@@ -10,7 +10,6 @@ use crate::source_state::signature::{SignatureContractKind, StateSignature};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, MachineId, PlaceId, ScalarType, ValueId,
 };
-use std::fmt::Write;
 use terminal_check_tables::Checked;
 use terminal_psi::TheoremContract;
 use terminal_semantics::theorems::data_subjects::{self, SourceSubject};
@@ -546,6 +545,9 @@ impl Program<'_> {
                     "logical theorem parameters lost their source correspondence",
                 ));
             }
+            const PREFIX: &str = "mathematical-proof:";
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut name = String::new();
             for (parameter, source) in self
                 .theorem_parameters
                 .iter()
@@ -553,9 +555,12 @@ impl Program<'_> {
             {
                 // Only the complete implication identifies a Strict proof type.
                 // The cited declaration and its derivation remain separate.
-                let mut name = String::from("mathematical-proof:");
-                for byte in &source.carrier_key {
-                    write!(&mut name, "{byte:02x}").expect("writing a String cannot fail");
+                name.clear();
+                name.reserve(PREFIX.len() + source.carrier_key.len() * 2);
+                name.push_str(PREFIX);
+                for &byte in &source.carrier_key {
+                    name.push(HEX[(byte >> 4) as usize] as char);
+                    name.push(HEX[(byte & 0x0f) as usize] as char);
                 }
                 let identity = identities.intern(&name);
                 if let Some(carrier) = module
@@ -637,9 +642,13 @@ impl Program<'_> {
         machine: &crate::source_state::machine::Machine,
     ) -> Checked<()> {
         let typed = self.typed;
+        let type_parameters = typed.machine_type_parameters(machine);
+        if type_parameters.is_empty() {
+            return Ok(());
+        }
         let mut prepared = Vec::new();
         let mut parameters = Vec::new();
-        for (position, parameter) in typed.machine_type_parameters(machine).iter().enumerate() {
+        for (position, parameter) in type_parameters.iter().enumerate() {
             let crate::source_state::data::TypeParameterKind::Proof { contract } = &parameter.kind
             else {
                 continue;
@@ -844,6 +853,7 @@ impl Program<'_> {
         // record formal as place `k + 1` (`contracts::formal_place`).
         let mut inputs = Vec::with_capacity(signature.parameters.len());
         let mut sources = Vec::with_capacity(signature.parameters.len());
+        let mut structural_count = 0u64;
         for (position, parameter) in signature.parameters.iter().enumerate() {
             match parameter {
                 ValueType::Scalar(scalar_type, Qualification::NONE) => {
@@ -862,16 +872,9 @@ impl Program<'_> {
                 {
                     // A sum is one subject, a value of its inductive
                     // declaration; a clause names it by its formal place.
-                    let place = PlaceId::new(
-                        inputs
-                            .iter()
-                            .filter(|input| {
-                                matches!(input, TheoremInput::Record { .. } | TheoremInput::Sum(_))
-                            })
-                            .count() as u64
-                            + 1,
-                    )
-                    .expect("allocated theorem sum input");
+                    structural_count += 1;
+                    let place =
+                        PlaceId::new(structural_count).expect("allocated theorem sum input");
                     self.sum_shape(id, *record)?;
                     sources.push(SourceSubject::Sum {
                         place,
@@ -882,16 +885,9 @@ impl Program<'_> {
                 ValueType::Record(record, Qualification::NONE, _) => {
                     let data_subjects::RecordSubject { leaves, invariants } =
                         self.record_subject(id, *record)?;
-                    let place = PlaceId::new(
-                        inputs
-                            .iter()
-                            .filter(|input| {
-                                matches!(input, TheoremInput::Record { .. } | TheoremInput::Sum(_))
-                            })
-                            .count() as u64
-                            + 1,
-                    )
-                    .expect("allocated theorem record input");
+                    structural_count += 1;
+                    let place =
+                        PlaceId::new(structural_count).expect("allocated theorem record input");
                     sources.push(SourceSubject::Record {
                         place,
                         leaves: leaves.clone(),
@@ -1009,13 +1005,6 @@ impl Program<'_> {
         id: MachineId,
         record: semantic_vocabulary::StructuralTypeId,
     ) -> Checked<data_subjects::RecordSubject> {
-        let declared = self.data_type(id, record)?;
-        let crate::StorageShape::Record(fields) = &declared.shape else {
-            return Err(refuse_at(
-                id,
-                Unserved::Declaration("logical data subject is not a plain record"),
-            ));
-        };
         assert_eq!(
             crate::body::self_place(),
             Some(data_subjects::invariant_self()),
@@ -1023,28 +1012,45 @@ impl Program<'_> {
         );
         let mut subject = data_subjects::RecordSubject {
             leaves: Vec::new(),
-            invariants: declared
-                .requires
-                .iter()
-                .map(|clause| (Vec::new(), clause.clone()))
-                .collect(),
+            invariants: Vec::new(),
         };
+        let mut prefix = Vec::new();
+        self.collect_record_subject(id, record, &mut prefix, &mut subject)?;
+        Ok(subject)
+    }
+
+    fn collect_record_subject(
+        &self,
+        id: MachineId,
+        record: semantic_vocabulary::StructuralTypeId,
+        prefix: &mut Vec<CanonicalStructuralPathSegment>,
+        subject: &mut data_subjects::RecordSubject,
+    ) -> Checked<()> {
+        let declared = self.data_type(id, record)?;
+        let crate::StorageShape::Record(fields) = &declared.shape else {
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration("logical data subject is not a plain record"),
+            ));
+        };
+        subject.invariants.reserve(declared.requires.len());
+        for clause in &declared.requires {
+            subject.invariants.push((prefix.clone(), clause.clone()));
+        }
         for field in fields {
             let at = CanonicalStructuralPathSegment::Field(field.id);
             match field.value_type {
                 ValueType::Scalar(scalar, Qualification::NONE) => {
-                    subject.leaves.push((vec![at], scalar))
+                    let mut path = Vec::with_capacity(prefix.len() + 1);
+                    path.extend_from_slice(prefix);
+                    path.push(at);
+                    subject.leaves.push((path, scalar));
                 }
                 ValueType::Record(child, Qualification::NONE, _) => {
-                    let nested = self.record_subject(id, child)?;
-                    for (mut path, scalar) in nested.leaves {
-                        path.insert(0, at);
-                        subject.leaves.push((path, scalar));
-                    }
-                    for (mut path, clause) in nested.invariants {
-                        path.insert(0, at);
-                        subject.invariants.push((path, clause));
-                    }
+                    prefix.push(at);
+                    let result = self.collect_record_subject(id, child, prefix, subject);
+                    prefix.pop();
+                    result?;
                 }
                 _ => {
                     return Err(refuse_at(
@@ -1056,7 +1062,7 @@ impl Program<'_> {
                 }
             }
         }
-        Ok(subject)
+        Ok(())
     }
 
     /// Read and record a mathematical-evidence field citation in a record or
@@ -1116,7 +1122,7 @@ impl Program<'_> {
             let mut structural_count = 0u64;
             let mut current = math_type;
             while typed.mathematical_types.is_valid(current) {
-                match typed.mathematical_type(current).clone() {
+                match *typed.mathematical_type(current) {
                     MathematicalType::Arrow {
                         binder,
                         domain,
