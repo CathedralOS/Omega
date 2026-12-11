@@ -1,0 +1,906 @@
+// Port of Stage 05 `lower/control/assembly_graph.rs` CFG analysis phases 1-4:
+// reachability BFS + flat CSR predecessors, loop-ranking verification under
+// `Termination::Promised`, bitset must-initialization dataflow for scratch
+// registers (replacing 4*N `BTreeSet<usize>` allocations with O(1) bitwise ops),
+// and block-parameter slot planning.
+
+public const EXIT_FALLTHROUGH: u8 = 0u8;
+public const EXIT_JUMP: u8 = 1u8;
+public const EXIT_ZERO_FLAG: u8 = 2u8;
+public const EXIT_RETURN: u8 = 3u8;
+public const EXIT_PRIVILEGE_EXIT: u8 = 4u8;
+
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_UNINIT_REQUIRES: u8 = 1u8;
+public const PLAN_ERR_UNINIT_RANK: u8 = 2u8;
+
+public data AssemblyBlockSpec [copy] {
+    exit_kind: u8;
+    jump_target: u32;
+    has_ranking: bool;
+    rank_slot: u32;
+    gen_mask: u64;
+    kill_mask: u64;
+    written_outer_mask: u64;
+    requires_mask: u64;
+    has_requires: bool;
+    has_field_requires: bool;
+}
+
+public data ReachabilitySummary [copy] {
+    exit_reachable: bool;
+    pred_edge_count: u64;
+}
+
+public data BlockParamPlanResult [copy] {
+    error_code: u8;
+    error_block: u32;
+    exit_param_mask: u64;
+}
+
+machine bit_mask_of(
+    slot: u32
+) -> u64 {
+    let shift: u64 = slot as u64;
+    match shift < 64u64 {
+        false -> 0u64,
+        true -> {
+            let lo: u64 = shift & 7u64;
+            let hi: u64 = shift >> 3u64;
+            let byte_bit: u64 = match lo {
+                0u64 -> 1u64,
+                1u64 -> 2u64,
+                2u64 -> 4u64,
+                3u64 -> 8u64,
+                4u64 -> 16u64,
+                5u64 -> 32u64,
+                6u64 -> 64u64,
+                _ -> 128u64
+            };
+            match hi {
+                0u64 -> byte_bit,
+                1u64 -> byte_bit * 256u64,
+                2u64 -> byte_bit * 65536u64,
+                3u64 -> byte_bit * 16777216u64,
+                4u64 -> byte_bit * 4294967296u64,
+                5u64 -> byte_bit * 1099511627776u64,
+                6u64 -> byte_bit * 281474976710656u64,
+                _ -> byte_bit * 72057594037927936u64
+            }
+        }
+    }
+}
+
+machine clear_bool_slice(
+    count: u64,
+    i: u64,
+    buf: @mutable [bool]
+) -> u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            buf[i] = false;
+            clear_bool_slice(count, i + 1u64, buf)
+        }
+    }
+}
+
+machine clear_u32_slice(
+    count: u64,
+    i: u64,
+    buf: @mutable [u32]
+) -> u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            buf[i] = 0u32;
+            clear_u32_slice(count, i + 1u64, buf)
+        }
+    }
+}
+
+data BfsEdgeState [copy] {
+    q_tail: u64;
+    exit_reachable: bool;
+}
+
+machine bfs_visit_target(
+    has_target: bool,
+    target: u64,
+    count: u64,
+    reachable: @mutable [bool],
+    queue: @mutable [u32],
+    st: BfsEdgeState
+) -> BfsEdgeState
+    requires count <= reachable.length
+    requires count <= queue.length
+    requires st.q_tail <= count
+{
+    match has_target {
+        false -> BfsEdgeState { q_tail: st.q_tail, exit_reachable: true },
+        true ->
+            match target < count && target < reachable.length {
+                false -> st,
+                true ->
+                    match reachable[target] {
+                        true -> st,
+                        false -> {
+                            reachable[target] = true;
+                            match st.q_tail < count && st.q_tail < queue.length && target <= 4294967295u64 {
+                                true -> {
+                                    queue[st.q_tail] = target as u32;
+                                    BfsEdgeState { q_tail: st.q_tail + 1u64, exit_reachable: st.exit_reachable }
+                                },
+                                false -> st
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine bfs_reach_loop(
+    head: u64,
+    tail: u64,
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @mutable [bool],
+    queue: @mutable [u32],
+    exit_reachable: bool
+) -> bool
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= queue.length
+    requires head <= tail
+    requires tail <= count
+    terminates by count - head
+{
+    transition head == tail {
+        true -> exit_reachable,
+        false -> {
+            let idx: u64 = queue[head] as u64;
+            let st0: BfsEdgeState = BfsEdgeState { q_tail: tail, exit_reachable: exit_reachable };
+            let st1: BfsEdgeState = match idx < count && idx < blocks.length {
+                false -> st0,
+                true -> {
+                    let blk: AssemblyBlockSpec = blocks[idx];
+                    let has_fall: bool = idx + 1u64 < count;
+                    let fall_idx: u64 = match has_fall {
+                        true -> idx + 1u64,
+                        false -> 0u64
+                    };
+                    let jump_idx: u64 = blk.jump_target as u64;
+                    match blk.exit_kind {
+                        0u8 -> bfs_visit_target(has_fall, fall_idx, count, reachable, queue, st0),
+                        1u8 -> bfs_visit_target(true, jump_idx, count, reachable, queue, st0),
+                        2u8 -> {
+                            let mid: BfsEdgeState = bfs_visit_target(true, jump_idx, count, reachable, queue, st0);
+                            match mid.q_tail <= count {
+                                true -> bfs_visit_target(has_fall, fall_idx, count, reachable, queue, mid),
+                                false -> mid
+                            }
+                        },
+                        _ -> st0
+                    }
+                }
+            };
+            let next_head: u64 = head + 1u64;
+            match next_head <= st1.q_tail && st1.q_tail <= count {
+                true -> bfs_reach_loop(next_head, st1.q_tail, count, blocks, reachable, queue, st1.exit_reachable),
+                false -> st1.exit_reachable
+            }
+        }
+    }
+}
+
+// Counts deduplicated incoming edges per target block from reachable blocks.
+// Note: each block has at most 2 outgoing edges (jump + fallthrough), so we
+// deduplicate the self-duplicate case where `jump_target == idx + 1`.
+machine count_preds_step(
+    idx: u64,
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_counts: @mutable [u32]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= pred_counts.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> count,
+        false -> {
+            match reachable[idx] {
+                false -> count_preds_step(idx + 1u64, count, blocks, reachable, pred_counts),
+                true -> {
+                    let blk: AssemblyBlockSpec = blocks[idx];
+                    let has_fall: bool = idx + 1u64 < count;
+                    let fall_idx: u64 = match has_fall {
+                        true -> idx + 1u64,
+                        false -> count
+                    };
+                    let jump_idx: u64 = blk.jump_target as u64;
+                    let _d1: u64 = match blk.exit_kind {
+                        0u8 ->
+                            match fall_idx < count && fall_idx < pred_counts.length && pred_counts[fall_idx] < 4294967295u32 {
+                                true -> {
+                                    pred_counts[fall_idx] = pred_counts[fall_idx] + 1u32;
+                                    1u64
+                                },
+                                false -> 0u64
+                            },
+                        1u8 ->
+                            match jump_idx < count && jump_idx < pred_counts.length && pred_counts[jump_idx] < 4294967295u32 {
+                                true -> {
+                                    pred_counts[jump_idx] = pred_counts[jump_idx] + 1u32;
+                                    1u64
+                                },
+                                false -> 0u64
+                            },
+                        2u8 -> {
+                            let _d2: u64 = match jump_idx < count && jump_idx < pred_counts.length && pred_counts[jump_idx] < 4294967295u32 {
+                                true -> {
+                                    pred_counts[jump_idx] = pred_counts[jump_idx] + 1u32;
+                                    1u64
+                                },
+                                false -> 0u64
+                            };
+                            match fall_idx < count && fall_idx != jump_idx && fall_idx < pred_counts.length && pred_counts[fall_idx] < 4294967295u32 {
+                                true -> {
+                                    pred_counts[fall_idx] = pred_counts[fall_idx] + 1u32;
+                                    1u64
+                                },
+                                false -> 0u64
+                            }
+                        },
+                        _ -> 0u64
+                    };
+                    count_preds_step(idx + 1u64, count, blocks, reachable, pred_counts)
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_preds(
+    idx: u64,
+    count: u64,
+    acc: u64,
+    pred_counts: @[u32],
+    pred_offsets: @mutable [u32],
+    cursors: @mutable [u32]
+) -> u64
+    requires count <= pred_counts.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= cursors.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            pred_offsets[count] = match acc <= 4294967295u64 {
+                true -> acc as u32,
+                false -> 4294967295u32
+            };
+            acc
+        },
+        false -> {
+            let off_u32: u32 = match acc <= 4294967295u64 {
+                true -> acc as u32,
+                false -> 4294967295u32
+            };
+            pred_offsets[idx] = off_u32;
+            cursors[idx] = off_u32;
+            let deg: u64 = pred_counts[idx] as u64;
+            let next_acc: u64 = match acc <= 1073741824u64 && deg <= 1073741824u64 {
+                true -> acc + deg,
+                false -> 2147483648u64
+            };
+            prefix_sum_preds(idx + 1u64, count, next_acc, pred_counts, pred_offsets, cursors)
+        }
+    }
+}
+
+machine push_pred_edge(
+    src_idx: u64,
+    dst_idx: u64,
+    count: u64,
+    cursors: @mutable [u32],
+    pred_nodes: @mutable [u32]
+) -> u64
+    requires count <= cursors.length
+{
+    match dst_idx < count && dst_idx < cursors.length && src_idx <= 4294967295u64 {
+        false -> 0u64,
+        true -> {
+            let pos: u64 = cursors[dst_idx] as u64;
+            match pos < pred_nodes.length && cursors[dst_idx] < 4294967295u32 {
+                true -> {
+                    pred_nodes[pos] = src_idx as u32;
+                    cursors[dst_idx] = cursors[dst_idx] + 1u32;
+                    1u64
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine scatter_preds_step(
+    idx: u64,
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    cursors: @mutable [u32],
+    pred_nodes: @mutable [u32]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= cursors.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> count,
+        false -> {
+            match reachable[idx] {
+                false -> scatter_preds_step(idx + 1u64, count, blocks, reachable, cursors, pred_nodes),
+                true -> {
+                    let blk: AssemblyBlockSpec = blocks[idx];
+                    let has_fall: bool = idx + 1u64 < count;
+                    let fall_idx: u64 = match has_fall {
+                        true -> idx + 1u64,
+                        false -> count
+                    };
+                    let jump_idx: u64 = blk.jump_target as u64;
+                    let _d3: u64 = match blk.exit_kind {
+                        0u8 -> push_pred_edge(idx, fall_idx, count, cursors, pred_nodes),
+                        1u8 -> push_pred_edge(idx, jump_idx, count, cursors, pred_nodes),
+                        2u8 -> {
+                            _ = push_pred_edge(idx, jump_idx, count, cursors, pred_nodes);
+                            match fall_idx != jump_idx {
+                                true -> push_pred_edge(idx, fall_idx, count, cursors, pred_nodes),
+                                false -> 0u64
+                            }
+                        },
+                        _ -> 0u64
+                    };
+                    scatter_preds_step(idx + 1u64, count, blocks, reachable, cursors, pred_nodes)
+                }
+            }
+        }
+    }
+}
+
+// Phase 1: Reachability from block 0 and flat CSR predecessor lists.
+public machine analyze_reachability(
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @mutable [bool],
+    queue: @mutable [u32],
+    pred_counts: @mutable [u32],
+    pred_offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    pred_nodes: @mutable [u32]
+) -> ReachabilitySummary
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= queue.length
+    requires count <= pred_counts.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= cursors.length
+{
+    _ = clear_bool_slice(count, 0u64, reachable);
+    _ = clear_u32_slice(count, 0u64, pred_counts);
+    match count == 0u64 {
+        true -> {
+            pred_offsets[0u64] = 0u32;
+            ReachabilitySummary { exit_reachable: false, pred_edge_count: 0u64 }
+        },
+        false -> {
+            reachable[0u64] = true;
+            queue[0u64] = 0u32;
+            let exit_reach: bool = bfs_reach_loop(0u64, 1u64, count, blocks, reachable, queue, false);
+            _ = count_preds_step(0u64, count, blocks, reachable, pred_counts);
+            let total_edges: u64 = prefix_sum_preds(0u64, count, 0u64, pred_counts, pred_offsets, cursors);
+            _ = scatter_preds_step(0u64, count, blocks, reachable, cursors, pred_nodes);
+            ReachabilitySummary { exit_reachable: exit_reach, pred_edge_count: total_edges }
+        }
+    }
+}
+
+machine push_preds_to_stack(
+    p_idx: u64,
+    p_end: u64,
+    pred_nodes: @[u32],
+    stack: @mutable [u32],
+    s_len: u64
+) -> u64
+    requires p_end <= pred_nodes.length
+    requires p_idx <= p_end
+    requires s_len <= stack.length
+    ensures result <= stack.length
+    terminates by p_end - p_idx
+{
+    transition p_idx == p_end {
+        true -> s_len,
+        false ->
+            match s_len < stack.length {
+                true -> {
+                    stack[s_len] = pred_nodes[p_idx];
+                    push_preds_to_stack(p_idx + 1u64, p_end, pred_nodes, stack, s_len + 1u64)
+                },
+                false -> s_len
+            }
+    }
+}
+
+machine rev_dfs_cycle(
+    target: u64,
+    count: u64,
+    budget: u64,
+    s_len: u64,
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    seen: @mutable [bool],
+    stack: @mutable [u32]
+) -> bool
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= seen.length
+    requires s_len <= stack.length
+    terminates by budget
+{
+    transition s_len == 0u64 || budget == 0u64 {
+        true -> false,
+        false -> {
+            let nxt: u64 = stack[s_len - 1u64] as u64;
+            let rem_len: u64 = s_len - 1u64;
+            match nxt == target {
+                true -> true,
+                false ->
+                    match nxt < count && nxt < seen.length && nxt < pred_offsets.length - 1u64 {
+                        false -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
+                        true ->
+                            match seen[nxt] {
+                                true -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
+                                false -> {
+                                    seen[nxt] = true;
+                                    let ps: u64 = pred_offsets[nxt] as u64;
+                                    let pe: u64 = pred_offsets[nxt + 1u64] as u64;
+                                    let next_len: u64 = match ps <= pe && pe <= pred_nodes.length {
+                                        true -> push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len),
+                                        false -> rem_len
+                                    };
+                                    match next_len <= stack.length {
+                                        true -> rev_dfs_cycle(target, count, budget - 1u64, next_len, pred_offsets, pred_nodes, seen, stack),
+                                        false -> false
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_unranked_loops(
+    idx: u64,
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    seen: @mutable [bool],
+    stack: @mutable [u32]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= seen.length
+    requires idx <= count
+    ensures result <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> count,
+        false ->
+            match !reachable[idx] || blocks[idx].has_ranking {
+                true -> scan_unranked_loops(idx + 1u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack),
+                false -> {
+                    _ = clear_bool_slice(count, 0u64, seen);
+                    let ps: u64 = pred_offsets[idx] as u64;
+                    let pe: u64 = pred_offsets[idx + 1u64] as u64;
+                    let init_len: u64 = match ps <= pe && pe <= pred_nodes.length {
+                        true -> push_preds_to_stack(ps, pe, pred_nodes, stack, 0u64),
+                        false -> 0u64
+                    };
+                    let cyclic: bool = match init_len <= stack.length {
+                        true -> rev_dfs_cycle(idx, count, 1024u64, init_len, pred_offsets, pred_nodes, seen, stack),
+                        false -> false
+                    };
+                    match cyclic {
+                        true -> idx,
+                        false -> scan_unranked_loops(idx + 1u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
+                    }
+                }
+            }
+    }
+}
+
+// Phase 1b: Under `Termination::Promised`, returns the lowest-index reachable
+// block on a cycle that lacks `has_ranking`, or `count` if all loops are ranked.
+public machine find_unranked_loop_block(
+    count: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    seen: @mutable [bool],
+    stack: @mutable [u32]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= seen.length
+    ensures result <= count
+{
+    scan_unranked_loops(0u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
+}
+
+machine transfer_out(
+    in_mask: u64,
+    gen_mask: u64,
+    kill_mask: u64,
+    scratch_mask: u64
+) -> u64 {
+    let keep: u64 = in_mask & (18446744073709551615u64 ^ (kill_mask & scratch_mask));
+    (keep | (gen_mask & scratch_mask)) & scratch_mask
+}
+
+machine init_must_init_step(
+    idx: u64,
+    count: u64,
+    scratch_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= in_init.length
+    requires count <= out_init.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> count,
+        false -> {
+            match reachable[idx] {
+                false -> {
+                    in_init[idx] = 0u64;
+                    out_init[idx] = 0u64;
+                    init_must_init_step(idx + 1u64, count, scratch_mask, blocks, reachable, in_init, out_init)
+                },
+                true -> {
+                    let init_val: u64 = match idx == 0u64 {
+                        true -> 0u64,
+                        false -> scratch_mask
+                    };
+                    in_init[idx] = init_val;
+                    let blk: AssemblyBlockSpec = blocks[idx];
+                    out_init[idx] = transfer_out(init_val, blk.gen_mask, blk.kill_mask, scratch_mask);
+                    init_must_init_step(idx + 1u64, count, scratch_mask, blocks, reachable, in_init, out_init)
+                }
+            }
+        }
+    }
+}
+
+machine intersect_preds(
+    p_idx: u64,
+    p_end: u64,
+    count: u64,
+    acc: u64,
+    pred_nodes: @[u32],
+    out_init: @[u64]
+) -> u64
+    requires p_end <= pred_nodes.length
+    requires p_idx <= p_end
+    requires count <= out_init.length
+    terminates by p_end - p_idx
+{
+    transition p_idx == p_end {
+        true -> acc,
+        false -> {
+            let p: u64 = pred_nodes[p_idx] as u64;
+            let next_acc: u64 = match p < count && p < out_init.length {
+                true -> acc & out_init[p],
+                false -> acc
+            };
+            intersect_preds(p_idx + 1u64, p_end, count, next_acc, pred_nodes, out_init)
+        }
+    }
+}
+
+machine must_init_round(
+    idx: u64,
+    count: u64,
+    scratch_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64],
+    changed: bool
+) -> bool
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= in_init.length
+    requires count <= out_init.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> changed,
+        false ->
+            match !reachable[idx] {
+                true -> must_init_round(idx + 1u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init, changed),
+                false -> {
+                    let ps: u64 = pred_offsets[idx] as u64;
+                    let pe: u64 = pred_offsets[idx + 1u64] as u64;
+                    let next_in: u64 = match ps < pe && pe <= pred_nodes.length && ps < pred_nodes.length && ps + 1u64 <= pe {
+                        false -> 0u64,
+                        true -> {
+                            let first_p: u64 = pred_nodes[ps] as u64;
+                            let init_m: u64 = match first_p < count && first_p < out_init.length {
+                                true -> out_init[first_p],
+                                false -> 0u64
+                            };
+                            intersect_preds(ps + 1u64, pe, count, init_m, pred_nodes, out_init)
+                        }
+                    };
+                    match next_in != in_init[idx] {
+                        true -> {
+                            in_init[idx] = next_in;
+                            let blk: AssemblyBlockSpec = blocks[idx];
+                            out_init[idx] = transfer_out(next_in, blk.gen_mask, blk.kill_mask, scratch_mask);
+                            must_init_round(idx + 1u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init, true)
+                        },
+                        false -> must_init_round(idx + 1u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init, changed)
+                    }
+                }
+            }
+    }
+}
+
+machine must_init_fixpoint(
+    budget: u64,
+    count: u64,
+    scratch_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= in_init.length
+    requires count <= out_init.length
+    terminates by budget
+{
+    transition budget == 0u64 {
+        true -> 0u64,
+        false ->
+            match count <= 1u64 {
+                true -> 1u64,
+                false -> {
+                    let changed: bool = must_init_round(1u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init, false);
+                    match changed {
+                        false -> 1u64,
+                        true -> must_init_fixpoint(budget - 1u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init)
+                    }
+                }
+            }
+    }
+}
+
+// Phase 2: Bitset must-initialization dataflow for scratch registers.
+public machine compute_must_init_dataflow(
+    count: u64,
+    scratch_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    in_init: @mutable [u64],
+    out_init: @mutable [u64]
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires pred_offsets.length > 0u64
+    requires count <= pred_offsets.length - 1u64
+    requires count <= in_init.length
+    requires count <= out_init.length
+{
+    let _: u64 = init_must_init_step(0u64, count, scratch_mask, blocks, reachable, in_init, out_init);
+    must_init_fixpoint(128u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init)
+}
+
+machine collect_written_outer_step(
+    idx: u64,
+    count: u64,
+    scratch_mask: u64,
+    outer_scalar_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    acc: u64
+) -> u64
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> acc,
+        false -> {
+            let add: u64 = match reachable[idx] {
+                true -> blocks[idx].written_outer_mask & outer_scalar_mask & (18446744073709551615u64 ^ scratch_mask),
+                false -> 0u64
+            };
+            collect_written_outer_step(idx + 1u64, count, scratch_mask, outer_scalar_mask, blocks, reachable, acc | add)
+        }
+    }
+}
+
+machine plan_params_step(
+    idx: u64,
+    count: u64,
+    scratch_mask: u64,
+    immutable_param_mask: u64,
+    written_outer: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    in_init: @[u64],
+    out_param_masks: @mutable [u64]
+) -> BlockParamPlanResult
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= in_init.length
+    requires count <= out_param_masks.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> BlockParamPlanResult {
+                error_code: 0u8,
+                error_block: 0u32,
+                exit_param_mask: written_outer
+            },
+        false ->
+            match !reachable[idx] {
+                true -> {
+                    out_param_masks[idx] = 0u64;
+                    plan_params_step(idx + 1u64, count, scratch_mask, immutable_param_mask, written_outer, blocks, reachable, in_init, out_param_masks)
+                },
+                false -> {
+                    let blk: AssemblyBlockSpec = blocks[idx];
+                    let init_m: u64 = in_init[idx];
+                    let base_params: u64 = written_outer | init_m;
+                    let missing_req_scratch: u64 = match blk.has_requires {
+                        true -> (blk.requires_mask & scratch_mask) & (18446744073709551615u64 ^ base_params),
+                        false -> 0u64
+                    };
+                    match missing_req_scratch != 0u64 {
+                        true ->
+                            BlockParamPlanResult {
+                                error_code: 1u8,
+                                error_block: match idx <= 4294967295u64 {
+                                    true -> idx as u32,
+                                    false -> 4294967295u32
+                                },
+                                exit_param_mask: 0u64
+                            },
+                        false -> {
+                            let req_mutable_non_scratch: u64 = match blk.has_requires {
+                                true -> blk.requires_mask & (18446744073709551615u64 ^ immutable_param_mask),
+                                false -> 0u64
+                            };
+                            let with_req: u64 = base_params | req_mutable_non_scratch;
+                            // Terminal Psi requires at least one runtime argument on edges
+                            // entering a block with a `ScalarBlockInvariant`.
+                            let with_fallback: u64 = match blk.has_requires && with_req == 0u64 && !blk.has_field_requires {
+                                true -> blk.requires_mask,
+                                false -> with_req
+                            };
+                            let rank_bit: u64 = match blk.has_ranking {
+                                true -> bit_mask_of(blk.rank_slot),
+                                false -> 0u64
+                            };
+                            let uninit_rank_scratch: bool = blk.has_ranking && ((rank_bit & scratch_mask) != 0u64) && ((rank_bit & init_m) == 0u64);
+                            match uninit_rank_scratch {
+                                true ->
+                                    BlockParamPlanResult {
+                                        error_code: 2u8,
+                                        error_block: match idx <= 4294967295u64 {
+                                            true -> idx as u32,
+                                            false -> 4294967295u32
+                                        },
+                                        exit_param_mask: 0u64
+                                    },
+                                false -> {
+                                    out_param_masks[idx] = with_fallback | rank_bit;
+                                    plan_params_step(
+                                        idx + 1u64,
+                                        count,
+                                        scratch_mask,
+                                        immutable_param_mask,
+                                        written_outer,
+                                        blocks,
+                                        reachable,
+                                        in_init,
+                                        out_param_masks
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Phases 3-4: Collect written outer scalars and plan per-block parameter masks.
+public machine plan_block_params(
+    count: u64,
+    scratch_mask: u64,
+    outer_scalar_mask: u64,
+    immutable_param_mask: u64,
+    blocks: @[AssemblyBlockSpec],
+    reachable: @[bool],
+    in_init: @[u64],
+    out_param_masks: @mutable [u64]
+) -> BlockParamPlanResult
+    requires count <=
+    blocks.length
+    requires count <= reachable.length
+    requires count <= in_init.length
+    requires count <= out_param_masks.length
+{
+    let written_outer: u64 = collect_written_outer_step(0u64, count, scratch_mask, outer_scalar_mask, blocks, reachable, 0u64);
+    plan_params_step(0u64, count, scratch_mask, immutable_param_mask, written_outer, blocks, reachable, in_init, out_param_masks)
+}
