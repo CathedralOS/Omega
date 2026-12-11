@@ -506,7 +506,13 @@ impl Denotation {
                     let rev_target = self.id(self.two, cr, cl);
                     if !self.ctx_has_type(&ctx, target)
                         && !self.ctx_has_type(&ctx, rev_target)
-                        && let Some(tev) = self.transitivity_evidence(at, aev, bt, bev, target)
+                        && let Some(tev) = self.transitivity_evidence(
+                            first_equality_type,
+                            aev,
+                            second_equality_type,
+                            bev,
+                            target,
+                        )
                     {
                         ctx.push((target, tev));
                         changed = true;
