@@ -76,7 +76,9 @@ public data WorkerPoolState {
     ticket_pad4: u64;
     ticket_pad5: u64;
     ticket_pad6: u64;
-    ticket_pad7: u64;
+    // Slice workers poll this epoch while the coordinator fills the descriptor.
+    // Ticket dispatch uses next_ticket in a different pool mode.
+    dispatch_epoch: AtomicU64;
     ticket_pad8: u64;
     ticket_pad9: u64;
     ticket_pad10: u64;
@@ -112,7 +114,8 @@ public data WorkerPoolState {
     accum_pad4: u64;
     accum_pad5: u64;
     accum_pad6: u64;
-    accum_pad7: u64;
+    // Slice completion and ticket reduction use different pool modes.
+    completed_shards: AtomicU64;
     accum_pad8: u64;
     accum_pad9: u64;
     accum_pad10: u64;
@@ -127,7 +130,6 @@ public data WorkerPoolState {
     // The dispatch epoch publishes the descriptor. The last shard completion
     // releases all output writes before the coordinator clears the descriptor.
     dispatch_lock: AtomicU64;
-    dispatch_epoch: AtomicU64;
     slice_worker_count: AtomicU64;
     weights_addr: AtomicU64;
     weights_len: AtomicU64;
@@ -136,7 +138,6 @@ public data WorkerPoolState {
     output_addr: AtomicU64;
     output_len: AtomicU64;
     shard_count: AtomicU64;
-    completed_shards: AtomicU64;
 }
 
 // Custom per-ticket task callback executed by `WorkerPool` task workers
