@@ -13,17 +13,17 @@ fn integer_values_equal(lhs: IntegerValue, rhs: IntegerValue) -> bool {
     }
 }
 
-fn u128_naf_weight(n: u128) -> usize {
-    if n == 0 {
+fn u128_naf_weight(magnitude: u128) -> usize {
+    if magnitude == 0 {
         return 0;
     }
-    let total_bits = (u128::BITS - n.leading_zeros()) as usize;
+    let total_bits = (u128::BITS - magnitude.leading_zeros()) as usize;
     let mut weight = 0usize;
     let mut carry = 0u8;
     let mut bit_index = 0usize;
     while bit_index < total_bits || carry != 0 {
         let bit = if bit_index < 128 {
-            ((n >> bit_index) & 1) as u8
+            ((magnitude >> bit_index) & 1) as u8
         } else {
             0
         };
@@ -33,7 +33,7 @@ fn u128_naf_weight(n: u128) -> usize {
         } else {
             weight += 1;
             carry = if bit_index + 1 < 128 {
-                ((n >> (bit_index + 1)) & 1) as u8
+                ((magnitude >> (bit_index + 1)) & 1) as u8
             } else {
                 0
             };
@@ -661,8 +661,9 @@ impl Denotation {
         if lo >= hi {
             return Ok(None);
         }
-        if let (Some(lv), Some(hv)) = (integer_value_of(lo), integer_value_of(hi)) {
-            return self.literal_order(lv, hv).map(Some);
+        if let (Some(lower_value), Some(upper_value)) = (integer_value_of(lo), integer_value_of(hi))
+        {
+            return self.literal_order(lower_value, upper_value).map(Some);
         }
         if !lo.is_negative() {
             return self.positive_order_big(lo, hi).map(Some);
@@ -673,38 +674,57 @@ impl Denotation {
             let zero = self.binary_term(false, 0)?;
             let neg_fn = self.constant(core.int_neg);
             let neg_zero = self.constant(order.int_negate_zero);
-            let pos = lo.abs();
-            let pos_t = self.math_literal(pos.clone())?;
-            let z_lt_p = self.zero_less_than_positive_big(&pos)?;
-            let raw = self.arena.apply_arguments(neg_ord, &[zero, pos_t, z_lt_p]);
-            let neg_p = self.app(neg_fn, pos_t);
-            let neg_z = self.app(neg_fn, zero);
+            let lower_magnitude = lo.abs();
+            let lower_magnitude_term = self.math_literal(lower_magnitude.clone())?;
+            let zero_less_than_magnitude = self.zero_less_than_positive_big(&lower_magnitude)?;
+            let negated_order_evidence = self.arena.apply_arguments(
+                neg_ord,
+                &[zero, lower_magnitude_term, zero_less_than_magnitude],
+            );
+            let negated_magnitude = self.app(neg_fn, lower_magnitude_term);
+            let negated_zero = self.app(neg_fn, zero);
             return self
-                .ord_subst(true, false, neg_z, zero, neg_p, neg_zero, raw)
+                .ord_subst(
+                    true,
+                    false,
+                    negated_zero,
+                    zero,
+                    negated_magnitude,
+                    neg_zero,
+                    negated_order_evidence,
+                )
                 .map(Some);
         }
         if !hi.is_negative() {
             let zero = self.binary_term(false, 0)?;
-            let z = BigInt::zero();
-            let Some(lo_lt_z) = self.big_lt_numeral(lo, &z)? else {
+            let zero_value = BigInt::zero();
+            let Some(lower_less_than_zero) = self.big_lt_numeral(lo, &zero_value)? else {
                 return Ok(None);
             };
-            let z_lt_hi = self.zero_less_than_positive_big(hi)?;
-            let lt = self.math_literal(lo.clone())?;
-            let ht = self.math_literal(hi.clone())?;
+            let zero_less_than_upper = self.zero_less_than_positive_big(hi)?;
+            let lower_term = self.math_literal(lo.clone())?;
+            let upper_term = self.math_literal(hi.clone())?;
             return self
-                .ord_trans(true, true, lt, zero, ht, lo_lt_z, z_lt_hi)
+                .ord_trans(
+                    true,
+                    true,
+                    lower_term,
+                    zero,
+                    upper_term,
+                    lower_less_than_zero,
+                    zero_less_than_upper,
+                )
                 .map(Some);
         }
         let hi_abs = hi.abs();
         let lo_abs = lo.abs();
         let hi_abs_t = self.math_literal(hi_abs.clone())?;
         let lo_abs_t = self.math_literal(lo_abs.clone())?;
-        let abs_lt = self.positive_order_big(&hi_abs, &lo_abs)?;
-        Ok(Some(
-            self.arena
-                .apply_arguments(neg_ord, &[hi_abs_t, lo_abs_t, abs_lt]),
-        ))
+        let absolute_order_evidence = self.positive_order_big(&hi_abs, &lo_abs)?;
+        Ok(Some(self.arena.apply_arguments(
+            neg_ord,
+            &[hi_abs_t, lo_abs_t, absolute_order_evidence],
+        )))
     }
 
     /// Prove `lo <= hi` for arbitrary-precision `BigInt` numerals without assumptions.
