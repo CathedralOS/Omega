@@ -1,0 +1,8 @@
+use value_foundations_test.omg as vftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_value_foundations" };
+    _ = builder.tests.group::<|vftest|::ValueFoundationsTests::run>();
+}
