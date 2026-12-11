@@ -326,3 +326,58 @@ public machine test_recovery_usage_framing_and_decimal_parser()
     // Missing exact "end\n" rejected.
     assert_true(|hd|::recover_decisions_framing(314u64, 2u64, 77u64, 77u64, 115u64, 2u64, @decs, false, limits, 128u64).status == |hd|::ERR_INVALID_FRAMING);
 }
+
+public machine test_direct_hex_digest_and_decimal_formatting()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap
+{
+    let raw: [u8; 32] = [
+        0u8,
+        10u8,
+        255u8,
+        18u8,
+        52u8,
+        86u8,
+        120u8,
+        154u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        16u8,
+        17u8,
+        32u8,
+        48u8,
+        64u8,
+        80u8,
+        96u8,
+        112u8,
+        128u8,
+        144u8,
+        160u8,
+        176u8,
+        192u8,
+        208u8,
+        254u8
+    ];
+    mutable hex_out: [u8; 64];
+    let hex_len: u64 = |hd|::format_hex_digest(@raw, @mutable hex_out);
+    assert_true(hex_len == 64u64);
+    assert_true(hex_out[0u64] == 48u8 && hex_out[1u64] == 48u8); // "00"
+    assert_true(hex_out[2u64] == 48u8 && hex_out[3u64] == 97u8); // "0a"
+    assert_true(hex_out[4u64] == 102u8 && hex_out[5u64] == 102u8); // "ff"
+    assert_true(hex_out[62u64] == 102u8 && hex_out[63u64] == 101u8); // "fe"
+
+    mutable dec_out: [u8; 20];
+    let len0: u64 = |hd|::format_u64_decimal(0u64, @mutable dec_out);
+    assert_true(len0 == 1u64 && dec_out[0u64] == 48u8);
+
+    let len65536: u64 = |hd|::format_u64_decimal(65536u64, @mutable dec_out);
+    assert_true(len65536 == 5u64);
+    assert_true(dec_out[0u64] == 54u8 && dec_out[1u64] == 53u8 && dec_out[2u64] == 53u8 && dec_out[3u64] == 51u8 && dec_out[4u64] == 54u8);
+}
