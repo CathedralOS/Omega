@@ -57,7 +57,7 @@ pub(super) fn padded_function_byte_count(
     }
 }
 
-pub(super) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
+pub(crate) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
     const NOPS: [&[u8]; 9] = [
         &[0x90],
         &[0x66, 0x90],

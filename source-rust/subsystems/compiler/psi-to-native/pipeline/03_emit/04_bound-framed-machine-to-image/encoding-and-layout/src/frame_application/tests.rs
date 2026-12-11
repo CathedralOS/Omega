@@ -1291,9 +1291,192 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
     assert!(row.bytes.is_empty());
     let controls = fixture_controls(&source, physical());
     let resolved_controls = crate::pgo_layout::ResolvedControls::unchanged(controls[0].clone());
-    let origins = [super::branch_origins(&source.functions[0], &resolved_controls)];
+    let origins = [super::branch_origins(
+        &source.functions[0],
+        &resolved_controls,
+    )];
     check_published_branch_bytes(&placed.fragments, &origins, machine, row);
     let mut forged = placed.clone();
     forged.fragments.functions[0].blocks[1].offset += 1;
     assert!(validate_frame_protocol_application(&source, &protocol, physical(), &forged).is_err());
+}
+
+#[test]
+fn x86_64_loop_header_aligns_to_16_bytes_with_canonical_nops() {
+    let mut source = source_plan();
+    let function = &mut source.functions[0];
+    let b1 = SelectedBlockId(1);
+    let b2 = SelectedBlockId(2);
+    let b3 = SelectedBlockId(3);
+
+    let mut ret = function.blocks[0].instructions.pop().unwrap();
+    let mut entry_row = function.blocks[0].instructions.pop().unwrap();
+    entry_row.internal_machine_fixup = None;
+    entry_row.control = FunctionFragmentControlProvenance::None;
+    entry_row.alternative = MachineAlternativeKey {
+        family: MachineAlternativeFamily::CopyI64,
+        variant: 0,
+    };
+    entry_row.bytes = vec![0x48, 0x89, 0xc1]; // `mov %rax, %rcx` (3 bytes)
+    entry_row.offset = 0;
+
+    let jump_alt = MachineAlternativeKey {
+        family: MachineAlternativeFamily::Jump,
+        variant: 0,
+    };
+    let jump_enc = isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, 0).unwrap();
+    let elided_jump = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(20),
+        alternative: jump_alt,
+        offset: 3,
+        bytes: Vec::new(),
+        branch: Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+            machine_code::ResolvedJumpEvidence {
+                source_block: b1,
+                target_edge: Some(EdgeId::new(2).unwrap()),
+                target_block: b2,
+                target_offset: 3,
+                byte_displacement: 0,
+                decoded_effects: jump_enc.footprint().encoded.clone(),
+            },
+        ))),
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control: FunctionFragmentControlProvenance::Jump {
+            successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
+                role: selected_instructions::SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(2).unwrap()),
+                block: b2,
+                source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                bindings: vec![],
+                work: vec![],
+            }),
+        },
+    };
+
+    // B2 (loop header): `sub $1, %rcx` (4 bytes) + `jne B2` (2-byte short rel8, falls through to B3).
+    let loop_body = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(21),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::CopyI64,
+            variant: 0,
+        },
+        offset: 3,
+        bytes: vec![0x48, 0x83, 0xe9, 0x01],
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control: FunctionFragmentControlProvenance::None,
+    };
+    let cond_alt = MachineAlternativeKey {
+        family: MachineAlternativeFamily::ConditionalBranchNonZero,
+        variant: 0,
+    };
+    let cond_enc =
+        isa_x86_64::encode_x86_64_selected_short_nonzero_branch_form(physical(), cond_alt, -6)
+            .unwrap();
+    let back_branch = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(22),
+        alternative: cond_alt,
+        offset: 7,
+        bytes: cond_enc.bytes().to_vec(),
+        branch: Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: machine_code::FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+                source_block: b2,
+                when_taken_edge: Some(EdgeId::new(3).unwrap()),
+                when_taken_block: b2,
+                when_taken_offset: 3,
+                when_fallthrough_edge: Some(EdgeId::new(4).unwrap()),
+                when_fallthrough_block: b3,
+                when_fallthrough_offset: 9,
+                byte_displacement: -6,
+                decoded_effects: cond_enc.footprint().encoded.clone(),
+                decoded_register_reads: cond_enc.footprint().register_reads.clone(),
+            },
+        ))),
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: SelectedInstructionProvenance::default(),
+        control: FunctionFragmentControlProvenance::None,
+    };
+
+    ret.offset = 9;
+    let mut all_bytes = Vec::new();
+    all_bytes.extend_from_slice(&entry_row.bytes);
+    all_bytes.extend_from_slice(&loop_body.bytes);
+    all_bytes.extend_from_slice(&back_branch.bytes);
+    all_bytes.extend_from_slice(&ret.bytes);
+
+    function.bytes = all_bytes;
+    function.byte_count = function.bytes.len() as u64;
+    function.blocks = vec![
+        FunctionFragmentBlockSpan {
+            block: b1,
+            offset: 0,
+            byte_count: 3,
+            instructions: vec![entry_row, elided_jump],
+        },
+        FunctionFragmentBlockSpan {
+            block: b2,
+            offset: 3,
+            byte_count: 6,
+            instructions: vec![loop_body, back_branch],
+        },
+        FunctionFragmentBlockSpan {
+            block: b3,
+            offset: 9,
+            byte_count: ret.bytes.len() as u64,
+            instructions: vec![ret],
+        },
+    ];
+
+    let machine = function.machine;
+    let protocol = protocol(machine);
+    let placed = apply_frame_protocol_to_fragments(&source, &protocol, physical()).unwrap();
+    validate_frame_protocol_application(&source, &protocol, physical(), &placed).unwrap();
+
+    let fragment = &placed.fragments.functions[0];
+    let b1_end = fragment.blocks[0].offset + fragment.blocks[0].byte_count;
+    let b2_off = fragment.blocks[1].offset;
+    let b2_end = b2_off + fragment.blocks[1].byte_count;
+    let b3_off = fragment.blocks[2].offset;
+
+    // Loop header B2 is 16-byte aligned with canonical multi-byte NOP padding.
+    assert_eq!(b2_off % 16, 0);
+    let pad_len = (b2_off - b1_end) as usize;
+    assert!(pad_len > 0 && pad_len < 16);
+    let mut expected_pad = Vec::new();
+    crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad_len);
+    assert_eq!(
+        &fragment.bytes[b1_end as usize..b2_off as usize],
+        expected_pad.as_slice()
+    );
+
+    // Forward-only exit block B3 is NOT padded.
+    assert_eq!(b3_off, b2_end);
+
+    // Backward branch targets aligned B2 with exact PC-relative displacement.
+    let back_row = &fragment.blocks[1].instructions[1];
+    let Some(FunctionFragmentBranchEvidence::Conditional(cond)) = back_row.branch.as_deref() else {
+        panic!("expected conditional back-edge");
+    };
+    assert_eq!(cond.when_taken_offset, b2_off);
+    assert_eq!(cond.when_fallthrough_offset, b3_off);
+    assert_eq!(
+        cond.byte_displacement,
+        -(fragment.blocks[1].byte_count as i64)
+    );
+
+    // Tampering with a padding byte must fail validation closed.
+    let mut tampered = placed.clone();
+    tampered.fragments.functions[0].bytes[b1_end as usize] ^= 0xff;
+    assert!(
+        validate_frame_protocol_application(&source, &protocol, physical(), &tampered).is_err()
+    );
 }
