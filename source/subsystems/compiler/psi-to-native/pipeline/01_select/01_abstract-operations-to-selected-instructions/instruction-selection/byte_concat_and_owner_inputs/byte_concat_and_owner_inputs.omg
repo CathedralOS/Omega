@@ -1,0 +1,236 @@
+// 1:1 port of instruction-selection byte concatenation & byte owner view inputs
+// (`selection/inputs/bytes/{byte_concatenation_input.rs,byte_owner_input.rs}`).
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const OPERAND_WHOLE: u64 = 0u64;
+public const OPERAND_FIELD: u64 = 1u64;
+
+public const OWNER_SRC_PLACEMENT: u64 = 0u64;
+public const OWNER_SRC_BLOCK_PARAM: u64 = 1u64;
+public const OWNER_SRC_STRUCTURAL_HOME: u64 = 2u64;
+public const OWNER_SRC_OTHER: u64 = 3u64;
+
+public data ByteOwnerOpResult [copy] {
+    place_id: u64;
+    structural_type: u64;
+    is_concat_or_call: bool;
+    is_unrestricted: bool;
+    has_quals_or_claims: bool;
+}
+
+public data ByteOwnerParam [copy] {
+    place_id: u64;
+    structural_type: u64;
+    is_unrestricted: bool;
+    has_projected_quals: bool;
+}
+
+public data TypeLookupResult [copy] {
+    found: bool;
+    structural_type: u64;
+}
+
+public data ConcatOperandSpec [copy] {
+    kind: u64;
+    source_place: u64;
+    access: u64;
+    readable: bool;
+    is_byte_sequence: bool;
+    field_offset_valid: bool;
+}
+
+public data ConcatCapacityResult [copy] {
+    valid: bool;
+    capacity: u64;
+}
+
+public data ByteOwnerViewHeaderSpec [copy] {
+    use_cut_found: bool;
+    semantic_access: u64;
+    target_access: u64;
+    semantic_place: u64;
+    target_place: u64;
+    paths_match: bool;
+    has_fixed_array_length: bool;
+    has_element_stride: bool;
+    is_borrowed_ref_shape: bool;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+}
+
+public data ByteOwnerSourceCheckSpec [copy] {
+    source_kind: u64;
+    unique_match: bool;
+    target_matches: bool;
+    is_entry_block: bool;
+    is_unrestricted: bool;
+    access: u64;
+    declares_block_param: bool;
+    backing_matches: bool;
+    producer_before_cut: bool;
+}
+
+machine is_bounded_owned_indexed(
+    table: @[bool],
+    type_id: u64
+) -> bool {
+    match type_id < table.length {
+        true -> table[type_id],
+        false -> false
+    }
+}
+
+machine find_owned_type_loop(
+    ops: @[ByteOwnerOpResult],
+    type_is_bounded_owned: @[bool],
+    idx: u64,
+    place: u64,
+    found_count: u64,
+    found_type: u64
+) -> TypeLookupResult
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx >= ops.length {
+        true -> TypeLookupResult { found: found_count == 1u64, structural_type: found_type },
+        false -> {
+            let op: ByteOwnerOpResult = ops[idx];
+            let matches_row: bool = op.is_concat_or_call && op.place_id == place && op.is_unrestricted && !op.has_quals_or_claims && is_bounded_owned_indexed(
+                type_is_bounded_owned,
+                op.structural_type
+            );
+            match matches_row {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_owned_type_loop(ops, type_is_bounded_owned, idx + 1u64, place, 1u64, op.structural_type),
+                        false -> TypeLookupResult { found: false, structural_type: 0u64 }
+                    },
+                false -> find_owned_type_loop(ops, type_is_bounded_owned, idx + 1u64, place, found_count, found_type)
+            }
+        }
+    }
+}
+
+public machine find_owned_byte_seq_type(
+    ops: @[ByteOwnerOpResult],
+    type_is_bounded_owned: @[bool],
+    place: u64
+) -> TypeLookupResult {
+    find_owned_type_loop(ops, type_is_bounded_owned, 0u64, place, 0u64, 0u64)
+}
+
+machine find_param_layout_loop(
+    params: @[ByteOwnerParam],
+    type_is_bounded_owned: @[bool],
+    idx: u64,
+    place: u64,
+    found_count: u64,
+    found_valid: bool,
+    found_type: u64
+) -> TypeLookupResult
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true -> TypeLookupResult {
+                found: found_count == 1u64 && found_valid,
+                structural_type: found_type
+            },
+        false -> {
+            let p: ByteOwnerParam = params[idx];
+            match p.place_id == place {
+                true ->
+                    match found_count == 0u64 {
+                        true -> {
+                            let ok: bool = p.is_unrestricted && !p.has_projected_quals && is_bounded_owned_indexed(type_is_bounded_owned, p.structural_type);
+                            find_param_layout_loop(params, type_is_bounded_owned, idx + 1u64, place, 1u64, ok, p.structural_type)
+                        },
+                        false -> TypeLookupResult { found: false, structural_type: 0u64 }
+                    },
+                false -> find_param_layout_loop(params, type_is_bounded_owned, idx + 1u64, place, found_count, found_valid, found_type)
+            }
+        }
+    }
+}
+
+public machine find_owner_layout_type(
+    ops: @[ByteOwnerOpResult],
+    params: @[ByteOwnerParam],
+    type_is_bounded_owned: @[bool],
+    place: u64
+) -> TypeLookupResult {
+    let from_op: TypeLookupResult = find_owned_byte_seq_type(ops, type_is_bounded_owned, place);
+    match from_op.found {
+        true -> from_op,
+        false -> find_param_layout_loop(params, type_is_bounded_owned, 0u64, place, 0u64, false, 0u64)
+    }
+}
+
+machine validate_concat_operand(
+    result_place: u64,
+    op: ConcatOperandSpec
+) -> bool {
+    match op.source_place == result_place {
+        true -> false,
+        false ->
+            match op.kind == OPERAND_WHOLE {
+                true -> op.access != ACCESS_WRITE_ONLY_BORROW && op.readable && op.is_byte_sequence,
+                false ->
+                    match op.kind == OPERAND_FIELD {
+                        true -> op.access == ACCESS_SHARED_BORROW && op.field_offset_valid,
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine validate_concatenation_capacity(
+    has_scalar_result: bool,
+    is_unrestricted: bool,
+    has_quals_or_claims: bool,
+    declares_result: bool,
+    is_bounded_owned: bool,
+    capacity: u64,
+    result_place: u64,
+    left: ConcatOperandSpec,
+    right: ConcatOperandSpec
+) -> ConcatCapacityResult {
+    let ok: bool = !has_scalar_result && is_unrestricted && !has_quals_or_claims && declares_result && is_bounded_owned && capacity <= 4294967287u64
+        && validate_concat_operand(result_place, left) && validate_concat_operand(result_place, right);
+    match ok {
+        true -> ConcatCapacityResult { valid: true, capacity: capacity },
+        false -> ConcatCapacityResult { valid: false, capacity: 0u64 }
+    }
+}
+
+public machine validate_byte_owner_view_header(
+    spec: ByteOwnerViewHeaderSpec
+) -> bool {
+    let reading_borrow: bool = spec.semantic_access == ACCESS_SHARED_BORROW || spec.semantic_access == ACCESS_MUTABLE_BORROW;
+    spec.use_cut_found && reading_borrow && spec.target_place == spec.semantic_place && spec.target_access == spec.semantic_access && spec.paths_match
+        && !spec.has_fixed_array_length && !spec.has_element_stride && spec.is_borrowed_ref_shape && spec.shape_byte_size == 16u64 && spec.shape_alignment == 8u64
+}
+
+public machine validate_byte_owner_source(
+    spec: ByteOwnerSourceCheckSpec
+) -> bool {
+    let owned_or_borrowed: bool = spec.access == ACCESS_OWNED || spec.access == ACCESS_SHARED_BORROW || spec.access == ACCESS_MUTABLE_BORROW;
+    match spec.source_kind == OWNER_SRC_PLACEMENT {
+        true -> spec.unique_match && spec.target_matches && spec.is_unrestricted && owned_or_borrowed,
+        false ->
+            match spec.source_kind == OWNER_SRC_BLOCK_PARAM {
+                true ->
+                    !spec.is_entry_block && spec.unique_match && spec.target_matches && spec.is_unrestricted && owned_or_borrowed && spec.declares_block_param
+                        && spec.backing_matches,
+                false ->
+                    match spec.source_kind == OWNER_SRC_STRUCTURAL_HOME {
+                        true -> spec.target_matches && spec.producer_before_cut && spec.is_unrestricted,
+                        false -> false
+                    }
+            }
+    }
+}

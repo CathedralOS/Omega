@@ -26,10 +26,9 @@ pub(crate) fn owned_type(
             && result.projected_qualifications.is_empty()
             && result.qualification_establishments.is_empty()
             && result.claims.is_empty()
-            && signature.structural_types.iter().any(|declaration| {
-                declaration.id == result.structural_type
-                    && declaration.shape.is_bounded_owned_byte_sequence()
-            }))
+            && signature
+                .structural_type(result.structural_type)
+                .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence()))
         .then_some(result.structural_type)
     });
     let structural_type = matching.next()?;
@@ -52,10 +51,9 @@ pub(crate) fn owner_layout_type(
         (parameters.next().is_none()
             && parameter.multiplicity == StructuralMultiplicity::Unrestricted
             && parameter.projected_qualifications.is_empty()
-            && signature.structural_types.iter().any(|declaration| {
-                declaration.id == parameter.structural_type
-                    && declaration.shape.is_bounded_owned_byte_sequence()
-            }))
+            && signature
+                .structural_type(parameter.structural_type)
+                .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence()))
         .then_some(parameter.structural_type)
     })
 }

@@ -1,5 +1,6 @@
 use crate::instruction_selection::selection::place_declaration::declares_block_parameter;
 
+use std::borrow::Cow;
 use terminal_psi::{StructuralAccess, StructuralMultiplicity};
 
 pub(crate) fn view_argument_at(
@@ -9,7 +10,9 @@ pub(crate) fn view_argument_at(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Option<(u32, u64)> {
-    crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(function, site)?;
+    let used = crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(
+        function, site,
+    )?;
     function.structural.as_ref()?;
     if !matches!(
         semantic.access,
@@ -23,7 +26,7 @@ pub(crate) fn view_argument_at(
     {
         return None;
     }
-    let source = source_declaration(function, site, semantic, target)?;
+    let source = source_declaration(function, used, semantic, target)?;
     if target.root_structural_type != source.structural_type {
         return None;
     }
@@ -47,12 +50,12 @@ pub(crate) fn view_argument_at(
     .then_some((geometry.offset, geometry.capacity))
 }
 
-fn source_declaration(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    site: semantic_vocabulary::InvocationSite,
+fn source_declaration<'a>(
+    function: &'a crate::instruction_selection::native_geometry::NativeFunction<'a>,
+    used: (semantic_vocabulary::BlockId, usize),
     semantic: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
-) -> Option<terminal_psi::StructuralParameterDeclaration> {
+) -> Option<Cow<'a, terminal_psi::StructuralParameterDeclaration>> {
     let signature = function.structural.as_ref()?;
     match &target.source {
         target_vocabulary::TargetStructuralArgumentSource::Placement(placement) => {
@@ -71,7 +74,7 @@ fn source_declaration(
             {
                 return None;
             }
-            Some(parameter.semantic.clone())
+            Some(Cow::Borrowed(&parameter.semantic))
         }
         target_vocabulary::TargetStructuralArgumentSource::BlockParameter { block, place } => {
             if *place != semantic.place || *block == function.entry_block {
@@ -104,7 +107,7 @@ fn source_declaration(
             {
                 return None;
             }
-            Some(parameter.clone())
+            Some(Cow::Borrowed(parameter))
         }
         target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
             let (producer, result) =
@@ -113,15 +116,15 @@ fn source_declaration(
                     semantic.place,
                 )?;
             if producer != *psi_operation
-                || crate::instruction_selection::selection::scalar_call_abi::input_site::producer_before_use(
-                    function, producer, site,
+                || crate::instruction_selection::selection::scalar_call_abi::input_site::producer_before_cut(
+                    function, producer, used,
                 )
                 .is_none()
                 || result.multiplicity != StructuralMultiplicity::Unrestricted
             {
                 return None;
             }
-            Some(terminal_psi::StructuralParameterDeclaration {
+            Some(Cow::Owned(terminal_psi::StructuralParameterDeclaration {
                 place: result.place,
                 position: 0,
                 structural_type: result.structural_type,
@@ -130,7 +133,7 @@ fn source_declaration(
                 qualifications: result.qualifications.clone(),
                 projected_qualifications: result.projected_qualifications.clone(),
                 additional_input_qualifications: result.additional_input_qualifications.clone(),
-            })
+            }))
         }
         target_vocabulary::TargetStructuralArgumentSource::EstablishedPrimitiveLocal { .. }
         | target_vocabulary::TargetStructuralArgumentSource::EstablishedByteView { .. }

@@ -1,0 +1,171 @@
+use byte_concat_and_owner_inputs.omg as bc;
+
+public trait ByteConcatAndOwnerInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_concat_owner_type_and_capacity()
+    satisfies ByteConcatAndOwnerInputsTests::run
+    crashes? Trap
+{
+    let is_bounded: [bool; 4] = [false, true, false, true];
+    let ops: [|bc|::ByteOwnerOpResult; 2] = [
+        |bc|::ByteOwnerOpResult {
+            place_id: 10u64,
+            structural_type: 1u64,
+            is_concat_or_call: true,
+            is_unrestricted: true,
+            has_quals_or_claims: false
+        },
+        |bc|::ByteOwnerOpResult {
+            place_id: 20u64,
+            structural_type: 2u64,
+            is_concat_or_call: true,
+            is_unrestricted: true,
+            has_quals_or_claims: false
+        }
+    ];
+    let params: [|bc|::ByteOwnerParam; 2] = [
+        |bc|::ByteOwnerParam {
+            place_id: 30u64,
+            structural_type: 3u64,
+            is_unrestricted: true,
+            has_projected_quals: false
+        },
+        |bc|::ByteOwnerParam {
+            place_id: 40u64,
+            structural_type: 3u64,
+            is_unrestricted: true,
+            has_projected_quals: true
+        }
+    ];
+
+    let r10: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 10u64);
+    assert_true(r10.found && r10.structural_type == 1u64);
+
+    // Place 20 has non-bounded-owned type 2 -> rejected.
+    let r20: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 20u64);
+    assert_true(!r20.found);
+
+    // Place 30 falls back to parameter layout type 3; place 40 rejected for projected quals.
+    let r30: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 30u64);
+    assert_true(r30.found && r30.structural_type == 3u64);
+    let r40: |bc|::TypeLookupResult = |bc|::find_owner_layout_type(@ops[..], @params[..], @is_bounded[..], 40u64);
+    assert_true(!r40.found);
+
+    // Concatenation capacity: valid whole + field operands, non-aliasing, capacity + 8 <= u32::MAX.
+    let left_ok: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
+        kind: |bc|::OPERAND_WHOLE,
+        source_place: 1u64,
+        access: |bc|::ACCESS_SHARED_BORROW,
+        readable: true,
+        is_byte_sequence: true,
+        field_offset_valid: false
+    };
+    let right_ok: |bc|::ConcatOperandSpec = |bc|::ConcatOperandSpec {
+        kind: |bc|::OPERAND_FIELD,
+        source_place: 2u64,
+        access: |bc|::ACCESS_SHARED_BORROW,
+        readable: true,
+        is_byte_sequence: true,
+        field_offset_valid: true
+    };
+    let cap_ok: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 256u64, 10u64, left_ok, right_ok);
+    assert_true(cap_ok.valid && cap_ok.capacity == 256u64);
+
+    // Aliasing result_place == 1 or capacity overflow rejected.
+    let cap_alias: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 256u64, 1u64, left_ok, right_ok);
+    assert_true(!cap_alias.valid);
+    let cap_ovf: |bc|::ConcatCapacityResult = |bc|::validate_concatenation_capacity(false, true, false, true, true, 4294967290u64, 10u64, left_ok, right_ok);
+    assert_true(!cap_ovf.valid);
+}
+
+public machine test_byte_owner_view_header_and_sources()
+    satisfies ByteConcatAndOwnerInputsTests::run
+    crashes? Trap
+{
+    let hdr_ok: |bc|::ByteOwnerViewHeaderSpec = |bc|::ByteOwnerViewHeaderSpec {
+        use_cut_found: true,
+        semantic_access: |bc|::ACCESS_SHARED_BORROW,
+        target_access: |bc|::ACCESS_SHARED_BORROW,
+        semantic_place: 5u64,
+        target_place: 5u64,
+        paths_match: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        is_borrowed_ref_shape: true,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64
+    };
+    assert_true(|bc|::validate_byte_owner_view_header(hdr_ok));
+
+    let hdr_wo: |bc|::ByteOwnerViewHeaderSpec = |bc|::ByteOwnerViewHeaderSpec {
+        use_cut_found: true,
+        semantic_access: |bc|::ACCESS_WRITE_ONLY_BORROW,
+        target_access: |bc|::ACCESS_WRITE_ONLY_BORROW,
+        semantic_place: 5u64,
+        target_place: 5u64,
+        paths_match: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        is_borrowed_ref_shape: true,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64
+    };
+    assert_true(!|bc|::validate_byte_owner_view_header(hdr_wo));
+
+    // Placement, BlockParameter (non-entry), and StructuralHome (producer before cut).
+    let src_param: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
+        source_kind: |bc|::OWNER_SRC_PLACEMENT,
+        unique_match: true,
+        target_matches: true,
+        is_entry_block: true,
+        is_unrestricted: true,
+        access: |bc|::ACCESS_OWNED,
+        declares_block_param: false,
+        backing_matches: false,
+        producer_before_cut: false
+    };
+    assert_true(|bc|::validate_byte_owner_source(src_param));
+
+    let src_blk_entry: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
+        source_kind: |bc|::OWNER_SRC_BLOCK_PARAM,
+        unique_match: true,
+        target_matches: true,
+        is_entry_block: true,
+        is_unrestricted: true,
+        access: |bc|::ACCESS_MUTABLE_BORROW,
+        declares_block_param: true,
+        backing_matches: true,
+        producer_before_cut: false
+    };
+    assert_true(!|bc|::validate_byte_owner_source(src_blk_entry));
+
+    let src_home: |bc|::ByteOwnerSourceCheckSpec = |bc|::ByteOwnerSourceCheckSpec {
+        source_kind: |bc|::OWNER_SRC_STRUCTURAL_HOME,
+        unique_match: true,
+        target_matches: true,
+        is_entry_block: false,
+        is_unrestricted: true,
+        access: |bc|::ACCESS_OWNED,
+        declares_block_param: false,
+        backing_matches: false,
+        producer_before_cut: true
+    };
+    assert_true(|bc|::validate_byte_owner_source(src_home));
+}
