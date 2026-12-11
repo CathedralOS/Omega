@@ -362,6 +362,16 @@ machine test_sha1_checked_fips_vectors_and_shambles_collision(
     |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[0..640]);
     let r_col: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
     require_true(r_col.has_collision);
+
+    // Uneven chunked streaming across 64-byte buffer flush boundaries yields
+    // identical collision detection and mitigated digest.
+    |sha1|::sha1_init(@mutable bufs.sha);
+    |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[0u64..19u64]);
+    |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[19u64..131u64]);
+    |sha1|::sha1_update(@mutable bufs.sha, @bufs.buf[131u64..640u64]);
+    let r_col_stream: |sha1|::Sha1Result = |sha1|::sha1_try_finalize(@mutable bufs.sha);
+    require_true(r_col_stream.has_collision);
+    require_true(bytes_eq(@r_col_stream.digest[..], 20u64, @r_col.digest[..]));
 }
 
 machine test_sha256_fips_180_4_vectors_and_streaming(
