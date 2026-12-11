@@ -1231,7 +1231,7 @@ impl NativeSelectedProviderPlan {
             .iter()
             .map(|plan| {
                 let report_identity = plan.report_fingerprint();
-                let requirements = plan
+                let mut requirement_identities: Vec<String> = plan
                     .rows
                     .iter()
                     .flat_map(|row| {
@@ -1242,15 +1242,9 @@ impl NativeSelectedProviderPlan {
                     })
                     .map(str::to_owned)
                     .collect();
-                let mut projected = Self::new(
-                    report_identity,
-                    NativeSelectedProviderPlanDigest::from_digest(
-                        *plan.identity_digest().as_bytes(),
-                    ),
-                    requirements,
-                );
-                projected.identities = selection.identities().clone();
-                projected.closed_requirement_rows = selection
+                requirement_identities.sort_unstable();
+                requirement_identities.dedup();
+                let closed_requirement_rows = selection
                     .specialized_requirement_rows()
                     .iter()
                     .filter(|row| row.provider_plan_report_identity == report_identity)
@@ -1268,15 +1262,22 @@ impl NativeSelectedProviderPlan {
                         )
                     })
                     .collect();
-                projected.external_requirement_applications = selection
+                let external_requirement_applications = selection
                     .external_requirement_applications()
                     .iter()
                     .filter(|row| row.provider_plan_report_identity == report_identity)
                     .cloned()
                     .collect();
-                projected.requirement_identities.sort_unstable();
-                projected.requirement_identities.dedup();
-                projected
+                Self {
+                    report_identity,
+                    plan_digest: NativeSelectedProviderPlanDigest::from_digest(
+                        *plan.identity_digest().as_bytes(),
+                    ),
+                    requirement_identities,
+                    external_requirement_applications,
+                    identities: selection.identities().clone(),
+                    closed_requirement_rows,
+                }
             })
             .collect::<Vec<_>>();
         plans.sort_unstable_by_key(Self::report_identity);

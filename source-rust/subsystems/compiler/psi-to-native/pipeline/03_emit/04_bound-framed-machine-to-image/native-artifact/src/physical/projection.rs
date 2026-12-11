@@ -113,48 +113,33 @@ fn derive_optimized_scope_iter(
         .sum();
     let mut final_operations = Vec::with_capacity(total_occurrences);
     let mut surviving_d29 = vec![false; d29_operations.len()];
-    for function in &final_plan.functions {
-        for operation in function.source_occurrences.iter() {
-            let Some(psi_operation) = operation.operation else {
-                continue;
-            };
-            final_operations.push((function.machine, psi_operation));
-            if let Ok(ordinal) = d29_operations.binary_search(&psi_operation) {
-                if surviving_d29[ordinal] {
-                    return Err("optimized physical scope repeats a surviving D29 operation");
-                }
-                surviving_d29[ordinal] = true;
-            }
-        }
-    }
-    final_operations.sort_unstable();
-    if final_operations.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("optimized physical scope contains duplicate final operation identities");
-    }
-
-    let mut operator_occurrences = Vec::new();
+    let mut operator_occurrences = Vec::with_capacity(d29_operations.len());
     let mut boundary_occurrences = Vec::new();
     for function in &final_plan.functions {
         for (operation_ordinal, operation) in function.source_occurrences.iter().enumerate() {
-            if let Some(psi_operation) = operation.operation
-                && d29_operations.binary_search(&psi_operation).is_ok()
-            {
-                let identity = optimized_operator_occurrence_identity(
-                    authority,
-                    function.machine,
-                    psi_operation,
-                    operation_ordinal,
-                );
-                operator_occurrences.push(optimized_operator_occurrence(
-                    authority.terminal,
-                    function.machine,
-                    psi_operation,
-                    operation_ordinal,
-                    identity,
-                ));
+            if let Some(psi_operation) = operation.operation {
+                final_operations.push((function.machine, psi_operation));
+                if let Ok(ordinal) = d29_operations.binary_search(&psi_operation) {
+                    if surviving_d29[ordinal] {
+                        return Err("optimized physical scope repeats a surviving D29 operation");
+                    }
+                    surviving_d29[ordinal] = true;
+                    let identity = optimized_operator_occurrence_identity(
+                        authority,
+                        function.machine,
+                        psi_operation,
+                        operation_ordinal,
+                    );
+                    operator_occurrences.push(optimized_operator_occurrence(
+                        authority.terminal,
+                        function.machine,
+                        psi_operation,
+                        operation_ordinal,
+                        identity,
+                    ));
+                }
             }
-            let invocation = operation.boundary;
-            if let Some((boundary, site)) = invocation {
+            if let Some((boundary, site)) = operation.boundary {
                 let identity = optimized_boundary_occurrence_identity(
                     authority,
                     function.machine,
@@ -172,6 +157,10 @@ fn derive_optimized_scope_iter(
                 ));
             }
         }
+    }
+    final_operations.sort_unstable();
+    if final_operations.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("optimized physical scope contains duplicate final operation identities");
     }
 
     let projection_identity = optimized_projection_identity(
