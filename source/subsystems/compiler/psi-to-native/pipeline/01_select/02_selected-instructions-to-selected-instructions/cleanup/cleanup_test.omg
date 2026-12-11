@@ -2,8 +2,7 @@ use cleanup.omg as cl;
 
 public trait CleanupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -56,7 +55,6 @@ machine assert_eq_u64(
 public machine test_symbolic_byte_matching_and_const_pairs()
     satisfies CleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Upper half of vector vreg 7: VecLane(7, 8..16).
     let vh: [|cl|::SymByte; 8] = [
@@ -113,7 +111,6 @@ public machine test_symbolic_byte_matching_and_const_pairs()
 public machine test_interval_coverage_fallthrough_inversion_and_single_block_tracking()
     satisfies CleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Unsorted intervals [8, 16) + [0, 8) cover [0, 16), but not [0, 20).
     let ivs: [|cl|::ByteInterval; 2] = [

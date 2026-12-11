@@ -2,8 +2,7 @@ use vector_promotion.omg as vp;
 
 public trait VectorPromotionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

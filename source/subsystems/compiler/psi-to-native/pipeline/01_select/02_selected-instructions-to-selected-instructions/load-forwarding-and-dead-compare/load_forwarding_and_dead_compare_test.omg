@@ -4,8 +4,7 @@ use dead_compare_admission.omg as dc;
 
 public trait LoadForwardingAndDeadCompareTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_forwarding_index_rows_and_constants()
     satisfies LoadForwardingAndDeadCompareTests::run
     crashes? Trap
-    terminates?
 {
     // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
     mutable rows: [|fi|::InstAccessEntry; 5] = [
@@ -69,7 +67,6 @@ public machine test_forwarding_index_rows_and_constants()
 public machine test_dead_compare_units_sides_and_liveness()
     satisfies LoadForwardingAndDeadCompareTests::run
     crashes? Trap
-    terminates?
 {
     let a2: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64);
     let a1: |cb|::OptU64 = |dc|::compare_operand_arity(|dc|::KIND_COMPARE_I64_ZERO);

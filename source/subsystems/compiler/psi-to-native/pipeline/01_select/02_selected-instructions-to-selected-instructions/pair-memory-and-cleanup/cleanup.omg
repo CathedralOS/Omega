@@ -50,9 +50,7 @@ public machine can_invert_fallthrough(
     fallthrough_has_next: @[bool],
     fallthrough_next: @[u32],
     fallthrough_next_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let nz_idx: u64 = old_nonzero as u64;
     let pred_count: u32 = match nz_idx < fallthrough_pred_counts.length {
         true -> fallthrough_pred_counts[nz_idx],
@@ -71,29 +69,26 @@ public machine can_invert_fallthrough(
         step: u64,
         limit: u64
     ) -> bool
-        terminates?
+        requires step <= limit
+        terminates by limit - step
     {
-        transition step < limit || step == limit {
-            false -> false,
-            true ->
-                match cursor == block_id {
-                    true -> false,
-                    false -> {
-                        let c_idx: u64 = cursor as u64;
-                        match c_idx < fallthrough_has_next.length && c_idx < fallthrough_next.length {
+        match cursor == block_id {
+            true -> false,
+            false -> {
+                let c_idx: u64 = cursor as u64;
+                match c_idx < fallthrough_has_next.length && c_idx < fallthrough_next.length {
+                    false -> true,
+                    true ->
+                        match fallthrough_has_next[c_idx] {
                             false -> true,
                             true ->
-                                match fallthrough_has_next[c_idx] {
-                                    false -> true,
-                                    true ->
-                                        match step < limit {
-                                            true -> walk(block_id, fallthrough_next[c_idx], fallthrough_has_next, fallthrough_next, step + 1u64, limit),
-                                            false -> false
-                                        }
+                                match step < limit {
+                                    true -> walk(block_id, fallthrough_next[c_idx], fallthrough_has_next, fallthrough_next, step + 1u64, limit),
+                                    false -> false
                                 }
                         }
-                    }
                 }
+            }
         }
     }
 }
@@ -254,9 +249,7 @@ public machine mark_dead_booleans_and_compares(
     term_reads_flags: bool,
     can_transfer_to_term: bool,
     removed: @mutable [bool]
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
 
     machine walk(
@@ -271,7 +264,7 @@ public machine mark_dead_booleans_and_compares(
         removed_count: u64
     ) -> u64
         requires remaining <= insts.length
-        terminates?
+        terminates by remaining
     {
         transition remaining > 0u64 {
             false -> removed_count,
@@ -345,9 +338,7 @@ public machine intervals_cover_range(
     intervals: @[ByteInterval],
     start: u64,
     end: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match start < end {
         false -> false,
         true -> advance(intervals, start, end, 0u64)
@@ -359,7 +350,8 @@ public machine intervals_cover_range(
         end: u64,
         steps: u64
     ) -> bool
-        terminates?
+        requires steps <= intervals.length
+        terminates by intervals.length - steps
     {
         transition covered < end && steps < intervals.length {
             false -> {
@@ -381,7 +373,8 @@ public machine intervals_cover_range(
         idx: u64,
         best: u64
     ) -> u64
-        terminates?
+        requires idx <= intervals.length
+        terminates by intervals.length - idx
     {
         transition idx < intervals.length {
             false -> best,

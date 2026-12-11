@@ -2,8 +2,7 @@ use scalar_float_promotion.omg as sfp;
 
 public trait ScalarFloatPromotionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_ops_hsum_and_bridge_modes()
     satisfies ScalarFloatPromotionTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|sfp|::is_supported_binary(|sfp|::OP_ADD));
     require_true(|sfp|::is_supported_binary(|sfp|::OP_MAXIMUM));
@@ -65,7 +63,6 @@ public machine test_ops_hsum_and_bridge_modes()
 public machine test_frame_addrs_invalidation_and_rpo()
     satisfies ScalarFloatPromotionTests::run
     crashes? Trap
-    terminates?
 {
     let insts: [|sfp|::FrameAddrInst; 4] = [
         |sfp|::FrameAddrInst {

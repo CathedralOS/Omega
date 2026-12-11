@@ -2,8 +2,7 @@ use inlining_policy.omg as ip;
 
 public trait CallInliningTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_inline_budgets_and_small_leaf()
     satisfies CallInliningTests::run
     crashes? Trap
-    terminates?
 {
     // Small leaf callee (100 insts, 4 blocks, 0 calls) is admitted even into a
     // 25000-inst caller that already crossed the 24576 general limit.
@@ -48,7 +46,6 @@ public machine test_inline_budgets_and_small_leaf()
 public machine test_callee_cycles_and_parallel_copy_hazards()
     satisfies CallInliningTests::run
     crashes? Trap
-    terminates?
 {
     // CFG:
     //   B0 -> B1 (acyclic entry)

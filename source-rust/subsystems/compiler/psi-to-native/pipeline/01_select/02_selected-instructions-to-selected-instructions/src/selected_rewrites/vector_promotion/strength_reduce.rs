@@ -1704,33 +1704,64 @@ fn fold_branch_range_checks(
 
     loop {
         let block_count = function.blocks.len();
-        let mut block_positions: Vec<(SelectedBlockId, usize)> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(idx, block)| (block.id, idx))
-            .collect();
-        if !block_positions.is_sorted_by_key(|(id, _)| *id) {
-            block_positions.sort_unstable_by_key(|(id, _)| *id);
+        let sorted_positions =
+            (!function.blocks.iter().is_sorted_by_key(|block| block.id)).then(|| {
+                let mut positions: Vec<(SelectedBlockId, usize)> = function
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(block_index, block)| (block.id, block_index))
+                    .collect();
+                positions.sort_unstable_by_key(|(id, _)| *id);
+                positions
+            });
+        fn lookup_block_pos(
+            blocks: &selected_instructions::SelectedBlocks,
+            sorted_positions: Option<&[(SelectedBlockId, usize)]>,
+            id: SelectedBlockId,
+        ) -> Option<usize> {
+            let direct = id.0 as usize;
+            if direct < blocks.len() && blocks[direct].id == id {
+                return Some(direct);
+            }
+            if let Some(positions) = sorted_positions {
+                positions
+                    .binary_search_by_key(&id, |(block_id, _)| *block_id)
+                    .ok()
+                    .map(|pos| positions[pos].1)
+            } else {
+                let mut low = 0usize;
+                let mut high = blocks.len();
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    match blocks[mid].id.cmp(&id) {
+                        std::cmp::Ordering::Equal => return Some(mid),
+                        std::cmp::Ordering::Less => low = mid + 1,
+                        std::cmp::Ordering::Greater => high = mid,
+                    }
+                }
+                None
+            }
         }
-        let block_pos = |id: SelectedBlockId| -> Option<usize> {
-            block_positions
-                .binary_search_by_key(&id, |(block_id, _)| *block_id)
-                .ok()
-                .map(|pos| block_positions[pos].1)
-        };
-        let entry_idx = block_pos(function.entry_block);
+        let entry_idx = lookup_block_pos(
+            &function.blocks,
+            sorted_positions.as_deref(),
+            function.entry_block,
+        );
         let mut pred_counts = vec![0usize; block_count];
         let mut fallthrough_next: Vec<Option<usize>> = vec![None; block_count];
         let mut fallthrough_pred_counts = vec![0usize; block_count];
         for (idx, block) in function.blocks.iter().enumerate() {
             for succ in terminator_successors(&block.terminator) {
-                if let Some(succ_idx) = block_pos(succ.block) {
+                if let Some(succ_idx) =
+                    lookup_block_pos(&function.blocks, sorted_positions.as_deref(), succ.block)
+                {
                     pred_counts[succ_idx] += 1;
                 }
             }
             if let Some(ft_block) = conditional_fallthrough_block(&block.terminator)
-                && let Some(ft_idx) = block_pos(ft_block)
+                && let Some(ft_idx) =
+                    lookup_block_pos(&function.blocks, sorted_positions.as_deref(), ft_block)
             {
                 fallthrough_next[idx] = Some(ft_idx);
                 fallthrough_pred_counts[ft_idx] += 1;
@@ -1781,7 +1812,9 @@ fn fold_branch_range_checks(
                 {
                     continue;
                 }
-                let Some(b2_idx) = block_pos(fall1.block) else {
+                let Some(b2_idx) =
+                    lookup_block_pos(&function.blocks, sorted_positions.as_deref(), fall1.block)
+                else {
                     continue;
                 };
                 if b2_idx == b1_idx
@@ -1887,7 +1920,11 @@ fn fold_branch_range_checks(
                                 } else {
                                     shared1.block
                                 };
-                                let ft_idx = block_pos(ft_block)?;
+                                let ft_idx = lookup_block_pos(
+                                    &function.blocks,
+                                    sorted_positions.as_deref(),
+                                    ft_block,
+                                )?;
                                 can_assign_folded_fallthrough(
                                     b1_idx,
                                     b2_idx,

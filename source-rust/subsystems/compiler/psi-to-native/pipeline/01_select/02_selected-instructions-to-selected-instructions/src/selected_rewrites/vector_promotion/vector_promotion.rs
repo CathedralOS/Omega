@@ -2873,18 +2873,27 @@ fn insert_module_late_vzeroupper(
         return;
     }
 
-    // Build sorted (MachineId, func_idx) lookup table.
-    let mut machine_index: Vec<(semantic_vocabulary::MachineId, usize)> = functions
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.machine, i))
-        .collect();
-    machine_index.sort_unstable_by_key(|&(m, _)| m);
-    let lookup_machine = |m: semantic_vocabulary::MachineId| -> Option<usize> {
-        machine_index
-            .binary_search_by_key(&m, |&(id, _)| id)
-            .ok()
-            .map(|pos| machine_index[pos].1)
+    // Zero-alloc lookup when `functions` is already sorted by `MachineId`.
+    let sorted_machines = (!functions.is_sorted_by_key(|func| func.machine)).then(|| {
+        let mut index: Vec<(semantic_vocabulary::MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(func_index, func)| (func.machine, func_index))
+            .collect();
+        index.sort_unstable_by_key(|&(machine, _)| machine);
+        index
+    });
+    let lookup_machine = |machine: semantic_vocabulary::MachineId| -> Option<usize> {
+        if let Some(index) = sorted_machines.as_deref() {
+            index
+                .binary_search_by_key(&machine, |&(id, _)| id)
+                .ok()
+                .map(|pos| index[pos].1)
+        } else {
+            functions
+                .binary_search_by_key(&machine, |func| func.machine)
+                .ok()
+        }
     };
 
     // 1. Compute which functions may leave upper YMM halves dirty (either directly

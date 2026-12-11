@@ -2271,7 +2271,9 @@ fn fold_aarch64_common_base(
             }
         }
 
-        candidates.sort_unstable_by_key(|access| (access.address, access.instruction));
+        if !candidates.is_sorted_by_key(|access| (access.address, access.instruction)) {
+            candidates.sort_unstable_by_key(|access| (access.address, access.instruction));
+        }
         for group in candidates.chunk_by(|a, b| a.address == b.address) {
             if group.len() < 2 {
                 continue;
@@ -2329,7 +2331,9 @@ fn fold_aarch64_common_base(
 
         if !insertions.is_empty() {
             changed = true;
-            insertions.sort_unstable_by_key(|(position, _)| *position);
+            if !insertions.is_sorted_by_key(|(position, _)| *position) {
+                insertions.sort_unstable_by_key(|(position, _)| *position);
+            }
             let mut original = std::mem::take(&mut block.instructions).into_iter();
             let mut copied = 0;
             for (position, add) in insertions.drain(..) {

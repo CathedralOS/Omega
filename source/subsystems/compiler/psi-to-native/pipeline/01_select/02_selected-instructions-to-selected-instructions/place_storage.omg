@@ -44,9 +44,7 @@ public machine local_slot_is_place_storage(
     slot: LocalSlotSummary,
     place: u64,
     structural_places: @[StructuralPlaceDecl]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition slot.kind == SLOT_STRUCTURAL_PARAM || slot.kind == SLOT_STRUCTURAL_BLOCK_PARAM {
         true -> {
             slot.place == place
@@ -85,7 +83,7 @@ public machine local_slot_is_place_storage(
         i: u64
     ) -> bool
         requires i <= places.length
-        terminates?
+        terminates by places.length - i
     {
         transition i < places.length {
             true -> {
@@ -125,9 +123,7 @@ public machine extent_intersects(
 public machine resolved_sequence_position(
     access: MemoryAccessExtent,
     instruction_rows: @[MemoryAccessExtent]
-) -> OptU64
-    terminates?
-{
+) -> OptU64 {
     let base: u64 = access.byte_offset as u64;
     transition access.role_kind == ROLE_BYTE_SEQUENCE {
         true -> {
@@ -152,7 +148,7 @@ public machine resolved_sequence_position(
         landed: u64
     ) -> OptU64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -196,9 +192,7 @@ public machine extent_reached_by(
     dynamic_reach: bool,
     access: MemoryAccessExtent,
     instruction_rows: @[MemoryAccessExtent]
-) -> bool
-    terminates?
-{
+) -> bool {
     let pos: OptU64 = resolved_sequence_position(access, instruction_rows);
     let start: u64 = byte_offset as u64;
     let cnt: u64 = byte_count as u64;

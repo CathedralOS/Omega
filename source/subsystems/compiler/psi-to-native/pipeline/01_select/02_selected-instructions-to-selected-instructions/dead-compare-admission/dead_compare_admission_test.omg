@@ -2,8 +2,7 @@ use dead_compare_admission.omg as dca;
 
 public trait DeadCompareAdmissionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
