@@ -279,27 +279,9 @@ public machine lower_call(
         transition {
             callee_id > 0 && callee_id < |arena|::MAX_DECLS -> dispatch_user_call(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir),
             callee_pid > 0 && callee_pid < 128 && |psi|::is_callable_type(ir.places[callee_pid].type_id) ->
-                lower_indirect_place_call(src, prog, ts, i + 2, callee_pid, pos, base, expected_ty, ir),
+                |lcal|::lower_indirect_place_call(src, prog, mono, ts, i + 2, callee_pid, pos, base, expected_ty, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir)
         }
-    }
-    machine lower_indirect_place_call(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        ts: @|lex|::TokenStream,
-        arg_i: u64,
-        cpid: u64,
-        pos: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires cpid < 128
-        terminates?
-    {
-        let cty: u16 = ir.places[cpid].type_id;
-        let f_vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, cty, cpid, 0, 0, pos, ir);
-        |lcst|::lower_indirect_val_call(src, prog, ts, arg_i, f_vid, cty, pos, base, expected_ty, ir)
     }
     machine dispatch_user_call(
         src: @[u8],
@@ -828,6 +810,167 @@ machine lower_path_tf_call(
         );
         |lcor|::stamp_inst_invoke(ir, res.val_id, tgt.invoke_bit);
         res
+    }
+}
+
+// A whole fixed byte array supplies a constant extent. Evaluate both views
+// before measuring them, and guard every byte load with length equality.
+machine fixed_byte_comparison(
+    left: u64,
+    right: u64,
+    unequal: bool,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(ir, right, |psi|::MAX_INSTS);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_MAKE_SLICE {
+        true -> {
+            let array: u64 = ir.insts[definition].arg0;
+            let length: u64 = ir.insts[definition].imm;
+            transition array > 0 && array < |psi|::MAX_PLACES && ir.places[array].type_id == |psi|::TY_ARRAY && ir.places[array].elem_type == |psi|::TY_U8
+                    && ir.places[array].field_count == length && length <= 64 && left > 0 && left < |psi|::MAX_VALS && byte_view(ir, left) {
+                true -> compare_view(left, array, length, unequal, position, ir),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine byte_view(
+        ir: @|psi|::TerminalMachine,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
+        let source: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_STRIP_DOMAIN {
+            true -> ir.insts[definition].arg0,
+            _ -> value
+        };
+        let place: u64 = slice_place_from_val(ir, source);
+        place > 0 && place < |psi|::MAX_PLACES && ir.places[place].elem_type == |psi|::TY_U8 && ir.places[place].mutable_flag == 0
+    }
+    machine compare_view(
+        left: u64,
+        array: u64,
+        length: u64,
+        unequal: bool,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let view: u64 = |psi|::push_place(
+            ir,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
+                type_id: |psi|::TY_SLICE,
+                elem_type: |psi|::TY_U8,
+                copy_kind: |arena|::COPY_COPY,
+                field_count: 2,
+                ..
+            },
+            position
+        );
+        let result: u64 = |psi|::push_place(
+            ir,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
+                type_id: |psi|::TY_BOOL,
+                copy_kind: |arena|::COPY_COPY,
+                field_count: 1,
+                ..
+            },
+            position
+        );
+        let stored: bool = view > 0 && result > 0 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_SLICE,
+                dst: view,
+                arg0: left,
+                src_tok: position,
+                ..
+            },
+            position
+        ) > 0;
+        let actual: u64 = |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, view, 0, 0, position, ir);
+        let extent: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, length, position, ir);
+        let same: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, actual, extent, 0, position, ir);
+        let branch: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_BOOL, arg0: same, src_tok: position,.. }, position);
+        let opened: bool = stored && actual > 0 && extent > 0 && same > 0 && branch > 0 && |psi|::close_block(ir, branch, position);
+        let matched: u64 = |psi|::open_block(ir, position);
+        let bytes: u64 = compare_bytes(view, array, length, 0, same, position, ir);
+        let first: u64 = finish_arm(result, bytes, position, ir);
+        let mismatch: u64 = |psi|::open_block(ir, position);
+        let second: u64 = finish_arm(result, same, position, ir);
+        let join: u64 = |psi|::open_block(ir, position);
+        transition opened && matched > 0 && mismatch > 0 && first > 0 && second > 0 && join > 0 && |psi|::patch_branch_true(ir, branch, matched)
+                && |psi|::patch_branch_false(ir, branch, mismatch) && |psi|::patch_jump(ir, first, join) && |psi|::patch_jump(ir, second, join) {
+            true -> {
+                let equal: u64 = |lcor|::emit_join_val(|psi|::TY_BOOL, result, position, ir);
+                match unequal && equal > 0 {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_LOG_NOT, |psi|::TY_BOOL, equal, 0, 0, position, ir),
+                    _ -> equal
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine finish_arm(
+        result: u64,
+        value: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let stored: bool = value > 0 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_BOOL,
+                dst: result,
+                arg0: value,
+                src_tok: position,
+                ..
+            },
+            position
+        ) > 0;
+        let jump: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, src_tok: position,.. }, position);
+        match stored && jump > 0 && |psi|::close_block(ir, jump, position) {
+            true -> jump,
+            _ -> 0
+        }
+    }
+    machine compare_bytes(
+        view: u64,
+        array: u64,
+        length: u64,
+        offset: u64,
+        accumulated: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition {
+            offset == length -> accumulated,
+            offset < 64 -> {
+                let index: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, offset, position, ir);
+                let left: u64 = |lcor|::emit_val_inst_local(|psi|::OP_SLICE_READ, |psi|::TY_U8, view, index, 0, position, ir);
+                let right: u64 = |lcor|::emit_val_inst_local(|psi|::OP_INDEX_READ, |psi|::TY_U8, array, index, 0, position, ir);
+                let same: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, left, right, 0, position, ir);
+                let combined: u64 = |lcor|::emit_val_inst_local(|psi|::OP_LOG_AND, |psi|::TY_BOOL, accumulated, same, 0, position, ir);
+                transition index > 0 && left > 0 && right > 0 && same > 0 && combined > 0 {
+                    true -> compare_bytes(view, array, length, offset + 1, combined, position, ir),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
     }
 }
 
@@ -7600,8 +7743,21 @@ public machine lower_pratt_expr(
                 _ -> eq_did
             };
             let need_not: bool = direct_did == 0 && eq_did > 0;
-            transition op_did > 0 && op_did < |arena|::MAX_DECLS {
-                true -> {
+            let comparison: u64 = match is_eq_op && op_did == 0 && f.ty == |psi|::TY_SLICE && st.type_id == |psi|::TY_SLICE {
+                true -> fixed_byte_comparison(f.val_id, st.val_id, want_neq, f.pos, ir),
+                _ -> 0
+            };
+            transition {
+                comparison > 0 -> {
+                    stk.sp = top;
+                    |lcor|::PrattState {
+                        mode: 1,
+                        tok: st.tok,
+                        val_id: comparison,
+                        type_id: |psi|::TY_BOOL
+                    }
+                },
+                op_did > 0 && op_did < |arena|::MAX_DECLS -> {
                     stk.sp = top;
                     mutable arg_vals: [u64; 32];
                     arg_vals[0] = f.val_id;

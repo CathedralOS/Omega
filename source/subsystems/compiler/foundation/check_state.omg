@@ -602,6 +602,7 @@ public data CheckState {
     ret_ge_param_mask: [u8; 4096]; // bit k (0..7): return value provably >= param[k] on every return path
     ret_le_param_mask: [u8; 4096]; // bit k (0..7): return value provably <= param[k] on every return path
     returned_input: [u8; 4096]; // Checked single-return descriptor origin, one-based.
+    returned_element: [u8; 4096]; // One-based element within that input, or zero for the input itself.
     result_independent: [bool; 4096]; // Checked result cannot carry a loan from any input.
     ret_lt_guard_param: [u8; 4096]; // 1-based bool param index selecting return lifetime origin, else 0
     ret_lt_true_mask: [u16; 4096];

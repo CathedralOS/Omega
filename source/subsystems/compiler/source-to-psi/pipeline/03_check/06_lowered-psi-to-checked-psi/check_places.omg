@@ -2072,7 +2072,7 @@ public machine check_field_read_inst(
         let zii_zero: bool = (ty == |psi|::TY_BOOL || |psi|::int_bit_width(ty) > 0) && is_untouched_zii_field(prog, ir, pid, byte_off, idx);
         transition {
             zii_zero -> |cint|::set_val_bounds(dst, |cint|::sm_make(0, 0), |cint|::sm_make(0, 0), cs),
-            seen -> |crel|::set_bounds_from_prior_field_reads(ir, idx, |psi|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
+            seen -> |crel|::set_bounds_from_prior_field_reads(prog, ir, idx, |psi|::OP_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
             _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
         }
         machine is_untouched_zii_field(
@@ -2153,14 +2153,69 @@ public machine check_field_read_inst(
                 cs.val_key[dst] = cs.place_key[slot];
                 cs.val_loan_id[dst] = exact_stored_loan(prog, ir, cs, slot, ins.type_id);
                 let ok: bool = copy_bounds(prog, ins, idx, dst, slot, cs);
-                match ok && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 {
-                    true -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, ins.imm, ins.type_id, cs),
+                match {
+                    ok && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, ins.imm, ins.type_id, cs),
+                    ok && idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 && ir.places[pid].mutable_flag == 0 && ir.places[pid].name_len == 0 && |cint|::is_interval_int_ty(ins.type_id) ->
+                        recover_result_element(ir, idx, pid, dst, ins.imm, ins.type_id, cs),
                     _ -> {
                     }
                 };
                 ok
             },
             _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
+        }
+    }
+    // The contract observes the call's aggregate before the caller stores it.
+    // Reuse that snapshot only for an immutable destination of the same SSA
+    // value. The scalar type and physical byte offset must both match.
+    machine recover_result_element(
+        body: @|psi|::TerminalMachine,
+        before: u64,
+        owner: u64,
+        destination: u64,
+        offset: u64,
+        ty: u16,
+        cs: @mutable |cst|::CheckState
+    )
+        requires destination < |psi|::MAX_VALS, owner < |psi|::MAX_PLACES
+        terminates?
+    {
+        transition before > 1 && before <= |psi|::MAX_INSTS {
+            true -> {
+                let instruction: |psi|::Inst = body.insts[before - 1];
+                let value: u64 = instruction.arg0;
+                transition {
+                    instruction.op == |psi|::OP_STORE && instruction.dst == owner && instruction.type_id == body.places[owner].type_id && value > 0 && value < |psi|::MAX_VALS -> {
+                        let definition: u64 = body.vals[value].def_inst;
+                        match definition > 0 && definition < |psi|::MAX_INSTS - 1 && definition + 1 < before - 1 && body.insts[definition].op == |psi|::OP_CALL {
+                            true -> {
+                                let snapshot: |psi|::Inst = body.insts[definition + 1];
+                                let place: u64 = snapshot.dst;
+                                match snapshot.op == |psi|::OP_STORE && snapshot.arg0 == value && snapshot.type_id == instruction.type_id && place > 0
+                                        && place < |psi|::MAX_PLACES && (body.place_flags[place] & |psi|::PLACE_ERASED) != 0 && |psi|::observed_place_unchanged(
+                                        body,
+                                        definition + 1,
+                                        before - 1
+                                    ) {
+                                    true -> |crel|::tighten_from_prior_index_reads(body, before - 1, destination, place, offset, ty, cs),
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP -> {
+                    },
+                    |cint|::is_non_mutating_for_place(body, instruction, owner) || (instruction.op == |psi|::OP_MOVE && instruction.arg0 == owner && instruction.arg1 != |psi|::FIELD_WHOLE) ->
+                        recover_result_element(body, before - 1, owner, destination, offset, ty, cs),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
         }
     }
     machine copy_bounds(
@@ -2879,6 +2934,17 @@ public machine check_index_read_inst(
         };
         let c_idx_ok: bool = idx_pid == 0 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[idx_v] == cs.val_hi[idx_v];
         let c_idx: u64 = cs.val_lo[idx_v];
+        // A descriptor selected directly from a shared input array has the
+        // input's origin and a distinct element path at the call boundary.
+        match imm == 0 && c_idx_ok && c_idx < 64 && eff_ty == |psi|::TY_BORROW && ir.borrowed_array_params[pid] && ir.places[pid].kind == |psi|::PLACE_PARAM
+                && ir.places[pid].type_id == |psi|::TY_BORROW && ir.block_count == 1 && idx < |psi|::MAX_INSTS - 1 && idx + 1 == ir.inst_count
+                && ir.insts[idx + 1].op == |psi|::OP_RETURN && ir.insts[idx + 1].arg0 == dst {
+            true -> {
+                cs.val_loan_id[dst] = cs.place_loan_id[pid];
+            },
+            _ -> {
+            }
+        };
         match imm != 0 {
             true -> {
                 cs.work_scratch.dfr_seen_mask[pid] = ~0u64;

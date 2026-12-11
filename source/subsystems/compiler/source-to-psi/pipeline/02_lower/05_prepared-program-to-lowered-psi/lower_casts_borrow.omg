@@ -623,6 +623,30 @@ machine emit_cleanup_call(
 // Stage 05 keeps a temporary owner's cleanup attached to the call that borrows it.
 const CALL_TEMP_OWNER: u8 = 8;
 const CALL_TEMP_RESIDUAL: u8 = 16;
+const CALL_TEMP_ARRAY: u8 = 32;
+
+public machine defer_literal_owner(
+    ir: @mutable |psi|::TerminalMachine,
+    value: u64
+)
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
+    match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_BORROW {
+        true -> {
+            let owner: u64 = ir.insts[definition].arg0;
+            match owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 {
+                true -> {
+                    ir.place_flags[owner] = ir.place_flags[owner] | CALL_TEMP_ARRAY;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
 
 public machine mark_call_result_projection(
     ir: @mutable |psi|::TerminalMachine,
@@ -668,7 +692,7 @@ public machine borrow_call_temporary(
     };
     let direct: bool = !dot || (value.next_tok < 4093 && path.next_tok == value.next_tok + 2 && path.byte_off <= 4194304);
     let tail: u16 = |lcor|::tok_kind(ts, path.next_tok);
-    let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN;
+    let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN || (ir.expression_cleanup && tail == |lex|::TOK_RBRACKET);
     transition value.val_id > 0 && ir.erased_mode == 0 && path.ok && path.owner_did == did && path.type_id == pointee && direct && end_argument
             && (!dot || value.type_id == carrier) && |psi|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
             && ((cleanup > 0 && cleanup != ir.decl_id) || (cleanup == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY)) {
@@ -804,7 +828,7 @@ machine retire_call_temporaries(
                 borrowed && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 -> {
                     let ty: u16 = ir.places[owner].type_id;
                     let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
-                    ir.place_consumed[owner] == 0 && match scalar_result {
+                    ir.place_consumed[owner] == 0 && match scalar_result && (ir.place_flags[owner] & CALL_TEMP_ARRAY) == 0 {
                         true -> retire_owned_place(src, prog, owner, ty, cleanup, pos, ir),
                         _ -> ir.expression_cleanup
                     }
@@ -819,6 +843,98 @@ machine retire_call_temporaries(
             }
         },
         _ -> |psi|::fail_machine(ir, pos)
+    }
+}
+
+public machine array_member_count(
+    prog: @|pops|::ProgramArena,
+    field: |lcor|::FieldInfo
+) -> u64
+    terminates?
+{
+    let identity: u64 = match field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+        true -> prog.members[field.member_slot].type_id as u64,
+        _ -> 0
+    };
+    match identity > 0 && identity < |arena|::MAX_TYPES && prog.types[identity].kind == |arena|::TYK_ARRAY {
+        true -> prog.types[identity].array_len,
+        _ -> 0
+    }
+}
+
+public machine array_element_field(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    field: |lcor|::FieldInfo,
+    index: u64
+) -> |lcor|::FieldInfo
+    terminates?
+{
+    let count: u64 = array_member_count(prog, field);
+    let array: u64 = match field.member_slot < |arena|::MAX_MEMBERS {
+        true -> prog.members[field.member_slot].type_id as u64,
+        _ -> 0
+    };
+    let element: u64 = match array > 0 && array < |arena|::MAX_TYPES {
+        true -> prog.types[array].elem_ty as u64,
+        _ -> 0
+    };
+    transition index < count && index < 16 && element > 0 && element < |arena|::MAX_TYPES && field.leaf_slot < 16 && field.byte_off <= 4194304 {
+        true -> {
+            let ty: u16 = |lcor|::resolve_type_entry_to_psi(prog, element);
+            let declaration: u64 = |psi|::data_decl_id(ty);
+            let stride: u64 = prog.types[element].byte_size;
+            transition |psi|::is_data_type(ty) && declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].member_count == 1
+                    && |llfp|::count_data_leaves(src, prog, declaration) == 1 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 && stride > 0
+                    && stride <= 4194304 && stride == prog.decls[declaration].byte_size && |psi|::type_cleanup_decl(prog, ty) != 0 {
+                true ->
+                    |lcor|::FieldInfo {
+                        found: true,
+                        field_idx: field.field_idx,
+                        leaf_slot: field.leaf_slot + index,
+                        byte_off: field.byte_off + index * stride,
+                        type_id: ty,
+                        member_slot: field.member_slot
+                    },
+                _ -> |lcor|::FieldInfo { .. }
+            }
+        },
+        _ -> |lcor|::FieldInfo { .. }
+    }
+}
+
+machine retire_array_elements(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    field: |lcor|::FieldInfo,
+    moved: u64,
+    remaining: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition {
+        remaining == 0 -> true,
+        remaining <= 16 -> {
+            let element: |lcor|::FieldInfo = array_element_field(src, prog, field, remaining - 1);
+            let cleanup: u64 = |psi|::type_cleanup_decl(prog, element.type_id);
+            let settled: bool = element.found && (element.leaf_slot == moved || (cleanup != 0 && cleanup != ir.decl_id && retire_projected_member(
+                src,
+                prog,
+                owner,
+                element,
+                cleanup,
+                position,
+                ir
+            )));
+            transition settled {
+                true -> retire_array_elements(src, prog, owner, field, moved, remaining - 1, position, ir),
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 
@@ -884,8 +1000,11 @@ machine retire_call_result_residual(
                 let member: |ptab|::Member = prog.members[first + ordinal];
                 let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, declaration, member.name_start, member.name_len);
                 let cleanup: u64 = |psi|::type_cleanup_decl(prog, field.type_id);
-                let settled: bool = field.found && field.member_slot == first + ordinal && match field.leaf_slot != moved_field && cleanup != 0 {
-                    true -> cleanup != ir.decl_id && retire_projected_member(src, prog, owner, field, cleanup, position, ir),
+                let settled: bool = field.found && field.member_slot == first + ordinal && match {
+                    field.type_id == |psi|::TY_ARRAY && moved_field >= field.leaf_slot && owner < |psi|::MAX_PLACES && field.leaf_slot < 16 && field.leaf_slot + 1 == |llfp|::count_data_leaves(src, prog, declaration) && ir.places[owner].field_count > field.leaf_slot + 1 ->
+                        retire_array_elements(src, prog, owner, field, moved_field, array_member_count(prog, field), position, ir),
+                    field.leaf_slot != moved_field && cleanup != 0 ->
+                        cleanup != ir.decl_id && retire_projected_member(src, prog, owner, field, cleanup, position, ir),
                     _ -> true
                 };
                 transition settled {

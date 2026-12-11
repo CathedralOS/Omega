@@ -3963,7 +3963,7 @@ public machine lower_one_simple_arg(
                         ts,
                         record_token,
                         base,
-                        match at_record {
+                        match at_record || (record_token < 4092 && |lcor|::tok_kind(ts, record_token + 1) == |lex|::TOK_LBRACE) {
                             true -> |psi|::TY_NONE,
                             _ -> pti.elem_type
                         },
@@ -4929,6 +4929,8 @@ public machine lower_nested_arg_call(
             _ -> 0
         };
         transition {
+            !is_q && callee_id == 0 && local > 0 && local < |psi|::MAX_PLACES && |psi|::is_callable_type(ir.places[local].type_id) ->
+                lower_indirect_place_call(src, prog, mono, ts, arg_start, local, pos, base, expected_ty, ir),
             callee_id == 0 || callee_id >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 140, pos),
             (prog.sat_row_count > 0 || prog.decls[callee_id].const_val > 0) && |lcor|::is_boundary_conformer(prog, callee_id) -> fail_direct_bnd(mono, pos, ir),
             (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 -> |lcor|::err_expr_d(ir, 140, pos),
@@ -4944,6 +4946,60 @@ public machine lower_nested_arg_call(
     {
         _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_DIRECT_CALL, pos);
         |lcor|::err_expr_d(ir, 140, pos)
+    }
+}
+
+// A consumer cannot add a domain to the result of a callable. Resolve the
+// alias in its defining module before checking the enclosing argument.
+public machine lower_indirect_place_call(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    arguments: u64,
+    place: u64,
+    position: u64,
+    base: u64,
+    expected: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires place < |psi|::MAX_PLACES
+    terminates?
+{
+    let callable: u16 = ir.places[place].type_id;
+    let declaration: u64 = |psi|::callable_decl_id(callable);
+    let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, callable, place, 0, 0, position, ir);
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].ret_type_len > 0 {
+        true -> {
+            let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+            let result: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, declaration, @empty, expected);
+            transition result.type_id != |psi|::TY_NONE && (expected == |psi|::TY_NONE || result.type_id == expected) {
+                true -> {
+                    let call: |lcor|::ExprResult = |lcst|::lower_indirect_val_call(
+                        src,
+                        prog,
+                        ts,
+                        arguments,
+                        value,
+                        callable,
+                        position,
+                        base,
+                        result.type_id,
+                        ir
+                    );
+                    match call.val_id > 0 && call.val_id < |psi|::MAX_VALS {
+                        true -> {
+                            ir.val_elem_types[call.val_id] = result.elem_type;
+                        },
+                        _ -> {
+                        }
+                    };
+                    call
+                },
+                _ -> |lcor|::err_expr_d(ir, 149, position)
+            }
+        },
+        _ -> |lcst|::lower_indirect_val_call(src, prog, ts, arguments, value, callable, position, base, expected, ir)
     }
 }
 
@@ -5171,6 +5227,83 @@ machine lower_nested_callee_args(
 }
 
 // Standalone acyclic single-argument lowerer (keeps lower_call_by_id_ex's loop 2-state; supports nested calls).
+// Evaluate the entire literal before selecting its borrowed element. Each
+// anonymous owner remains in the surrounding expression's cleanup scope.
+machine borrowed_literal_element(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    first: u64,
+    parameter: |lcor|::ParamTypeInfo,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    mutable values: [u64; 32];
+    collect(src, prog, mono, prov, ts, first, parameter, base, @mutable values, 0, ir)
+    machine collect(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        token: u64,
+        parameter: |lcor|::ParamTypeInfo,
+        base: u64,
+        values: @mutable [u64; 32],
+        count: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let position: u64 = |lcor|::tok_abs_start(ts, token, base);
+        transition {
+            token < 4091 && count > 0 && |lcor|::tok_kind(ts, token) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, token + 1) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, token + 2) == |lex|::TOK_INT && |lcor|::tok_kind(ts, token + 3) == |lex|::TOK_RBRACKET -> {
+                let selector: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, token + 2, |psi|::TY_U64, base, ir);
+                let definition: u64 = |psi|::defining_inst(ir, selector.val_id, |psi|::MAX_INSTS);
+                let index: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].arg0 == 0
+                        && selector.next_tok == token + 3 {
+                    true -> ir.insts[definition].imm,
+                    _ -> count
+                };
+                transition index < count && index < 32 {
+                    true -> |lcor|::ExprResult {
+                            val_id: values[index],
+                            type_id: |psi|::TY_BORROW,
+                            next_tok: token + 4
+                        },
+                    _ -> |lcor|::err_expr_d(ir, 125, position)
+                }
+            },
+            token < 4091 && count < 32 -> {
+                let value: |lcor|::ExprResult = match is_nested_call_start(src, prog, ts, token, base, ir) {
+                    true -> lower_nested_arg_call(src, prog, mono, prov, ts, token, position, base, |psi|::TY_BORROW, ir),
+                    _ -> lower_one_simple_arg(src, prog, mono, prov, ts, token, parameter, base, ir)
+                };
+                let next: u64 = value.next_tok;
+                let separator: u16 = |lcor|::tok_kind(ts, next);
+                transition value.val_id > 0 && value.val_id < |psi|::MAX_VALS && value.type_id == |psi|::TY_BORROW && ir.val_elem_types[value.val_id] == parameter.elem_type
+                        && next > token && next < 4092 && (separator == |lex|::TOK_RBRACKET || separator == |lex|::TOK_COMMA) {
+                    true -> {
+                        values[count] = value.val_id;
+                        |lcst|::defer_literal_owner(ir, value.val_id);
+                        let following: u64 = match separator == |lex|::TOK_COMMA {
+                            true -> next + 1,
+                            _ -> next
+                        };
+                        collect(src, prog, mono, prov, ts, following, parameter, base, values, count + 1, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 125, position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 125, position)
+        }
+    }
+}
+
 machine lower_one_call_arg(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -5227,8 +5360,10 @@ machine lower_one_call_arg(
         true -> |lcor|::ParamTypeInfo { type_id: |psi|::TY_NONE, elem_type: 0, is_mut: 0 },
         _ -> pti
     };
-    let raw_res: |lcor|::ExprResult = match first_p == 0 {
-        true ->
+    let raw_res: |lcor|::ExprResult = match {
+        ir.expression_cleanup && first_p > 0 && eff_pti.type_id == |psi|::TY_BORROW && |psi|::is_data_type(eff_pti.elem_type) && i < 4091 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LBRACKET ->
+            borrowed_literal_element(src, prog, mono, prov, ts, i + 1, eff_pti, base, ir),
+        first_p == 0 ->
             match is_m && i < 4090 {
                 true -> |lcac|::lower_rec_field_match(src, prog, mono, ts, i, base, |psi|::TY_NONE, ir),
                 _ ->

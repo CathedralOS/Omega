@@ -549,7 +549,8 @@ machine lower_contract_plain_leaf(
             false -> 0
         };
         let loan_field: bool = ins.op == |psi|::OP_BORROW_FIELD || (ins.op == |psi|::OP_REBORROW && ins.arg1 != |psi|::FIELD_WHOLE);
-        let value_field: bool = ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ;
+        let value_field: bool = ins.op == |psi|::OP_FIELD_READ || ins.op == |psi|::OP_DEREF_FIELD_READ || (ins.op == |psi|::OP_MOVE && ins.arg1 != |psi|::FIELD_WHOLE
+            && ir.erased_mode != 0);
         let observes_value: bool = ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE || value_field;
         let immut_borrow: bool = (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE) && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].type_id == |psi|::TY_BORROW
             && ir.places[pid].mutable_flag == 0;

@@ -2158,6 +2158,7 @@ machine sync_ret_sum_cache(
         cs.work_scratch.leaf_cnt_cache[i] = 0;
         cs.result_independent[i] = false;
         cs.returned_input[i] = 0;
+        cs.returned_element[i] = 0;
         let is_seeded: bool = i > 0 && i <= prog.decl_count && prog.decls[i].kind == |arena|::DECL_MACHINE && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
             && (prog.decls[i].copy_kind & 1) == 1 && prog.decls[i].byte_size != 100;
         match is_seeded {
@@ -2244,6 +2245,34 @@ machine returned_descriptor_input(
     }
 }
 
+machine returned_element(
+    body: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> u8
+    terminates?
+{
+    let last: u64 = body.inst_count;
+    let definition: u64 = match last > 0 && last < |psi|::MAX_INSTS {
+        true -> |psi|::defining_inst(body, body.insts[last].arg0, last),
+        _ -> 0
+    };
+    transition definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_INDEX_READ {
+        true -> {
+            let selector: u64 = body.insts[definition].arg1;
+            let high: u64 = match selector < |psi|::MAX_VALS {
+                true -> cs.val_hi[selector],
+                _ -> 64
+            };
+            transition selector > 0 && selector < |psi|::MAX_VALS && cs.val_known[selector] == 1 && cs.val_lo_neg[selector] == 0 && cs.val_hi_neg[selector] == 0
+                    && cs.val_lo[selector] == high && high < 64 {
+                true -> (high + 1) as u8,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine publish_ret_sum(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2269,6 +2298,10 @@ machine publish_ret_sum(
         let par: u64 = prog.decls[did].parent_decl;
         cs.returned_input[did] = match |psi|::is_borrow_type(ir.ret_type) || ir.ret_type == |psi|::TY_SLICE {
             true -> returned_descriptor_input(ir, cs),
+            _ -> 0
+        };
+        cs.returned_element[did] = match cs.returned_input[did] != 0 {
+            true -> returned_element(ir, cs),
             _ -> 0
         };
         cs.result_independent[did] = ir.block_count == 1 && |psi|::is_data_type(ir.ret_type) && (prog.decls[did].flags & |arena|::FLAG_BOUNDARY_OP) == 0

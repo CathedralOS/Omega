@@ -3954,6 +3954,7 @@ public data DisjBound [copy] {
 }
 
 public machine set_bounds_from_prior_field_reads(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     idx: u64,
     want_op: u8,
@@ -3968,8 +3969,9 @@ public machine set_bounds_from_prior_field_reads(
     requires dst < |psi|::MAX_VALS
     terminates?
 {
-    scan(ir, idx, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), false, cs)
+    scan(prog, ir, idx, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), false, cs)
     machine scan(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cur: u64,
         want_op: u8,
@@ -3988,11 +3990,12 @@ public machine set_bounds_from_prior_field_reads(
         terminates?
     {
         transition cur > 1 && cur <= |psi|::MAX_VALS {
-            true -> step(ir, cur - 1, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
+            true -> step(prog, ir, cur - 1, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
             _ -> finish(dst, ty, lo, hi, cs)
         }
     }
     machine step(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         k: u64,
         want_op: u8,
@@ -4032,11 +4035,12 @@ public machine set_bounds_from_prior_field_reads(
         let next_cf: bool = saw_cf || ki.op == |psi|::OP_BRANCH || ki.op == |psi|::OP_JUMP;
         transition {
             ((ki.op == want_op && ki.arg0 == pid && ki.arg1 == f_idx && ki.imm == byte_off && ki.type_id == raw_ty) || is_ir_match) && ki.dst > 0 && ki.dst < |psi|::MAX_VALS && cs.val_known[ki.dst] == 1 ->
-                intersect_and_cont(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, ki.dst, cs),
+                intersect_and_cont(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, ki.dst, cs),
             is_wr_match && ki.arg0 < 1024 -> intersect_and_stop(dst, ty, lo, hi, ki.arg0, cs),
             is_zii_store -> finish_zii(dst, ty, lo, hi, cs),
-            is_wr_disj || is_iw_disj -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
-            |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, next_cf, cs),
+            is_wr_disj || is_iw_disj || (!saw_cf && |cint|::read_only_call(prog, ir, cs, ki)) ->
+                scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, saw_cf, cs),
+            |cint|::is_non_mutating_for_place(ir, ki, pid) -> scan(prog, ir, k, want_op, dst, pid, f_idx, byte_off, raw_ty, ty, lo, hi, next_cf, cs),
             _ -> finish(dst, ty, lo, hi, cs)
         }
     }
@@ -4115,6 +4119,7 @@ public machine set_bounds_from_prior_field_reads(
         }
     }
     machine intersect_and_cont(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         k: u64,
         want_op: u8,
@@ -4137,6 +4142,7 @@ public machine set_bounds_from_prior_field_reads(
         let nhi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::SmInt { neg: cs.val_hi_neg[pv], mag: cs.val_hi[pv] });
         let ok: bool = |cint|::sm_le(nlo, nhi);
         scan(
+            prog,
             ir,
             k,
             want_op,

@@ -852,7 +852,7 @@ machine compile_body_prov(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    transition lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir) {
+    transition lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) {
         true -> check_and_publish(prog, prov, ir, cs, disable_opt),
         _ -> BodyPipelineResult { lowered: false, ok: false, optimized: false }
     }
@@ -875,6 +875,73 @@ machine compile_body_prov(
             ok: result.ok,
             optimized: result.ok && result.passes_run != 0
         }
+    }
+}
+
+// Lowering may append a concrete machine after its first caller. Check that
+// body before the caller needs its descriptor origin. The ordinary publication
+// pass still checks every reachable specialization in its own right.
+public machine lower_with_return_origins(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mt: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    requires did < |arena|::MAX_DECLS
+    terminates?
+{
+    lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir) && visit(src, prog, mt, prov, ts, ir, cs, 1)
+    machine visit(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @mutable |lex|::TokenStream,
+        ir: @|psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index > ir.inst_count -> true,
+            index < |psi|::MAX_INSTS -> {
+                let instruction: |psi|::Inst = ir.insts[index];
+                let callee: u64 = instruction.arg0;
+                let descriptor: bool = instruction.type_id == |psi|::TY_BORROW || instruction.type_id == |psi|::TY_SLICE;
+                let needs_origin: bool = descriptor && instruction.op == |psi|::OP_CALL && callee > ir.decl_id && callee < |arena|::MAX_DECLS
+                    && prog.decls[callee].mono_id > 0 && prog.decls[callee].ret_lifetime_origin == 0 && prog.ret_lifetime_mask[callee] == 0 && prog.decls[callee].body_len > 0
+                    && cs.returned_input[callee] == 0;
+                transition !needs_origin || check_specialization(src, prog, mt, prov, ts, cs, callee) {
+                    true -> visit(src, prog, mt, prov, ts, ir, cs, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine check_specialization(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @mutable |lex|::TokenStream,
+        cs: @mutable |cst|::CheckState,
+        callee: u64
+    ) -> bool
+        terminates?
+    {
+        mutable body: |psi|::TerminalMachine;
+        callee < |arena|::MAX_DECLS && lower_decl_with_mono_prov(src, prog, mt, prov, callee, ts, @mutable body) && |chk|::check_machine_prov(
+            prog,
+            prov,
+            @body,
+            cs
+        )
     }
 }
 
@@ -1085,7 +1152,7 @@ machine private_progress(
             root == 0 -> did,
             _ -> |arena|::MAX_DECLS
         };
-        let valid: bool = !body || (lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir) && |chk|::check_and_retain_machine(prog, ir, b, cs));
+        let valid: bool = !body || (lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_and_retain_machine(prog, ir, b, cs));
         transition valid {
             true -> walk(src, efid, ens, enl, project, ts, prog, prov, ir, cs, b, mt, did + 1, next_root),
             _ -> false

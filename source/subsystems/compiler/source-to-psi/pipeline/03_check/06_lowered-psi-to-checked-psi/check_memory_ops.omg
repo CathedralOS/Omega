@@ -3123,7 +3123,7 @@ public machine update_byte_inputs(
         ins.op == |psi|::OP_INDEX_WRITE && ins.imm == 0 && ins.type_id == |psi|::TY_U8 && ins.dst > 0 && ins.dst < 64 && ir.borrowed_array_params[ins.dst] ->
             write_byte(ins, cs),
         // An ordinary non-asm call with only read-only arguments has no route to mutate an exclusively lent input.
-        ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && prog.decls[ins.arg0].kind == |arena|::DECL_MACHINE && prog.decls[ins.arg0].body_len > 0 && (prog.decls[ins.arg0].flags & |arena|::FLAG_ASM_BODY) == 0 && (ins.imm == 0 || call_args_readonly(prog, ir, cs, ins.arg1, ins.imm, 0)) -> {
+        |cint|::read_only_call(prog, ir, cs, ins) -> {
         },
         ins.op == |psi|::OP_STORE && ins.dst < |psi|::MAX_PLACES && ir.places[ins.dst].kind == |psi|::PLACE_LOCAL -> {
         },
@@ -3132,96 +3132,6 @@ public machine update_byte_inputs(
         _ -> {
             cs.ascii_inputs = 0;
             cs.nonul_inputs = 0;
-        }
-    }
-    machine call_args_readonly(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        first: u64,
-        argc: u64,
-        k: u64
-    ) -> bool
-        terminates?
-    {
-        transition {
-            k == argc -> true,
-            k < argc && argc <= 16 && first > 0 && first < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS -> check_one(prog, ir, cs, first, argc, k),
-            _ -> false
-        }
-        machine check_one(
-            prog: @|pops|::ProgramArena,
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            first: u64,
-            argc: u64,
-            k: u64
-        ) -> bool
-            requires k < 16, first < |psi|::MAX_CALL_ARGS, first + k < |psi|::MAX_CALL_ARGS
-            terminates?
-        {
-            let av: u64 = ir.call_args[first + k];
-            transition av > 0 && av < |psi|::MAX_VALS {
-                true -> check_val(prog, ir, cs, first, argc, k, av),
-                _ -> false
-            }
-        }
-        machine check_val(
-            prog: @|pops|::ProgramArena,
-            ir: @|psi|::TerminalMachine,
-            cs: @|cst|::CheckState,
-            first: u64,
-            argc: u64,
-            k: u64,
-            av: u64
-        ) -> bool
-            requires k < 16, first < |psi|::MAX_CALL_ARGS, av < |psi|::MAX_VALS
-            terminates?
-        {
-            let bty: u16 = |psi|::strip_domains(prog, ir.vals[av].type_id);
-            let lid: u64 = cs.val_loan_id[av] as u64;
-            let loan_ok: bool = lid == 0 || (lid < 32 && cs.loan_kind[lid] == (|psi|::ACCESS_SHARED as u8));
-            let slice_ok: bool = bty != |psi|::TY_SLICE || (loan_ok && slice_val_immut(ir, av, 0));
-            let ty_ok: bool = bty != |psi|::TY_BORROW_MUT && bty != |psi|::TY_BORROW_WRITE && !|psi|::is_data_type(bty) && slice_ok && loan_ok;
-            transition ty_ok {
-                true -> call_args_readonly(prog, ir, cs, first, argc, k + 1),
-                _ -> false
-            }
-        }
-        machine slice_val_immut(
-            ir: @|psi|::TerminalMachine,
-            v: u64,
-            depth: u64
-        ) -> bool
-            terminates?
-        {
-            let di: u64 = match v > 0 && v < |psi|::MAX_VALS {
-                true -> ir.vals[v].def_inst,
-                _ -> 0
-            };
-            transition di > 0 && di < |psi|::MAX_INSTS && depth < 8 {
-                true -> chk_si(ir, ir.insts[di], depth),
-                _ -> false
-            }
-        }
-        machine chk_si(
-            ir: @|psi|::TerminalMachine,
-            op: |psi|::Inst,
-            depth: u64
-        ) -> bool
-            requires depth < 8
-            terminates?
-        {
-            let pid: u64 = match op.op == |psi|::OP_READ || op.op == |psi|::OP_MOVE {
-                true -> op.arg0,
-                _ -> op.arg1
-            };
-            transition {
-                op.op == |psi|::OP_STRIP_DOMAIN || op.op == |psi|::OP_ADMIT_DOMAIN -> slice_val_immut(ir, op.arg0, depth + 1),
-                (op.op == |psi|::OP_READ || op.op == |psi|::OP_MAKE_SLICE || op.op == |psi|::OP_MAKE_SUBSLICE) && pid > 0 && pid < |psi|::MAX_PLACES ->
-                    (ir.places[pid].mutable_flag == 0),
-                _ -> false
-            }
         }
     }
     machine remember(

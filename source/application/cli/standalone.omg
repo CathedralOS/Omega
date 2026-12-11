@@ -6,7 +6,6 @@ use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
@@ -2455,15 +2454,10 @@ machine check_one_prog(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    let mid: u64 = prog.decls[did].mono_id;
-    let sub: |mcor|::TypeSubst = match mid > 0 {
-        true -> |mono|::load_subst(mt, mid),
-        _ -> |mono|::empty_subst()
-    };
     mt.used_unbound_bnd = false;
     mt.unbound_pos = 0;
     let fo: u8 = cs.floor_only_mode;
-    let ok_c: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir) && |chk|::check_machine_prov(prog, prov, ir, cs);
+    let ok_c: bool = |driver|::lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_machine_prov(prog, prov, ir, cs);
     cs.floor_only_mode = fo;
     let ok: bool = ok_c && (fo == 0 || |bchk|::check_floor_only_machine(ir, cs));
     match ok {
@@ -2820,18 +2814,13 @@ machine optimize_body_with_mask_prov_excl(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    let mid: u64 = prog.decls[did].mono_id;
-    let sub: |mcor|::TypeSubst = match mid > 0 {
-        true -> |mono|::load_subst(mt, mid),
-        _ -> |mono|::empty_subst()
-    };
-    let ok_unopt: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir) && |chk|::check_machine_prov(prog, prov, ir, cs);
+    let ok_unopt: bool = |driver|::lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_machine_prov(prog, prov, ir, cs);
     transition ok_unopt {
         true ->
             match run_opt_stage(src, prog, prov, ef, did, ir, cs, disable_opt_mask) {
                 true -> |cln_ir|::fixup_cleanup_ir(prog, ir),
                 _ ->
-                    |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir) && |chk|::check_machine_prov(prog, prov, ir, cs)
+                    |driver|::lower_with_return_origins(src, prog, mt, prov, did, ts, ir, cs) && |chk|::check_machine_prov(prog, prov, ir, cs)
                         && |cln_ir|::fixup_cleanup_ir(prog, ir)
             },
         _ -> false
