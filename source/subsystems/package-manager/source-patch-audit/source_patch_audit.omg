@@ -694,3 +694,106 @@ public machine parse_local_source_request(
         }
     }
 }
+
+// =========================================================================
+// 5. Single-pass path depth scan & sorted snapshot last-wins compaction (`snapshot.rs`)
+// =========================================================================
+
+public data PathDepthScanResult [copy] {
+    component_count: u64;
+    directory_depth: u64;
+}
+
+machine count_path_components_loop(
+    path_bytes: @[u8],
+    byte_index: u64,
+    in_component: bool,
+    component_count: u64
+) -> u64
+    requires byte_index <= path_bytes.length
+    requires component_count <= byte_index
+    terminates by path_bytes.length - byte_index
+{
+    transition byte_index < path_bytes.length {
+        false -> component_count,
+        true -> {
+            let current_byte: u8 = path_bytes[byte_index];
+            let is_separator: bool = current_byte == 47u8 || current_byte == 92u8;
+            transition is_separator {
+                true -> {
+                    count_path_components_loop(path_bytes, byte_index + 1u64, false, component_count)
+                },
+                false -> {
+                    let next_count: u64 = match in_component {
+                        true -> component_count,
+                        false -> {
+                            component_count + 1u64
+                        }
+                    };
+                    count_path_components_loop(path_bytes, byte_index + 1u64, true, next_count)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass component count and directory depth computation mirroring
+// `snapshot.rs::capture_borrowed_entries` (directories keep full depth; files/symlinks subtract 1).
+public machine scan_relative_path_depth(
+    path_bytes: @[u8],
+    is_directory: bool
+) -> PathDepthScanResult {
+    let component_count: u64 = count_path_components_loop(path_bytes, 0u64, false, 0u64);
+    let directory_depth: u64 = match is_directory || component_count == 0u64 {
+        true -> component_count,
+        false -> {
+            component_count - 1u64
+        }
+    };
+    PathDepthScanResult {
+        component_count: component_count,
+        directory_depth: directory_depth
+    }
+}
+
+machine compact_sorted_entries_loop(
+    entries: @mutable [SnapshotEntrySummary],
+    entry_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires read_index <= entry_count
+    requires write_index <= read_index
+    ensures result <= entry_count
+    terminates by entry_count - read_index
+{
+    transition read_index < entry_count {
+        false -> write_index,
+        true -> {
+            let current: SnapshotEntrySummary = entries[read_index];
+            transition write_index > 0u64 && entries[write_index - 1u64].path_id == current.path_id {
+                true -> {
+                    entries[write_index - 1u64] = current;
+                    compact_sorted_entries_loop(entries, entry_count, read_index + 1u64, write_index)
+                },
+                false -> {
+                    entries[write_index] = current;
+                    compact_sorted_entries_loop(entries, entry_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// In-place O(N) compaction over path-sorted snapshot entries keeping the final entry
+// for any duplicate `path_id`, mirroring `snapshot.rs::finalize_snapshot_entries`.
+public machine compact_sorted_snapshot_entries_keep_last(
+    entries: @mutable [SnapshotEntrySummary],
+    entry_count: u64
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    compact_sorted_entries_loop(entries, entry_count, 0u64, 0u64)
+}

@@ -137,6 +137,7 @@ pub(super) fn capture_snapshot<'source>(
     .map_err(|error| PackageSourcePatchError::SourceCustody { side, error })?;
     let mut metadata_bytes = 0_usize;
     let mut captured: CapturedSnapshotEntries<'source> = Vec::with_capacity(entries.len());
+    let mut needs_sort = false;
     for VerifiedPackageSourceEntry {
         relative_path,
         kind,
@@ -154,19 +155,22 @@ pub(super) fn capture_snapshot<'source>(
                 }
             }
         };
-        insert_snapshot_entry(
+        push_snapshot_entry(
             &mut captured,
+            &mut needs_sort,
             &mut metadata_bytes,
             relative_path,
             entry_kind,
             side,
         )?;
     }
+    finalize_snapshot_entries(&mut captured, needs_sort);
     Ok(captured)
 }
 
-fn insert_snapshot_entry<'source>(
+fn push_snapshot_entry<'source>(
     captured: &mut CapturedSnapshotEntries<'source>,
+    needs_sort: &mut bool,
     metadata_bytes: &mut usize,
     relative_path: Vec<u8>,
     kind: SnapshotEntryKind<'source>,
@@ -188,20 +192,37 @@ fn insert_snapshot_entry<'source>(
             maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
         });
     }
-    if captured
-        .last()
-        .is_none_or(|(last, _)| last.as_slice() < relative_path.as_slice())
+    if !*needs_sort
+        && captured
+            .last()
+            .is_some_and(|(last, _)| last.as_slice() >= relative_path.as_slice())
     {
-        captured.push((relative_path, kind));
-    } else {
-        match captured
-            .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path.as_slice()))
-        {
-            Ok(position) => captured[position].1 = kind,
-            Err(position) => captured.insert(position, (relative_path, kind)),
+        *needs_sort = true;
+    }
+    captured.push((relative_path, kind));
+    Ok(())
+}
+
+fn finalize_snapshot_entries(captured: &mut CapturedSnapshotEntries<'_>, needs_sort: bool) {
+    if !needs_sort || captured.len() <= 1 {
+        return;
+    }
+    // Stable sort preserves insertion order for duplicate paths so the final entry wins.
+    captured.sort_by(|(left, _), (right, _)| left.as_slice().cmp(right.as_slice()));
+    let mut write_index = 0usize;
+    for read_index in 0..captured.len() {
+        if write_index > 0 && captured[write_index - 1].0 == captured[read_index].0 {
+            let entry =
+                std::mem::replace(&mut captured[read_index].1, SnapshotEntryKind::Directory);
+            captured[write_index - 1].1 = entry;
+        } else {
+            if write_index != read_index {
+                captured.swap(write_index, read_index);
+            }
+            write_index += 1;
         }
     }
-    Ok(())
+    captured.truncate(write_index);
 }
 
 fn capture_borrowed_entries<'source>(
@@ -213,6 +234,7 @@ fn capture_borrowed_entries<'source>(
     use build_consent::source_acquisition::capture::CapturedSourceNode;
     let mut captured: CapturedSnapshotEntries<'source> =
         Vec::with_capacity(tree.entries().size_hint().0.min(limits.max_entries));
+    let mut needs_sort = false;
     let mut payload_bytes = 0u64;
     let mut metadata_bytes = 0_usize;
     for (entry_index, (path, node)) in tree.entries().enumerate() {
@@ -224,8 +246,17 @@ fn capture_borrowed_entries<'source>(
                 },
             });
         }
+        let mut relative_path = Vec::with_capacity(path.as_os_str().len());
+        let mut component_count = 0usize;
+        for component in path.components() {
+            if component_count > 0 {
+                relative_path.push(b'/');
+            }
+            relative_path.extend_from_slice(component.as_os_str().as_encoded_bytes());
+            component_count += 1;
+        }
         let directory_depth =
-            path.components().count() - usize::from(!matches!(node, CapturedSourceNode::Directory));
+            component_count - usize::from(!matches!(node, CapturedSourceNode::Directory));
         if directory_depth > limits.max_depth {
             return Err(PackageSourcePatchError::SourceCustody {
                 side,
@@ -259,21 +290,16 @@ fn capture_borrowed_entries<'source>(
                 target_bytes: Cow::Borrowed(target.as_os_str().as_encoded_bytes()),
             },
         };
-        let mut relative_path = Vec::with_capacity(path.as_os_str().len());
-        for (component_index, component) in path.components().enumerate() {
-            if component_index > 0 {
-                relative_path.push(b'/');
-            }
-            relative_path.extend_from_slice(component.as_os_str().as_encoded_bytes());
-        }
-        insert_snapshot_entry(
+        push_snapshot_entry(
             &mut captured,
+            &mut needs_sort,
             &mut metadata_bytes,
             relative_path,
             kind,
             side,
         )?;
     }
+    finalize_snapshot_entries(&mut captured, needs_sort);
     Ok(captured)
 }
 

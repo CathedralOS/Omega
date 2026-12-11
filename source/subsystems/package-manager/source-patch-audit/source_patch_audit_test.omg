@@ -220,3 +220,46 @@ machine test_inspect_source_request_parsing(
     let r_rev: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("/tmp/pkg", true);
     require_true(r_rev.err == |spa|::ERR_LOCAL_CANNOT_USE_REV);
 }
+
+// Test 4: Single-pass relative path depth scan and in-place last-wins sorted snapshot compaction.
+machine test_path_depth_scan_and_snapshot_compaction(
+    bufs: @mutable AuditTestBufs
+)
+    satisfies SourcePatchAuditTests::run
+    crashes? Trap
+{
+    let file_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("src/sub/main.omg", false);
+    require_true(file_scan.component_count == 3u64 && file_scan.directory_depth == 2u64);
+
+    let dir_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("src/sub", true);
+    require_true(dir_scan.component_count == 2u64 && dir_scan.directory_depth == 2u64);
+
+    let root_file_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("build.omg", false);
+    require_true(root_file_scan.component_count == 1u64 && root_file_scan.directory_depth == 0u64);
+
+    bufs.base_snaps[0] = |spa|::SnapshotEntrySummary {
+        path_id: 1u64,
+        kind_and_content_hash: 100u64,
+        requires_standalone_audit: false
+    };
+    bufs.base_snaps[1] = |spa|::SnapshotEntrySummary {
+        path_id: 2u64,
+        kind_and_content_hash: 200u64,
+        requires_standalone_audit: false
+    };
+    bufs.base_snaps[2] = |spa|::SnapshotEntrySummary {
+        path_id: 2u64,
+        kind_and_content_hash: 250u64,
+        requires_standalone_audit: true
+    };
+    bufs.base_snaps[3] = |spa|::SnapshotEntrySummary {
+        path_id: 3u64,
+        kind_and_content_hash: 300u64,
+        requires_standalone_audit: false
+    };
+    let compacted_count: u64 = |spa|::compact_sorted_snapshot_entries_keep_last(@mutable bufs.base_snaps[..], 4u64);
+    require_true(compacted_count == 3u64);
+    require_true(bufs.base_snaps[0].path_id == 1u64 && bufs.base_snaps[0].kind_and_content_hash == 100u64);
+    require_true(bufs.base_snaps[1].path_id == 2u64 && bufs.base_snaps[1].kind_and_content_hash == 250u64 && bufs.base_snaps[1].requires_standalone_audit);
+    require_true(bufs.base_snaps[2].path_id == 3u64 && bufs.base_snaps[2].kind_and_content_hash == 300u64);
+}
