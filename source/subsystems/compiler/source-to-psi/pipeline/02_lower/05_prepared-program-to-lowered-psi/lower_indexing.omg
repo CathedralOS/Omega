@@ -4897,14 +4897,15 @@ public machine resolve_field_path(
     ) -> |lcor|::FieldPathResult
         terminates?
     {
-        let is_rec: bool = |psi|::is_data_type(cur_ty) || |psi|::is_layout_storage_type(cur_ty);
+        let carrier_type: u16 = |psi|::strip_domains(prog, cur_ty);
+        let is_rec: bool = |psi|::is_data_type(carrier_type) || |psi|::is_layout_storage_type(carrier_type);
         let is_dot: bool = cur < 4093 && is_rec && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 1));
-        let is_arr_k: bool = !in_arr && cur < 4092 && cur_ty == |psi|::TY_ARRAY && last_mslot > 0 && last_mslot < |arena|::MAX_MEMBERS && |lcor|::tok_kind(
+        let is_arr_k: bool = !in_arr && cur < 4092 && carrier_type == |psi|::TY_ARRAY && last_mslot > 0 && last_mslot < |arena|::MAX_MEMBERS && |lcor|::tok_kind(
             ts,
             cur
         ) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_INT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_RBRACKET;
         transition {
-            is_dot -> step(src, prog, ts, start_i, cur, cur_ty, |lcor|::resolve_ls_or_data_did(prog, cur_ty), leaf_acc, off_acc, in_arr, base),
+            is_dot -> step(src, prog, ts, start_i, cur, carrier_type, |lcor|::resolve_ls_or_data_did(prog, carrier_type), leaf_acc, off_acc, in_arr, base),
             is_arr_k -> step_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, last_mslot, base),
             _ ->
                 |lcor|::FieldPathResult {
