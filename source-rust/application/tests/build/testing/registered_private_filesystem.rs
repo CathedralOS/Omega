@@ -884,10 +884,10 @@ terminates?
         // the confined mapped private directory while native reports no private adapter.
         // On non-matching hosts, both engines report their unavailability explicitly
         // after isolated-execution admission checks the Windows bindings.
-        let windows_tests_src = SYSTEM_PRIVATE_TESTS.replace(
-            "// Expect \"/sub/note.txt\\0\"\n        transition canonical[0] == 47u8\n            && canonical[1] == 115u8\n            && canonical[2] == 117u8\n            && canonical[3] == 98u8\n            && canonical[4] == 47u8\n            && canonical[5] == 110u8\n            && canonical[6] == 111u8\n            && canonical[7] == 116u8\n            && canonical[8] == 101u8\n            && canonical[9] == 46u8\n            && canonical[10] == 116u8\n            && canonical[11] == 120u8\n            && canonical[12] == 116u8\n            && canonical[13] == 0u8",
-            "// Windows canonicalize returns a non-empty NUL-terminated normalized path.\n        transition canonical[0] != 0u8",
-        );
+        // The mapped Windows namespace refuses parent-directory components.
+        // A current-directory component still exercises normalization to the exact guest path.
+        let windows_tests_src =
+            SYSTEM_PRIVATE_TESTS.replace("sub/../sub/./note.txt", "sub/./note.txt");
         for target in ["windows_x86_64", "windows_arm64"] {
             let build = system_private_build(&system_path, target, "");
             let available =
