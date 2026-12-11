@@ -382,13 +382,13 @@ the authored coordinates. A repeated active registration of the same
 requirement produces a refusal at the second call. A missing member or wrong
 adapter kind produces a refusal at that operand. An unserved application or a
 bare lookup with an incomplete package inventory preserves a coverage refusal.
-For an ordinary trait with one concrete nullary Unit requirement, Product
+For an ordinary trait with one concrete Unit requirement, Product
 typing resolves a direct `satisfies` clause in the machine's source file.
 The member must match the requirement's parameter and result types. Its
 unguarded Trap and divergence permissions must fit the requirement's
 ceilings. The ordinary body checker still enforces the machine's own crash
 declarations and checks the types of its statements. Generic requirements,
-callbacks, value parameters, explicit results and additional contracts retain
+callbacks, by-value parameters, explicit results and additional contracts retain
 a coverage refusal in this profile. A selected dependency trait keeps its
 original source coordinate across Build replay, including when the Product
 entry has no direct import of that trait.
@@ -406,6 +406,17 @@ Test runs. The approved `ordinary-test-declared` and `ordinary-test-stronger`
 deployments exercise ordinary Product checking on the seed construction
 route. The `ordinary-test-` refusal controls cover the file alias, member
 identity, argument and return types, crash ceiling, and an ill-typed body.
+
+For a mutable reference parameter, Product checking resolves the referent in
+each declaration's authoring file. The arguments must agree in position,
+access and checked referent. The `mutable-satisfaction-call` deployment passes
+two distinct records through file imports with different aliases. Its
+satisfier reads the second and writes the first. The emitted 525-byte Alpha
+program returns 42 on both the reference evaluator and stamped Linux
+(SHA-256 `91b00823bf097e03419a97bad0ba5729c738b48ce1fcb772347f4745bef0ad96`).
+The signature checks and this direct call are ordinary Product operations.
+Selected Test execution also requires specializing and calling the registered
+fixture adapter.
 
 When replaying a hosted Git revision, the adapter reads its explicit package
 and dependency declarations from that same revision. This preserves the
