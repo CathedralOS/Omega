@@ -1,0 +1,327 @@
+use declaration_and_trait_scopes.omg;
+use path_and_constructor_lookup.omg;
+
+public trait Stage02NamespaceResolutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Scoped path head preserves ambiguity on segment 0, extends nested Data heads, and resolves fallback children.
+public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nested Data: Command (symbol 10) -> Command::Operation (symbol 11) -> case GetUser (symbol 12).
+    mutable nested_probes: [|path_and_constructor_lookup|::PrefixLookupProbe; 2];
+    nested_probes[0u64] = |path_and_constructor_lookup|::PrefixLookupProbe {
+        prefix_length: 1u32,
+        lookup_status: |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
+        resolved_symbol: 10u32,
+        resolved_role: |path_and_constructor_lookup|::SYMBOL_ROLE_DATA
+    };
+    nested_probes[1u64] = |path_and_constructor_lookup|::PrefixLookupProbe {
+        prefix_length: 2u32,
+        lookup_status: |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
+        resolved_symbol: 11u32,
+        resolved_role: |path_and_constructor_lookup|::SYMBOL_ROLE_DATA
+    };
+    let nested_head: |path_and_constructor_lookup|::PathHeadResult = |path_and_constructor_lookup|::resolve_path_head_lookup(@nested_probes[..], 3u32);
+    assert_equal_u32(nested_head.lookup_status, |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE);
+    assert_equal_u32(nested_head.head_symbol, 11u32);
+    assert_equal_u32(nested_head.consumed_segments, 2u32);
+
+    // Ambiguity at segment 0 refuses even when segment 0..2 would be unique.
+    mutable ambiguous_probes: [|path_and_constructor_lookup|::PrefixLookupProbe; 2];
+    ambiguous_probes[0u64] = |path_and_constructor_lookup|::PrefixLookupProbe {
+        prefix_length: 1u32,
+        lookup_status: |path_and_constructor_lookup|::LOOKUP_STATUS_AMBIGUOUS,
+        resolved_symbol: 20u32,
+        resolved_role: |path_and_constructor_lookup|::SYMBOL_ROLE_DATA
+    };
+    ambiguous_probes[1u64] = |path_and_constructor_lookup|::PrefixLookupProbe {
+        prefix_length: 2u32,
+        lookup_status: |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
+        resolved_symbol: 21u32,
+        resolved_role: |path_and_constructor_lookup|::SYMBOL_ROLE_DATA
+    };
+    let ambiguous_head: |path_and_constructor_lookup|::PathHeadResult = |path_and_constructor_lookup|::resolve_path_head_lookup(@ambiguous_probes[..], 2u32);
+    assert_equal_u32(ambiguous_head.lookup_status, |path_and_constructor_lookup|::LOOKUP_STATUS_AMBIGUOUS);
+    assert_equal_u32(ambiguous_head.consumed_segments, 1u32);
+
+    // Suffix walk resolves variant child directly and falls back to variant owner for common fields.
+    mutable children: [|path_and_constructor_lookup|::ChildLookupRow; 2];
+    children[0u64] = |path_and_constructor_lookup|::ChildLookupRow {
+        parent_symbol: 11u32,
+        member_name_hash: 500u64,
+        child_symbol: 12u32
+    };
+    children[1u64] = |path_and_constructor_lookup|::ChildLookupRow {
+        parent_symbol: 11u32,
+        member_name_hash: 600u64,
+        child_symbol: 13u32
+    };
+    mutable fallbacks: [|path_and_constructor_lookup|::ParentFallbackRow; 1];
+    fallbacks[0u64] = |path_and_constructor_lookup|::ParentFallbackRow {
+        symbol: 12u32,
+        symbol_role: |path_and_constructor_lookup|::SYMBOL_ROLE_VARIANT,
+        fallback_owner_symbol: 11u32
+    };
+    mutable suffix: [u64; 2];
+    suffix[0u64] = 500u64;
+    suffix[1u64] = 600u64;
+    let walked: |path_and_constructor_lookup|::ScopedPathPair = |path_and_constructor_lookup|::resolve_scoped_path_suffix(
+        @children[..],
+        @fallbacks[..],
+        11u32,
+        @suffix[..]
+    );
+    assert_equal_u32(walked.head_symbol, 11u32);
+    assert_equal_u32(walked.leaf_symbol, 13u32);
+}
+
+// 2. Constructor disambiguation, two-slot membership domain lookup, and transparent alias expansion.
+public machine test_constructor_membership_and_alias_case_selection()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Competing unique record (30) and unique case (31) must report ambiguity.
+    let conflict: |path_and_constructor_lookup|::ConstructorSelectionResult = |path_and_constructor_lookup|::select_constructor_type(
+        |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
+        30u32,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT,
+        |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
+        31u32,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT
+    );
+    assert_equal_u32(conflict.outcome, |path_and_constructor_lookup|::CONSTRUCTOR_OUTCOME_AMBIGUOUS);
+    assert_equal_u32(conflict.selected_symbol, 30u32);
+    assert_equal_u32(conflict.competing_symbol, 31u32);
+
+    // Two-slot domain lookup finds two distinct reaching domains -> DomainNeedsCarrier when no case competes.
+    mutable domain_candidates: [|path_and_constructor_lookup|::DomainCandidateRow; 3];
+    domain_candidates[0u64] = |path_and_constructor_lookup|::DomainCandidateRow {
+        domain_symbol: 40u32,
+        leaf_name_hash: 900u64,
+        is_visible: true,
+        domain_reaches_source: true
+    };
+    domain_candidates[1u64] = |path_and_constructor_lookup|::DomainCandidateRow {
+        domain_symbol: 40u32,
+        leaf_name_hash: 900u64,
+        is_visible: true,
+        domain_reaches_source: true
+    };
+    domain_candidates[2u64] = |path_and_constructor_lookup|::DomainCandidateRow {
+        domain_symbol: 41u32,
+        leaf_name_hash: 900u64,
+        is_visible: true,
+        domain_reaches_source: true
+    };
+    let domain_lookup: |path_and_constructor_lookup|::DomainMembershipResult = |path_and_constructor_lookup|::lookup_membership_domain(
+        |path_and_constructor_lookup|::LOOKUP_STATUS_NOT_FOUND,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT,
+        false,
+        @domain_candidates[..],
+        900u64
+    );
+    assert_equal_u32(domain_lookup.status, |path_and_constructor_lookup|::LOOKUP_STATUS_AMBIGUOUS);
+    assert_equal_u32(domain_lookup.first_domain, 40u32);
+    assert_equal_u32(domain_lookup.second_domain, 41u32);
+
+    let membership: |path_and_constructor_lookup|::MembershipSelectionResult = |path_and_constructor_lookup|::combine_membership_selection(
+        domain_lookup,
+        |path_and_constructor_lookup|::LOOKUP_STATUS_NOT_FOUND,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT,
+        |path_and_constructor_lookup|::RESOLUTION_ABSENT
+    );
+    assert_equal_u32(membership.outcome, |path_and_constructor_lookup|::MEMBERSHIP_OUTCOME_DOMAIN_NEEDS_CARRIER);
+
+    // Transparent alias chain: AliasA (50) -> AliasB (51) -> DataC (52) declaring case Ready (hash 777).
+    mutable aliases: [|path_and_constructor_lookup|::AliasExpansionRow; 2];
+    aliases[0u64] = |path_and_constructor_lookup|::AliasExpansionRow {
+        alias_symbol: 50u32,
+        expanded_target_symbol: 51u32,
+        expanded_target_role: |path_and_constructor_lookup|::SYMBOL_ROLE_TYPE_ALIAS
+    };
+    aliases[1u64] = |path_and_constructor_lookup|::AliasExpansionRow {
+        alias_symbol: 51u32,
+        expanded_target_symbol: 52u32,
+        expanded_target_role: |path_and_constructor_lookup|::SYMBOL_ROLE_DATA
+    };
+    mutable variant_children: [|path_and_constructor_lookup|::ChildLookupRow; 1];
+    variant_children[0u64] = |path_and_constructor_lookup|::ChildLookupRow {
+        parent_symbol: 52u32,
+        member_name_hash: 777u64,
+        child_symbol: 53u32
+    };
+    let carrier: u32 = |path_and_constructor_lookup|::follow_transparent_alias_case_carrier(@aliases[..], @variant_children[..], 50u32, 777u64);
+    assert_equal_u32(carrier, 52u32);
+}
+
+// 3. Trait lexical requirement closure deduplicates diamonds and prefers own requirements over inherited ones.
+public machine test_trait_lexical_requirement_closure_and_shadowing()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Trait 0 -> parents 1, 2; both 1 and 2 -> parent 3. Requirements: 10, 11, 12, 13 (13 shared via diamond).
+    mutable traits: [|declaration_and_trait_scopes|::LexicalTraitNode; 4];
+    traits[0u64] = |declaration_and_trait_scopes|::LexicalTraitNode {
+        trait_symbol: 100u32,
+        requirement_start: 0u32,
+        requirement_count: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 2u32
+    };
+    traits[1u64] = |declaration_and_trait_scopes|::LexicalTraitNode {
+        trait_symbol: 101u32,
+        requirement_start: 1u32,
+        requirement_count: 1u32,
+        parent_edge_start: 2u32,
+        parent_edge_count: 1u32
+    };
+    traits[2u64] = |declaration_and_trait_scopes|::LexicalTraitNode {
+        trait_symbol: 102u32,
+        requirement_start: 2u32,
+        requirement_count: 1u32,
+        parent_edge_start: 3u32,
+        parent_edge_count: 1u32
+    };
+    traits[3u64] = |declaration_and_trait_scopes|::LexicalTraitNode {
+        trait_symbol: 103u32,
+        requirement_start: 3u32,
+        requirement_count: 1u32,
+        parent_edge_start: 4u32,
+        parent_edge_count: 0u32
+    };
+    mutable trait_requirements: [u32; 4];
+    trait_requirements[0u64] = 10u32;
+    trait_requirements[1u64] = 11u32;
+    trait_requirements[2u64] = 12u32;
+    trait_requirements[3u64] = 13u32;
+    mutable parent_edges: [u32; 4];
+    parent_edges[0u64] = 1u32;
+    parent_edges[1u64] = 2u32;
+    parent_edges[2u64] = 3u32;
+    parent_edges[3u64] = 3u32;
+    mutable visited_traits: [u64; 1];
+    mutable seen_requirements: [u64; 1];
+    mutable work_stack: [u32; 8];
+    mutable collected: [u32; 8];
+
+    let collected_count: u32 = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+        0u32,
+        @traits[..],
+        @trait_requirements[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_requirements[..],
+        @mutable work_stack[..],
+        @mutable collected[..]
+    );
+    assert_equal_u32(collected_count, 4u32);
+    assert_equal_u32(collected[0u64], 10u32);
+    assert_equal_u32(collected[1u64], 11u32);
+    assert_equal_u32(collected[2u64], 13u32);
+    assert_equal_u32(collected[3u64], 12u32);
+
+    // Trait 100's own requirement (symbol 10, hash 555) shadows inherited (symbol 11, hash 555).
+    mutable entries: [|declaration_and_trait_scopes|::TraitRequirementEntry; 3];
+    entries[0u64] = |declaration_and_trait_scopes|::TraitRequirementEntry {
+        requirement_symbol: 10u32,
+        owner_trait_symbol: 100u32,
+        name_hash: 555u64,
+        source_is_selected: true
+    };
+    entries[1u64] = |declaration_and_trait_scopes|::TraitRequirementEntry {
+        requirement_symbol: 11u32,
+        owner_trait_symbol: 101u32,
+        name_hash: 555u64,
+        source_is_selected: true
+    };
+    entries[2u64] = |declaration_and_trait_scopes|::TraitRequirementEntry {
+        requirement_symbol: 12u32,
+        owner_trait_symbol: 102u32,
+        name_hash: 666u64,
+        source_is_selected: true
+    };
+    let shadowed_lookup: |declaration_and_trait_scopes|::RequirementLookupResult = |declaration_and_trait_scopes|::lookup_trait_lexical_requirement(
+        @entries[..],
+        100u32,
+        555u64
+    );
+    assert_equal_u32(shadowed_lookup.status, |declaration_and_trait_scopes|::REQUIREMENT_LOOKUP_UNIQUE);
+    assert_equal_u32(shadowed_lookup.selected_requirement, 10u32);
+}
+
+// 4. Declaration type scope merging, first-visible attached call selection, and self-chain field walking.
+public machine test_declaration_type_scope_attached_call_and_self_chain()
+    satisfies Stage02NamespaceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable local_parameters: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 1];
+    local_parameters[0u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 1u32, name_hash: 111u64 };
+    mutable owner_parameters: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 2];
+    owner_parameters[0u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 2u32, name_hash: 111u64 };
+    owner_parameters[1u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 3u32, name_hash: 222u64 };
+    mutable merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 4];
+    let merged_count: u32 = |declaration_and_trait_scopes|::merge_declaration_type_scope(@local_parameters[..], @owner_parameters[..], @mutable merged[..]);
+    assert_equal_u32(merged_count, 2u32);
+    assert_equal_u32(merged[0u64].symbol, 1u32);
+    assert_equal_u32(merged[1u64].symbol, 3u32);
+
+    mutable attached: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 2];
+    attached[0u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+        owner_data_symbol: 70u32,
+        entry_state_symbol: 71u32,
+        entry_name_hash: 888u64,
+        is_visible_from_source: false
+    };
+    attached[1u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
+        owner_data_symbol: 70u32,
+        entry_state_symbol: 72u32,
+        entry_name_hash: 888u64,
+        is_visible_from_source: true
+    };
+    let selected_entry: u32 = |declaration_and_trait_scopes|::select_first_visible_attached_call_target(@attached[..], 70u32, 888u64);
+    assert_equal_u32(selected_entry, 72u32);
+
+    // self.pair.inner: Data 70 -> field 10 -> Data 80 -> field 20 -> Data 90.
+    mutable fields: [|declaration_and_trait_scopes|::DataFieldTypeRow; 2];
+    fields[0u64] = |declaration_and_trait_scopes|::DataFieldTypeRow {
+        owner_data_symbol: 70u32,
+        field_name_hash: 10u64,
+        plain_named_type_symbol: 80u32
+    };
+    fields[1u64] = |declaration_and_trait_scopes|::DataFieldTypeRow {
+        owner_data_symbol: 80u32,
+        field_name_hash: 20u64,
+        plain_named_type_symbol: 90u32
+    };
+    mutable hops: [u64; 2];
+    hops[0u64] = 10u64;
+    hops[1u64] = 20u64;
+    let final_carrier: u32 = |declaration_and_trait_scopes|::walk_nested_self_chain_type(70u32, @fields[..], @hops[..]);
+    assert_equal_u32(final_carrier, 90u32);
+}

@@ -1,0 +1,546 @@
+// Stage 02 declaration type scopes, trait lexical requirement scopes, attached call
+// targets, and nested self-chain carrier walks.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/namespaces/scopes.rs.
+
+public const SCOPE_ABSENT: u32 = 4294967295u32;
+
+public const REQUIREMENT_LOOKUP_NOT_FOUND: u32 = 0u32;
+public const REQUIREMENT_LOOKUP_UNIQUE: u32 = 1u32;
+public const REQUIREMENT_LOOKUP_AMBIGUOUS: u32 = 2u32;
+
+public data ScopedTypeParameterRow [copy] {
+    symbol: u32;
+    name_hash: u64;
+}
+
+public data LexicalTraitNode [copy] {
+    trait_symbol: u32;
+    requirement_start: u32;
+    requirement_count: u32;
+    parent_edge_start: u32;
+    parent_edge_count: u32;
+}
+
+public data TraitRequirementEntry [copy] {
+    requirement_symbol: u32;
+    owner_trait_symbol: u32;
+    name_hash: u64;
+    source_is_selected: bool;
+}
+
+public data RequirementLookupResult [copy] {
+    status: u32;
+    selected_requirement: u32;
+}
+
+public data AttachedMachineCandidate [copy] {
+    owner_data_symbol: u32;
+    entry_state_symbol: u32;
+    entry_name_hash: u64;
+    is_visible_from_source: bool;
+}
+
+public data DataFieldTypeRow [copy] {
+    owner_data_symbol: u32;
+    field_name_hash: u64;
+    plain_named_type_symbol: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine name_hash_present(
+    parameters: @[ScopedTypeParameterRow],
+    target_hash: u64,
+    parameter_index: u64
+) -> bool
+    terminates?
+{
+    transition parameter_index >= parameters.length {
+        true -> false,
+        false ->
+            match parameters[parameter_index].name_hash == target_hash {
+                true -> true,
+                false -> name_hash_present(parameters, target_hash, parameter_index +% 1u64)
+            }
+    }
+}
+
+// Merge local type parameters ahead of owner type parameters; owner binders whose
+// names are shadowed by local parameters are omitted without rebinding.
+public machine merge_declaration_type_scope(
+    local_parameters: @[ScopedTypeParameterRow],
+    owner_parameters: @[ScopedTypeParameterRow],
+    output: @mutable [ScopedTypeParameterRow]
+) -> u32
+    terminates?
+{
+    let copied_locals: u64 = copy_locals(local_parameters, output, 0u64);
+    let final_count: u64 = append_unshadowed_owners(local_parameters, owner_parameters, output, 0u64, copied_locals);
+    clamp_u64_to_u32(final_count)
+
+    machine copy_locals(
+        local_parameters: @[ScopedTypeParameterRow],
+        output: @mutable [ScopedTypeParameterRow],
+        local_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition local_index >= local_parameters.length || local_index >= output.length {
+            true -> local_index,
+            false -> {
+                output[local_index] = local_parameters[local_index];
+                copy_locals(local_parameters, output, local_index +% 1u64)
+            }
+        }
+    }
+
+    machine append_unshadowed_owners(
+        local_parameters: @[ScopedTypeParameterRow],
+        owner_parameters: @[ScopedTypeParameterRow],
+        output: @mutable [ScopedTypeParameterRow],
+        owner_index: u64,
+        write_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition owner_index >= owner_parameters.length || write_count >= output.length {
+            true -> write_count,
+            false -> {
+                let candidate: ScopedTypeParameterRow = owner_parameters[owner_index];
+                let shadowed: bool = name_hash_present(local_parameters, candidate.name_hash, 0u64);
+                let next_write_count: u64 = match shadowed {
+                    true -> write_count,
+                    false -> {
+                        output[write_count] = candidate;
+                        write_count +% 1u64
+                    }
+                };
+                append_unshadowed_owners(local_parameters, owner_parameters, output, owner_index +% 1u64, next_write_count)
+            }
+        }
+    }
+}
+
+machine bitmap_test_and_set(
+    bitmap: @mutable [u64],
+    bit_index: u32
+) -> bool {
+    let word_index: u64 = (bit_index as u64) >> 6u64;
+    let bit_offset: u64 = (bit_index as u64) & 63u64;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    match word_index < bitmap.length {
+        false -> true,
+        true -> {
+            let word: u64 = bitmap[word_index];
+            let already_present: bool = (word & bit_mask) != 0u64;
+            match already_present {
+                true -> true,
+                false -> {
+                    bitmap[word_index] = word | bit_mask;
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine clear_bitmap(
+    bitmap: @mutable [u64],
+    word_index: u64
+)
+    terminates?
+{
+    transition word_index >= bitmap.length {
+        true -> {
+        },
+        false -> {
+            bitmap[word_index] = 0u64;
+            clear_bitmap(bitmap, word_index +% 1u64)
+        }
+    }
+}
+
+// Collect unique callable requirements across a trait's inheritance DAG using dense
+// bitmaps for both visited traits and seen requirement symbols (O(T + R)).
+public machine collect_trait_lexical_requirements(
+    root_trait_index: u32,
+    traits: @[LexicalTraitNode],
+    trait_requirements: @[u32],
+    parent_trait_edges: @[u32],
+    visited_traits_bitmap: @mutable [u64],
+    seen_requirements_bitmap: @mutable [u64],
+    work_stack: @mutable [u32],
+    output_requirements: @mutable [u32]
+) -> u32
+    terminates?
+{
+    clear_bitmap(visited_traits_bitmap, 0u64);
+    clear_bitmap(seen_requirements_bitmap, 0u64);
+    transition (root_trait_index as u64) >= traits.length || work_stack.length == 0u64 {
+        true -> 0u32,
+        false -> {
+            work_stack[0u64] = root_trait_index;
+            let count: u64 = drain_trait_stack(
+                traits,
+                trait_requirements,
+                parent_trait_edges,
+                visited_traits_bitmap,
+                seen_requirements_bitmap,
+                work_stack,
+                1u64,
+                output_requirements,
+                0u64
+            );
+            clamp_u64_to_u32(count)
+        }
+    }
+
+    machine append_unique_requirements(
+        trait_requirements: @[u32],
+        requirement_start: u64,
+        requirement_remaining: u64,
+        seen_requirements_bitmap: @mutable [u64],
+        output_requirements: @mutable [u32],
+        write_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition requirement_remaining == 0u64 || requirement_start >= trait_requirements.length || write_count >= output_requirements.length {
+            true -> write_count,
+            false -> {
+                let requirement_symbol: u32 = trait_requirements[requirement_start];
+                let already_seen: bool = bitmap_test_and_set(seen_requirements_bitmap, requirement_symbol);
+                let next_write_count: u64 = match already_seen || requirement_symbol == SCOPE_ABSENT {
+                    true -> write_count,
+                    false -> {
+                        output_requirements[write_count] = requirement_symbol;
+                        write_count +% 1u64
+                    }
+                };
+                append_unique_requirements(
+                    trait_requirements,
+                    requirement_start +% 1u64,
+                    requirement_remaining - 1u64,
+                    seen_requirements_bitmap,
+                    output_requirements,
+                    next_write_count
+                )
+            }
+        }
+    }
+
+    machine push_parent_traits_reverse(
+        parent_trait_edges: @[u32],
+        edge_start: u64,
+        edge_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition edge_remaining == 0u64 || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                let edge_index: u64 = edge_start +% (edge_remaining - 1u64);
+                let next_depth: u64 = match edge_index < parent_trait_edges.length {
+                    true -> {
+                        work_stack[stack_depth] = parent_trait_edges[edge_index];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_parent_traits_reverse(parent_trait_edges, edge_start, edge_remaining - 1u64, work_stack, next_depth)
+            }
+        }
+    }
+
+    machine drain_trait_stack(
+        traits: @[LexicalTraitNode],
+        trait_requirements: @[u32],
+        parent_trait_edges: @[u32],
+        visited_traits_bitmap: @mutable [u64],
+        seen_requirements_bitmap: @mutable [u64],
+        work_stack: @mutable [u32],
+        stack_depth: u64,
+        output_requirements: @mutable [u32],
+        write_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> write_count,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> write_count,
+                    false -> {
+                        let trait_index: u32 = work_stack[popped_depth];
+                        transition (trait_index as u64) >= traits.length {
+                            true ->
+                                drain_trait_stack(
+                                    traits,
+                                    trait_requirements,
+                                    parent_trait_edges,
+                                    visited_traits_bitmap,
+                                    seen_requirements_bitmap,
+                                    work_stack,
+                                    popped_depth,
+                                    output_requirements,
+                                    write_count
+                                ),
+                            false -> {
+                                let already_visited: bool = bitmap_test_and_set(visited_traits_bitmap, trait_index);
+                                match already_visited {
+                                    true ->
+                                        drain_trait_stack(
+                                            traits,
+                                            trait_requirements,
+                                            parent_trait_edges,
+                                            visited_traits_bitmap,
+                                            seen_requirements_bitmap,
+                                            work_stack,
+                                            popped_depth,
+                                            output_requirements,
+                                            write_count
+                                        ),
+                                    false -> {
+                                        let node: LexicalTraitNode = traits[trait_index as u64];
+                                        let next_write_count: u64 = append_unique_requirements(
+                                            trait_requirements,
+                                            node.requirement_start as u64,
+                                            node.requirement_count as u64,
+                                            seen_requirements_bitmap,
+                                            output_requirements,
+                                            write_count
+                                        );
+                                        let next_depth: u64 = push_parent_traits_reverse(
+                                            parent_trait_edges,
+                                            node.parent_edge_start as u64,
+                                            node.parent_edge_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_trait_stack(
+                                            traits,
+                                            trait_requirements,
+                                            parent_trait_edges,
+                                            visited_traits_bitmap,
+                                            seen_requirements_bitmap,
+                                            work_stack,
+                                            next_depth,
+                                            output_requirements,
+                                            next_write_count
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve a bare requirement name inside `owner_trait_symbol`'s lexical scope:
+// the trait's own declared requirements shadow inherited ones; multiple own or
+// multiple inherited matches report Ambiguous.
+public machine lookup_trait_lexical_requirement(
+    entries: @[TraitRequirementEntry],
+    owner_trait_symbol: u32,
+    target_name_hash: u64
+) -> RequirementLookupResult
+    terminates?
+{
+    scan_entries(entries, owner_trait_symbol, target_name_hash, 0u64, 0u32, SCOPE_ABSENT, 0u32, SCOPE_ABSENT)
+
+    machine scan_entries(
+        entries: @[TraitRequirementEntry],
+        owner_trait_symbol: u32,
+        target_name_hash: u64,
+        entry_index: u64,
+        own_match_count: u32,
+        first_own_match: u32,
+        inherited_match_count: u32,
+        first_inherited_match: u32
+    ) -> RequirementLookupResult
+        terminates?
+    {
+        transition entry_index >= entries.length {
+            true ->
+                match own_match_count {
+                    0u32 ->
+                        match inherited_match_count {
+                            0u32 -> RequirementLookupResult {
+                                    status: REQUIREMENT_LOOKUP_NOT_FOUND,
+                                    selected_requirement: SCOPE_ABSENT
+                                },
+                            1u32 -> RequirementLookupResult {
+                                    status: REQUIREMENT_LOOKUP_UNIQUE,
+                                    selected_requirement: first_inherited_match
+                                },
+                            _ -> RequirementLookupResult {
+                                    status: REQUIREMENT_LOOKUP_AMBIGUOUS,
+                                    selected_requirement: SCOPE_ABSENT
+                                }
+                        },
+                    1u32 -> RequirementLookupResult {
+                            status: REQUIREMENT_LOOKUP_UNIQUE,
+                            selected_requirement: first_own_match
+                        },
+                    _ -> RequirementLookupResult {
+                            status: REQUIREMENT_LOOKUP_AMBIGUOUS,
+                            selected_requirement: SCOPE_ABSENT
+                        }
+                },
+            false -> {
+                let entry: TraitRequirementEntry = entries[entry_index];
+                let matches_name: bool = entry.source_is_selected && entry.name_hash == target_name_hash;
+                match matches_name {
+                    false ->
+                        scan_entries(
+                            entries,
+                            owner_trait_symbol,
+                            target_name_hash,
+                            entry_index +% 1u64,
+                            own_match_count,
+                            first_own_match,
+                            inherited_match_count,
+                            first_inherited_match
+                        ),
+                    true ->
+                        match entry.owner_trait_symbol == owner_trait_symbol {
+                            true -> {
+                                let next_first_own: u32 = match own_match_count == 0u32 {
+                                    true -> entry.requirement_symbol,
+                                    false -> first_own_match
+                                };
+                                scan_entries(
+                                    entries,
+                                    owner_trait_symbol,
+                                    target_name_hash,
+                                    entry_index +% 1u64,
+                                    own_match_count +% 1u32,
+                                    next_first_own,
+                                    inherited_match_count,
+                                    first_inherited_match
+                                )
+                            },
+                            false -> {
+                                let next_first_inherited: u32 = match inherited_match_count == 0u32 {
+                                    true -> entry.requirement_symbol,
+                                    false -> first_inherited_match
+                                };
+                                scan_entries(
+                                    entries,
+                                    owner_trait_symbol,
+                                    target_name_hash,
+                                    entry_index +% 1u64,
+                                    own_match_count,
+                                    first_own_match,
+                                    inherited_match_count +% 1u32,
+                                    next_first_inherited
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Select the first visible attached call target for `owner_data_symbol` and `target_name_hash`,
+// returning immediately on the first visible match in roster order.
+public machine select_first_visible_attached_call_target(
+    candidates: @[AttachedMachineCandidate],
+    owner_data_symbol: u32,
+    target_name_hash: u64
+) -> u32
+    terminates?
+{
+    scan_attached(candidates, owner_data_symbol, target_name_hash, 0u64)
+
+    machine scan_attached(
+        candidates: @[AttachedMachineCandidate],
+        owner_data_symbol: u32,
+        target_name_hash: u64,
+        candidate_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition candidate_index >= candidates.length {
+            true -> SCOPE_ABSENT,
+            false -> {
+                let candidate: AttachedMachineCandidate = candidates[candidate_index];
+                let matched: bool = candidate.owner_data_symbol == owner_data_symbol && candidate.entry_state_symbol != SCOPE_ABSENT && candidate.entry_name_hash == target_name_hash
+                    && candidate.is_visible_from_source;
+                match matched {
+                    true -> candidate.entry_state_symbol,
+                    false -> scan_attached(candidates, owner_data_symbol, target_name_hash, candidate_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_field_plain_named_type(
+    fields: @[DataFieldTypeRow],
+    owner_data_symbol: u32,
+    field_name_hash: u64,
+    field_index: u64
+) -> u32
+    terminates?
+{
+    transition field_index >= fields.length {
+        true -> SCOPE_ABSENT,
+        false -> {
+            let row: DataFieldTypeRow = fields[field_index];
+            match row.owner_data_symbol == owner_data_symbol && row.field_name_hash == field_name_hash {
+                true -> row.plain_named_type_symbol,
+                false -> find_field_plain_named_type(fields, owner_data_symbol, field_name_hash, field_index +% 1u64)
+            }
+        }
+    }
+}
+
+// Walk a `self`-rooted member chain through plain Named field types to recover the
+// final carrier symbol (`self.pair.inner` -> `Inner`).
+public machine walk_nested_self_chain_type(
+    attached_data_symbol: u32,
+    fields: @[DataFieldTypeRow],
+    hop_name_hashes: @[u64]
+) -> u32
+    terminates?
+{
+    transition attached_data_symbol == SCOPE_ABSENT {
+        true -> SCOPE_ABSENT,
+        false -> step_hop(fields, hop_name_hashes, attached_data_symbol, 0u64)
+    }
+
+    machine step_hop(
+        fields: @[DataFieldTypeRow],
+        hop_name_hashes: @[u64],
+        current_data_symbol: u32,
+        hop_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition hop_index >= hop_name_hashes.length {
+            true -> current_data_symbol,
+            false -> {
+                let next_data_symbol: u32 = find_field_plain_named_type(fields, current_data_symbol, hop_name_hashes[hop_index], 0u64);
+                match next_data_symbol == SCOPE_ABSENT {
+                    true -> SCOPE_ABSENT,
+                    false -> step_hop(fields, hop_name_hashes, next_data_symbol, hop_index +% 1u64)
+                }
+            }
+        }
+    }
+}

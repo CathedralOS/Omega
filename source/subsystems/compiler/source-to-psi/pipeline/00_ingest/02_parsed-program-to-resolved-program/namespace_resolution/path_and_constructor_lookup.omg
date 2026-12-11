@@ -1,0 +1,566 @@
+// Stage 02 scoped path head/suffix resolution, constructor/membership disambiguation,
+// and transparent type-alias case carrier lookup.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/namespaces/{paths.rs,lookup.rs}.
+
+public const RESOLUTION_ABSENT: u32 = 4294967295u32;
+
+public const LOOKUP_STATUS_NOT_FOUND: u32 = 0u32;
+public const LOOKUP_STATUS_UNIQUE: u32 = 1u32;
+public const LOOKUP_STATUS_AMBIGUOUS: u32 = 2u32;
+
+public const SYMBOL_ROLE_OTHER: u32 = 0u32;
+public const SYMBOL_ROLE_DATA: u32 = 1u32;
+public const SYMBOL_ROLE_VARIANT: u32 = 2u32;
+public const SYMBOL_ROLE_TYPE_ALIAS: u32 = 3u32;
+
+public const CONSTRUCTOR_OUTCOME_NONE: u32 = 0u32;
+public const CONSTRUCTOR_OUTCOME_RECORD: u32 = 1u32;
+public const CONSTRUCTOR_OUTCOME_CASE: u32 = 2u32;
+public const CONSTRUCTOR_OUTCOME_AMBIGUOUS: u32 = 3u32;
+
+public const MEMBERSHIP_OUTCOME_NONE: u32 = 0u32;
+public const MEMBERSHIP_OUTCOME_DOMAIN: u32 = 1u32;
+public const MEMBERSHIP_OUTCOME_DOMAIN_NEEDS_CARRIER: u32 = 2u32;
+public const MEMBERSHIP_OUTCOME_CASE: u32 = 3u32;
+public const MEMBERSHIP_OUTCOME_AMBIGUOUS: u32 = 4u32;
+
+public data PrefixLookupProbe [copy] {
+    prefix_length: u32;
+    lookup_status: u32;
+    resolved_symbol: u32;
+    resolved_role: u32;
+}
+
+public data PathHeadResult [copy] {
+    lookup_status: u32;
+    head_symbol: u32;
+    consumed_segments: u32;
+}
+
+public data ChildLookupRow [copy] {
+    parent_symbol: u32;
+    member_name_hash: u64;
+    child_symbol: u32;
+}
+
+public data ParentFallbackRow [copy] {
+    symbol: u32;
+    symbol_role: u32;
+    fallback_owner_symbol: u32;
+}
+
+public data ScopedPathPair [copy] {
+    head_symbol: u32;
+    leaf_symbol: u32;
+}
+
+public data ConstructorSelectionResult [copy] {
+    outcome: u32;
+    selected_symbol: u32;
+    competing_symbol: u32;
+}
+
+public data DomainCandidateRow [copy] {
+    domain_symbol: u32;
+    leaf_name_hash: u64;
+    is_visible: bool;
+    domain_reaches_source: bool;
+}
+
+public data DomainMembershipResult [copy] {
+    status: u32;
+    first_domain: u32;
+    second_domain: u32;
+}
+
+public data MembershipSelectionResult [copy] {
+    outcome: u32;
+    primary_symbol: u32;
+    secondary_symbol: u32;
+}
+
+public data AliasExpansionRow [copy] {
+    alias_symbol: u32;
+    expanded_target_symbol: u32;
+    expanded_target_role: u32;
+}
+
+machine find_probe_by_prefix_length(
+    probes: @[PrefixLookupProbe],
+    target_length: u32,
+    probe_index: u64
+) -> PrefixLookupProbe
+    terminates?
+{
+    transition probe_index >= probes.length {
+        true ->
+            PrefixLookupProbe {
+                prefix_length: target_length,
+                lookup_status: LOOKUP_STATUS_NOT_FOUND,
+                resolved_symbol: RESOLUTION_ABSENT,
+                resolved_role: SYMBOL_ROLE_OTHER
+            },
+        false -> {
+            let probe: PrefixLookupProbe = probes[probe_index];
+            match probe.prefix_length == target_length {
+                true -> probe,
+                false -> find_probe_by_prefix_length(probes, target_length, probe_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine extend_nested_data_head(
+    probes: @[PrefixLookupProbe],
+    total_segments: u32,
+    current_head: u32,
+    current_role: u32,
+    current_prefix_length: u32
+) -> PathHeadResult
+    terminates?
+{
+    transition current_role != SYMBOL_ROLE_DATA || current_prefix_length >= total_segments {
+        true -> PathHeadResult {
+                lookup_status: LOOKUP_STATUS_UNIQUE,
+                head_symbol: current_head,
+                consumed_segments: current_prefix_length
+            },
+        false -> {
+            let next_length: u32 = current_prefix_length +% 1u32;
+            let next_probe: PrefixLookupProbe = find_probe_by_prefix_length(probes, next_length, 0u64);
+            match next_probe.lookup_status == LOOKUP_STATUS_UNIQUE && next_probe.resolved_role == SYMBOL_ROLE_DATA {
+                true -> extend_nested_data_head(probes, total_segments, next_probe.resolved_symbol, next_probe.resolved_role, next_length),
+                false -> PathHeadResult {
+                        lookup_status: LOOKUP_STATUS_UNIQUE,
+                        head_symbol: current_head,
+                        consumed_segments: current_prefix_length
+                    }
+            }
+        }
+    }
+}
+
+machine try_longest_certified_prefix(
+    probes: @[PrefixLookupProbe],
+    candidate_length: u32
+) -> PathHeadResult
+    terminates?
+{
+    transition candidate_length < 2u32 {
+        true -> PathHeadResult {
+                lookup_status: LOOKUP_STATUS_NOT_FOUND,
+                head_symbol: RESOLUTION_ABSENT,
+                consumed_segments: 1u32
+            },
+        false -> {
+            let probe: PrefixLookupProbe = find_probe_by_prefix_length(probes, candidate_length, 0u64);
+            match probe.lookup_status == LOOKUP_STATUS_NOT_FOUND {
+                true -> try_longest_certified_prefix(probes, candidate_length - 1u32),
+                false -> PathHeadResult {
+                        lookup_status: probe.lookup_status,
+                        head_symbol: probe.resolved_symbol,
+                        consumed_segments: candidate_length
+                    }
+            }
+        }
+    }
+}
+
+// Resolve a path's head: preserve ambiguity on segment 0 (never bypass it with a longer
+// prefix), greedily extend unique Data heads through nested Data declarations, and fall
+// back to the longest certified prefix only when segment 0 is NotFound.
+public machine resolve_path_head_lookup(
+    probes: @[PrefixLookupProbe],
+    total_segments: u32
+) -> PathHeadResult
+    terminates?
+{
+    transition total_segments == 0u32 {
+        true -> PathHeadResult {
+                lookup_status: LOOKUP_STATUS_NOT_FOUND,
+                head_symbol: RESOLUTION_ABSENT,
+                consumed_segments: 0u32
+            },
+        false -> {
+            let first_probe: PrefixLookupProbe = find_probe_by_prefix_length(probes, 1u32, 0u64);
+            match first_probe.lookup_status {
+                1u32 -> extend_nested_data_head(probes, total_segments, first_probe.resolved_symbol, first_probe.resolved_role, 1u32),
+                2u32 -> PathHeadResult {
+                        lookup_status: LOOKUP_STATUS_AMBIGUOUS,
+                        head_symbol: first_probe.resolved_symbol,
+                        consumed_segments: 1u32
+                    },
+                _ -> try_longest_certified_prefix(probes, total_segments)
+            }
+        }
+    }
+}
+
+machine find_direct_child(
+    children: @[ChildLookupRow],
+    parent_symbol: u32,
+    member_name_hash: u64,
+    child_index: u64
+) -> u32
+    terminates?
+{
+    transition child_index >= children.length {
+        true -> RESOLUTION_ABSENT,
+        false -> {
+            let row: ChildLookupRow = children[child_index];
+            match row.parent_symbol == parent_symbol && row.member_name_hash == member_name_hash {
+                true -> row.child_symbol,
+                false -> find_direct_child(children, parent_symbol, member_name_hash, child_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine find_fallback_owner(
+    fallbacks: @[ParentFallbackRow],
+    symbol: u32,
+    fallback_index: u64
+) -> u32
+    terminates?
+{
+    transition fallback_index >= fallbacks.length {
+        true -> RESOLUTION_ABSENT,
+        false -> {
+            let row: ParentFallbackRow = fallbacks[fallback_index];
+            match row.symbol == symbol {
+                true -> row.fallback_owner_symbol,
+                false -> find_fallback_owner(fallbacks, symbol, fallback_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_child_or_fallback(
+    children: @[ChildLookupRow],
+    fallbacks: @[ParentFallbackRow],
+    parent_symbol: u32,
+    member_name_hash: u64
+) -> u32
+    terminates?
+{
+    let direct: u32 = find_direct_child(children, parent_symbol, member_name_hash, 0u64);
+    transition direct != RESOLUTION_ABSENT {
+        true -> direct,
+        false -> {
+            let fallback_owner: u32 = find_fallback_owner(fallbacks, parent_symbol, 0u64);
+            match fallback_owner != RESOLUTION_ABSENT {
+                true -> find_direct_child(children, fallback_owner, member_name_hash, 0u64),
+                false -> RESOLUTION_ABSENT
+            }
+        }
+    }
+}
+
+machine walk_member_suffix(
+    children: @[ChildLookupRow],
+    fallbacks: @[ParentFallbackRow],
+    suffix_hashes: @[u64],
+    head_symbol: u32,
+    current_symbol: u32,
+    segment_index: u64
+) -> ScopedPathPair
+    terminates?
+{
+    transition segment_index >= suffix_hashes.length {
+        true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: current_symbol },
+        false -> {
+            let next_symbol: u32 = resolve_child_or_fallback(children, fallbacks, current_symbol, suffix_hashes[segment_index]);
+            match next_symbol == RESOLUTION_ABSENT {
+                true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: RESOLUTION_ABSENT },
+                false -> walk_member_suffix(children, fallbacks, suffix_hashes, head_symbol, next_symbol, segment_index +% 1u64)
+            }
+        }
+    }
+}
+
+public machine resolve_scoped_path_suffix(
+    children: @[ChildLookupRow],
+    fallbacks: @[ParentFallbackRow],
+    head_symbol: u32,
+    suffix_hashes: @[u64]
+) -> ScopedPathPair
+    terminates?
+{
+    transition head_symbol == RESOLUTION_ABSENT {
+        true -> ScopedPathPair {
+                head_symbol: RESOLUTION_ABSENT,
+                leaf_symbol: RESOLUTION_ABSENT
+            },
+        false -> walk_member_suffix(children, fallbacks, suffix_hashes, head_symbol, head_symbol, 0u64)
+    }
+}
+
+// Combine record lookup and case-owner lookup under constructor selection law:
+// an ambiguous record short-circuits immediately; competing record + case refuses.
+public machine select_constructor_type(
+    record_status: u32,
+    record_first: u32,
+    record_second: u32,
+    case_status: u32,
+    case_first_symbol: u32,
+    case_second_symbol: u32
+) -> ConstructorSelectionResult {
+    match record_status {
+        2u32 -> ConstructorSelectionResult {
+                outcome: CONSTRUCTOR_OUTCOME_AMBIGUOUS,
+                selected_symbol: record_first,
+                competing_symbol: record_second
+            },
+        1u32 ->
+            match case_status {
+                0u32 -> ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_RECORD,
+                        selected_symbol: record_first,
+                        competing_symbol: RESOLUTION_ABSENT
+                    },
+                1u32 ->
+                    ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_AMBIGUOUS,
+                        selected_symbol: record_first,
+                        competing_symbol: case_first_symbol
+                    },
+                _ ->
+                    ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_AMBIGUOUS,
+                        selected_symbol: case_first_symbol,
+                        competing_symbol: case_second_symbol
+                    }
+            },
+        _ ->
+            match case_status {
+                0u32 ->
+                    ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_NONE,
+                        selected_symbol: RESOLUTION_ABSENT,
+                        competing_symbol: RESOLUTION_ABSENT
+                    },
+                1u32 ->
+                    ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_CASE,
+                        selected_symbol: case_first_symbol,
+                        competing_symbol: RESOLUTION_ABSENT
+                    },
+                _ ->
+                    ConstructorSelectionResult {
+                        outcome: CONSTRUCTOR_OUTCOME_AMBIGUOUS,
+                        selected_symbol: case_first_symbol,
+                        competing_symbol: case_second_symbol
+                    }
+            }
+    }
+}
+
+// Allocation-free two-slot domain membership lookup: stops as soon as two distinct
+// visible reaching domain symbols are observed.
+machine scan_domain_candidates(
+    candidates: @[DomainCandidateRow],
+    target_leaf_hash: u64,
+    candidate_index: u64,
+    first_domain: u32
+) -> DomainMembershipResult
+    terminates?
+{
+    transition candidate_index >= candidates.length {
+        true ->
+            match first_domain == RESOLUTION_ABSENT {
+                true -> DomainMembershipResult {
+                        status: LOOKUP_STATUS_NOT_FOUND,
+                        first_domain: RESOLUTION_ABSENT,
+                        second_domain: RESOLUTION_ABSENT
+                    },
+                false -> DomainMembershipResult {
+                        status: LOOKUP_STATUS_UNIQUE,
+                        first_domain: first_domain,
+                        second_domain: RESOLUTION_ABSENT
+                    }
+            },
+        false -> {
+            let candidate: DomainCandidateRow = candidates[candidate_index];
+            let eligible: bool = candidate.leaf_name_hash == target_leaf_hash && candidate.is_visible && candidate.domain_reaches_source && candidate.domain_symbol != first_domain;
+            match eligible {
+                false -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index +% 1u64, first_domain),
+                true ->
+                    match first_domain == RESOLUTION_ABSENT {
+                        true -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index +% 1u64, candidate.domain_symbol),
+                        false -> DomainMembershipResult {
+                                status: LOOKUP_STATUS_AMBIGUOUS,
+                                first_domain: first_domain,
+                                second_domain: candidate.domain_symbol
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_membership_domain(
+    direct_status: u32,
+    direct_first: u32,
+    direct_second: u32,
+    is_file_alias_qualified: bool,
+    leaf_candidates: @[DomainCandidateRow],
+    target_leaf_hash: u64
+) -> DomainMembershipResult
+    terminates?
+{
+    transition direct_status == LOOKUP_STATUS_AMBIGUOUS {
+        true -> DomainMembershipResult {
+                status: LOOKUP_STATUS_AMBIGUOUS,
+                first_domain: direct_first,
+                second_domain: direct_second
+            },
+        false -> {
+            let initial_first: u32 = match direct_status == LOOKUP_STATUS_UNIQUE {
+                true -> direct_first,
+                false -> RESOLUTION_ABSENT
+            };
+            match is_file_alias_qualified {
+                true ->
+                    match initial_first == RESOLUTION_ABSENT {
+                        true -> DomainMembershipResult {
+                                status: LOOKUP_STATUS_NOT_FOUND,
+                                first_domain: RESOLUTION_ABSENT,
+                                second_domain: RESOLUTION_ABSENT
+                            },
+                        false -> DomainMembershipResult {
+                                status: LOOKUP_STATUS_UNIQUE,
+                                first_domain: initial_first,
+                                second_domain: RESOLUTION_ABSENT
+                            }
+                    },
+                false -> scan_domain_candidates(leaf_candidates, target_leaf_hash, 0u64, initial_first)
+            }
+        }
+    }
+}
+
+public machine combine_membership_selection(
+    domain_result: DomainMembershipResult,
+    case_status: u32,
+    case_owner_symbol: u32,
+    case_first_symbol: u32,
+    case_second_symbol: u32
+) -> MembershipSelectionResult {
+    match case_status {
+        2u32 -> MembershipSelectionResult {
+                outcome: MEMBERSHIP_OUTCOME_AMBIGUOUS,
+                primary_symbol: case_first_symbol,
+                secondary_symbol: case_second_symbol
+            },
+        1u32 ->
+            match domain_result.status {
+                0u32 -> MembershipSelectionResult {
+                        outcome: MEMBERSHIP_OUTCOME_CASE,
+                        primary_symbol: case_owner_symbol,
+                        secondary_symbol: case_first_symbol
+                    },
+                _ ->
+                    MembershipSelectionResult {
+                        outcome: MEMBERSHIP_OUTCOME_AMBIGUOUS,
+                        primary_symbol: domain_result.first_domain,
+                        secondary_symbol: case_first_symbol
+                    }
+            },
+        _ ->
+            match domain_result.status {
+                0u32 -> MembershipSelectionResult {
+                        outcome: MEMBERSHIP_OUTCOME_NONE,
+                        primary_symbol: RESOLUTION_ABSENT,
+                        secondary_symbol: RESOLUTION_ABSENT
+                    },
+                1u32 ->
+                    MembershipSelectionResult {
+                        outcome: MEMBERSHIP_OUTCOME_DOMAIN,
+                        primary_symbol: domain_result.first_domain,
+                        secondary_symbol: RESOLUTION_ABSENT
+                    },
+                _ ->
+                    MembershipSelectionResult {
+                        outcome: MEMBERSHIP_OUTCOME_DOMAIN_NEEDS_CARRIER,
+                        primary_symbol: domain_result.first_domain,
+                        secondary_symbol: domain_result.second_domain
+                    }
+            }
+    }
+}
+
+machine find_alias_expansion(
+    aliases: @[AliasExpansionRow],
+    alias_symbol: u32,
+    alias_index: u64
+) -> AliasExpansionRow
+    terminates?
+{
+    transition alias_index >= aliases.length {
+        true -> AliasExpansionRow {
+                alias_symbol: RESOLUTION_ABSENT,
+                expanded_target_symbol: RESOLUTION_ABSENT,
+                expanded_target_role: SYMBOL_ROLE_OTHER
+            },
+        false -> {
+            let row: AliasExpansionRow = aliases[alias_index];
+            match row.alias_symbol == alias_symbol {
+                true -> row,
+                false -> find_alias_expansion(aliases, alias_symbol, alias_index +% 1u64)
+            }
+        }
+    }
+}
+
+// Expand up to 64 transparent type-alias hops until reaching a Data carrier that
+// declares `case_name_hash` as a variant child.
+public machine follow_transparent_alias_case_carrier(
+    aliases: @[AliasExpansionRow],
+    variant_children: @[ChildLookupRow],
+    starting_alias_symbol: u32,
+    case_name_hash: u64
+) -> u32
+    terminates?
+{
+    transition starting_alias_symbol == RESOLUTION_ABSENT {
+        true -> RESOLUTION_ABSENT,
+        false -> expand_alias_step(aliases, variant_children, starting_alias_symbol, SYMBOL_ROLE_TYPE_ALIAS, case_name_hash, 64u32)
+    }
+
+    machine expand_alias_step(
+        aliases: @[AliasExpansionRow],
+        variant_children: @[ChildLookupRow],
+        current_symbol: u32,
+        current_role: u32,
+        case_name_hash: u64,
+        remaining_hops: u32
+    ) -> u32
+        terminates?
+    {
+        transition remaining_hops == 0u32 || current_symbol == RESOLUTION_ABSENT {
+            true -> RESOLUTION_ABSENT,
+            false ->
+                match current_role {
+                    1u32 -> {
+                        let found_case: u32 = find_direct_child(variant_children, current_symbol, case_name_hash, 0u64);
+                        match found_case != RESOLUTION_ABSENT {
+                            true -> current_symbol,
+                            false -> RESOLUTION_ABSENT
+                        }
+                    },
+                    3u32 -> {
+                        let expansion: AliasExpansionRow = find_alias_expansion(aliases, current_symbol, 0u64);
+                        expand_alias_step(
+                            aliases,
+                            variant_children,
+                            expansion.expanded_target_symbol,
+                            expansion.expanded_target_role,
+                            case_name_hash,
+                            remaining_hops - 1u32
+                        )
+                    },
+                    _ -> RESOLUTION_ABSENT
+                }
+        }
+    }
+}

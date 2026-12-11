@@ -203,7 +203,8 @@ pub(in crate::names) fn resolve_path_members_from_head(
     suffix: &[crate::source_resolved::name::DiagnosticName],
 ) -> Vec<SymbolHandle> {
     let mut current = head;
-    let mut resolved = vec![head];
+    let mut resolved = Vec::with_capacity(suffix.len() + 1);
+    resolved.push(head);
     for member in suffix {
         current = child_or_attached_data_child_symbol_by_kinds(
             symbols,

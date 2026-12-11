@@ -429,7 +429,7 @@ pub(in crate::names) fn attached_machines(program: &SymbolResolvedTrees) -> Atta
 
 fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> {
     let mut closed_ordinals = vec![false; program.machines.len()];
-    let mut closed_symbols: Vec<(u32, u32)> = Vec::new();
+    let mut closed_symbols = arena::HandleSet::<symbols::Symbol>::new();
     for row in program.conformances.iter().flat_map(|c| &c.rows) {
         if row.source.owns_realization() {
             if let Some(index) = row.provisional_realization_ordinal {
@@ -437,13 +437,9 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
                     *closed = true;
                 }
             } else if row.realization_machine.is_valid() {
-                closed_symbols.push(symbol_key(row.realization_machine));
+                closed_symbols.insert(row.realization_machine);
             }
         }
-    }
-    if closed_symbols.len() > 1 {
-        closed_symbols.sort_unstable();
-        closed_symbols.dedup();
     }
     program
         .machines
@@ -451,10 +447,7 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
         .enumerate()
         .filter_map(|(ordinal, machine)| {
             let closed_realization = closed_ordinals[ordinal]
-                || (!closed_symbols.is_empty()
-                    && closed_symbols
-                        .binary_search(&symbol_key(machine.symbol))
-                        .is_ok());
+                || (!closed_symbols.is_empty() && closed_symbols.contains(&machine.symbol));
             (!closed_realization
                 && machine.symbol.is_valid()
                 && machine.attached_data_symbol.is_valid())
@@ -751,12 +744,20 @@ impl TraitLexicalScopes {
         let mut trait_entries: Vec<((u32, u32), u32, u32)> =
             Vec::with_capacity(program.traits.len());
         let mut requirement_symbols: Vec<SymbolHandle> = Vec::new();
-        let mut visited = Vec::new();
+        let mut visited = arena::HandleSet::<symbols::Symbol>::new();
+        let mut seen_requirements = arena::HandleSet::<symbols::Symbol>::new();
         let mut collected = Vec::new();
         for trait_definition in program.traits.iter() {
             visited.clear();
+            seen_requirements.clear();
             collected.clear();
-            collect_trait_requirements(program, trait_definition, &mut visited, &mut collected);
+            collect_trait_requirements(
+                program,
+                trait_definition,
+                &mut visited,
+                &mut seen_requirements,
+                &mut collected,
+            );
             let start = requirement_symbols.len() as u32;
             requirement_symbols.extend_from_slice(&collected);
             let end = requirement_symbols.len() as u32;
@@ -873,16 +874,16 @@ impl TraitLexicalScopes {
 fn collect_trait_requirements(
     program: &SymbolResolvedTrees,
     trait_definition: &crate::source_resolved::trait_definition::TraitDefinition,
-    visited: &mut Vec<SymbolHandle>,
+    visited: &mut arena::HandleSet<symbols::Symbol>,
+    seen_requirements: &mut arena::HandleSet<symbols::Symbol>,
     requirements: &mut Vec<SymbolHandle>,
 ) {
     let trait_symbol = trait_definition.symbol;
-    if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
+    if !trait_symbol.is_valid() || !visited.insert(trait_symbol) {
         return;
     }
-    visited.push(trait_symbol);
     for requirement in program.trait_machine_signatures(trait_definition.machines) {
-        if requirement.symbol.is_valid() && !requirements.contains(&requirement.symbol) {
+        if requirement.symbol.is_valid() && seen_requirements.insert(requirement.symbol) {
             requirements.push(requirement.symbol);
         }
     }
@@ -895,7 +896,7 @@ fn collect_trait_requirements(
         .chain(trait_definition.refines.iter())
     {
         if let Some(parent) = program.trait_definition(parent.symbol) {
-            collect_trait_requirements(program, parent, visited, requirements);
+            collect_trait_requirements(program, parent, visited, seen_requirements, requirements);
         }
     }
 }
@@ -1219,11 +1220,10 @@ impl MachineScope<'_> {
             return SymbolHandle::invalid();
         }
         let owner_attachments = self.attached_machines.positions_for_owner(owner);
-        let owner_machines: crate::tables::HandleSet<symbols::Symbol> = owner_attachments
-            .iter()
-            .map(|index| self.attached_machines.list[*index].machine)
-            .collect();
-        let mut selected = SymbolHandle::invalid();
+        if owner_attachments.is_empty() {
+            return SymbolHandle::invalid();
+        }
+        let mut owner_machines: Option<crate::tables::HandleSet<symbols::Symbol>> = None;
         for attachment in owner_attachments
             .iter()
             .map(|index| &self.attached_machines.list[*index])
@@ -1232,6 +1232,12 @@ impl MachineScope<'_> {
             if !state.is_valid() || symbols.name(state) != target.as_str() {
                 continue;
             }
+            let owner_machines = owner_machines.get_or_insert_with(|| {
+                owner_attachments
+                    .iter()
+                    .map(|index| self.attached_machines.list[*index].machine)
+                    .collect()
+            });
             let path = symbols.display_path(attachment.machine, "::");
             let selects = |path: &str| match symbols
                 .lookup_top_level_by_name_and_kinds_from_source_matching(
@@ -1263,15 +1269,11 @@ impl MachineScope<'_> {
                     }
                 }
             }
-            if !visible {
-                continue;
+            if visible {
+                return state;
             }
-            if selected.is_valid() {
-                continue;
-            }
-            selected = state;
         }
-        selected
+        SymbolHandle::invalid()
     }
 
     pub(in crate::names) fn field_type_reference(
