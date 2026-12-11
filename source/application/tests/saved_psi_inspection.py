@@ -135,19 +135,27 @@ def checks(producer, receiver, root):
     vectors = Path(__file__).resolve().parents[3] / "tests/bootstrap/conformance/vectors.py"
     blake3 = runpy.run_path(str(vectors))["blake3_digest"]
 
-    def replace_semantic(offset, content):
-        result = bytearray(raw)
-        result[semantic + offset:semantic + offset + len(content)] = content
-        prefix = b"psi-terminal-semantic-fingerprint\0" + struct.pack("<Q", semantic_size)
-        before = blake3(prefix + payload)
-        after = blake3(prefix + result[semantic:opt])
+    domain = b"psi-terminal-semantic-fingerprint\0"
+    before = blake3(domain + struct.pack("<Q", len(payload)) + payload)
+
+    def with_semantic(new_payload):
+        result = bytearray(raw[:semantic] + new_payload + raw[opt:])
+        struct.pack_into("<Q", result, 10, len(new_payload))
+        after = blake3(domain + struct.pack("<Q", len(new_payload)) + new_payload)
+        delta = len(new_payload) - len(payload)
         # This source has empty optimization selections. The unchanged input and
         # output originally share their fingerprint with the zero-seal record.
-        for start in (publication - 66, publication - 32, evidence + 12):
+        for old in (publication - 66, publication - 32, evidence + 12):
+            start = old + delta
             if result[start:start + 32] != before:
                 raise AssertionError("unexpected reference fingerprint")
             result[start:start + 32] = after
         return result
+
+    def replace_semantic(offset, content):
+        changed = bytearray(payload)
+        changed[offset:offset + len(content)] = content
+        return with_semantic(changed)
 
     controls["duplicate-operation-with-updated-fingerprints"] = replace_semantic(add_at, struct.pack("<Q", 1))
     terminator = struct.pack("<BQQI", 2, 1, 4, 0)
@@ -167,6 +175,23 @@ def checks(producer, receiver, root):
         path.write_bytes(content)
         for compiler in (producer, receiver):
             inspected(compiler, path, expected=1)
+
+    # Rebuild the intern table with extra distinct names. This expands linear
+    # byte-scanning work while leaving the number of operation comparisons
+    # unchanged. Rust's public loader checks the resulting canonical module.
+    count = struct.unpack_from("<I", payload, 22)[0]
+    end = 26
+    for _ in range(count):
+        end += 4 + struct.unpack_from("<I", payload, end)[0]
+    identifiers = [bytes([65 + i]) * 600_000 for i in range(8)]
+    expanded = bytearray(payload)
+    expanded[end:end] = b"".join(struct.pack("<I", len(name)) + name for name in identifiers)
+    struct.pack_into("<I", expanded, 22, count + len(identifiers))
+    catalog = root / "large-identity-catalog.psi"
+    catalog.write_bytes(with_semantic(expanded))
+    expected = inspected(producer, catalog)
+    if expected.splitlines()[:-1] != reference.splitlines()[:-1] or inspected(receiver, catalog) != expected:
+        raise AssertionError("large identity catalog changed the rendered machine")
 
     wide_arguments = ", ".join(f"x_{i}: u32" for i in range(640))
     for name, source in (

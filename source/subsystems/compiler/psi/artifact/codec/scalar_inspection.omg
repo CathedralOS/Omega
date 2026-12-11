@@ -2,6 +2,7 @@
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection_records.omg as records;
 use closed_module.omg as closed;
@@ -55,11 +56,9 @@ machine close_scalar(
     mutable widths: [u16; 4096];
     let known: [u64; 1] = [machine];
     let empty: [u32; 1] = [0u32];
-    // Each supported row consumes bytes. Bound the pairwise value and operation
-    // checks by this section's extent and the caller's available load work.
     transition {
         bytes.length == 0 -> Inspection::UnsupportedShape,
-        layout.work.used > layout.work.limit || bytes.length >(layout.work.limit - layout.work.used) / bytes.length ->
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         layout.identity_count > widths.length -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         _ ->
@@ -94,6 +93,40 @@ machine close_scalar(
                 },
                 _ -> Inspection::UnsupportedShape
             }
+    }
+}
+
+// Four linear scans cover identity resolution, declarations and contract
+// comparison. Each parameter or operation carries a 20-byte value declaration.
+// Only their rows take part in pairwise comparisons for duplicate definitions,
+// operation identities and pairs of operands.
+machine within_work(
+    work: |loading|::LoadAccount,
+    bytes: u64,
+    parameters: u64,
+    operations: u64
+) -> bool {
+    transition work.used <= work.limit {
+        true -> {
+            let remaining: u64 = work.limit - work.used;
+            let max_in_payload: u64 = bytes / 20;
+            let max_capacity: u64 = match parameters > operations {
+                true -> parameters,
+                _ -> operations
+            };
+            let side: u64 = match max_in_payload < max_capacity {
+                true -> max_in_payload,
+                _ -> max_capacity
+            };
+            // Half the remaining work covers four scans. At most twice 'side'
+            // rows can participate in four pairwise lookups apiece.
+            transition {
+                bytes > remaining / 8 -> false,
+                side == 0 -> true,
+                _ -> (side <= (remaining / 32) / side)
+            }
+        },
+        _ -> false
     }
 }
 
