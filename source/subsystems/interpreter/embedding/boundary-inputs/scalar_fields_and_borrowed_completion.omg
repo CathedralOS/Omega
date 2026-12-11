@@ -18,6 +18,13 @@ public const COMPLETION_STATUS_UNSORTED_OR_DUPLICATE_PATH: u8 = 2u8;
 public const COMPLETION_STATUS_SHARED_MUTATED: u8 = 3u8;
 public const COMPLETION_STATUS_MISSING_BYTE_ELEMENT: u8 = 4u8;
 public const COMPLETION_STATUS_BYTE_OUT_OF_RANGE: u8 = 5u8;
+public const COMPLETION_STATUS_REMOVED_OPAQUE_STORAGE: u8 = 6u8;
+public const COMPLETION_STATUS_NEW_OPAQUE_STORAGE: u8 = 7u8;
+public const COMPLETION_STATUS_NEW_BYTE_FIELD: u8 = 8u8;
+
+public const STORAGE_LEAF_KIND_OTHER: u8 = 0u8;
+public const STORAGE_LEAF_KIND_OPAQUE: u8 = 1u8;
+public const STORAGE_LEAF_KIND_BYTE_FIELD: u8 = 2u8;
 
 public const REF_RESULT_OK: u8 = 0u8;
 public const REF_RESULT_ACCESS_MISMATCH: u8 = 1u8;
@@ -370,5 +377,131 @@ public machine validate_reference_result_selection(
                 true -> REF_RESULT_OK,
                 false -> REF_RESULT_OUTSIDE_PUBLIC_REGIONS
             }
+    }
+}
+
+// Monotonic O(N + M) sorted-path leaf preservation for case replacement
+// (mirrors `borrowed_completion.rs::advance_sorted_by_path` and `stage`).
+
+public data SortedStorageLeafSummary [copy] {
+    path_key: u64;
+    leaf_kind: u8;
+    declaration_id: u64;
+}
+
+machine advance_sorted_leaf_cursor(
+    sorted_leaves: @[SortedStorageLeafSummary],
+    leaf_count: u64,
+    cursor_index: u64,
+    target_path_key: u64
+) -> u64
+    requires leaf_count <= sorted_leaves.length
+    requires cursor_index <= leaf_count
+    ensures result <= leaf_count
+    terminates by leaf_count - cursor_index
+{
+    match cursor_index < leaf_count {
+        false -> cursor_index,
+        true ->
+            match sorted_leaves[cursor_index].path_key < target_path_key {
+                true -> advance_sorted_leaf_cursor(sorted_leaves, leaf_count, cursor_index + 1u64, target_path_key),
+                false -> cursor_index
+            }
+    }
+}
+
+machine verify_old_leaves_retained_loop(
+    old_leaves: @[SortedStorageLeafSummary],
+    old_count: u64,
+    old_index: u64,
+    new_leaves: @[SortedStorageLeafSummary],
+    new_count: u64,
+    new_cursor_index: u64
+) -> u8
+    requires old_count <= old_leaves.length
+    requires old_index <= old_count
+    requires new_count <= new_leaves.length
+    requires new_cursor_index <= new_count
+    terminates by old_count - old_index
+{
+    match old_index < old_count {
+        false -> COMPLETION_STATUS_OK,
+        true -> {
+            let old_leaf: SortedStorageLeafSummary = old_leaves[old_index];
+            match old_leaf.leaf_kind == STORAGE_LEAF_KIND_OPAQUE || old_leaf.leaf_kind == STORAGE_LEAF_KIND_BYTE_FIELD {
+                false -> verify_old_leaves_retained_loop(old_leaves, old_count, old_index + 1u64, new_leaves, new_count, new_cursor_index),
+                true -> {
+                    let matched_index: u64 = advance_sorted_leaf_cursor(new_leaves, new_count, new_cursor_index, old_leaf.path_key);
+                    match matched_index < new_count {
+                        false -> COMPLETION_STATUS_REMOVED_OPAQUE_STORAGE,
+                        true -> {
+                            let new_leaf: SortedStorageLeafSummary = new_leaves[matched_index];
+                            match new_leaf.path_key == old_leaf.path_key && new_leaf.leaf_kind == old_leaf.leaf_kind && new_leaf.declaration_id == old_leaf.declaration_id {
+                                false -> COMPLETION_STATUS_REMOVED_OPAQUE_STORAGE,
+                                true -> verify_old_leaves_retained_loop(old_leaves, old_count, old_index + 1u64, new_leaves, new_count, matched_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_new_leaves_existed_loop(
+    new_leaves: @[SortedStorageLeafSummary],
+    new_count: u64,
+    new_index: u64,
+    old_leaves: @[SortedStorageLeafSummary],
+    old_count: u64,
+    old_cursor_index: u64
+) -> u8
+    requires new_count <= new_leaves.length
+    requires new_index <= new_count
+    requires old_count <= old_leaves.length
+    requires old_cursor_index <= old_count
+    terminates by new_count - new_index
+{
+    match new_index < new_count {
+        false -> COMPLETION_STATUS_OK,
+        true -> {
+            let new_leaf: SortedStorageLeafSummary = new_leaves[new_index];
+            match new_leaf.leaf_kind == STORAGE_LEAF_KIND_OPAQUE || new_leaf.leaf_kind == STORAGE_LEAF_KIND_BYTE_FIELD {
+                false -> verify_new_leaves_existed_loop(new_leaves, new_count, new_index + 1u64, old_leaves, old_count, old_cursor_index),
+                true -> {
+                    let matched_index: u64 = advance_sorted_leaf_cursor(old_leaves, old_count, old_cursor_index, new_leaf.path_key);
+                    let reject_status: u8 = match new_leaf.leaf_kind == STORAGE_LEAF_KIND_OPAQUE {
+                        true -> COMPLETION_STATUS_NEW_OPAQUE_STORAGE,
+                        false -> COMPLETION_STATUS_NEW_BYTE_FIELD
+                    };
+                    match matched_index < old_count {
+                        false -> reject_status,
+                        true -> {
+                            let old_leaf: SortedStorageLeafSummary = old_leaves[matched_index];
+                            match old_leaf.path_key == new_leaf.path_key && old_leaf.leaf_kind == new_leaf.leaf_kind && old_leaf.declaration_id == new_leaf.declaration_id {
+                                false -> reject_status,
+                                true -> verify_new_leaves_existed_loop(new_leaves, new_count, new_index + 1u64, old_leaves, old_count, matched_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_case_replacement_leaf_preservation(
+    old_leaves: @[SortedStorageLeafSummary],
+    old_count: u64,
+    new_leaves: @[SortedStorageLeafSummary],
+    new_count: u64
+) -> u8
+    requires old_count <= old_leaves.length
+    requires new_count <= new_leaves.length
+{
+    let retained_status: u8 = verify_old_leaves_retained_loop(old_leaves, old_count, 0u64, new_leaves, new_count, 0u64);
+    match retained_status != COMPLETION_STATUS_OK {
+        true -> retained_status,
+        false -> verify_new_leaves_existed_loop(new_leaves, new_count, 0u64, old_leaves, old_count, 0u64)
     }
 }

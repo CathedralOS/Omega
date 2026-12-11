@@ -7,7 +7,7 @@ use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, PlaceId, StructuralCaseId, StructuralTypeId,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape, field_by_identity,
@@ -148,21 +148,14 @@ impl TerminalExecution<'_> {
                     .map(|(_, _, value)| value),
             )
             .collect::<Vec<_>>();
-        let mut visited: Vec<(StructuralRuntimePlace, StructuralTypeId)> = Vec::new();
-        let mut traversed: Vec<(StructuralRuntimePlace, StructuralTypeId)> = Vec::new();
+        let mut visited: BTreeSet<(StructuralRuntimePlace, StructuralTypeId)> = BTreeSet::new();
+        let mut traversed: BTreeSet<(StructuralRuntimePlace, StructuralTypeId)> = BTreeSet::new();
         let mut selected: Option<&TerminalStructuralValue> = None;
         let mut actual = None;
         while let Some(owner) = pending.pop() {
             let root = StructuralRuntimePlace::from(owner);
-            match visited.binary_search_by(|(existing_root, existing_type)| {
-                existing_root
-                    .cmp(&root)
-                    .then_with(|| existing_type.cmp(&owner.structural_type))
-            }) {
-                Ok(_) => continue,
-                Err(insert_index) => {
-                    visited.insert(insert_index, (root.clone(), owner.structural_type))
-                }
+            if !visited.insert((root.clone(), owner.structural_type)) {
+                continue;
             }
             for (carrier, reference) in
                 crate::storage::structural_storage::cells(&self.reference_referents, &root)
@@ -199,15 +192,8 @@ impl TerminalExecution<'_> {
                 else {
                     continue;
                 };
-                match traversed.binary_search_by(|(existing_carrier, existing_type)| {
-                    existing_carrier
-                        .cmp(carrier)
-                        .then_with(|| existing_type.cmp(&carrier_type))
-                }) {
-                    Ok(_) => continue,
-                    Err(insert_index) => {
-                        traversed.insert(insert_index, (carrier.clone(), carrier_type));
-                    }
+                if !traversed.insert((carrier.clone(), carrier_type)) {
+                    continue;
                 }
                 let candidate = &reference.view;
                 if candidate.opaque_identity == target.opaque_identity

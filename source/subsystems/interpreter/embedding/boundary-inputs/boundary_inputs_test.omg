@@ -304,6 +304,105 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
         |sfbc|::ACCESS_MUTABLE_BORROW,
         |sfbc|::ACCESS_MUTABLE_BORROW
     ) == |sfbc|::REF_RESULT_ACCESS_MISMATCH);
+
+    // Monotonic O(N + M) sorted-path leaf preservation across case replacement.
+    let old_leaves: [|sfbc|::SortedStorageLeafSummary; 4] = [
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 1u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OTHER,
+            declaration_id: 0u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 4u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OPAQUE,
+            declaration_id: 77u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 8u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OTHER,
+            declaration_id: 0u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 12u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 91u64
+        }
+    ];
+    let preserved_new_leaves: [|sfbc|::SortedStorageLeafSummary; 4] = [
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 2u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OTHER,
+            declaration_id: 0u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 4u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OPAQUE,
+            declaration_id: 77u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 12u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 91u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 15u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OTHER,
+            declaration_id: 0u64
+        }
+    ];
+    require_true(|sfbc|::validate_case_replacement_leaf_preservation(@old_leaves[..], 4u64, @preserved_new_leaves[..], 4u64) == |sfbc|::COMPLETION_STATUS_OK);
+
+    let removed_opaque_leaves: [|sfbc|::SortedStorageLeafSummary; 2] = [
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 2u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OTHER,
+            declaration_id: 0u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 12u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 91u64
+        }
+    ];
+    require_true(|sfbc|::validate_case_replacement_leaf_preservation(@old_leaves[..], 4u64, @removed_opaque_leaves[..], 2u64) == |sfbc|::COMPLETION_STATUS_REMOVED_OPAQUE_STORAGE);
+
+    let new_opaque_leaves: [|sfbc|::SortedStorageLeafSummary; 3] = [
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 4u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OPAQUE,
+            declaration_id: 77u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 10u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OPAQUE,
+            declaration_id: 88u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 12u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 91u64
+        }
+    ];
+    require_true(|sfbc|::validate_case_replacement_leaf_preservation(@old_leaves[..], 4u64, @new_opaque_leaves[..], 3u64) == |sfbc|::COMPLETION_STATUS_NEW_OPAQUE_STORAGE);
+
+    let new_byte_field_leaves: [|sfbc|::SortedStorageLeafSummary; 3] = [
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 4u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_OPAQUE,
+            declaration_id: 77u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 12u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 91u64
+        },
+        |sfbc|::SortedStorageLeafSummary {
+            path_key: 20u64,
+            leaf_kind: |sfbc|::STORAGE_LEAF_KIND_BYTE_FIELD,
+            declaration_id: 99u64
+        }
+    ];
+    require_true(|sfbc|::validate_case_replacement_leaf_preservation(@old_leaves[..], 4u64, @new_byte_field_leaves[..], 3u64) == |sfbc|::COMPLETION_STATUS_NEW_BYTE_FIELD);
 }
 
 public machine test_byte_views_and_structural_buffer_custody()
