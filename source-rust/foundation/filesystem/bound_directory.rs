@@ -247,7 +247,9 @@ impl BoundDirectory {
                 ));
             }
         }
-        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
         Ok(entries)
     }
 

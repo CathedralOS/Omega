@@ -18,13 +18,14 @@ impl RecordFileRoot {
         let limits = RecordFileLimits {
             maximum_bytes: bytes.len(),
         };
-        let Some(mut previous_file) = self.open_regular_optional(output_file_name, &path)? else {
+        let Some((mut previous_file, previous_metadata)) =
+            self.open_regular_optional(output_file_name, &path)?
+        else {
             return self.write_new(relative_output_path, bytes, limits);
         };
 
         // A replacement may be much smaller than its predecessor. Retain
         // just the previous digest while the new output is being staged.
-        let previous_metadata = io_at(previous_file.metadata(), &path)?;
         let previous_digest =
             digest_file_contents(&mut previous_file, previous_metadata.len(), &path)?;
         let staged_output =
@@ -35,7 +36,15 @@ impl RecordFileRoot {
             return Err(RecordFileError::ContentsChanged { path });
         }
         self.verify_regular(output_file_name, &previous_file)?;
-        stage::replace(self, staged_output, output_file_name, &path, bytes, limits)
+        stage::replace(
+            self,
+            staged_output,
+            output_file_name,
+            &path,
+            bytes,
+            limits,
+            true,
+        )
     }
 }
 

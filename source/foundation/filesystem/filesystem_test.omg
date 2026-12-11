@@ -116,6 +116,10 @@ public machine test_record_file_and_publication_custody()
     require_true(|rf|::verify_exact_replay_bytes("hello", "hello", limits) == |rf|::REC_FILE_OK);
     require_true(|rf|::verify_exact_replay_bytes("hello", "hell!", limits) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
     require_true(|rf|::verify_exact_replay_bytes("123456789", "123456789", limits) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+    require_true(!|rf|::needs_second_directory_sync(7u64, 7u64));
+    require_true(|rf|::needs_second_directory_sync(7u64, 8u64));
+    require_true(|rf|::classify_replay_read_error(true) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
+    require_true(|rf|::classify_replay_read_error(false) == |rf|::REC_FILE_ERR_UNCONFIRMED);
 
     mutable stage_buffer: [u8; 64];
     let stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(1234u64, 7u64, @mutable stage_buffer[..]);

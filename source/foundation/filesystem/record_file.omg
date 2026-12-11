@@ -256,3 +256,24 @@ public machine format_record_stage_name(
         }
     }
 }
+
+// Mirrors same-directory fsync deduplication in `RecordFileRoot::write_new_in`
+// and `stage::replace`: only sync the staging directory separately when it
+// differs from the destination directory.
+public machine needs_second_directory_sync(
+    destination_dir_id: u64,
+    staging_dir_id: u64
+) -> bool {
+    destination_dir_id != staging_dir_id
+}
+
+// Mirrors `verify_exact_file_bytes` replay error classification: unexpected EOF
+// during replay indicates concurrent truncation (`REC_FILE_ERR_CONTENTS_CHANGED`).
+public machine classify_replay_read_error(
+    is_unexpected_eof: bool
+) -> u8 {
+    match is_unexpected_eof {
+        true -> REC_FILE_ERR_CONTENTS_CHANGED,
+        false -> REC_FILE_ERR_UNCONFIRMED
+    }
+}
