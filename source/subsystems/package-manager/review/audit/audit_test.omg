@@ -1,0 +1,404 @@
+use audit.omg as au;
+use snapshot.omg as sn;
+
+public data ReviewAuditTestBufs {
+    out_buf: [u8; 4096];
+    base_lines: [|au|::SourceLine; 32];
+    cand_lines: [|au|::SourceLine; 32];
+    edits: [|au|::Edit; 64];
+    ranges: [|au|::HunkRange; 64];
+    myers: |au|::MyersScratch;
+    render_scratch: |sn|::EntryRenderScratch;
+    changed: [|sn|::ChangedEntry; 16];
+}
+
+public trait ReviewAuditTests {
+    machine run(
+        bufs: @mutable ReviewAuditTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ReviewAuditTestFn = machine(bufs: @mutable ReviewAuditTestBufs) crashes? Trap terminates?;
+
+public machine with_review_audit_bufs<const Test: ReviewAuditTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReviewAuditTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_escaped_output_line_splitting_and_utf8_classification(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Escaped output: printable ASCII, backslash doubling, control/high-byte \xHH, and ceiling refusal.
+    mutable st: |au|::BoundedOutputState = |au|::bounded_output_new(64u64);
+    mutable raw: [u8; 8];
+    raw[0u64] = 97u8; // 'a'
+    raw[1u64] = 92u8; // '\'
+    raw[2u64] = 10u8; // '\n' -> \x0a
+    raw[3u64] = 0u8; // NUL -> \x00
+    raw[4u64] = 127u8; // DEL -> \x7f
+    raw[5u64] = 255u8; // 0xff -> \xff
+    raw[6u64] = 32u8; // ' '
+    raw[7u64] = 126u8; // '~'
+    assert_true(|au|::bounded_output_push_escaped(@mutable st, @mutable bufs.out_buf[..], @raw[..]) == |au|::AUDIT_OK);
+    let expected_esc: [u8; 21] = "a\\\\\\x0a\\x00\\x7f\\xff ~";
+    assert_true(st.len == 21u64);
+    assert_true(|au|::bytes_equal(@bufs.out_buf[0u64..21u64], @expected_esc[..]));
+
+    // Ceiling refusal records required_at_least cleanly.
+    mutable tight: |au|::BoundedOutputState = |au|::bounded_output_new(4u64);
+    let five: [u8; 5] = "hello";
+    assert_true(|au|::bounded_output_push(@mutable tight, @mutable bufs.out_buf[..], @five[..]) == |au|::AUDIT_ERR_OUTPUT_EXCEEDED);
+    assert_true(tight.required_at_least == 5u64);
+
+    // Decimal formatting including 0 and multi-digit values.
+    mutable num_st: |au|::BoundedOutputState = |au|::bounded_output_new(32u64);
+    assert_true(|au|::bounded_output_push_u64(@mutable num_st, @mutable bufs.out_buf[..], 0u64) == |au|::AUDIT_OK);
+    assert_true(|au|::bounded_output_push_byte(@mutable num_st, @mutable bufs.out_buf[..], 58u8) == |au|::AUDIT_OK);
+    assert_true(|au|::bounded_output_push_u64(@mutable num_st, @mutable bufs.out_buf[..], 123456u64) == |au|::AUDIT_OK);
+    let expected_num: [u8; 8] = "0:123456";
+    assert_true(num_st.len == 8u64 && |au|::bytes_equal(@bufs.out_buf[0u64..num_st.len], @expected_num[..]));
+
+    // 2. Line counting and splitting with and without trailing LF.
+    let txt_no_lf: [u8; 11] = "one\ntwo\nend";
+    assert_true(|au|::source_line_count(@txt_no_lf[..]) == 3u64);
+    mutable lc: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::split_lines(@txt_no_lf[..], @mutable bufs.base_lines[..], @mutable lc) == |au|::AUDIT_OK);
+    assert_true(lc.value == 3u64);
+    assert_true(bufs.base_lines[0u64].start == 0u64 && bufs.base_lines[0u64].len == 3u64 && bufs.base_lines[0u64].has_lf);
+    assert_true(bufs.base_lines[1u64].start == 4u64 && bufs.base_lines[1u64].len == 3u64 && bufs.base_lines[1u64].has_lf);
+    assert_true(bufs.base_lines[2u64].start == 8u64 && bufs.base_lines[2u64].len == 3u64 && !bufs.base_lines[2u64].has_lf);
+
+    let txt_with_lf: [u8; 8] = "one\ntwo\n";
+    assert_true(|au|::source_line_count(@txt_with_lf[..]) == 2u64);
+
+    // 3. UTF-8 and NUL classification (`is_model_text`).
+    let ascii_ok: [u8; 5] = "omega";
+    assert_true(|au|::is_model_text(@ascii_ok[..]));
+
+    // Valid 2-byte (U+00E9 'é' = C3 A9), 3-byte (U+20AC '€' = E2 82 AC), 4-byte (U+1F600 = F0 9F 98 80).
+    mutable utf8_ok: [u8; 9];
+    utf8_ok[0u64] = 195u8;
+    utf8_ok[1u64] = 169u8;
+    utf8_ok[2u64] = 226u8;
+    utf8_ok[3u64] = 130u8;
+    utf8_ok[4u64] = 172u8;
+    utf8_ok[5u64] = 240u8;
+    utf8_ok[6u64] = 159u8;
+    utf8_ok[7u64] = 152u8;
+    utf8_ok[8u64] = 128u8;
+    assert_true(|au|::is_model_text(@utf8_ok[..]));
+
+    // Reject NUL, UTF-16 surrogate ED A0 80, overlong C0 AF, and > U+10FFFF F4 90 80 80.
+    mutable has_nul: [u8; 3];
+    has_nul[0u64] = 97u8;
+    has_nul[1u64] = 0u8;
+    has_nul[2u64] = 98u8;
+    assert_true(!|au|::is_model_text(@has_nul[..]));
+
+    mutable surrogate: [u8; 3];
+    surrogate[0u64] = 237u8;
+    surrogate[1u64] = 160u8;
+    surrogate[2u64] = 128u8;
+    assert_true(!|au|::is_model_text(@surrogate[..]));
+
+    mutable overlong: [u8; 2];
+    overlong[0u64] = 192u8;
+    overlong[1u64] = 175u8;
+    assert_true(!|au|::is_model_text(@overlong[..]));
+
+    mutable out_of_range: [u8; 4];
+    out_of_range[0u64] = 244u8;
+    out_of_range[1u64] = 144u8;
+    out_of_range[2u64] = 128u8;
+    out_of_range[3u64] = 128u8;
+    assert_true(!|au|::is_model_text(@out_of_range[..]));
+}
+
+public machine test_myers_diff_hunk_splitting_and_budgets(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two separated edits with 7 unchanged lines between them must produce TWO distinct hunks
+    // because CONTEXT_LINES = 3 leaves line 5 outside both [0..4] and [6..10].
+    let base_s: [u8; 18] = "a\n1\n2\n3\n4\n5\n6\n7\nb\n";
+    let cand_s: [u8; 18] = "A\n1\n2\n3\n4\n5\n6\n7\nB\n";
+
+    mutable b_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    mutable c_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::split_lines(@base_s[..], @mutable bufs.base_lines[..], @mutable b_cnt) == |au|::AUDIT_OK);
+    assert_true(|au|::split_lines(@cand_s[..], @mutable bufs.cand_lines[..], @mutable c_cnt) == |au|::AUDIT_OK);
+    assert_true(b_cnt.value == 9u64 && c_cnt.value == 9u64);
+
+    mutable budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
+    assert_true(|au|::diff_budget_add_lines(@mutable budget, b_cnt.value, c_cnt.value) == |au|::AUDIT_OK);
+
+    mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::myers_diff(
+        @base_s[..],
+        @bufs.base_lines[..],
+        b_cnt.value,
+        @cand_s[..],
+        @bufs.cand_lines[..],
+        c_cnt.value,
+        @mutable budget,
+        @mutable bufs.myers,
+        @mutable bufs.edits[..],
+        @mutable e_cnt
+    ) == |au|::AUDIT_OK);
+    // 2 edits (a->A) + 7 equals + 2 edits (b->B) = 11 edits total.
+    assert_true(e_cnt.value == 11u64);
+
+    mutable out_st: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    assert_true(|au|::render_hunks(
+        @mutable out_st,
+        @mutable bufs.out_buf[..],
+        @base_s[..],
+        @bufs.base_lines[..],
+        9u64,
+        @cand_s[..],
+        @bufs.cand_lines[..],
+        9u64,
+        @bufs.edits[..],
+        11u64,
+        @mutable bufs.ranges[..]
+    ) == |au|::AUDIT_OK);
+    let expected_exact: [u8; 170] = "hunk 1 4 1 4\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\nend_hunk\nhunk 6 4 6 4\ncontext lf 5\ncontext lf 6\ncontext lf 7\nremoved lf b\nadded lf B\nend_hunk\n";
+    assert_true(out_st.len == 170u64);
+    assert_true(|au|::bytes_equal(@bufs.out_buf[0u64..170u64], @expected_exact[..]));
+
+    mutable low_lines: |au|::DiffBudget = |au|::diff_budget_new(10u64, 100000u64, 100000u64);
+    assert_true(|au|::diff_budget_add_lines(@mutable low_lines, 9u64, 9u64) == |au|::AUDIT_ERR_TOO_MANY_LINES);
+
+    mutable low_work: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 3u64, 100000u64);
+    assert_true(|au|::myers_diff(
+        @base_s[..],
+        @bufs.base_lines[..],
+        b_cnt.value,
+        @cand_s[..],
+        @bufs.cand_lines[..],
+        c_cnt.value,
+        @mutable low_work,
+        @mutable bufs.myers,
+        @mutable bufs.edits[..],
+        @mutable e_cnt
+    ) == |au|::AUDIT_ERR_DIFF_WORK_EXCEEDED);
+
+    mutable low_trace: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 20u64);
+    assert_true(|au|::myers_diff(
+        @base_s[..],
+        @bufs.base_lines[..],
+        b_cnt.value,
+        @cand_s[..],
+        @bufs.cand_lines[..],
+        c_cnt.value,
+        @mutable low_trace,
+        @mutable bufs.myers,
+        @mutable bufs.edits[..],
+        @mutable e_cnt
+    ) == |au|::AUDIT_ERR_DIFF_TRACE_EXCEEDED);
+}
+
+public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+    terminates?
+{
+    // Baseline pool:
+    //   "a.txt" (0..5)  file exec=false "hi\n" (5..8)
+    //   "b.bin" (8..13) file exec=false [0, 1] (13..15)
+    //   "s.lnk" (15..20) symlink "old" (20..23)
+    mutable base_pool: [u8; 23];
+    let bp_init: [u8; 23] = "a.txthi\nb.binXXs.lnkold";
+    copy_into(@mutable base_pool[..], @bp_init[..], 0u64);
+    base_pool[13u64] = 0u8;
+    base_pool[14u64] = 1u8;
+
+    mutable base_entries: [|sn|::SnapshotEntry; 3];
+    base_entries[0u64] = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 5u64,
+        payload_len: 3u64
+    };
+    base_entries[1u64] = |sn|::SnapshotEntry {
+        path_start: 8u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 13u64,
+        payload_len: 2u64
+    };
+    base_entries[2u64] = |sn|::SnapshotEntry {
+        path_start: 15u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_SYMLINK,
+        executable: false,
+        payload_start: 20u64,
+        payload_len: 3u64
+    };
+
+    // Candidate pool:
+    //   "a.txt" (0..5)  file exec=true "hi\n" (5..8) -> executable bit changed only -> unchanged content
+    //   "b.bin" (8..13) file exec=false [0, 2] (13..15) -> binary change -> requires standalone audit
+    //   "c.txt" (15..20) file exec=false "ok\n" (20..23) -> added text file -> complete_text_patch
+    //   (s.lnk removed)
+    mutable cand_pool: [u8; 23];
+    let cp_init: [u8; 23] = "a.txthi\nb.binXXc.txtok\n";
+    copy_into(@mutable cand_pool[..], @cp_init[..], 0u64);
+    cand_pool[13u64] = 0u8;
+    cand_pool[14u64] = 2u8;
+
+    mutable cand_entries: [|sn|::SnapshotEntry; 3];
+    cand_entries[0u64] = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: true,
+        payload_start: 5u64,
+        payload_len: 3u64
+    };
+    cand_entries[1u64] = |sn|::SnapshotEntry {
+        path_start: 8u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 13u64,
+        payload_len: 2u64
+    };
+    cand_entries[2u64] = |sn|::SnapshotEntry {
+        path_start: 15u64,
+        path_len: 5u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 20u64,
+        payload_len: 3u64
+    };
+
+    mutable ch_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|sn|::merge_changed_entries(
+        @base_pool[..],
+        @base_entries[..],
+        3u64,
+        @cand_pool[..],
+        @cand_entries[..],
+        3u64,
+        @mutable bufs.changed[..],
+        @mutable ch_cnt
+    ) == |au|::AUDIT_OK);
+    // All 4 paths changed: a.txt (exec bit), b.bin (payload), c.txt (added), s.lnk (removed).
+    assert_true(ch_cnt.value == 4u64);
+    assert_true(bufs.changed[0u64].has_base && bufs.changed[0u64].has_cand);
+    assert_true(bufs.changed[1u64].has_base && bufs.changed[1u64].has_cand);
+    assert_true(!bufs.changed[2u64].has_base && bufs.changed[2u64].has_cand && bufs.changed[2u64].path_in_cand);
+    assert_true(bufs.changed[3u64].has_base && !bufs.changed[3u64].has_cand);
+
+    // Only b.bin requires standalone audit!
+    assert_true(!|sn|::file_content_requires_standalone_audit(@base_pool[..], true, base_entries[0u64], @cand_pool[..], true, cand_entries[0u64]));
+    assert_true(|sn|::file_content_requires_standalone_audit(@base_pool[..], true, base_entries[1u64], @cand_pool[..], true, cand_entries[1u64]));
+    assert_true(!|sn|::file_content_requires_standalone_audit(@base_pool[..], false, base_entries[0u64], @cand_pool[..], true, cand_entries[2u64]));
+
+    // Render a.txt (exec-only change => content_review unchanged).
+    mutable st_a: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    mutable budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
+    assert_true(|sn|::render_entry(
+        @mutable st_a,
+        @mutable bufs.out_buf[..],
+        @mutable budget,
+        @base_pool[0u64..5u64],
+        @base_pool[..],
+        true,
+        base_entries[0u64],
+        @cand_pool[..],
+        true,
+        cand_entries[0u64],
+        @mutable bufs.render_scratch
+    ) == |au|::AUDIT_OK);
+    let exp_a: [u8; 138] = "entry a.txt\nbaseline_kind file\ncandidate_kind file\nbaseline_executable false\ncandidate_executable true\ncontent_review unchanged\nend_entry\n";
+    assert_true(st_a.len == 138u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_a.len], @exp_a[..]));
+
+    // Render c.txt (added text file => complete_text_patch with 1 hunk).
+    mutable st_c: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    assert_true(|sn|::render_entry(
+        @mutable st_c,
+        @mutable bufs.out_buf[..],
+        @mutable budget,
+        @cand_pool[15u64..20u64],
+        @base_pool[..],
+        false,
+        base_entries[0u64],
+        @cand_pool[..],
+        true,
+        cand_entries[2u64],
+        @mutable bufs.render_scratch
+    ) == |au|::AUDIT_OK);
+    let exp_c: [u8; 186] = "entry c.txt\nbaseline_kind absent\ncandidate_kind file\nbaseline_executable absent\ncandidate_executable false\ncontent_review complete_text_patch\nhunk 1 0 1 1\nadded lf ok\nend_hunk\nend_entry\n";
+    assert_true(st_c.len == 186u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_c.len], @exp_c[..]));
+
+    // Render b.bin (binary payload => unavailable_binary_or_non_utf8).
+    mutable st_b: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    assert_true(|sn|::render_entry(
+        @mutable st_b,
+        @mutable bufs.out_buf[..],
+        @mutable budget,
+        @base_pool[8u64..13u64],
+        @base_pool[..],
+        true,
+        base_entries[1u64],
+        @cand_pool[..],
+        true,
+        cand_entries[1u64],
+        @mutable bufs.render_scratch
+    ) == |au|::AUDIT_OK);
+    let exp_b: [u8; 195] = "entry b.bin\nbaseline_kind file\ncandidate_kind file\nbaseline_executable false\ncandidate_executable false\ncontent_review unavailable_binary_or_non_utf8\nbaseline_bytes 2\ncandidate_bytes 2\nend_entry\n";
+    assert_true(st_b.len == 195u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_b.len], @exp_b[..]));
+
+    machine copy_into(
+        dst: @mutable [u8],
+        src: @[u8],
+        i: u64
+    )
+        requires dst.length == src.length && i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_into(dst, src, i + 1u64)
+            },
+            _ -> done()
+        }
+        machine done() {
+        }
+    }
+}

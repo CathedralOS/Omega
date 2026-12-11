@@ -1,0 +1,8 @@
+use audit_test.omg as atest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_review_audit" };
+    _ = builder.tests.group::<|atest|::ReviewAuditTests::run, |atest|::with_review_audit_bufs>();
+}

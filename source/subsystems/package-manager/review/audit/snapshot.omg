@@ -1,0 +1,630 @@
+// Snapshot entry diff merging, standalone-audit classification, and structured
+// entry patch rendering.
+// Mirrors `source-rust/subsystems/package-manager/review/audit/snapshot.rs` and
+// the sorted-entry merge in `audit.rs` 1:1 with proved termination.
+
+use audit.omg as au;
+
+public const ENTRY_ABSENT: u8 = 0u8;
+public const ENTRY_DIRECTORY: u8 = 1u8;
+public const ENTRY_FILE: u8 = 2u8;
+public const ENTRY_SYMLINK: u8 = 3u8;
+
+public data SnapshotEntry [copy] {
+    path_start: u64;
+    path_len: u64;
+    kind: u8;
+    executable: bool;
+    payload_start: u64;
+    payload_len: u64;
+}
+
+public data ChangedEntry [copy] {
+    path_start: u64;
+    path_len: u64;
+    path_in_cand: bool;
+    has_base: bool;
+    base_idx: u64;
+    has_cand: bool;
+    cand_idx: u64;
+}
+
+public data EntryRenderScratch {
+    base_lines: [|au|::SourceLine; 32];
+    cand_lines: [|au|::SourceLine; 32];
+    edits: [|au|::Edit; 64];
+    ranges: [|au|::HunkRange; 64];
+    myers: |au|::MyersScratch;
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8 {
+    let min_len: u64 = match a.length <= b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    scan(a, b, min_len, 0u64)
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> i8
+        requires n <= a.length && n <= b.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, n, i + 1u64)
+                        }
+                },
+            _ ->
+                match a.length < b.length {
+                    true -> -1i8,
+                    _ ->
+                        match a.length > b.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine entries_equal(
+    base_pool: @[u8],
+    a: SnapshotEntry,
+    cand_pool: @[u8],
+    b: SnapshotEntry
+) -> bool {
+    match a.kind == b.kind {
+        false -> false,
+        _ ->
+            match a.kind {
+                1u8 -> true,
+                2u8 ->
+                    a.executable == b.executable && a.payload_len == b.payload_len && a.payload_start <= base_pool.length && a.payload_len <= base_pool.length - a.payload_start
+                        && b.payload_start <= cand_pool.length && b.payload_len <= cand_pool.length - b.payload_start && |au|::bytes_equal(
+                        @base_pool[a.payload_start..a.payload_start + a.payload_len],
+                        @cand_pool[b.payload_start..b.payload_start + b.payload_len]
+                    ),
+                3u8 ->
+                    a.payload_len == b.payload_len && a.payload_start <= base_pool.length && a.payload_len <= base_pool.length - a.payload_start
+                        && b.payload_start <= cand_pool.length && b.payload_len <= cand_pool.length - b.payload_start && |au|::bytes_equal(
+                        @base_pool[a.payload_start..a.payload_start + a.payload_len],
+                        @cand_pool[b.payload_start..b.payload_start + b.payload_len]
+                    ),
+                _ -> true
+            }
+    }
+}
+
+// Two-pointer O(B + C) diff merge of sorted baseline and candidate snapshot entries.
+// Mirrors `audit.rs::render_package_source_patch` lines 170-217.
+public machine merge_changed_entries(
+    base_pool: @[u8],
+    base_entries: @[SnapshotEntry],
+    base_n: u64,
+    cand_pool: @[u8],
+    cand_entries: @[SnapshotEntry],
+    cand_n: u64,
+    out_changed: @mutable [ChangedEntry],
+    out_count: @mutable |au|::CountOut
+) -> u8
+    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 64u64 && cand_n <= 64u64
+{
+    out_count.value = 0u64;
+    step(base_pool, base_entries, base_n, 0u64, cand_pool, cand_entries, cand_n, 0u64, out_changed, 0u64, out_count)
+
+    machine step(
+        base_pool: @[u8],
+        base_entries: @[SnapshotEntry],
+        base_n: u64,
+        bi: u64,
+        cand_pool: @[u8],
+        cand_entries: @[SnapshotEntry],
+        cand_n: u64,
+        ci: u64,
+        out_changed: @mutable [ChangedEntry],
+        w: u64,
+        out_count: @mutable |au|::CountOut
+    ) -> u8
+        requires base_n <= base_entries.length
+            && cand_n <= cand_entries.length
+            && base_n <= 64u64
+            && cand_n <= 64u64
+            && bi <= base_n
+            && ci <= cand_n
+            && w <= out_changed.length
+        terminates by 128u64 - bi - ci
+    {
+        transition bi < base_n {
+            true ->
+                match ci < cand_n {
+                    true -> {
+                        let be: SnapshotEntry = base_entries[bi];
+                        let ce: SnapshotEntry = cand_entries[ci];
+                        match be.path_start <= base_pool.length && be.path_len <= base_pool.length - be.path_start && ce.path_start <= cand_pool.length
+                                && ce.path_len <= cand_pool.length - ce.path_start {
+                            false -> |au|::AUDIT_ERR_CAPACITY,
+                            _ -> {
+                                let c: i8 = cmp_bytes(
+                                    @base_pool[be.path_start..be.path_start + be.path_len],
+                                    @cand_pool[ce.path_start..ce.path_start + ce.path_len]
+                                );
+                                match c < 0i8 {
+                                    true ->
+                                        match w < out_changed.length {
+                                            true -> {
+                                                out_changed[w] = ChangedEntry {
+                                                    path_start: be.path_start,
+                                                    path_len: be.path_len,
+                                                    path_in_cand: false,
+                                                    has_base: true,
+                                                    base_idx: bi,
+                                                    has_cand: false,
+                                                    cand_idx: 0u64
+                                                };
+                                                step(
+                                                    base_pool,
+                                                    base_entries,
+                                                    base_n,
+                                                    bi + 1u64,
+                                                    cand_pool,
+                                                    cand_entries,
+                                                    cand_n,
+                                                    ci,
+                                                    out_changed,
+                                                    w + 1u64,
+                                                    out_count
+                                                )
+                                            },
+                                            _ -> |au|::AUDIT_ERR_CAPACITY
+                                        },
+                                    _ ->
+                                        match c > 0i8 {
+                                            true ->
+                                                match w < out_changed.length {
+                                                    true -> {
+                                                        out_changed[w] = ChangedEntry {
+                                                            path_start: ce.path_start,
+                                                            path_len: ce.path_len,
+                                                            path_in_cand: true,
+                                                            has_base: false,
+                                                            base_idx: 0u64,
+                                                            has_cand: true,
+                                                            cand_idx: ci
+                                                        };
+                                                        step(
+                                                            base_pool,
+                                                            base_entries,
+                                                            base_n,
+                                                            bi,
+                                                            cand_pool,
+                                                            cand_entries,
+                                                            cand_n,
+                                                            ci + 1u64,
+                                                            out_changed,
+                                                            w + 1u64,
+                                                            out_count
+                                                        )
+                                                    },
+                                                    _ -> |au|::AUDIT_ERR_CAPACITY
+                                                },
+                                            _ ->
+                                                match entries_equal(base_pool, be, cand_pool, ce) {
+                                                    true ->
+                                                        step(
+                                                            base_pool,
+                                                            base_entries,
+                                                            base_n,
+                                                            bi + 1u64,
+                                                            cand_pool,
+                                                            cand_entries,
+                                                            cand_n,
+                                                            ci + 1u64,
+                                                            out_changed,
+                                                            w,
+                                                            out_count
+                                                        ),
+                                                    _ ->
+                                                        match w < out_changed.length {
+                                                            true -> {
+                                                                out_changed[w] = ChangedEntry {
+                                                                    path_start: be.path_start,
+                                                                    path_len: be.path_len,
+                                                                    path_in_cand: false,
+                                                                    has_base: true,
+                                                                    base_idx: bi,
+                                                                    has_cand: true,
+                                                                    cand_idx: ci
+                                                                };
+                                                                step(
+                                                                    base_pool,
+                                                                    base_entries,
+                                                                    base_n,
+                                                                    bi + 1u64,
+                                                                    cand_pool,
+                                                                    cand_entries,
+                                                                    cand_n,
+                                                                    ci + 1u64,
+                                                                    out_changed,
+                                                                    w + 1u64,
+                                                                    out_count
+                                                                )
+                                                            },
+                                                            _ -> |au|::AUDIT_ERR_CAPACITY
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ ->
+                        match w < out_changed.length {
+                            true -> {
+                                let be: SnapshotEntry = base_entries[bi];
+                                out_changed[w] = ChangedEntry {
+                                    path_start: be.path_start,
+                                    path_len: be.path_len,
+                                    path_in_cand: false,
+                                    has_base: true,
+                                    base_idx: bi,
+                                    has_cand: false,
+                                    cand_idx: 0u64
+                                };
+                                step(base_pool, base_entries, base_n, bi + 1u64, cand_pool, cand_entries, cand_n, ci, out_changed, w + 1u64, out_count)
+                            },
+                            _ -> |au|::AUDIT_ERR_CAPACITY
+                        }
+                },
+            _ ->
+                match ci < cand_n {
+                    true ->
+                        match w < out_changed.length {
+                            true -> {
+                                let ce: SnapshotEntry = cand_entries[ci];
+                                out_changed[w] = ChangedEntry {
+                                    path_start: ce.path_start,
+                                    path_len: ce.path_len,
+                                    path_in_cand: true,
+                                    has_base: false,
+                                    base_idx: 0u64,
+                                    has_cand: true,
+                                    cand_idx: ci
+                                };
+                                step(base_pool, base_entries, base_n, bi, cand_pool, cand_entries, cand_n, ci + 1u64, out_changed, w + 1u64, out_count)
+                            },
+                            _ -> |au|::AUDIT_ERR_CAPACITY
+                        },
+                    _ -> {
+                        out_count.value = w;
+                        |au|::AUDIT_OK
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `snapshot.rs::file_content_requires_standalone_audit`.
+public machine file_content_requires_standalone_audit(
+    base_pool: @[u8],
+    has_base: bool,
+    base_e: SnapshotEntry,
+    cand_pool: @[u8],
+    has_cand: bool,
+    cand_e: SnapshotEntry
+) -> bool {
+    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE && base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start;
+    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE && cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start;
+    let empty: [u8; 0] = "";
+    let base_bytes: @[u8] = match base_is_file {
+        true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
+        _ -> @empty[..]
+    };
+    let cand_bytes: @[u8] = match cand_is_file {
+        true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
+        _ -> @empty[..]
+    };
+    !|au|::bytes_equal(base_bytes, cand_bytes) && (!|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes))
+}
+
+machine push_kind_token(
+    out_state: @mutable |au|::BoundedOutputState,
+    out_buf: @mutable [u8],
+    has_entry: bool,
+    kind: u8
+) -> u8 {
+    let t_abs: [u8; 6] = "absent";
+    let t_dir: [u8; 9] = "directory";
+    let t_file: [u8; 4] = "file";
+    let t_sym: [u8; 7] = "symlink";
+    match has_entry {
+        false -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..]),
+        _ ->
+            match kind {
+                1u8 -> |au|::bounded_output_push(out_state, out_buf, @t_dir[..]),
+                2u8 -> |au|::bounded_output_push(out_state, out_buf, @t_file[..]),
+                3u8 -> |au|::bounded_output_push(out_state, out_buf, @t_sym[..]),
+                _ -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..])
+            }
+    }
+}
+
+machine push_opt_bool_token(
+    out_state: @mutable |au|::BoundedOutputState,
+    out_buf: @mutable [u8],
+    present: bool,
+    value: bool
+) -> u8 {
+    let t_abs: [u8; 6] = "absent";
+    let t_true: [u8; 4] = "true";
+    let t_false: [u8; 5] = "false";
+    match present {
+        false -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..]),
+        _ ->
+            match value {
+                true -> |au|::bounded_output_push(out_state, out_buf, @t_true[..]),
+                _ -> |au|::bounded_output_push(out_state, out_buf, @t_false[..])
+            }
+    }
+}
+
+// Mirrors `snapshot.rs::render_entry` for changed package entries.
+public machine render_entry(
+    out_state: @mutable |au|::BoundedOutputState,
+    out_buf: @mutable [u8],
+    budget: @mutable |au|::DiffBudget,
+    path: @[u8],
+    base_pool: @[u8],
+    has_base: bool,
+    base_e: SnapshotEntry,
+    cand_pool: @[u8],
+    has_cand: bool,
+    cand_e: SnapshotEntry,
+    scratch: @mutable EntryRenderScratch
+) -> u8 {
+    let p_entry: [u8; 6] = "entry ";
+    let p_bkind: [u8; 15] = "\nbaseline_kind ";
+    let p_ckind: [u8; 16] = "\ncandidate_kind ";
+    let p_btgt: [u8; 16] = "baseline_target ";
+    let p_ctgt: [u8; 17] = "candidate_target ";
+    let p_bexec: [u8; 20] = "baseline_executable ";
+    let p_cexec: [u8; 22] = "\ncandidate_executable ";
+    let p_unch: [u8; 25] = "content_review unchanged\n";
+    let p_bin: [u8; 46] = "content_review unavailable_binary_or_non_utf8\n";
+    let p_txt: [u8; 35] = "content_review complete_text_patch\n";
+    let p_bbytes: [u8; 15] = "baseline_bytes ";
+    let p_cbytes: [u8; 16] = "candidate_bytes ";
+    let p_abs: [u8; 6] = "absent";
+    let p_end: [u8; 10] = "end_entry\n";
+
+    let s0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_entry[..]);
+    let s1: u8 = match s0 == |au|::AUDIT_OK {
+        true -> |au|::bounded_output_push_escaped(out_state, out_buf, path),
+        _ -> s0
+    };
+    let s2: u8 = match s1 == |au|::AUDIT_OK {
+        true -> |au|::bounded_output_push(out_state, out_buf, @p_bkind[..]),
+        _ -> s1
+    };
+    let s3: u8 = match s2 == |au|::AUDIT_OK {
+        true -> push_kind_token(out_state, out_buf, has_base, base_e.kind),
+        _ -> s2
+    };
+    let s4: u8 = match s3 == |au|::AUDIT_OK {
+        true -> |au|::bounded_output_push(out_state, out_buf, @p_ckind[..]),
+        _ -> s3
+    };
+    let s5: u8 = match s4 == |au|::AUDIT_OK {
+        true -> push_kind_token(out_state, out_buf, has_cand, cand_e.kind),
+        _ -> s4
+    };
+    let s6: u8 = match s5 == |au|::AUDIT_OK {
+        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+        _ -> s5
+    };
+    let s7: u8 = match s6 == |au|::AUDIT_OK && has_base && base_e.kind == ENTRY_SYMLINK {
+        true ->
+            match base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start {
+                true -> {
+                    let a0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_btgt[..]);
+                    let a1: u8 = match a0 == |au|::AUDIT_OK {
+                        true ->
+                            |au|::bounded_output_push_escaped(out_state, out_buf, @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len]),
+                        _ -> a0
+                    };
+                    match a1 == |au|::AUDIT_OK {
+                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                        _ -> a1
+                    }
+                },
+                _ -> |au|::AUDIT_ERR_CAPACITY
+            },
+        _ -> s6
+    };
+    let s8: u8 = match s7 == |au|::AUDIT_OK && has_cand && cand_e.kind == ENTRY_SYMLINK {
+        true ->
+            match cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start {
+                true -> {
+                    let b0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_ctgt[..]);
+                    let b1: u8 = match b0 == |au|::AUDIT_OK {
+                        true ->
+                            |au|::bounded_output_push_escaped(out_state, out_buf, @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len]),
+                        _ -> b0
+                    };
+                    match b1 == |au|::AUDIT_OK {
+                        true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                        _ -> b1
+                    }
+                },
+                _ -> |au|::AUDIT_ERR_CAPACITY
+            },
+        _ -> s7
+    };
+    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
+    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
+    let s9: u8 = match s8 == |au|::AUDIT_OK && (base_is_file || cand_is_file) {
+        true -> {
+            let f0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bexec[..]);
+            let f1: u8 = match f0 == |au|::AUDIT_OK {
+                true -> push_opt_bool_token(out_state, out_buf, base_is_file, base_e.executable),
+                _ -> f0
+            };
+            let f2: u8 = match f1 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push(out_state, out_buf, @p_cexec[..]),
+                _ -> f1
+            };
+            let f3: u8 = match f2 == |au|::AUDIT_OK {
+                true -> push_opt_bool_token(out_state, out_buf, cand_is_file, cand_e.executable),
+                _ -> f2
+            };
+            let f4: u8 = match f3 == |au|::AUDIT_OK {
+                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                _ -> f3
+            };
+            match f4 != |au|::AUDIT_OK {
+                true -> f4,
+                _ -> {
+                    let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+                    let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+                    match base_ok && cand_ok {
+                        false -> |au|::AUDIT_ERR_CAPACITY,
+                        _ -> {
+                            let empty: [u8; 0] = "";
+                            let base_bytes: @[u8] = match base_is_file {
+                                true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
+                                _ -> @empty[..]
+                            };
+                            let cand_bytes: @[u8] = match cand_is_file {
+                                true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
+                                _ -> @empty[..]
+                            };
+                            match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
+                                true -> |au|::bounded_output_push(out_state, out_buf, @p_unch[..]),
+                                _ ->
+                                    match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
+                                        true -> {
+                                            let u0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bin[..]);
+                                            let u1: u8 = match u0 == |au|::AUDIT_OK {
+                                                true -> |au|::bounded_output_push(out_state, out_buf, @p_bbytes[..]),
+                                                _ -> u0
+                                            };
+                                            let u2: u8 = match u1 == |au|::AUDIT_OK {
+                                                true ->
+                                                    match base_is_file {
+                                                        true -> |au|::bounded_output_push_u64(out_state, out_buf, base_bytes.length),
+                                                        _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
+                                                    },
+                                                _ -> u1
+                                            };
+                                            let u3: u8 = match u2 == |au|::AUDIT_OK {
+                                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                                _ -> u2
+                                            };
+                                            let u4: u8 = match u3 == |au|::AUDIT_OK {
+                                                true -> |au|::bounded_output_push(out_state, out_buf, @p_cbytes[..]),
+                                                _ -> u3
+                                            };
+                                            let u5: u8 = match u4 == |au|::AUDIT_OK {
+                                                true ->
+                                                    match cand_is_file {
+                                                        true -> |au|::bounded_output_push_u64(out_state, out_buf, cand_bytes.length),
+                                                        _ -> |au|::bounded_output_push(out_state, out_buf, @p_abs[..])
+                                                    },
+                                                _ -> u4
+                                            };
+                                            match u5 == |au|::AUDIT_OK {
+                                                true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
+                                                _ -> u5
+                                            }
+                                        },
+                                        _ -> {
+                                            let t0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_txt[..]);
+                                            match t0 != |au|::AUDIT_OK {
+                                                true -> t0,
+                                                _ -> {
+                                                    let b_lc: u64 = |au|::source_line_count(base_bytes);
+                                                    let c_lc: u64 = |au|::source_line_count(cand_bytes);
+                                                    let t1: u8 = |au|::diff_budget_add_lines(budget, b_lc, c_lc);
+                                                    match t1 != |au|::AUDIT_OK {
+                                                        true -> t1,
+                                                        _ -> {
+                                                            mutable b_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                            mutable c_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                            let t2: u8 = |au|::split_lines(base_bytes, @mutable scratch.base_lines[..], @mutable b_cnt);
+                                                            let t3: u8 = match t2 == |au|::AUDIT_OK {
+                                                                true -> |au|::split_lines(cand_bytes, @mutable scratch.cand_lines[..], @mutable c_cnt),
+                                                                _ -> t2
+                                                            };
+                                                            match t3 == |au|::AUDIT_OK && b_cnt.value <= |au|::MAX_SIDE_LINES && c_cnt.value <= |au|::MAX_SIDE_LINES {
+                                                                false ->
+                                                                    match t3 != |au|::AUDIT_OK {
+                                                                        true -> t3,
+                                                                        _ -> |au|::AUDIT_ERR_TOO_MANY_LINES
+                                                                    },
+                                                                _ -> {
+                                                                    mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+                                                                    let t4: u8 = |au|::myers_diff(
+                                                                        base_bytes,
+                                                                        @scratch.base_lines[..],
+                                                                        b_cnt.value,
+                                                                        cand_bytes,
+                                                                        @scratch.cand_lines[..],
+                                                                        c_cnt.value,
+                                                                        budget,
+                                                                        @mutable scratch.myers,
+                                                                        @mutable scratch.edits[..],
+                                                                        @mutable e_cnt
+                                                                    );
+                                                                    match t4 == |au|::AUDIT_OK && e_cnt.value <= |au|::MAX_EDITS {
+                                                                        true ->
+                                                                            |au|::render_hunks(
+                                                                                out_state,
+                                                                                out_buf,
+                                                                                base_bytes,
+                                                                                @scratch.base_lines[..],
+                                                                                b_cnt.value,
+                                                                                cand_bytes,
+                                                                                @scratch.cand_lines[..],
+                                                                                c_cnt.value,
+                                                                                @scratch.edits[..],
+                                                                                e_cnt.value,
+                                                                                @mutable scratch.ranges[..]
+                                                                            ),
+                                                                        _ ->
+                                                                            match t4 != |au|::AUDIT_OK {
+                                                                                true -> t4,
+                                                                                _ -> |au|::AUDIT_ERR_CAPACITY
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> s8
+    };
+    match s9 == |au|::AUDIT_OK {
+        true -> |au|::bounded_output_push(out_state, out_buf, @p_end[..]),
+        _ -> s9
+    }
+}
