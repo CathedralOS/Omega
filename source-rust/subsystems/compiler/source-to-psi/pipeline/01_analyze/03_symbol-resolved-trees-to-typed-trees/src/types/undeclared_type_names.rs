@@ -55,6 +55,17 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
                 .as_ref()
                 .map(|result| (state.symbol, result))
         });
+    let requirement_results = source
+        .traits
+        .iter()
+        .skip(cohort.traits)
+        .flat_map(|declaration| source.trait_machine_signatures(declaration.machines))
+        .filter_map(|signature| {
+            signature
+                .return_type
+                .as_ref()
+                .map(|result| (signature.symbol, result))
+        });
     let locals = declarations
         .state_statements
         .iter_from(cohort.resolved_state_statements)
@@ -78,6 +89,7 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
     let mut rows = Vec::new();
     for (symbol, reference) in parameters
         .chain(results)
+        .chain(requirement_results)
         .chain(locals)
         .chain(fields)
         .chain(payloads)

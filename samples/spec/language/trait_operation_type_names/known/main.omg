@@ -1,0 +1,12 @@
+public data Known {}
+public boundary trait Reader {
+    machine take(
+        value: @Known
+    )
+        reaches none;
+    machine read(
+    ) -> Known
+        reaches none;
+}
+machine main() {
+}

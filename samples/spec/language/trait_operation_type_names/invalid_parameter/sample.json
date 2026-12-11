@@ -1,0 +1,12 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "Missing"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 4,
+    "column": 17
+  }
+}

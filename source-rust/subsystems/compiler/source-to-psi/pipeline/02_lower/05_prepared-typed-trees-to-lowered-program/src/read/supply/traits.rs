@@ -439,6 +439,7 @@ impl<'program> Program<'program> {
                     "trait repeats or loses an exact requirement declaration",
                 ));
             }
+            self.served(context, signature.symbol)?;
             symbols.push(signature.symbol);
             let formals = typed
                 .state_parameters
