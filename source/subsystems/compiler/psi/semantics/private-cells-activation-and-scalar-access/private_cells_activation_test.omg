@@ -1,0 +1,131 @@
+use private_cells_activation.omg as act;
+
+public trait PrivateCellsActivationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scalar_access_resolve_and_apply()
+    satisfies PrivateCellsActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|act|::destination_of_result(|act|::OP_RESULT_UNIT) == |act|::DEST_UNIT);
+    assert_true(|act|::destination_of_result(|act|::OP_RESULT_SCALAR) == |act|::DEST_SCALAR);
+    assert_true(|act|::destination_of_result(|act|::OP_RESULT_STRUCTURAL) == |act|::DEST_STRUCTURAL);
+
+    let r1: |act|::ResolvedScalarAccess = |act|::resolve_scalar_access(|act|::SCALAR_OP_STRUCTURAL_BYTE_FIELD_READ);
+    assert_true(r1.kind == |act|::ACCESS_READ && r1.uses_field && r1.uses_element);
+
+    let r2: |act|::ResolvedScalarAccess = |act|::resolve_scalar_access(|act|::SCALAR_OP_STRUCTURAL_BYTE_FIELD_LEN);
+    assert_true(r2.kind == |act|::ACCESS_LENGTH && r2.uses_field && !r2.uses_element);
+
+    let r3: |act|::ResolvedScalarAccess = |act|::resolve_scalar_access(|act|::SCALAR_OP_OTHER);
+    assert_true(r3.kind == |act|::ACCESS_NONE);
+
+    // Shared read suppresses scalar snapshot binding (APPLY_NOOP), private read binds.
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_READ, true, true, true, true, false, false) == |act|::APPLY_NOOP);
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_READ, true, false, true, true, false, false) == |act|::APPLY_BIND_SCALAR);
+    // Write requires a resolved location; Length requires extent if location is a View.
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_WRITE, false, false, false, false, false, false) == |act|::APPLY_ERR);
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_WRITE, true, false, false, false, false, false) == |act|::APPLY_WRITE);
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_LENGTH, true, false, true, false, true, true) == |act|::APPLY_BIND_LENGTH);
+    assert_true(|act|::apply_scalar_access(|act|::ACCESS_LENGTH, true, false, true, false, true, false) == |act|::APPLY_ERR);
+}
+
+public machine test_bindings_arguments_and_case_membership()
+    satisfies PrivateCellsActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let present: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let f_acc: [u64; 8] = [
+        |act|::STRUCTURAL_ACCESS_SHARED,
+        |act|::STRUCTURAL_ACCESS_OWNED,
+        |act|::STRUCTURAL_ACCESS_OWNED,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let a_acc_ok: [u64; 8] = [
+        |act|::STRUCTURAL_ACCESS_SHARED,
+        |act|::STRUCTURAL_ACCESS_OWNED,
+        |act|::STRUCTURAL_ACCESS_OWNED,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let a_acc_bad: [u64; 8] = [
+        |act|::STRUCTURAL_ACCESS_SHARED,
+        |act|::STRUCTURAL_ACCESS_MUTABLE,
+        |act|::STRUCTURAL_ACCESS_OWNED,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let located: [bool; 8] = [true, true, false, false, false, false, false, false];
+
+    // Access mismatch short-circuits with 0 allocations.
+    let bad: |act|::ArgumentPlan = |act|::plan_bindings_arguments(3u64, 3u64, present, 3u64, 3u64, f_acc, a_acc_bad, located);
+    assert_true(!bad.valid && bad.allocated_owned == 0u64);
+
+    // Valid call binds 2 present scalars, 2 located places, allocates 1 owned located place.
+    let ok: |act|::ArgumentPlan = |act|::plan_bindings_arguments(3u64, 3u64, present, 3u64, 3u64, f_acc, a_acc_ok, located);
+    assert_true(ok.valid && ok.bound_scalars == 2u64 && ok.bound_places == 2u64 && ok.allocated_owned == 1u64);
+
+    let one_tag: [u64; 8] = [7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|act|::eval_case_membership(true, one_tag, 1u64, 7u64) == |act|::MEMBERSHIP_TRUE);
+    assert_true(|act|::eval_case_membership(true, one_tag, 1u64, 9u64) == |act|::MEMBERSHIP_FALSE);
+    assert_true(|act|::eval_case_membership(false, one_tag, 1u64, 7u64) == |act|::MEMBERSHIP_UNKNOWN);
+
+    let two_tags: [u64; 8] = [3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|act|::eval_case_membership(true, two_tags, 2u64, 5u64) == |act|::MEMBERSHIP_UNKNOWN);
+    assert_true(|act|::eval_case_membership(true, two_tags, 2u64, 8u64) == |act|::MEMBERSHIP_FALSE);
+}
+
+public machine test_frame_arrival_and_forget_storage()
+    satisfies PrivateCellsActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_places: [bool; 8] = [true, false, true, false, false, false, false, false];
+    assert_true(|act|::forget_storage_retained_async_places(0u64, 3u64, shared_places) == 0u64);
+    assert_true(|act|::forget_storage_retained_async_places(2u64, 3u64, shared_places) == 2u64);
+
+    let in_scalars: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let in_places: [bool; 8] = [false, true, false, false, false, false, false, false];
+
+    // Non-terminating uncertain block caps at MAX_FRAME_BLOCK_VISITS (4).
+    let capped: |act|::ArrivalPlan = |act|::plan_frame_arrival(true, 4u64, false, false, 3u64, in_scalars, 2u64, in_places);
+    assert_true(!capped.accepted);
+
+    // Terminating machine allows revisit 4 (< 256), clears prior ops, and only removes unbound formals.
+    let revisit: |act|::ArrivalPlan = |act|::plan_frame_arrival(true, 4u64, false, true, 3u64, in_scalars, 2u64, in_places);
+    assert_true(revisit.accepted && revisit.next_visits == 5u64 && revisit.clear_prior_ops && revisit.removed_scalar_formals == 1u64 && revisit.removed_place_formals == 1u64);
+
+    // First visit does not clear prior ops.
+    let first: |act|::ArrivalPlan = |act|::plan_frame_arrival(true, 0u64, false, false, 3u64, in_scalars, 2u64, in_places);
+    assert_true(first.accepted && first.next_visits == 1u64 && !first.clear_prior_ops);
+}
