@@ -1699,3 +1699,56 @@ public machine entry() crashes? Trap { run_ptr_bounds(); }
         &["run_ptr_bounds"],
     );
 }
+
+#[test]
+fn wasi_preview2_reads_whole_arguments_and_bounded_command_lines() {
+    let wasmtime = require_wasmtime();
+    let scratch = project::stage(
+        "wasi-p2-command-line",
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/arguments/run/wasi_p2_command_line/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/arguments/run/wasi_p2_command_line/main.omg"),
+            ),
+        ],
+    );
+    let build = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--target",
+            "wasm32_wasi_p2",
+            "--build-dir",
+            "wasm",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let image = scratch
+        .path()
+        .join("wasm")
+        .join("wasi_p2_command_line.wasm");
+    for (suffix, should_succeed) in [('X', true), ('Y', false)] {
+        let long = format!("{}{suffix}", "a".repeat(4999));
+        let run = Command::new(&wasmtime)
+            .args(["run", "--argv0", "p"])
+            .arg(&image)
+            .args(["", &long, "z"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), should_succeed, "{stderr}");
+        if !should_succeed {
+            assert!(stderr.contains("unreachable"), "{stderr}");
+        }
+    }
+}
