@@ -1,0 +1,474 @@
+use graph.omg as gr;
+use rankings.omg as rk;
+use constant_inputs.omg as ci;
+
+public trait Stage05LoweringComponentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Compute transitive closure on 3 nodes (bitmask `edges` bit `u * 3 + v`).
+machine reaches_3(
+    edges: u64,
+    u: u64,
+    v: u64
+) -> bool
+    requires u < 3u64 && v < 3u64
+{
+    let direct: bool = (edges & (1u64 << (u * 3u64 + v))) != 0u64;
+    let via0: bool = (edges & (1u64 << (u * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + v))) != 0u64;
+    let via1: bool = (edges & (1u64 << (u * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + v))) != 0u64;
+    let via2: bool = (edges & (1u64 << (u * 3u64 + 2u64))) != 0u64 && (edges & (1u64 << (2u64 * 3u64 + v))) != 0u64;
+    let len3_01: bool = (edges & (1u64 << (u * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + v))) != 0u64;
+    let len3_02: bool = (edges & (1u64 << (u * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + 2u64))) != 0u64 && (edges & (1u64 << (2u64 * 3u64 + v))) != 0u64;
+    let len3_10: bool = (edges & (1u64 << (u * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + v))) != 0u64;
+    let len3_12: bool = (edges & (1u64 << (u * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + 2u64))) != 0u64 && (edges & (1u64 << (2u64 * 3u64 + v))) != 0u64;
+    let len3_20: bool = (edges & (1u64 << (u * 3u64 + 2u64))) != 0u64 && (edges & (1u64 << (2u64 * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + v))) != 0u64;
+    let len3_21: bool = (edges & (1u64 << (u * 3u64 + 2u64))) != 0u64 && (edges & (1u64 << (2u64 * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + v))) != 0u64;
+    direct || via0 || via1 || via2 || len3_01 || len3_02 || len3_10 || len3_12 || len3_20 || len3_21
+}
+
+machine verify_three_node_graph(
+    edges: u64
+)
+    requires edges < 512u64
+    crashes? Trap
+{
+    mutable call_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable call_callees: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let edge_count: u64 = fill_edges(edges, @mutable call_offsets[..], @mutable call_callees[..], 0u64, 0u64);
+
+    mutable caller_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let rc0: |gr|::ReverseCallSite = |gr|::empty_reverse_call();
+    mutable callers: [|gr|::ReverseCallSite; 9] = [rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0];
+    mutable machine_components: [u32; 3] = [0u32, 0u32, 0u32];
+    let cm0: |gr|::ComponentMeta = |gr|::empty_component_meta();
+    mutable components: [|gr|::ComponentMeta; 3] = [cm0, cm0, cm0];
+    mutable members: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable visited: [bool; 3] = [false, false, false];
+    mutable finished: [u32; 3] = [0u32, 0u32, 0u32];
+    let df0: |gr|::DfsFrame = |gr|::empty_dfs_frame();
+    mutable dfs_stack: [|gr|::DfsFrame; 3] = [df0, df0, df0];
+    mutable work_stack: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable scratch_slots: [u32; 3] = [0u32, 0u32, 0u32];
+
+    let summary: |gr|::DiscoverySummary = |gr|::discover_components(
+        3u64,
+        edge_count,
+        @call_offsets[..],
+        @call_callees[..],
+        @mutable caller_offsets[..],
+        @mutable callers[..],
+        @mutable machine_components[..],
+        @mutable components[..],
+        @mutable members[..],
+        @mutable visited[..],
+        @mutable finished[..],
+        @mutable dfs_stack[..],
+        @mutable work_stack[..],
+        @mutable scratch_slots[..]
+    );
+    require_true(summary.ok && (summary.component_count as u64) <= 3u64);
+
+    let witnessed: [bool; 3] = [false, false, false];
+    |gr|::rank_components(
+        3u64,
+        edge_count,
+        summary.component_count as u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @witnessed[..],
+        @mutable components[..]
+    );
+
+    check_node(edges, @machine_components[..], @components[..], 0u64);
+    check_node(edges, @machine_components[..], @components[..], 1u64);
+    check_node(edges, @machine_components[..], @components[..], 2u64);
+
+    machine fill_node_edges(
+        edges: u64,
+        u: u64,
+        v: u64,
+        call_callees: @mutable [u32],
+        cursor: u64
+    ) -> u64
+        requires u < 3u64 && v <= 3u64 && cursor <= 9u64 && call_callees.length >= 9u64
+        ensures result <= 9u64
+        terminates by 3u64 - v
+    {
+        transition v < 3u64 {
+            true ->
+                match (edges & (1u64 << (u * 3u64 + v))) != 0u64 && cursor < 9u64 {
+                    true -> {
+                        call_callees[cursor] = v as u32;
+                        fill_node_edges(edges, u, v + 1u64, call_callees, cursor + 1u64)
+                    },
+                    false -> fill_node_edges(edges, u, v + 1u64, call_callees, cursor)
+                },
+            _ -> cursor
+        }
+    }
+
+    machine fill_edges(
+        edges: u64,
+        call_offsets: @mutable [u32],
+        call_callees: @mutable [u32],
+        u: u64,
+        cursor: u64
+    ) -> u64
+        requires u <= 3u64 && cursor <= 9u64 && call_offsets.length >= 4u64 && call_callees.length >= 9u64
+        ensures result <= 9u64
+        terminates by 3u64 - u
+    {
+        transition u < 3u64 {
+            true -> {
+                call_offsets[u] = cursor as u32;
+                let next_cursor: u64 = fill_node_edges(edges, u, 0u64, call_callees, cursor);
+                fill_edges(edges, call_offsets, call_callees, u + 1u64, next_cursor)
+            },
+            _ -> {
+                call_offsets[3] = cursor as u32;
+                cursor
+            }
+        }
+    }
+
+    machine check_node(
+        edges: u64,
+        machine_components: @[u32],
+        components: @[|gr|::ComponentMeta],
+        u: u64
+    )
+        requires u < 3u64 && machine_components.length >= 3u64 && components.length >= 3u64
+        crashes? Trap
+    {
+        let comp: u64 = machine_components[u] as u64;
+        require_true(comp < 3u64 && comp < components.length);
+        let meta: |gr|::ComponentMeta = components[comp];
+        let expected_cyclic: bool = reaches_3(edges, u, u);
+        require_true(meta.cyclic == expected_cyclic);
+        let expected_reaches_cycle: bool = (reaches_3(edges, u, 0u64) && reaches_3(edges, 0u64, 0u64)) || (reaches_3(edges, u, 1u64) && reaches_3(
+            edges,
+            1u64,
+            1u64
+        )) || (reaches_3(edges, u, 2u64) && reaches_3(edges, 2u64, 2u64));
+        require_true(meta.reaches_unranked_cycle == expected_reaches_cycle);
+        // Same-SCC agreement with mutual reachability for all v.
+        let s0: bool = (u == 0u64) || (reaches_3(edges, u, 0u64) && reaches_3(edges, 0u64, u));
+        let s1: bool = (u == 1u64) || (reaches_3(edges, u, 1u64) && reaches_3(edges, 1u64, u));
+        let s2: bool = (u == 2u64) || (reaches_3(edges, u, 2u64) && reaches_3(edges, 2u64, u));
+        require_true((machine_components[0] == machine_components[u]) == s0);
+        require_true((machine_components[1] == machine_components[u]) == s1);
+        require_true((machine_components[2] == machine_components[u]) == s2);
+    }
+}
+
+public machine test_all_512_three_machine_graphs()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    sweep_graphs(0u64)
+
+    machine sweep_graphs(
+        edges: u64
+    )
+        requires edges <= 512u64
+        crashes? Trap
+        terminates by 512u64 - edges
+    {
+        transition edges < 512u64 {
+            true -> {
+                verify_three_node_graph(edges);
+                sweep_graphs(edges + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_missing_rankings_propagation_and_unranked_witness()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact 7-machine graph from `graph.rs::missing_rankings_propagate_through_shared_callees_and_whole_components`:
+    // 0 -> [1, 2], 1 -> [3], 2 -> [3, 4], 3 -> [3], 4 -> [5], 5 -> [4], 6 -> [6].
+    let call_offsets: [u32; 8] = [0u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32, 9u32];
+    let call_callees: [u32; 9] = [1u32, 2u32, 3u32, 3u32, 4u32, 3u32, 5u32, 4u32, 6u32];
+
+    mutable caller_offsets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let rc0: |gr|::ReverseCallSite = |gr|::empty_reverse_call();
+    mutable callers: [|gr|::ReverseCallSite; 9] = [rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0, rc0];
+    mutable machine_components: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let cm0: |gr|::ComponentMeta = |gr|::empty_component_meta();
+    mutable components: [|gr|::ComponentMeta; 7] = [cm0, cm0, cm0, cm0, cm0, cm0, cm0];
+    mutable members: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable visited: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable finished: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let df0: |gr|::DfsFrame = |gr|::empty_dfs_frame();
+    mutable dfs_stack: [|gr|::DfsFrame; 7] = [df0, df0, df0, df0, df0, df0, df0];
+    mutable work_stack: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable scratch_slots: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let summary: |gr|::DiscoverySummary = |gr|::discover_components(
+        7u64,
+        9u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @mutable caller_offsets[..],
+        @mutable callers[..],
+        @mutable machine_components[..],
+        @mutable components[..],
+        @mutable members[..],
+        @mutable visited[..],
+        @mutable finished[..],
+        @mutable dfs_stack[..],
+        @mutable work_stack[..],
+        @mutable scratch_slots[..]
+    );
+    require_true(summary.ok && summary.component_count == 6u32);
+    require_true(machine_components[4] == machine_components[5]);
+
+    // Case 1: 3 and 6 unranked -> 0,1,2,3,6 reach unranked cycle; 4,5 do not.
+    let w1: [bool; 7] = [true, true, true, false, true, true, false];
+    |gr|::rank_components(7u64, 9u64, 6u64, @call_offsets[..], @call_callees[..], @machine_components[..], @members[..], @w1[..], @mutable components[..]);
+    let c0: u64 = machine_components[0] as u64;
+    let c1: u64 = machine_components[1] as u64;
+    let c2: u64 = machine_components[2] as u64;
+    let c3: u64 = machine_components[3] as u64;
+    let c4: u64 = machine_components[4] as u64;
+    let c6: u64 = machine_components[6] as u64;
+    require_true(c0 < 6u64 && c1 < 6u64 && c2 < 6u64 && c3 < 6u64 && c4 < 6u64 && c6 < 6u64);
+    require_true(components[c0].reaches_unranked_cycle);
+    require_true(components[c1].reaches_unranked_cycle);
+    require_true(components[c2].reaches_unranked_cycle);
+    require_true(components[c3].reaches_unranked_cycle);
+    require_true(!components[c4].reaches_unranked_cycle);
+    require_true(components[c6].reaches_unranked_cycle);
+    let witness_for_0: u32 = |gr|::unranked_cycle_member(
+        7u64,
+        9u64,
+        6u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @components[..],
+        0u64
+    );
+    require_true(witness_for_0 == 3u32);
+
+    // Case 2: 5 and 6 unranked -> 0,2,4,5,6 reach unranked cycle; 1,3 do not.
+    let w2: [bool; 7] = [true, true, true, true, true, false, false];
+    |gr|::rank_components(7u64, 9u64, 6u64, @call_offsets[..], @call_callees[..], @machine_components[..], @members[..], @w2[..], @mutable components[..]);
+    require_true(components[c0].reaches_unranked_cycle);
+    require_true(!components[c1].reaches_unranked_cycle);
+    require_true(components[c2].reaches_unranked_cycle);
+    require_true(!components[c3].reaches_unranked_cycle);
+    require_true(components[c4].reaches_unranked_cycle);
+    require_true(components[c6].reaches_unranked_cycle);
+    let witness_for_0_case2: u32 = |gr|::unranked_cycle_member(
+        7u64,
+        9u64,
+        6u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @components[..],
+        0u64
+    );
+    require_true(witness_for_0_case2 == 4u32);
+
+    // Entry classification helpers.
+    require_true(|gr|::can_forward_entry(|gr|::ENTRY_LOOP_HEAD));
+    require_true(|gr|::retains_full_loop_entry(|gr|::retain_loop_entry(|gr|::ENTRY_LOOP_HEAD)));
+    require_true(|gr|::forward_entry(|gr|::ENTRY_LOOP_HEAD) == |gr|::ENTRY_FORWARD);
+}
+
+public machine test_forwarded_rank_inputs_and_reborrowed_views()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    let bool_param: |rk|::ParamShape = |rk|::ParamShape {
+        kind: |rk|::VAL_SCALAR,
+        type_id: 1u32,
+        qualification: 0u32,
+        region: 0u32,
+        is_slice_borrow: false
+    };
+    let u32_param: |rk|::ParamShape = |rk|::ParamShape {
+        kind: |rk|::VAL_SCALAR,
+        type_id: 2u32,
+        qualification: 0u32,
+        region: 0u32,
+        is_slice_borrow: false
+    };
+    let arg_slot0: |rk|::CallArgShape = |rk|::CallArgShape {
+        kind: |rk|::ARG_SLOT,
+        source_slot: 0u32,
+        same_borrow_result: true,
+        val_kind: |rk|::VAL_SCALAR,
+        type_id: 1u32,
+        qualification: 0u32,
+        region: 0u32
+    };
+    let arg_slot1: |rk|::CallArgShape = |rk|::CallArgShape {
+        kind: |rk|::ARG_SLOT,
+        source_slot: 1u32,
+        same_borrow_result: true,
+        val_kind: |rk|::VAL_SCALAR,
+        type_id: 1u32,
+        qualification: 0u32,
+        region: 0u32
+    };
+
+    // Ambiguous: [slot(0), slot(0)] marks source_slot 0 ambiguous.
+    let src1: [|rk|::ParamShape; 1] = [bool_param];
+    let dst2: [|rk|::ParamShape; 2] = [bool_param, bool_param];
+    let dup_args: [|rk|::CallArgShape; 2] = [arg_slot0, arg_slot0];
+    let f0: |rk|::ForwardedInput = |rk|::empty_forwarded_input();
+    mutable out: [|rk|::ForwardedInput; 2] = [f0, f0];
+    let n_dup: u64 = |rk|::compute_forwarded_inputs(@src1[..], @dst2[..], @dup_args[..], 2u64, @mutable out[..]);
+    require_true(n_dup == 1u64 && out[0].ambiguous);
+    require_true(|rk|::lookup_forwarded_target(@out[..], n_dup, 0u32) == |rk|::NO_SLOT);
+
+    // Permuted: [slot(1), slot(0)] maps 0 -> 1 and 1 -> 0.
+    let src2: [|rk|::ParamShape; 2] = [bool_param, bool_param];
+    let perm_args: [|rk|::CallArgShape; 2] = [arg_slot1, arg_slot0];
+    let n_perm: u64 = |rk|::compute_forwarded_inputs(@src2[..], @dst2[..], @perm_args[..], 2u64, @mutable out[..]);
+    require_true(n_perm == 2u64);
+    require_true(|rk|::lookup_forwarded_target(@out[..], n_perm, 0u32) == 1u32);
+    require_true(|rk|::lookup_forwarded_target(@out[..], n_perm, 1u32) == 0u32);
+
+    // Incompatible target type yields 0 forwarded inputs.
+    let dst_diff: [|rk|::ParamShape; 1] = [u32_param];
+    let single_arg: [|rk|::CallArgShape; 1] = [arg_slot0];
+    let n_diff: u64 = |rk|::compute_forwarded_inputs(@src1[..], @dst_diff[..], @single_arg[..], 1u64, @mutable out[..]);
+    require_true(n_diff == 0u64);
+
+    // Reborrowed view with distinct region still forwards as target formal 0.
+    let view_r1: |rk|::ParamShape = |rk|::ParamShape {
+        kind: |rk|::VAL_RECORD,
+        type_id: 3u32,
+        qualification: 0u32,
+        region: 1u32,
+        is_slice_borrow: true
+    };
+    let view_r2: |rk|::ParamShape = |rk|::ParamShape {
+        kind: |rk|::VAL_RECORD,
+        type_id: 3u32,
+        qualification: 0u32,
+        region: 2u32,
+        is_slice_borrow: true
+    };
+    let lent_arg: |rk|::CallArgShape = |rk|::CallArgShape {
+        kind: |rk|::ARG_BORROW_SLOT,
+        source_slot: 0u32,
+        same_borrow_result: true,
+        val_kind: |rk|::VAL_RECORD,
+        type_id: 3u32,
+        qualification: 0u32,
+        region: 1u32
+    };
+    let src_v: [|rk|::ParamShape; 1] = [view_r1];
+    let dst_v: [|rk|::ParamShape; 1] = [view_r2];
+    let args_v: [|rk|::CallArgShape; 1] = [lent_arg];
+    let n_view: u64 = |rk|::compute_forwarded_inputs(@src_v[..], @dst_v[..], @args_v[..], 1u64, @mutable out[..]);
+    require_true(n_view == 1u64 && |rk|::lookup_forwarded_target(@out[..], n_view, 0u32) == 0u32);
+}
+
+public machine test_cycle_invariant_const_inputs()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 2-machine cycle: 0 -> 1 (edge 0), 1 -> 0 (edge 1).
+    let members: [u32; 2] = [0u32, 1u32];
+    let machine_components: [u32; 2] = [0u32, 0u32];
+    // Reverse CSR: callers of 0 = [(1, site 1)], callers of 1 = [(0, site 0)].
+    let caller_offsets: [u32; 3] = [0u32, 1u32, 2u32];
+    let callers: [|gr|::ReverseCallSite; 2] = [
+        |gr|::ReverseCallSite { caller: 1u32, site_index: 1u32 },
+        |gr|::ReverseCallSite { caller: 0u32, site_index: 0u32 }
+    ];
+    let site_arg_offsets: [u32; 3] = [0u32, 2u32, 4u32];
+    // Site 0 (0 -> 1): passes [slot 1, slot 0]; Site 1 (1 -> 0): passes [slot 1, slot 0].
+    let args_good: [|ci|::CallSiteArg; 4] = [
+        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
+    ];
+    // Machine 0 has slot 0 static (mask 1), machine 1 has slot 1 static (mask 2).
+    let masks: [u64; 2] = [1u64, 2u64];
+    mutable selected: [u32; 2] = [0u32, 0u32];
+    let p0: |ci|::PendingSlot = |ci|::empty_pending_slot();
+    mutable worklist: [|ci|::PendingSlot; 2] = [p0, p0];
+
+    let preserved: bool = |ci|::verify_cycle_invariant_const(
+        2u64,
+        2u64,
+        0u64,
+        0u32,
+        0u64,
+        2u64,
+        @members[..],
+        @machine_components[..],
+        @caller_offsets[..],
+        @callers[..],
+        @site_arg_offsets[..],
+        @args_good[..],
+        @masks[..],
+        @mutable selected[..],
+        @mutable worklist[..]
+    );
+    require_true(preserved && selected[0] == 0u32 && selected[1] == 1u32);
+
+    // Non-slot argument breaks invariance.
+    let args_bad: [|ci|::CallSiteArg; 4] = [
+        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: false, source_slot: 0u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: true, source_slot: 1u32, type_matches: true },
+        |ci|::CallSiteArg { is_slot: true, source_slot: 0u32, type_matches: true }
+    ];
+    let broken: bool = |ci|::verify_cycle_invariant_const(
+        2u64,
+        2u64,
+        0u64,
+        0u32,
+        0u64,
+        2u64,
+        @members[..],
+        @machine_components[..],
+        @caller_offsets[..],
+        @callers[..],
+        @site_arg_offsets[..],
+        @args_bad[..],
+        @masks[..],
+        @mutable selected[..],
+        @mutable worklist[..]
+    );
+    require_true(!broken);
+}

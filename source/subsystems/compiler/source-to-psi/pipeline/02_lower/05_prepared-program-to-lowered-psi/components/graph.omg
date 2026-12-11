@@ -1,0 +1,1135 @@
+// Stage 05 call-component discovery: iterative Kosaraju SCCs over flat CSR
+// call graphs, reverse caller CSR index, deterministic MachineId-ordered
+// member scatter, reverse-topological unranked-cycle reachability, and
+// invocation-entry classification.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/components/graph.rs` 1:1.
+
+public const INVALID_COMPONENT: u32 = 4294967295u32;
+
+public const ENTRY_LOOP_HEAD: u8 = 0u8;
+public const ENTRY_RECEIVER: u8 = 1u8;
+public const ENTRY_SUB_LOOP: u8 = 2u8;
+public const ENTRY_SEPARATE: u8 = 3u8;
+public const ENTRY_FORWARD: u8 = 4u8;
+public const ENTRY_FORWARD_PRESERVING_RANK: u8 = 5u8;
+public const ENTRY_NON_TAIL_RANKED: u8 = 6u8;
+
+public data ComponentMeta [copy] {
+    member_start: u32;
+    member_len: u32;
+    cyclic: bool;
+    unranked: bool;
+    reaches_unranked_cycle: bool;
+}
+
+public data ReverseCallSite [copy] {
+    caller: u32;
+    site_index: u32;
+}
+
+public data DfsFrame [copy] {
+    node_id: u32;
+    next_call: u32;
+}
+
+public data DiscoverySummary [copy] {
+    component_count: u32;
+    ok: bool;
+}
+
+public machine empty_component_meta(
+) -> ComponentMeta {
+    ComponentMeta {
+        member_start: 0u32,
+        member_len: 0u32,
+        cyclic: false,
+        unranked: false,
+        reaches_unranked_cycle: false
+    }
+}
+
+public machine empty_reverse_call(
+) -> ReverseCallSite {
+    ReverseCallSite { caller: 0u32, site_index: 0u32 }
+}
+
+public machine empty_dfs_frame(
+) -> DfsFrame {
+    DfsFrame { node_id: 0u32, next_call: 0u32 }
+}
+
+public machine can_forward_entry(
+    entry: u8
+) -> bool {
+    entry == ENTRY_LOOP_HEAD
+}
+
+public machine retains_full_loop_entry(
+    entry: u8
+) -> bool {
+    entry == ENTRY_LOOP_HEAD || entry == ENTRY_RECEIVER
+}
+
+public machine retain_loop_entry(
+    entry: u8
+) -> u8 {
+    match entry == ENTRY_LOOP_HEAD {
+        true -> ENTRY_RECEIVER,
+        false -> entry
+    }
+}
+
+public machine forward_entry(
+    entry: u8
+) -> u8 {
+    match entry == ENTRY_LOOP_HEAD {
+        true -> ENTRY_FORWARD,
+        false -> entry
+    }
+}
+
+// Builds the reverse CSR adjacency (`caller_offsets[0..count+1]` and
+// `callers[0..edge_count]`) from forward CSR (`call_offsets[0..count+1]` and
+// `call_callees[0..edge_count]`).
+public machine build_reverse_csr(
+    count: u64,
+    edge_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    caller_offsets: @mutable [u32],
+    next_slot: @mutable [u32],
+    callers: @mutable [ReverseCallSite]
+) -> bool
+    requires count <= 1024u64 && edge_count <= 4096u64
+    requires call_offsets.length >= count + 1u64
+    requires call_callees.length >= edge_count
+    requires caller_offsets.length >= count + 1u64
+    requires next_slot.length >= count
+    requires callers.length >= edge_count
+{
+    zero_offsets(caller_offsets, 0u64, count + 1u64);
+    let counted: bool = count_incoming(count, edge_count, call_callees, caller_offsets, 0u64);
+    match counted {
+        false -> false,
+        true -> {
+            prefix_sum(count, caller_offsets, next_slot, 0u64);
+            scatter_callers(count, edge_count, call_offsets, call_callees, next_slot, callers, 0u64)
+        }
+    }
+
+    machine zero_offsets(
+        buf: @mutable [u32],
+        i: u64,
+        limit: u64
+    )
+        requires limit <= buf.length && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true -> {
+                buf[i] = 0u32;
+                zero_offsets(buf, i + 1u64, limit)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_incoming(
+        count: u64,
+        edge_count: u64,
+        call_callees: @[u32],
+        caller_offsets: @mutable [u32],
+        edge: u64
+    ) -> bool
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires call_callees.length >= edge_count && caller_offsets.length >= count + 1u64
+        requires edge <= edge_count
+        terminates by edge_count - edge
+    {
+        transition edge < edge_count {
+            true -> {
+                let callee: u64 = call_callees[edge] as u64;
+                match callee < count && callee + 1u64 < caller_offsets.length {
+                    false -> false,
+                    true -> {
+                        let cur: u32 = caller_offsets[callee + 1u64];
+                        match cur < 4096u32 {
+                            false -> false,
+                            true -> {
+                                caller_offsets[callee + 1u64] = cur + 1u32;
+                                count_incoming(count, edge_count, call_callees, caller_offsets, edge + 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine prefix_sum(
+        count: u64,
+        caller_offsets: @mutable [u32],
+        next_slot: @mutable [u32],
+        m: u64
+    )
+        requires count <= 1024u64 && caller_offsets.length >= count + 1u64 && next_slot.length >= count
+        requires m <= count
+        terminates by count - m
+    {
+        transition m < count {
+            true -> {
+                let start: u32 = caller_offsets[m];
+                let delta: u32 = caller_offsets[m + 1u64];
+                next_slot[m] = start;
+                caller_offsets[m + 1u64] = start +% delta;
+                prefix_sum(count, caller_offsets, next_slot, m + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine scatter_caller_edges(
+        count: u64,
+        edge_count: u64,
+        caller: u64,
+        site: u64,
+        end_site: u64,
+        call_callees: @[u32],
+        next_slot: @mutable [u32],
+        callers: @mutable [ReverseCallSite]
+    ) -> bool
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires caller < count && site <= end_site && end_site <= edge_count
+        requires call_callees.length >= edge_count && next_slot.length >= count && callers.length >= edge_count
+        terminates by end_site - site
+    {
+        transition site < end_site {
+            true -> {
+                let callee: u64 = call_callees[site] as u64;
+                match callee < count && callee < next_slot.length {
+                    false -> false,
+                    true -> {
+                        let dst: u64 = next_slot[callee] as u64;
+                        match dst < edge_count && dst < callers.length {
+                            false -> false,
+                            true -> {
+                                callers[dst] = ReverseCallSite { caller: caller as u32, site_index: site as u32 };
+                                next_slot[callee] = (dst + 1u64) as u32;
+                                scatter_caller_edges(count, edge_count, caller, site + 1u64, end_site, call_callees, next_slot, callers)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine scatter_callers(
+        count: u64,
+        edge_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        next_slot: @mutable [u32],
+        callers: @mutable [ReverseCallSite],
+        caller: u64
+    ) -> bool
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires next_slot.length >= count && callers.length >= edge_count
+        requires caller <= count
+        terminates by count - caller
+    {
+        transition caller < count {
+            true -> {
+                let start: u64 = call_offsets[caller] as u64;
+                let end_site: u64 = call_offsets[caller + 1u64] as u64;
+                match start <= end_site && end_site <= edge_count {
+                    false -> false,
+                    true -> {
+                        let ok: bool = scatter_caller_edges(count, edge_count, caller, start, end_site, call_callees, next_slot, callers);
+                        match ok {
+                            false -> false,
+                            true -> scatter_callers(count, edge_count, call_offsets, call_callees, next_slot, callers, caller + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Iterative Kosaraju SCC discovery producing forward-topological component IDs
+// (`callee_component >= caller_component`) and MachineId-ordered member spans.
+public machine discover_components(
+    count: u64,
+    edge_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    caller_offsets: @mutable [u32],
+    callers: @mutable [ReverseCallSite],
+    machine_components: @mutable [u32],
+    components: @mutable [ComponentMeta],
+    members: @mutable [u32],
+    visited: @mutable [bool],
+    finished: @mutable [u32],
+    dfs_stack: @mutable [DfsFrame],
+    work_stack: @mutable [u32],
+    scratch_slots: @mutable [u32]
+) -> DiscoverySummary
+    requires count <= 1024u64 && edge_count <= 4096u64
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+    requires machine_components.length >= count && components.length >= count && members.length >= count
+    requires visited.length >= count && finished.length >= count
+    requires dfs_stack.length >= count && work_stack.length >= count && scratch_slots.length >= count
+{
+    let rev_ok: bool = build_reverse_csr(count, edge_count, call_offsets, call_callees, caller_offsets, scratch_slots, callers);
+    match rev_ok {
+        false -> DiscoverySummary { component_count: 0u32, ok: false },
+        true -> {
+            init_buffers(visited, machine_components, 0u64, count);
+            // Pass 1: iterative forward DFS to fill `finished[0..count]`.
+            let fin_len: u64 = pass1_roots(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, 0u64, 0u64);
+            match fin_len == count {
+                false -> DiscoverySummary { component_count: 0u32, ok: false },
+                true -> {
+                    // Pass 2: reverse DFS from `finished` backwards.
+                    let comp_count: u64 = pass2_roots(
+                        count,
+                        edge_count,
+                        caller_offsets,
+                        callers,
+                        finished,
+                        machine_components,
+                        components,
+                        work_stack,
+                        count,
+                        0u64,
+                        0u64
+                    );
+                    // Initialize scatter cursors and scatter members in MachineId order.
+                    init_scatter_slots(components, scratch_slots, 0u64, comp_count);
+                    scatter_members_and_self_loops(
+                        count,
+                        edge_count,
+                        call_offsets,
+                        call_callees,
+                        machine_components,
+                        components,
+                        scratch_slots,
+                        members,
+                        0u64,
+                        comp_count
+                    );
+                    DiscoverySummary { component_count: comp_count as u32, ok: true }
+                }
+            }
+        }
+    }
+
+    machine init_buffers(
+        visited: @mutable [bool],
+        machine_components: @mutable [u32],
+        i: u64,
+        count: u64
+    )
+        requires count <= visited.length && count <= machine_components.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                visited[i] = false;
+                machine_components[i] = INVALID_COMPONENT;
+                init_buffers(visited, machine_components, i + 1u64, count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine pass1_dfs(
+        count: u64,
+        edge_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        visited: @mutable [bool],
+        finished: @mutable [u32],
+        dfs_stack: @mutable [DfsFrame],
+        stack_len: u64,
+        fin_len: u64,
+        budget: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires visited.length >= count && finished.length >= count && dfs_stack.length >= count
+        requires stack_len <= count && fin_len <= count
+        ensures result <= count
+        terminates by budget
+    {
+        transition stack_len > 0u64 && budget > 0u64 {
+            true -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let frame: DfsFrame = dfs_stack[top_idx];
+                let caller: u64 = frame.node_id as u64;
+                let offset_idx: u64 = frame.next_call as u64;
+                match caller < count && caller + 1u64 < call_offsets.length {
+                    false -> fin_len,
+                    true -> {
+                        let start: u64 = call_offsets[caller] as u64;
+                        let end_site: u64 = call_offsets[caller + 1u64] as u64;
+                        match offset_idx < edge_count && start <= edge_count && start + offset_idx < end_site && start + offset_idx < edge_count
+                                && start + offset_idx < call_callees.length {
+                            true -> {
+                                let site: u64 = start + offset_idx;
+                                dfs_stack[top_idx] = DfsFrame {
+                                    node_id: frame.node_id,
+                                    next_call: (offset_idx + 1u64) as u32
+                                };
+                                let callee: u64 = call_callees[site] as u64;
+                                match callee < count && callee < visited.length && !visited[callee] && stack_len < count {
+                                    true -> {
+                                        visited[callee] = true;
+                                        dfs_stack[stack_len] = DfsFrame { node_id: callee as u32, next_call: 0u32 };
+                                        pass1_dfs(
+                                            count,
+                                            edge_count,
+                                            call_offsets,
+                                            call_callees,
+                                            visited,
+                                            finished,
+                                            dfs_stack,
+                                            stack_len + 1u64,
+                                            fin_len,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        pass1_dfs(
+                                            count,
+                                            edge_count,
+                                            call_offsets,
+                                            call_callees,
+                                            visited,
+                                            finished,
+                                            dfs_stack,
+                                            stack_len,
+                                            fin_len,
+                                            budget - 1u64
+                                        )
+                                }
+                            },
+                            false ->
+                                match fin_len < count {
+                                    true -> {
+                                        finished[fin_len] = frame.node_id;
+                                        pass1_dfs(
+                                            count,
+                                            edge_count,
+                                            call_offsets,
+                                            call_callees,
+                                            visited,
+                                            finished,
+                                            dfs_stack,
+                                            top_idx,
+                                            fin_len + 1u64,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false -> fin_len
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> fin_len
+        }
+    }
+
+    machine pass1_roots(
+        count: u64,
+        edge_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        visited: @mutable [bool],
+        finished: @mutable [u32],
+        dfs_stack: @mutable [DfsFrame],
+        root: u64,
+        fin_len: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires visited.length >= count && finished.length >= count && dfs_stack.length >= count
+        requires root <= count && fin_len <= count
+        ensures result <= count
+        terminates by count - root
+    {
+        transition root < count {
+            true ->
+                match visited[root] {
+                    true -> pass1_roots(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, root + 1u64, fin_len),
+                    false -> {
+                        visited[root] = true;
+                        dfs_stack[0] = DfsFrame { node_id: root as u32, next_call: 0u32 };
+                        let budget: u64 = count + edge_count + 2u64;
+                        let next_fin: u64 = pass1_dfs(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, 1u64, fin_len, budget);
+                        pass1_roots(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, root + 1u64, next_fin)
+                    }
+                },
+            _ -> fin_len
+        }
+    }
+
+    machine pass2_push_callers(
+        count: u64,
+        edge_count: u64,
+        comp_id: u32,
+        callers: @[ReverseCallSite],
+        machine_components: @mutable [u32],
+        work_stack: @mutable [u32],
+        edge: u64,
+        end_edge: u64,
+        stack_len: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires callers.length >= edge_count && machine_components.length >= count && work_stack.length >= count
+        requires edge <= end_edge && end_edge <= edge_count && stack_len <= count
+        ensures result <= count
+        terminates by end_edge - edge
+    {
+        transition edge < end_edge {
+            true -> {
+                let caller: u64 = callers[edge].caller as u64;
+                match caller < count && caller < machine_components.length && machine_components[caller] == INVALID_COMPONENT && stack_len < count {
+                    true -> {
+                        machine_components[caller] = comp_id;
+                        work_stack[stack_len] = caller as u32;
+                        pass2_push_callers(count, edge_count, comp_id, callers, machine_components, work_stack, edge + 1u64, end_edge, stack_len + 1u64)
+                    },
+                    false -> pass2_push_callers(count, edge_count, comp_id, callers, machine_components, work_stack, edge + 1u64, end_edge, stack_len)
+                }
+            },
+            _ -> stack_len
+        }
+    }
+
+    machine pass2_drain(
+        count: u64,
+        edge_count: u64,
+        comp_id: u32,
+        caller_offsets: @[u32],
+        callers: @[ReverseCallSite],
+        machine_components: @mutable [u32],
+        work_stack: @mutable [u32],
+        stack_len: u64,
+        size: u64,
+        budget: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+        requires machine_components.length >= count && work_stack.length >= count
+        requires stack_len <= count && size <= count
+        ensures result <= count
+        terminates by budget
+    {
+        transition stack_len > 0u64 && budget > 0u64 {
+            true -> {
+                let next_stack: u64 = stack_len - 1u64;
+                let node_id: u64 = work_stack[next_stack] as u64;
+                let next_size: u64 = match size < count {
+                    true -> size + 1u64,
+                    false -> size
+                };
+                match node_id < count && node_id + 1u64 < caller_offsets.length {
+                    false -> next_size,
+                    true -> {
+                        let start: u64 = caller_offsets[node_id] as u64;
+                        let end_edge: u64 = caller_offsets[node_id + 1u64] as u64;
+                        let pushed_len: u64 = match start <= end_edge && end_edge <= edge_count {
+                            true -> pass2_push_callers(count, edge_count, comp_id, callers, machine_components, work_stack, start, end_edge, next_stack),
+                            false -> next_stack
+                        };
+                        pass2_drain(count, edge_count, comp_id, caller_offsets, callers, machine_components, work_stack, pushed_len, next_size, budget - 1u64)
+                    }
+                }
+            },
+            _ -> size
+        }
+    }
+
+    machine pass2_roots(
+        count: u64,
+        edge_count: u64,
+        caller_offsets: @[u32],
+        callers: @[ReverseCallSite],
+        finished: @[u32],
+        machine_components: @mutable [u32],
+        components: @mutable [ComponentMeta],
+        work_stack: @mutable [u32],
+        remaining: u64,
+        comp_count: u64,
+        member_cursor: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+        requires finished.length >= count && machine_components.length >= count
+        requires components.length >= count && work_stack.length >= count
+        requires remaining <= count && comp_count <= count && member_cursor <= count
+        ensures result <= count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let root: u64 = finished[remaining - 1u64] as u64;
+                match root < count && root < machine_components.length && machine_components[root] == INVALID_COMPONENT && comp_count < count {
+                    true -> {
+                        machine_components[root] = comp_count as u32;
+                        work_stack[0] = root as u32;
+                        let size: u64 = pass2_drain(
+                            count,
+                            edge_count,
+                            comp_count as u32,
+                            caller_offsets,
+                            callers,
+                            machine_components,
+                            work_stack,
+                            1u64,
+                            0u64,
+                            count + 1u64
+                        );
+                        components[comp_count] = ComponentMeta {
+                            member_start: member_cursor as u32,
+                            member_len: size as u32,
+                            cyclic: size > 1u64,
+                            unranked: false,
+                            reaches_unranked_cycle: false
+                        };
+                        let next_cursor: u64 = match member_cursor + size <= count {
+                            true -> member_cursor + size,
+                            false -> count
+                        };
+                        pass2_roots(
+                            count,
+                            edge_count,
+                            caller_offsets,
+                            callers,
+                            finished,
+                            machine_components,
+                            components,
+                            work_stack,
+                            remaining - 1u64,
+                            comp_count + 1u64,
+                            next_cursor
+                        )
+                    },
+                    false ->
+                        pass2_roots(
+                            count,
+                            edge_count,
+                            caller_offsets,
+                            callers,
+                            finished,
+                            machine_components,
+                            components,
+                            work_stack,
+                            remaining - 1u64,
+                            comp_count,
+                            member_cursor
+                        )
+                }
+            },
+            _ -> comp_count
+        }
+    }
+
+    machine init_scatter_slots(
+        components: @[ComponentMeta],
+        scratch_slots: @mutable [u32],
+        comp: u64,
+        comp_count: u64
+    )
+        requires comp_count <= components.length && comp_count <= scratch_slots.length && comp <= comp_count
+        terminates by comp_count - comp
+    {
+        transition comp < comp_count {
+            true -> {
+                scratch_slots[comp] = components[comp].member_start;
+                init_scatter_slots(components, scratch_slots, comp + 1u64, comp_count)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine has_self_edge(
+        node_id: u64,
+        site: u64,
+        end_site: u64,
+        call_callees: @[u32]
+    ) -> bool
+        requires site <= end_site && end_site <= call_callees.length
+        terminates by end_site - site
+    {
+        transition site < end_site {
+            true ->
+                match (call_callees[site] as u64) == node_id {
+                    true -> true,
+                    false -> has_self_edge(node_id, site + 1u64, end_site, call_callees)
+                },
+            _ -> false
+        }
+    }
+
+    machine scatter_members_and_self_loops(
+        count: u64,
+        edge_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        machine_components: @[u32],
+        components: @mutable [ComponentMeta],
+        scratch_slots: @mutable [u32],
+        members: @mutable [u32],
+        node_id: u64,
+        comp_count: u64
+    )
+        requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires machine_components.length >= count && components.length >= count
+        requires scratch_slots.length >= count && members.length >= count
+        requires node_id <= count
+        terminates by count - node_id
+    {
+        transition node_id < count {
+            true -> {
+                let comp: u64 = machine_components[node_id] as u64;
+                match comp < comp_count && comp < scratch_slots.length && comp < components.length {
+                    true -> {
+                        let dst: u64 = scratch_slots[comp] as u64;
+                        match dst < count && dst < members.length {
+                            true -> {
+                                members[dst] = node_id as u32;
+                                scratch_slots[comp] = (dst + 1u64) as u32;
+                            },
+                            false -> {
+                            }
+                        };
+                        let meta: ComponentMeta = components[comp];
+                        match !meta.cyclic {
+                            true -> {
+                                let start: u64 = call_offsets[node_id] as u64;
+                                let end_site: u64 = call_offsets[node_id + 1u64] as u64;
+                                match start <= end_site && end_site <= edge_count && end_site <= call_callees.length {
+                                    true ->
+                                        match has_self_edge(node_id, start, end_site, call_callees) {
+                                            true -> {
+                                                components[comp] = ComponentMeta {
+                                                    member_start: meta.member_start,
+                                                    member_len: meta.member_len,
+                                                    cyclic: true,
+                                                    unranked: meta.unranked,
+                                                    reaches_unranked_cycle: meta.reaches_unranked_cycle
+                                                };
+                                            },
+                                            false -> {
+                                            }
+                                        },
+                                    false -> {
+                                    }
+                                }
+                            },
+                            false -> {
+                            }
+                        }
+                    },
+                    false -> {
+                    }
+                };
+                scatter_members_and_self_loops(
+                    count,
+                    edge_count,
+                    call_offsets,
+                    call_callees,
+                    machine_components,
+                    components,
+                    scratch_slots,
+                    members,
+                    node_id + 1u64,
+                    comp_count
+                )
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Records which components lie on or call into an unranked cycle, in reverse
+// topological order so every callee component is judged before its callers.
+public machine rank_components(
+    count: u64,
+    edge_count: u64,
+    comp_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    machine_components: @[u32],
+    members: @[u32],
+    witnessed: @[bool],
+    components: @mutable [ComponentMeta]
+)
+    requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires machine_components.length >= count && members.length >= count
+    requires witnessed.length >= count && components.length >= comp_count
+{
+    sweep(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components, comp_count)
+
+    machine all_witnessed(
+        count: u64,
+        members: @[u32],
+        witnessed: @[bool],
+        pos: u64,
+        end_pos: u64
+    ) -> bool
+        requires count <= witnessed.length && end_pos <= members.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            true -> {
+                let m: u64 = members[pos] as u64;
+                match m < witnessed.length && witnessed[m] {
+                    false -> false,
+                    true -> all_witnessed(count, members, witnessed, pos + 1u64, end_pos)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine edges_reach_unranked(
+        count: u64,
+        comp_count: u64,
+        current_comp: u64,
+        call_callees: @[u32],
+        machine_components: @[u32],
+        components: @[ComponentMeta],
+        site: u64,
+        end_site: u64
+    ) -> bool
+        requires count <= machine_components.length && comp_count <= components.length
+        requires site <= end_site && end_site <= call_callees.length
+        terminates by end_site - site
+    {
+        transition site < end_site {
+            true -> {
+                let callee: u64 = call_callees[site] as u64;
+                let reaches: bool = match callee < machine_components.length {
+                    true -> {
+                        let c: u64 = machine_components[callee] as u64;
+                        match c > current_comp && c < components.length {
+                            true -> components[c].reaches_unranked_cycle,
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                match reaches {
+                    true -> true,
+                    false -> edges_reach_unranked(count, comp_count, current_comp, call_callees, machine_components, components, site + 1u64, end_site)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine members_reach_unranked(
+        count: u64,
+        edge_count: u64,
+        comp_count: u64,
+        current_comp: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        machine_components: @[u32],
+        members: @[u32],
+        components: @[ComponentMeta],
+        pos: u64,
+        end_pos: u64
+    ) -> bool
+        requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires machine_components.length >= count && members.length >= count && components.length >= comp_count
+        requires pos <= end_pos && end_pos <= count
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            true -> {
+                let m: u64 = members[pos] as u64;
+                let hits: bool = match m < count && m < call_offsets.length && m + 1u64 < call_offsets.length {
+                    true -> {
+                        let start: u64 = call_offsets[m] as u64;
+                        let end_site: u64 = call_offsets[m + 1u64] as u64;
+                        match start <= end_site && end_site <= edge_count && end_site <= call_callees.length {
+                            true -> edges_reach_unranked(count, comp_count, current_comp, call_callees, machine_components, components, start, end_site),
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                match hits {
+                    true -> true,
+                    false ->
+                        members_reach_unranked(
+                            count,
+                            edge_count,
+                            comp_count,
+                            current_comp,
+                            call_offsets,
+                            call_callees,
+                            machine_components,
+                            members,
+                            components,
+                            pos + 1u64,
+                            end_pos
+                        )
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine sweep(
+        count: u64,
+        edge_count: u64,
+        comp_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        machine_components: @[u32],
+        members: @[u32],
+        witnessed: @[bool],
+        components: @mutable [ComponentMeta],
+        remaining: u64
+    )
+        requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires machine_components.length >= count && members.length >= count
+        requires witnessed.length >= count && components.length >= comp_count
+        requires remaining <= comp_count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let comp: u64 = remaining - 1u64;
+                let meta: ComponentMeta = components[comp];
+                let start: u64 = meta.member_start as u64;
+                let end_pos: u64 = start + (meta.member_len as u64);
+                match start <= end_pos && end_pos <= count {
+                    true -> {
+                        let ranked: bool = all_witnessed(count, members, witnessed, start, end_pos);
+                        let unranked: bool = meta.cyclic && !ranked;
+                        let reaches: bool = unranked || members_reach_unranked(
+                            count,
+                            edge_count,
+                            comp_count,
+                            comp,
+                            call_offsets,
+                            call_callees,
+                            machine_components,
+                            members,
+                            components,
+                            start,
+                            end_pos
+                        );
+                        components[comp] = ComponentMeta {
+                            member_start: meta.member_start,
+                            member_len: meta.member_len,
+                            cyclic: meta.cyclic,
+                            unranked: unranked,
+                            reaches_unranked_cycle: reaches
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                sweep(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, witnessed, components, comp)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Finds one member of an unranked cycle that `machine` reaches, following calls
+// strictly forward in topological component order so the walk always terminates.
+// Returns `INVALID_COMPONENT` when `machine` reaches no unranked cycle.
+public machine unranked_cycle_member(
+    count: u64,
+    edge_count: u64,
+    comp_count: u64,
+    call_offsets: @[u32],
+    call_callees: @[u32],
+    machine_components: @[u32],
+    members: @[u32],
+    components: @[ComponentMeta],
+    node_id: u64
+) -> u32
+    requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+    requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+    requires machine_components.length >= count && members.length >= count
+    requires components.length >= comp_count && node_id < count
+{
+    let start_comp: u64 = machine_components[node_id] as u64;
+    match start_comp < comp_count {
+        false -> INVALID_COMPONENT,
+        true -> walk(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, components, start_comp, comp_count)
+    }
+
+    machine find_next_edge(
+        count: u64,
+        comp_count: u64,
+        current_comp: u64,
+        call_callees: @[u32],
+        machine_components: @[u32],
+        components: @[ComponentMeta],
+        site: u64,
+        end_site: u64
+    ) -> u64
+        requires count <= machine_components.length && comp_count <= components.length
+        requires site <= end_site && end_site <= call_callees.length
+        terminates by end_site - site
+    {
+        transition site < end_site {
+            true -> {
+                let callee: u64 = call_callees[site] as u64;
+                let candidate: u64 = match callee < machine_components.length {
+                    true -> machine_components[callee] as u64,
+                    false -> comp_count
+                };
+                match candidate > current_comp && candidate < comp_count && candidate < components.length && components[candidate].reaches_unranked_cycle {
+                    true -> candidate,
+                    false -> find_next_edge(count, comp_count, current_comp, call_callees, machine_components, components, site + 1u64, end_site)
+                }
+            },
+            _ -> comp_count
+        }
+    }
+
+    machine find_next_comp(
+        count: u64,
+        edge_count: u64,
+        comp_count: u64,
+        current_comp: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        machine_components: @[u32],
+        members: @[u32],
+        components: @[ComponentMeta],
+        pos: u64,
+        end_pos: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires machine_components.length >= count && members.length >= count && components.length >= comp_count
+        requires pos <= end_pos && end_pos <= count
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            true -> {
+                let m: u64 = members[pos] as u64;
+                let found: u64 = match m < count && m < call_offsets.length && m + 1u64 < call_offsets.length {
+                    true -> {
+                        let start: u64 = call_offsets[m] as u64;
+                        let end_site: u64 = call_offsets[m + 1u64] as u64;
+                        match start <= end_site && end_site <= edge_count && end_site <= call_callees.length {
+                            true -> find_next_edge(count, comp_count, current_comp, call_callees, machine_components, components, start, end_site),
+                            false -> comp_count
+                        }
+                    },
+                    false -> comp_count
+                };
+                match found < comp_count {
+                    true -> found,
+                    false ->
+                        find_next_comp(
+                            count,
+                            edge_count,
+                            comp_count,
+                            current_comp,
+                            call_offsets,
+                            call_callees,
+                            machine_components,
+                            members,
+                            components,
+                            pos + 1u64,
+                            end_pos
+                        )
+                }
+            },
+            _ -> comp_count
+        }
+    }
+
+    machine walk(
+        count: u64,
+        edge_count: u64,
+        comp_count: u64,
+        call_offsets: @[u32],
+        call_callees: @[u32],
+        machine_components: @[u32],
+        members: @[u32],
+        components: @[ComponentMeta],
+        comp: u64,
+        budget: u64
+    ) -> u32
+        requires count <= 1024u64 && edge_count <= 4096u64 && comp_count <= count
+        requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
+        requires machine_components.length >= count && members.length >= count
+        requires components.length >= comp_count && comp < comp_count
+        terminates by budget
+    {
+        let meta: ComponentMeta = components[comp];
+        let start: u64 = meta.member_start as u64;
+        let end_pos: u64 = start + (meta.member_len as u64);
+        match meta.unranked && meta.member_len > 0u32 && start < count {
+            true -> members[start],
+            false ->
+                match start <= end_pos && end_pos <= count && budget > 0u64 {
+                    false -> INVALID_COMPONENT,
+                    true -> {
+                        let next_comp: u64 = find_next_comp(
+                            count,
+                            edge_count,
+                            comp_count,
+                            comp,
+                            call_offsets,
+                            call_callees,
+                            machine_components,
+                            members,
+                            components,
+                            start,
+                            end_pos
+                        );
+                        transition next_comp > comp && next_comp < comp_count {
+                            true ->
+                                walk(
+                                    count,
+                                    edge_count,
+                                    comp_count,
+                                    call_offsets,
+                                    call_callees,
+                                    machine_components,
+                                    members,
+                                    components,
+                                    next_comp,
+                                    budget - 1u64
+                                ),
+                            _ -> INVALID_COMPONENT
+                        }
+                    }
+                }
+        }
+    }
+}
