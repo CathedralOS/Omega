@@ -702,6 +702,7 @@ public machine check_move_inst(
 
 // Return the first source slot only while it still describes the aggregate value.
 public machine record_source_slot(
+    program: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     vid: u64,
     idx: u64,
@@ -710,14 +711,42 @@ public machine record_source_slot(
     requires vid < |psi|::MAX_VALS
     terminates?
 {
-    let def: u64 = ir.vals[vid].def_inst;
-    transition def > 0 && def < idx && def < 1024 && idx < |psi|::MAX_INSTS && count > 0 && count <= 16 {
-        true ->
-            match ir.insts[def].op == |psi|::OP_CALL {
-                true -> from_call_spill(ir, vid, def, idx, count),
-                false -> from_read(ir, ir.insts[def], def, idx, count)
+    transition idx < |psi|::MAX_INSTS && count > 0 && count <= 16 {
+        true -> find_source(program, ir, vid, idx, idx, count),
+        _ -> 0
+    }
+    machine find_source(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        value: u64,
+        before_definition: u64,
+        observation: u64,
+        field_count: u64
+    ) -> u64
+        requires value < |psi|::MAX_VALS, before_definition <= observation, observation < |psi|::MAX_INSTS, field_count <= 16
+        terminates?
+    {
+        let definition: u64 = body.vals[value].def_inst;
+        transition definition > 0 && definition < before_definition && definition < |psi|::MAX_INSTS {
+            true -> {
+                let inst: |psi|::Inst = body.insts[definition];
+                let operand: u64 = inst.arg0;
+                transition {
+                    inst.dst != value -> 0,
+                    inst.op == |psi|::OP_ADMIT_DOMAIN || inst.op == |psi|::OP_STRIP_DOMAIN ->
+                        match operand > 0 && operand < |psi|::MAX_VALS && |psi|::strip_domains(program, body.vals[operand].type_id) == |psi|::strip_domains(
+                                program,
+                                body.vals[value].type_id
+                            ) {
+                            true -> find_source(program, body, operand, definition, observation, field_count),
+                            _ -> 0
+                        },
+                    inst.op == |psi|::OP_CALL -> from_call_spill(body, value, definition, observation, field_count),
+                    _ -> from_read(body, inst, definition, observation, field_count)
+                }
             },
-        false -> 0
+            _ -> 0
+        }
     }
     machine from_call_spill(
         ir: @|psi|::TerminalMachine,
@@ -1376,7 +1405,7 @@ public machine check_store_inst(
                 ty,
                 cs
             ) == count {
-            true -> record_source_slot(ir, vid, idx, count),
+            true -> record_source_slot(prog, ir, vid, idx, count),
             false -> 0
         };
         let zdi: u64 = ir.vals[vid].def_inst;
@@ -2430,7 +2459,7 @@ public machine check_field_write_inst(
             && span > 0 && span <= 16 && fc <= 16 && ins.arg1 <= fc && span <= fc - ins.arg1 && slot + span <= 128 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         match record {
             true -> {
-                let source: u64 = record_source_slot(ir, vid, idx, span);
+                let source: u64 = record_source_slot(prog, ir, vid, idx, span);
                 _ = write_record_bounds(slot, source, span, 0, cs);
             },
             false -> {

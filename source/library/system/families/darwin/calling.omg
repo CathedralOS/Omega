@@ -1,4 +1,5 @@
 use calling.omg as abi;
+use aarch64_clobbers.omg as clobbers;
 
 // Fixed, nonvariadic Darwin ARM64 C calls with scalar arguments only.
 // Apple packs stack arguments at their natural alignment, without an eight-byte
@@ -280,6 +281,6 @@ public machine darwin_arm64_entry(
     plan.state.permitted_transitive_use.flags = true;
     plan.state.stack = |abi|::EntryStack::ProviderSelected;
     plan.state.preemption = |abi|::Preemption::NotApplicable;
-    plan.call.ordinary_clobbers = |abi|::hosted_entry_aarch64_platform_clobbers();
+    plan.call.ordinary_clobbers = |clobbers|::hosted_entry_aarch64_platform_clobbers();
     plan
 }
