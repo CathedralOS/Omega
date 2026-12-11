@@ -1,0 +1,295 @@
+// Candidate numeric declaration resolver: namespace primitive parsing (F32/F64/I<N>/U<N>),
+// conversion operand parsing (f32/f64/i<N>/u<N>), domain clamping on float targets,
+// and float negation/builtin dispatch.
+
+public const NUM_KIND_NONE: u64 = 0u64;
+public const NUM_KIND_F32: u64 = 1u64;
+public const NUM_KIND_F64: u64 = 2u64;
+public const NUM_KIND_SIGNED: u64 = 3u64;
+public const NUM_KIND_UNSIGNED: u64 = 4u64;
+
+public const DOMAIN_EXACT: u64 = 0u64;
+public const DOMAIN_WRAPPING: u64 = 1u64;
+public const DOMAIN_SATURATING: u64 = 2u64;
+public const DOMAIN_TRAPPING: u64 = 3u64;
+
+public const INTRINSIC_NONE: u64 = 0u64;
+public const INTRINSIC_CONVERSION: u64 = 1u64;
+public const INTRINSIC_NEGATION: u64 = 2u64;
+public const INTRINSIC_FLOAT_BUILTIN: u64 = 3u64;
+
+public data NumericTypeSpec [copy] {
+    kind: u64;
+    bits: u64;
+}
+
+public data NumericResolveResult [copy] {
+    intrinsic_kind: u64;
+    source: NumericTypeSpec;
+    target: NumericTypeSpec;
+    effective_domain: u64;
+}
+
+public machine numeric_is_float(
+    spec: NumericTypeSpec
+) -> bool {
+    spec.kind == NUM_KIND_F32 || spec.kind == NUM_KIND_F64
+}
+
+public machine numeric_eq(
+    left: NumericTypeSpec,
+    right: NumericTypeSpec
+) -> bool {
+    left.kind == right.kind && left.bits == right.bits
+}
+
+machine parse_decimal_width_loop(
+    bytes: @[u8],
+    len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires len <= bytes.length
+    requires idx <= len
+    requires acc <= 65536u64
+    terminates by len - idx
+{
+    match idx == len {
+        true -> acc,
+        false -> {
+            let b: u8 = bytes[idx];
+            match b >= 48u8 && b <= 57u8 {
+                false -> 0u64,
+                true -> {
+                    let digit: u64 = (b - 48u8) as u64;
+                    match acc <= 6553u64 {
+                        false -> 0u64,
+                        true -> {
+                            let next: u64 = acc * 10u64 + digit;
+                            match next <= 65536u64 {
+                                true -> parse_decimal_width_loop(bytes, len, idx + 1u64, next),
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parses positive decimal bit width without leading zeros (e.g. "8", "13", "257").
+public machine parse_positive_decimal_width(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> u64
+    requires len <= bytes.length
+    requires start <= len
+{
+    match start == len {
+        true -> 0u64,
+        false -> {
+            let first: u8 = bytes[start];
+            // Reject leading zero ("0" or "08").
+            match first >= 49u8 && first <= 57u8 {
+                false -> 0u64,
+                true -> parse_decimal_width_loop(bytes, len, start, 0u64)
+            }
+        }
+    }
+}
+
+public machine parse_namespace_primitive(
+    bytes: @[u8],
+    len: u64
+) -> NumericTypeSpec
+    requires len <= bytes.length
+{
+    let none: NumericTypeSpec = NumericTypeSpec { kind: NUM_KIND_NONE, bits: 0u64 };
+    match len < 2u64 {
+        true -> none,
+        false -> {
+            let b0: u8 = bytes[0u64];
+            match b0 == 70u8 {
+                // 'F' -> F32 / F64
+                true ->
+                    match len == 3u64 && bytes[1u64] == 51u8 && bytes[2u64] == 50u8 {
+                        true -> NumericTypeSpec { kind: NUM_KIND_F32, bits: 32u64 },
+                        false ->
+                            match len == 3u64 && bytes[1u64] == 54u8 && bytes[2u64] == 52u8 {
+                                true -> NumericTypeSpec { kind: NUM_KIND_F64, bits: 64u64 },
+                                false -> none
+                            }
+                    },
+                // 'I' (73) or 'U' (85)
+                false ->
+                    match b0 == 73u8 || b0 == 85u8 {
+                        false -> none,
+                        true -> {
+                            let bits: u64 = parse_positive_decimal_width(bytes, 1u64, len);
+                            match bits == 0u64 {
+                                true -> none,
+                                false ->
+                                    NumericTypeSpec {
+                                        kind: match b0 == 73u8 {
+                                            true -> NUM_KIND_SIGNED,
+                                            false -> NUM_KIND_UNSIGNED
+                                        },
+                                        bits: bits
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine parse_conversion_source(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> NumericTypeSpec
+    requires len <= bytes.length
+    requires len <= 1000000u64
+    requires start <= len
+{
+    let none: NumericTypeSpec = NumericTypeSpec { kind: NUM_KIND_NONE, bits: 0u64 };
+    match start + 2u64 <= len {
+        false -> none,
+        true -> {
+            let b0: u8 = bytes[start];
+            match b0 == 102u8 {
+                // 'f' -> f32 / f64
+                true ->
+                    match start + 3u64 == len && bytes[start + 1u64] == 51u8 && bytes[start + 2u64] == 50u8 {
+                        true -> NumericTypeSpec { kind: NUM_KIND_F32, bits: 32u64 },
+                        false ->
+                            match start + 3u64 == len && bytes[start + 1u64] == 54u8 && bytes[start + 2u64] == 52u8 {
+                                true -> NumericTypeSpec { kind: NUM_KIND_F64, bits: 64u64 },
+                                false -> none
+                            }
+                    },
+                // 'i' (105) or 'u' (117)
+                false ->
+                    match b0 == 105u8 || b0 == 117u8 {
+                        false -> none,
+                        true -> {
+                            let bits: u64 = parse_positive_decimal_width(bytes, start + 1u64, len);
+                            match bits == 0u64 {
+                                true -> none,
+                                false ->
+                                    NumericTypeSpec {
+                                        kind: match b0 == 105u8 {
+                                            true -> NUM_KIND_SIGNED,
+                                            false -> NUM_KIND_UNSIGNED
+                                        },
+                                        bits: bits
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine has_from_prefix(
+    name: @[u8],
+    len: u64
+) -> bool
+    requires len <= name.length
+{
+    len >= 5u64 && name[0u64] == 102u8 && name[1u64] == 114u8 && name[2u64] == 111u8 && name[3u64] == 109u8 && name[4u64] == 95u8
+}
+
+public machine is_negate_name(
+    name: @[u8],
+    len: u64
+) -> bool
+    requires len <= name.length
+{
+    len == 6u64 && name[0u64] == 110u8 && name[1u64] == 101u8 && name[2u64] == 103u8 && name[3u64] == 97u8 && name[4u64] == 116u8 && name[5u64] == 101u8
+}
+
+public machine resolve_numeric_declaration(
+    namespace_bytes: @[u8],
+    namespace_len: u64,
+    name_bytes: @[u8],
+    name_len: u64,
+    requested_domain: u64,
+    is_known_float_builtin: bool
+) -> NumericResolveResult
+    requires namespace_len <= namespace_bytes.length
+    requires name_len <= name_bytes.length
+    requires name_len <= 1000000u64
+{
+    let none_spec: NumericTypeSpec = NumericTypeSpec { kind: NUM_KIND_NONE, bits: 0u64 };
+    let rejected: NumericResolveResult = NumericResolveResult {
+        intrinsic_kind: INTRINSIC_NONE,
+        source: none_spec,
+        target: none_spec,
+        effective_domain: DOMAIN_EXACT
+    };
+    let target: NumericTypeSpec = parse_namespace_primitive(namespace_bytes, namespace_len);
+    match target.kind == NUM_KIND_NONE {
+        true -> rejected,
+        false ->
+            match name_len >= 5u64 && has_from_prefix(name_bytes, name_len) {
+                true -> {
+                    let source: NumericTypeSpec = parse_conversion_source(name_bytes, 5u64, name_len);
+                    match source.kind == NUM_KIND_NONE || numeric_eq(source, target) {
+                        true -> rejected,
+                        false -> {
+                            let target_is_float: bool = numeric_is_float(target);
+                            let source_is_float: bool = numeric_is_float(source);
+                            // At least one side must be float; int->float clamps to Exact; float->int rejects Wrapping.
+                            match !target_is_float && !source_is_float {
+                                true -> rejected,
+                                false ->
+                                    match !target_is_float && requested_domain == DOMAIN_WRAPPING {
+                                        true -> rejected,
+                                        false ->
+                                            NumericResolveResult {
+                                                intrinsic_kind: INTRINSIC_CONVERSION,
+                                                source: source,
+                                                target: target,
+                                                effective_domain: match target_is_float {
+                                                    true -> DOMAIN_EXACT,
+                                                    false -> requested_domain
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match numeric_is_float(target) {
+                        false -> rejected,
+                        true ->
+                            match is_negate_name(name_bytes, name_len) {
+                                true ->
+                                    NumericResolveResult {
+                                        intrinsic_kind: INTRINSIC_NEGATION,
+                                        source: target,
+                                        target: target,
+                                        effective_domain: DOMAIN_EXACT
+                                    },
+                                false ->
+                                    match is_known_float_builtin {
+                                        true ->
+                                            NumericResolveResult {
+                                                intrinsic_kind: INTRINSIC_FLOAT_BUILTIN,
+                                                source: target,
+                                                target: target,
+                                                effective_domain: DOMAIN_EXACT
+                                            },
+                                        false -> rejected
+                                    }
+                            }
+                    }
+            }
+    }
+}

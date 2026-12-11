@@ -1,0 +1,250 @@
+// Hybrid direct/indexed declared binding lookup (<= 32 rows direct linear scan,
+// > 32 rows roster-offset indexed lookup) and zero-alloc unique local coordinate search.
+
+public const DIRECT_BINDING_ROWS: u64 = 32u64;
+
+public const BINDING_MISSING: u64 = 0u64;
+public const BINDING_UNIQUE_PARAM: u64 = 1u64;
+public const BINDING_UNIQUE_LOCAL: u64 = 2u64;
+public const BINDING_DUPLICATE: u64 = 3u64;
+
+public const COORD_MISSING: u64 = 0u64;
+public const COORD_UNIQUE: u64 = 1u64;
+public const COORD_DUPLICATE: u64 = 2u64;
+
+public data BindingLookupResult [copy] {
+    status: u64;
+    ordinal: u64;
+}
+
+public data RosterOffsetResult [copy] {
+    in_roster: bool;
+    offset: u64;
+}
+
+public data LocalCoord [copy] {
+    machine_offset: u64;
+    state_offset: u64;
+    stmt_offset: u64;
+}
+
+public data UniqueLocalCoordResult [copy] {
+    status: u64;
+    coord: LocalCoord;
+}
+
+public machine roster_offset(
+    span_start: u64,
+    span_len: u64,
+    handle: u64
+) -> RosterOffsetResult {
+    match handle >= span_start && handle - span_start < span_len {
+        true -> RosterOffsetResult { in_roster: true, offset: handle - span_start },
+        false -> RosterOffsetResult { in_roster: false, offset: 0u64 }
+    }
+}
+
+machine direct_scan_params_loop(
+    param_symbols: @[u64],
+    param_count: u64,
+    target: u64,
+    idx: u64,
+    found: bool,
+    found_ordinal: u64
+) -> BindingLookupResult
+    requires param_count <= param_symbols.length
+    requires idx <= param_count
+    terminates by param_count - idx
+{
+    match idx == param_count {
+        true ->
+            match found {
+                true -> BindingLookupResult { status: BINDING_UNIQUE_PARAM, ordinal: found_ordinal },
+                false -> BindingLookupResult { status: BINDING_MISSING, ordinal: 0u64 }
+            },
+        false ->
+            match param_symbols[idx] == target {
+                true ->
+                    match found {
+                        true -> BindingLookupResult { status: BINDING_DUPLICATE, ordinal: 0u64 },
+                        false -> direct_scan_params_loop(param_symbols, param_count, target, idx + 1u64, true, idx)
+                    },
+                false -> direct_scan_params_loop(param_symbols, param_count, target, idx + 1u64, found, found_ordinal)
+            }
+    }
+}
+
+machine direct_scan_locals_loop(
+    stmt_local_symbols: @[u64],
+    stmt_count: u64,
+    target: u64,
+    idx: u64,
+    prior: BindingLookupResult
+) -> BindingLookupResult
+    requires stmt_count <= stmt_local_symbols.length
+    requires idx <= stmt_count
+    terminates by stmt_count - idx
+{
+    match idx == stmt_count {
+        true -> prior,
+        false ->
+            match stmt_local_symbols[idx] == target {
+                true ->
+                    match prior.status == BINDING_MISSING {
+                        true ->
+                            direct_scan_locals_loop(
+                                stmt_local_symbols,
+                                stmt_count,
+                                target,
+                                idx + 1u64,
+                                BindingLookupResult { status: BINDING_UNIQUE_LOCAL, ordinal: idx }
+                            ),
+                        false -> BindingLookupResult { status: BINDING_DUPLICATE, ordinal: 0u64 }
+                    },
+                false -> direct_scan_locals_loop(stmt_local_symbols, stmt_count, target, idx + 1u64, prior)
+            }
+    }
+}
+
+machine indexed_scan_handles_loop(
+    handles: @[u64],
+    count: u64,
+    span_start: u64,
+    span_len: u64,
+    kind_status: u64,
+    idx: u64,
+    prior: BindingLookupResult
+) -> BindingLookupResult
+    requires count <= handles.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> prior,
+        false -> {
+            let r: RosterOffsetResult = roster_offset(span_start, span_len, handles[idx]);
+            match r.in_roster {
+                false -> indexed_scan_handles_loop(handles, count, span_start, span_len, kind_status, idx + 1u64, prior),
+                true ->
+                    match prior.status == BINDING_MISSING {
+                        true ->
+                            indexed_scan_handles_loop(
+                                handles,
+                                count,
+                                span_start,
+                                span_len,
+                                kind_status,
+                                idx + 1u64,
+                                BindingLookupResult { status: kind_status, ordinal: r.offset }
+                            ),
+                        false -> BindingLookupResult { status: BINDING_DUPLICATE, ordinal: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine binding_lookup_hybrid(
+    param_symbols: @[u64],
+    param_start: u64,
+    param_count: u64,
+    stmt_local_symbols: @[u64],
+    stmt_start: u64,
+    stmt_count: u64,
+    indexed_param_handles: @[u64],
+    indexed_param_count: u64,
+    indexed_local_handles: @[u64],
+    indexed_local_count: u64,
+    target_symbol: u64
+) -> BindingLookupResult
+    requires param_count <= param_symbols.length
+    requires stmt_count <= stmt_local_symbols.length
+    requires indexed_param_count <= indexed_param_handles.length
+    requires indexed_local_count <= indexed_local_handles.length
+    requires param_count <= 1000000u64
+    requires stmt_count <= 1000000u64
+{
+    match param_count + stmt_count <= DIRECT_BINDING_ROWS {
+        true -> {
+            let after_params: BindingLookupResult = direct_scan_params_loop(param_symbols, param_count, target_symbol, 0u64, false, 0u64);
+            match after_params.status == BINDING_DUPLICATE {
+                true -> after_params,
+                false -> direct_scan_locals_loop(stmt_local_symbols, stmt_count, target_symbol, 0u64, after_params)
+            }
+        },
+        false -> {
+            let init: BindingLookupResult = BindingLookupResult { status: BINDING_MISSING, ordinal: 0u64 };
+            let after_params: BindingLookupResult = match param_count > 0u64 {
+                true -> indexed_scan_handles_loop(indexed_param_handles, indexed_param_count, param_start, param_count, BINDING_UNIQUE_PARAM, 0u64, init),
+                false -> init
+            };
+            match after_params.status == BINDING_DUPLICATE {
+                true -> after_params,
+                false ->
+                    match stmt_count > 0u64 {
+                        true ->
+                            indexed_scan_handles_loop(
+                                indexed_local_handles,
+                                indexed_local_count,
+                                stmt_start,
+                                stmt_count,
+                                BINDING_UNIQUE_LOCAL,
+                                0u64,
+                                after_params
+                            ),
+                        false -> after_params
+                    }
+            }
+        }
+    }
+}
+
+public machine local_coord_eq(
+    left: LocalCoord,
+    right: LocalCoord
+) -> bool {
+    left.machine_offset == right.machine_offset && left.state_offset == right.state_offset && left.stmt_offset == right.stmt_offset
+}
+
+// Zero-allocation unique local coordinate search: ignores repeated identical coordinates
+// (equivalent to sort+dedup) and short-circuits immediately on any second distinct coordinate.
+machine unique_coord_loop(
+    coords: @[LocalCoord],
+    count: u64,
+    idx: u64,
+    has_found: bool,
+    found: LocalCoord
+) -> UniqueLocalCoordResult
+    requires count <= coords.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true ->
+            match has_found {
+                true -> UniqueLocalCoordResult { status: COORD_UNIQUE, coord: found },
+                false -> UniqueLocalCoordResult { status: COORD_MISSING, coord: found }
+            },
+        false -> {
+            let cur: LocalCoord = coords[idx];
+            match !has_found {
+                true -> unique_coord_loop(coords, count, idx + 1u64, true, cur),
+                false ->
+                    match local_coord_eq(found, cur) {
+                        true -> unique_coord_loop(coords, count, idx + 1u64, true, found),
+                        false -> UniqueLocalCoordResult { status: COORD_DUPLICATE, coord: found }
+                    }
+            }
+        }
+    }
+}
+
+public machine unique_local_position_lookup(
+    coords: @[LocalCoord],
+    count: u64
+) -> UniqueLocalCoordResult
+    requires count <= coords.length
+{
+    let zero: LocalCoord = LocalCoord { machine_offset: 0u64, state_offset: 0u64, stmt_offset: 0u64 };
+    unique_coord_loop(coords, count, 0u64, false, zero)
+}

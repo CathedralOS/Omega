@@ -1,0 +1,8 @@
+use declared_bindings_and_numerics_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_declared_bindings_and_numerics" };
+    _ = builder.tests.group::<|tests|::DeclaredBindingsAndNumericsTests::run>();
+}
