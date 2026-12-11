@@ -1,0 +1,8 @@
+use call_composition_views_test.omg as ccvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "call_composition_views" };
+    _ = builder.tests.group::<|ccvtest|::CallCompositionViewsTests::run>();
+}

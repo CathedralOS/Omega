@@ -21,7 +21,7 @@ pub enum BorrowedReferentPresentation {
 }
 
 pub fn borrowed_referent_matches<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
@@ -49,7 +49,7 @@ pub fn borrowed_referent_presentation<'types>(
     else {
         return None;
     };
-    if fixed_byte_extent(types, actual) != Some(capacity) {
+    if fixed_byte_extent_of(types, actual_type) != Some(capacity) {
         return None;
     }
     match actual_type.shape {
@@ -65,11 +65,11 @@ pub fn borrowed_referent_presentation<'types>(
     }
 }
 
-pub fn fixed_byte_extent<'types>(
+fn fixed_byte_extent_of<'types>(
     types: impl crate::StructuralDeclarations<'types>,
-    identity: semantic_vocabulary::StructuralTypeId,
+    declaration: &StructuralTypeDeclaration,
 ) -> Option<u64> {
-    match types.find_declaration(identity)?.shape {
+    match declaration.shape {
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
             capacity, ..
         }) => Some(capacity),
@@ -88,12 +88,33 @@ pub fn fixed_byte_extent<'types>(
     }
 }
 
+pub fn fixed_byte_extent<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    identity: semantic_vocabulary::StructuralTypeId,
+) -> Option<u64> {
+    let declaration = types.find_declaration(identity)?;
+    fixed_byte_extent_of(types, declaration)
+}
+
 pub fn fixed_byte_array_window<'types, 'path>(
     types: impl crate::StructuralDeclarations<'types>,
     actual: &StructuralParameterDeclaration,
     argument: &'path StructuralArgument,
     expected: &StructuralParameterDeclaration,
 ) -> Option<FixedCollectionWindow<'path>> {
+    fixed_byte_array_window_with_carrier(types, actual, argument, expected)
+        .map(|(window, _)| window)
+}
+
+fn fixed_byte_array_window_with_carrier<'types, 'path>(
+    types: impl crate::StructuralDeclarations<'types>,
+    actual: &StructuralParameterDeclaration,
+    argument: &'path StructuralArgument,
+    expected: &StructuralParameterDeclaration,
+) -> Option<(
+    FixedCollectionWindow<'path>,
+    semantic_vocabulary::StructuralTypeId,
+)> {
     if !readable_collection_loan(actual, argument, expected) {
         return None;
     }
@@ -115,11 +136,12 @@ pub fn fixed_byte_array_window<'types, 'path>(
     {
         return None;
     }
-    let window = fixed_byte_storage_window(types, actual.structural_type, &argument.path)?;
+    let (window, backing) =
+        fixed_byte_storage_window_with_decl(types, actual.structural_type, &argument.path)?;
     if bounded_capacity.is_some_and(|capacity| capacity != window.length) {
         return None;
     }
-    Some(window)
+    Some((window, backing.id))
 }
 
 pub fn fixed_byte_storage_window<'types, 'path>(
@@ -127,8 +149,18 @@ pub fn fixed_byte_storage_window<'types, 'path>(
     root: semantic_vocabulary::StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<FixedCollectionWindow<'path>> {
-    let window = fixed_collection_storage_window(types.clone(), root, path)?;
-    let backing = runtime_structural_path_tip(types.clone(), root, window.backing_path)?;
+    fixed_byte_storage_window_with_decl(types, root, path).map(|(window, _)| window)
+}
+
+fn fixed_byte_storage_window_with_decl<'types, 'path>(
+    types: impl crate::StructuralDeclarations<'types>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &'path [StructuralPathSegment],
+) -> Option<(
+    FixedCollectionWindow<'path>,
+    &'types StructuralTypeDeclaration,
+)> {
+    let (window, backing) = fixed_collection_storage_window_with_decl(types.clone(), root, path)?;
     // An empty range can borrow existing backing, but an erased empty
     // array has no backing to lend (byte_views.md, fixed-array loans).
     if matches!(
@@ -140,7 +172,7 @@ pub fn fixed_byte_storage_window<'types, 'path>(
     ) {
         return None;
     }
-    (fixed_byte_extent(types, backing.id)? == window.backing_length).then_some(window)
+    (fixed_byte_extent_of(types, backing)? == window.backing_length).then_some((window, backing))
 }
 
 pub fn fixed_collection_storage_window<'types, 'path>(
@@ -148,6 +180,17 @@ pub fn fixed_collection_storage_window<'types, 'path>(
     root: semantic_vocabulary::StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<FixedCollectionWindow<'path>> {
+    fixed_collection_storage_window_with_decl(types, root, path).map(|(window, _)| window)
+}
+
+fn fixed_collection_storage_window_with_decl<'types, 'path>(
+    types: impl crate::StructuralDeclarations<'types>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &'path [StructuralPathSegment],
+) -> Option<(
+    FixedCollectionWindow<'path>,
+    &'types StructuralTypeDeclaration,
+)> {
     let (backing_path, range) = match path.split_last() {
         Some((StructuralPathSegment::FixedRange { start, end }, backing)) => {
             (backing, Some((*start, *end)))
@@ -160,18 +203,21 @@ pub fn fixed_collection_storage_window<'types, 'path>(
             length: terminal_psi::ArrayExtent::Literal(length),
             ..
         } => length,
-        _ => fixed_byte_extent(types, declaration.id)?,
+        _ => fixed_byte_extent_of(types, declaration)?,
     };
     let (start, end) = range.unwrap_or((0, length));
     if start > end || end > length {
         return None;
     }
-    Some(FixedCollectionWindow {
-        backing_path,
-        backing_length: length,
-        offset: start,
-        length: end - start,
-    })
+    Some((
+        FixedCollectionWindow {
+            backing_path,
+            backing_length: length,
+            offset: start,
+            length: end - start,
+        },
+        declaration,
+    ))
 }
 
 pub fn fixed_element_array_extent<'types>(
@@ -244,12 +290,11 @@ pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
     argument: &'path StructuralArgument,
     expected: &StructuralParameterDeclaration,
 ) -> Option<FixedCollectionWindow<'path>> {
-    let window = fixed_byte_array_window(types.clone(), actual, argument, expected)?;
+    let (window, carrier) =
+        fixed_byte_array_window_with_carrier(types, actual, argument, expected)?;
     if !window.backing_path.is_empty() && !actual.qualifications.is_empty() {
         return None;
     }
-    let carrier =
-        runtime_structural_path_tip(types, actual.structural_type, window.backing_path)?.id;
     let (whole, projected) = terminal_psi::StructuralPathQualification::select(
         &actual.qualifications,
         &actual.projected_qualifications,
