@@ -81,7 +81,35 @@ public machine resolve_builtin_type(
 ) -> u16
     terminates?
 {
-    |mono|::resolve_fast_builtin(src, start, len)
+    let builtin: u16 = |mono|::resolve_fast_builtin(src, start, len);
+    transition builtin == |psi|::TY_NONE && len >= 2 && len <= 3 && start < src.length && len <= src.length - start {
+        true -> resolve_spelled_width(src, start, len),
+        _ -> builtin
+    }
+
+    machine resolve_spelled_width(
+        src: @[u8],
+        start: u64,
+        length: u64
+    ) -> u16
+        requires length >= 2, length <= 3, start < src.length, length <= src.length - start
+        terminates?
+    {
+        let prefix: u8 = src[start];
+        let first_digit: u8 = src[start + 1];
+        let final_digit: u8 = src[start + length - 1];
+        transition (prefix == 117 || prefix == 105) && first_digit >= 49 && first_digit <= 57 && final_digit >= 48 && final_digit <= 57 {
+            true -> {
+                let leading_width: u64 = (first_digit - 48) as u64;
+                let width: u64 = match length == 2 {
+                    true -> leading_width,
+                    _ -> leading_width * 10 + ((final_digit - 48) as u64)
+                };
+                |psi|::width_int_tid(prefix == 105, width)
+            },
+            _ -> |psi|::TY_NONE
+        }
+    }
 }
 
 public machine is_int_type(
@@ -1017,6 +1045,8 @@ public machine suffix_to_type(
         suf_kind == |lex|::INT_SUF_I16 -> |psi|::TY_I16,
         suf_kind == |lex|::INT_SUF_I32 -> |psi|::TY_I32,
         suf_kind == |lex|::INT_SUF_I64 -> |psi|::TY_I64,
+        suf_kind > |lex|::INT_SUF_UW_BASE && suf_kind <= |lex|::INT_SUF_UW_BASE + 64 -> |psi|::width_int_tid(false, (suf_kind - |lex|::INT_SUF_UW_BASE) as u64),
+        suf_kind > |lex|::INT_SUF_IW_BASE && suf_kind <= |lex|::INT_SUF_IW_BASE + 64 -> |psi|::width_int_tid(true, (suf_kind - |lex|::INT_SUF_IW_BASE) as u64),
         _ -> |psi|::TY_NONE
     }
 }
@@ -3799,13 +3829,9 @@ public machine resolve_type_entry_to_psi(
                     match is_signed_or_flt {
                         true -> (et_idx as u16),
                         _ ->
-                            match ete.bit_width {
-                                1 -> |psi|::TY_BOOL,
-                                8 -> |psi|::TY_U8,
-                                16 -> |psi|::TY_U16,
-                                32 -> |psi|::TY_U32,
-                                64 -> |psi|::TY_U64,
-                                _ -> |psi|::TY_NONE
+                            match et_idx == (|psi|::TY_BOOL as u64) {
+                                true -> |psi|::TY_BOOL,
+                                _ -> |psi|::width_int_tid((ete.flags & |arena|::TYF_SIGNED) != 0, ete.bit_width)
                             }
                     }
             },
@@ -4367,12 +4393,13 @@ machine lookup_data_type_entry(
 public machine resolve_recast_pointee_tid(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
+    file: u64,
     s: u64,
     l: u64
 ) -> u16
     terminates?
 {
-    let bt: u16 = resolve_builtin_type(src, s, l);
+    let bt: u16 = |mono|::resolve_fast_builtin(src, s, l);
     let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS {
         true -> prog.decl_count + 1,
         _ -> |arena|::MAX_DECLS
@@ -4382,11 +4409,12 @@ public machine resolve_recast_pointee_tid(
         _ -> 0
     };
     let did: u64 = match bt == 0 && ls == 0 {
-        true -> |lay|::lookup_decl_qual_or_scoped(src, prog, 0, |arena|::DECL_DATA, s, l),
+        true -> |lay|::lookup_decl_qual_or_scoped(src, prog, file, |arena|::DECL_DATA, s, l),
         _ -> 0
     };
+    let builtin_index: u64 = bt as u64;
     transition {
-        bt > 0 && (bt as u64) < |arena|::MAX_TYPES -> bt,
+        builtin_index > 0 && builtin_index < |arena|::MAX_TYPES -> bt,
         ls > 0 && (ls as u64) < |arena|::MAX_TYPES -> ls,
         did > 0 -> lookup_data_type_entry(prog, did),
         _ -> 0
