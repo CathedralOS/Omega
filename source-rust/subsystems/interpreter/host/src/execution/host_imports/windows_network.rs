@@ -48,47 +48,41 @@ enum WindowsNetworkOp {
 
 impl WindowsNetworkOp {
     fn select(locator: &NormalizedForeignLocator) -> Option<Self> {
-        let target = locator.target();
         if !matches!(
-            target,
+            locator.target(),
             TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
         ) {
             return None;
         }
-        const TABLE: &[(&[u8], WindowsNetworkOp)] = &[
-            (b"WSAStartup", WindowsNetworkOp::WsaStartup),
-            (b"WSACleanup", WindowsNetworkOp::WsaCleanup),
-            (b"WSAGetLastError", WindowsNetworkOp::WsaGetLastError),
-            (b"socket", WindowsNetworkOp::Socket),
-            (b"connect", WindowsNetworkOp::Connect),
-            (b"bind", WindowsNetworkOp::Bind),
-            (b"listen", WindowsNetworkOp::Listen),
-            (b"accept", WindowsNetworkOp::Accept),
-            (b"getsockname", WindowsNetworkOp::GetSockName),
-            (b"setsockopt", WindowsNetworkOp::SetSockOpt),
-            (b"send", WindowsNetworkOp::Send),
-            (b"recv", WindowsNetworkOp::Recv),
-            (b"sendto", WindowsNetworkOp::SendTo),
-            (b"recvfrom", WindowsNetworkOp::RecvFrom),
-            (b"shutdown", WindowsNetworkOp::Shutdown),
-            (b"closesocket", WindowsNetworkOp::CloseSocket),
-        ];
-        for &(export, op) in TABLE {
-            let offered = target::normalize_foreign_locator(
-                ForeignLocatorCandidate::PeByName {
-                    library: b"ws2_32.dll".to_vec(),
-                    export: export.to_vec(),
-                },
-                target,
-            )
-            .ok()?;
-            if &offered == locator {
-                return Some(op);
-            }
+        let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+            return None;
+        };
+        if library.as_slice() != b"ws2_32.dll" {
+            return None;
         }
-        None
+        match export.as_slice() {
+            b"WSAStartup" => Some(Self::WsaStartup),
+            b"WSACleanup" => Some(Self::WsaCleanup),
+            b"WSAGetLastError" => Some(Self::WsaGetLastError),
+            b"socket" => Some(Self::Socket),
+            b"connect" => Some(Self::Connect),
+            b"bind" => Some(Self::Bind),
+            b"listen" => Some(Self::Listen),
+            b"accept" => Some(Self::Accept),
+            b"getsockname" => Some(Self::GetSockName),
+            b"setsockopt" => Some(Self::SetSockOpt),
+            b"send" => Some(Self::Send),
+            b"recv" => Some(Self::Recv),
+            b"sendto" => Some(Self::SendTo),
+            b"recvfrom" => Some(Self::RecvFrom),
+            b"shutdown" => Some(Self::Shutdown),
+            b"closesocket" => Some(Self::CloseSocket),
+            _ => None,
+        }
     }
 }
+
+const STORAGE_ARGUMENT_INDICES: [usize; 3] = [0, 1, 2];
 
 pub(super) struct WindowsNetworkImport {
     signature: TerminalImportSignature,
@@ -96,7 +90,7 @@ pub(super) struct WindowsNetworkImport {
     op: WindowsNetworkOp,
     #[cfg_attr(not(windows), allow(dead_code))]
     layouts: Vec<NativeBorrowedStorageLayout>,
-    aggregate_arguments: Vec<usize>,
+    aggregate_arguments: &'static [usize],
 }
 
 fn int_type(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {
@@ -153,11 +147,12 @@ impl WindowsNetworkImport {
         let i32_t = int_type(IntegerSign::Signed, 32)?;
         let u64_t = int_type(IntegerSign::Unsigned, 64)?;
 
-        let signature = TerminalImportSignature::from(declaration);
         let mismatch = || {
             TerminalRuntimeError::missing(
                 "runtime-windows-network",
-                format!("Windows network import {op:?} differs from its exact declaration contract"),
+                format!(
+                    "Windows network import {op:?} differs from its exact declaration contract"
+                ),
             )
         };
 
@@ -167,7 +162,7 @@ impl WindowsNetworkImport {
                               exact_bytes: u64,
                               layouts: &mut Vec<NativeBorrowedStorageLayout>|
          -> Result<(), TerminalRuntimeError> {
-            let formal = signature
+            let formal = declaration
                 .structural_parameters
                 .get(idx)
                 .ok_or_else(mismatch)?;
@@ -185,51 +180,51 @@ impl WindowsNetworkImport {
 
         match op {
             WindowsNetworkOp::WsaStartup => {
-                if signature.scalar_parameters != [u16_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u16_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
                 require_layout(0, StructuralAccess::MutableBorrow, 512, &mut layouts)?;
             }
             WindowsNetworkOp::WsaCleanup | WindowsNetworkOp::WsaGetLastError => {
-                if !signature.scalar_parameters.is_empty()
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if !declaration.scalar_parameters.is_empty()
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsNetworkOp::Socket => {
-                if signature.scalar_parameters != [i32_t, i32_t, i32_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(u64_t.into())
+                if declaration.scalar_parameters != [i32_t, i32_t, i32_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(u64_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsNetworkOp::Connect | WindowsNetworkOp::Bind => {
-                if signature.scalar_parameters != [u64_t, i32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
                 require_layout(0, StructuralAccess::SharedBorrow, 28, &mut layouts)?;
             }
             WindowsNetworkOp::Listen | WindowsNetworkOp::Shutdown => {
-                if signature.scalar_parameters != [u64_t, i32_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
             WindowsNetworkOp::Accept => {
-                if signature.scalar_parameters != [u64_t]
-                    || signature.structural_parameters.len() != 2
-                    || signature.result != BoundaryMachineResult::Scalar(u64_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || declaration.structural_parameters.len() != 2
+                    || declaration.result != BoundaryMachineResult::Scalar(u64_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -237,9 +232,9 @@ impl WindowsNetworkImport {
                 require_layout(1, StructuralAccess::MutableBorrow, 4, &mut layouts)?;
             }
             WindowsNetworkOp::GetSockName => {
-                if signature.scalar_parameters != [u64_t]
-                    || signature.structural_parameters.len() != 2
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || declaration.structural_parameters.len() != 2
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -247,36 +242,36 @@ impl WindowsNetworkImport {
                 require_layout(1, StructuralAccess::MutableBorrow, 4, &mut layouts)?;
             }
             WindowsNetworkOp::SetSockOpt => {
-                if signature.scalar_parameters != [u64_t, i32_t, i32_t, i32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t, i32_t, i32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
                 require_layout(0, StructuralAccess::SharedBorrow, 4, &mut layouts)?;
             }
             WindowsNetworkOp::Send => {
-                if signature.scalar_parameters != [u64_t, i32_t, i32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t, i32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
                 require_layout(0, StructuralAccess::SharedBorrow, 16384, &mut layouts)?;
             }
             WindowsNetworkOp::Recv => {
-                if signature.scalar_parameters != [u64_t, i32_t, i32_t]
-                    || signature.structural_parameters.len() != 1
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t, i32_t]
+                    || declaration.structural_parameters.len() != 1
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
                 require_layout(0, StructuralAccess::MutableBorrow, 16384, &mut layouts)?;
             }
             WindowsNetworkOp::SendTo => {
-                if signature.scalar_parameters != [u64_t, i32_t, i32_t, i32_t]
-                    || signature.structural_parameters.len() != 2
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t, i32_t, i32_t]
+                    || declaration.structural_parameters.len() != 2
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -284,9 +279,9 @@ impl WindowsNetworkImport {
                 require_layout(1, StructuralAccess::SharedBorrow, 28, &mut layouts)?;
             }
             WindowsNetworkOp::RecvFrom => {
-                if signature.scalar_parameters != [u64_t, i32_t, i32_t]
-                    || signature.structural_parameters.len() != 3
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t, i32_t, i32_t]
+                    || declaration.structural_parameters.len() != 3
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
@@ -295,16 +290,18 @@ impl WindowsNetworkImport {
                 require_layout(2, StructuralAccess::MutableBorrow, 4, &mut layouts)?;
             }
             WindowsNetworkOp::CloseSocket => {
-                if signature.scalar_parameters != [u64_t]
-                    || !signature.structural_parameters.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(i32_t.into())
+                if declaration.scalar_parameters != [u64_t]
+                    || !declaration.structural_parameters.is_empty()
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_t.into())
                 {
                     return Err(mismatch());
                 }
             }
         }
 
-        let aggregate_arguments = (0..signature.structural_parameters.len()).collect();
+        let signature = TerminalImportSignature::from(declaration);
+        let aggregate_arguments =
+            &STORAGE_ARGUMENT_INDICES[..declaration.structural_parameters.len()];
         Ok(Some(Self {
             signature,
             op,
@@ -417,7 +414,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: &self.aggregate_arguments,
+            arguments: self.aggregate_arguments,
         }
     }
 
@@ -786,7 +783,11 @@ impl TerminalEffectHandler for WindowsNetworkImport {
 mod tests {
     use super::*;
 
-    fn pe_locator(library: &[u8], export: &[u8], target: TargetProfile) -> NormalizedForeignLocator {
+    fn pe_locator(
+        library: &[u8],
+        export: &[u8],
+        target: TargetProfile,
+    ) -> NormalizedForeignLocator {
         target::normalize_foreign_locator(
             ForeignLocatorCandidate::PeByName {
                 library: library.to_vec(),
