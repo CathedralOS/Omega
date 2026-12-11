@@ -50,6 +50,7 @@ fn atomic_forms_have_unique_dense_identities_and_exact_operand_roles() {
             form.operand_count(),
             match form.operation {
                 AtomicOperation::Load | AtomicOperation::Store => 2,
+                AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => 7,
                 AtomicOperation::CompareExchange => 4,
                 AtomicOperation::CompareExchangeOnce => 5,
                 _ => 3,

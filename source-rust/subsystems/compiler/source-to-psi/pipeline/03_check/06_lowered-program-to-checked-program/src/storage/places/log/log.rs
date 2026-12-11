@@ -399,7 +399,9 @@ impl<'a> Storage<'a> {
                         "atomic event does not name dedicated atomic storage",
                     ));
                 };
-                if !cell.is_supported() || cell.bounds().is_some() || resident_obligation.is_some()
+                if !event.supports_cell(cell)
+                    || cell.bounds().is_some()
+                    || resident_obligation.is_some()
                 {
                     return Err(self.foreign(
                         concerns,

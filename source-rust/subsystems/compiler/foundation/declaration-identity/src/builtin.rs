@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 // Core uninhabited data has an ordinary source declaration and predicate.
 // It has no competing source-free type identity in this roster.
-pub const BUILTIN_TYPE_COUNT: usize = 27;
+pub const BUILTIN_TYPE_COUNT: usize = 28;
 
 /*
     Closed semantic identity for every compiler-installed source-free type.
@@ -50,6 +50,7 @@ pub enum BuiltinTypeAtom {
     AtomicU16,
     AtomicU32,
     AtomicU64,
+    AtomicU128,
     /*
         `Atomic<T>`: the one parameterized atomic cell. Its single type
         argument is the resident value type, an admitted hardware atomic
@@ -88,6 +89,7 @@ impl BuiltinTypeAtom {
                 | "AtomicU16"
                 | "AtomicU32"
                 | "AtomicU64"
+                | "AtomicU128"
                 | "Atomic"
         )
     }
@@ -120,6 +122,7 @@ impl BuiltinTypeAtom {
         Self::AtomicU32,
         Self::AtomicU64,
         Self::Atomic,
+        Self::AtomicU128,
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {
@@ -175,6 +178,7 @@ impl BuiltinTypeAtom {
             Self::AtomicU32 => Some(24),
             Self::AtomicU64 => Some(25),
             Self::Atomic => Some(26),
+            Self::AtomicU128 => Some(27),
             Self::UnboundedInteger(_) => None,
         }
     }
@@ -207,6 +211,7 @@ impl BuiltinTypeAtom {
                 | Self::AtomicU16
                 | Self::AtomicU32
                 | Self::AtomicU64
+                | Self::AtomicU128
                 | Self::Atomic
         )
     }
@@ -227,6 +232,7 @@ impl BuiltinTypeAtom {
             Self::AtomicU16 => Self::Integer(FixedInteger::unsigned(16)),
             Self::AtomicU32 => Self::Integer(FixedInteger::unsigned(32)),
             Self::AtomicU64 => Self::Integer(FixedInteger::unsigned(64)),
+            Self::AtomicU128 => Self::Integer(FixedInteger::unsigned(128)),
             _ => return None,
         })
     }
@@ -284,6 +290,7 @@ impl BuiltinTypeAtom {
         (Self::AtomicU32, "atomic-u32", "AtomicU32"),
         (Self::AtomicU64, "atomic-u64", "AtomicU64"),
         (Self::Atomic, "atomic", "Atomic"),
+        (Self::AtomicU128, "atomic-u128", "AtomicU128"),
     ];
 
     /*

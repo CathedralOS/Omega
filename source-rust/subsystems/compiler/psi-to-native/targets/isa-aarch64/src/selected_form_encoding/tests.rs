@@ -487,6 +487,9 @@ fn atomic_forms_match_golden_vectors_and_reject_bit_flips() {
     for form in AtomicForm::ALL {
         let kind = Kind::AtomicAccess { form };
         let ops = match form.operation {
+            AtomicOperation::CompareExchange if form.width == AtomicWidth::Bits128 => {
+                vs(p, &["x1", "x2", "x3", "x4", "x5", "x6", "x7"])
+            }
             AtomicOperation::Load | AtomicOperation::Store => vs(p, &["x1", "x2"]),
             AtomicOperation::CompareExchange => vs(p, &["x9", "x10", "x11", "x12"]),
             AtomicOperation::CompareExchangeOnce => vs(p, &["x1", "x2", "x3", "x4", "x5"]),

@@ -119,6 +119,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             atomic_bitwise_update: Some(crate::AARCH64_ATOMIC_UPDATE),
             atomic_compare_exchange: Some(crate::AARCH64_ATOMIC_COMPARE_EXCHANGE),
             atomic_compare_exchange_once: Some(crate::AARCH64_ATOMIC_COMPARE_EXCHANGE_ONCE),
+            atomic_compare_exchange_wide: Some(crate::AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE),
             crash: crate::AARCH64_CRASH,
             privileged_crash: None,
             packed_add_i16x8: Some(crate::AARCH64_PACKED_ADD_I16X8),

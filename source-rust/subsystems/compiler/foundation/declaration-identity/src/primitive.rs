@@ -44,6 +44,7 @@ impl PrimitiveType {
             | crate::BuiltinTypeAtom::AtomicU16
             | crate::BuiltinTypeAtom::AtomicU32
             | crate::BuiltinTypeAtom::AtomicU64
+            | crate::BuiltinTypeAtom::AtomicU128
             | crate::BuiltinTypeAtom::Atomic => None,
         }
     }

@@ -45,7 +45,7 @@ fn declaration(form: AtomicForm) -> (RegisterInstructionConstraint, MachineEffec
         clobbers: vec![],
     };
     let mut encoded = MachineEncodedEffects::fallthrough_v1(
-        (0..form.operation.input_count()).collect(),
+        (0..form.input_count()).collect(),
         form.output_operands().collect(),
     );
     encoded.memory = MachineEncodedMemoryEffect::AtomicPointerV1 {

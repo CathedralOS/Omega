@@ -923,7 +923,8 @@ impl Program<'_> {
                         | Atom::AtomicU8
                         | Atom::AtomicU16
                         | Atom::AtomicU32
-                        | Atom::AtomicU64,
+                        | Atom::AtomicU64
+                        | Atom::AtomicU128,
                     ) => Ok(()),
                     Some(Atom::Slice) => Err(crate::reject(
                         entry,

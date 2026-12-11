@@ -74,6 +74,7 @@ pub(crate) fn prepare(
                         && Some(work.edge) == successor.psi_edge
                 })
                 .map(|position| edge_work.remove(position));
+            let wide_case_payload = work.as_ref().is_some_and(|work| work.wide_case_payload);
             let (preparation, mut cleanup) = work.map_or_else(
                 || (Vec::new(), Vec::new()),
                 |work| (work.preparation, work.cleanup),
@@ -81,11 +82,13 @@ pub(crate) fn prepare(
             if successor.structural_case.is_some() && !successor.bindings.is_empty() {
                 return Err(invalid(function_index));
             }
-            let payload_work = successor.structural_case.as_ref().is_some_and(|case| {
-                case.payloads.iter().any(|payload| {
-                    payload.transport != selected_instructions::SelectedCasePayloadTransport::Unused
-                })
-            });
+            let payload_work = wide_case_payload
+                || successor.structural_case.as_ref().is_some_and(|case| {
+                    case.payloads.iter().any(|payload| {
+                        payload.transport
+                            != selected_instructions::SelectedCasePayloadTransport::Unused
+                    })
+                });
             let active = successor
                 .bindings
                 .iter()
@@ -395,7 +398,7 @@ fn successor_needs_no_work(successor: &SelectedSuccessor, edge_work: &[super::Ed
     let has_work = edge_work.iter().any(|work| {
         successor.role == SelectedSuccessorRole::Semantic
             && Some(work.edge) == successor.psi_edge
-            && (!work.preparation.is_empty() || !work.cleanup.is_empty())
+            && (work.wide_case_payload || !work.preparation.is_empty() || !work.cleanup.is_empty())
     });
     let payload_work = successor.structural_case.as_ref().is_some_and(|case| {
         case.payloads.iter().any(|payload| {

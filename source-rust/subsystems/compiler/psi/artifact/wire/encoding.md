@@ -2747,7 +2747,7 @@ structural declaration carries a supplied provider.
 | 5 | ByteSequence | byte-sequence carrier |
 | 6 | BoundedInteger | integer type + integer value minimum + integer value maximum |
 | 7 | PredicateByteSequence | byte-sequence carrier + predicate-set bits |
-| 8 | Atomic | scalar type; only Boolean and fixed-width, non-address integers are admitted |
+| 8 | Atomic | scalar type; only Boolean, non-address 8-, 16-, 32-, and 64-bit integers, and unqualified `u128` are admitted. An atomic access to `u128` must be event 5 (decisive compare-exchange) |
 | 9 | RefinedScalar | scalar type + proposition the value satisfies |
 | 10 | AtomicBoundedInteger | integer type + integer value minimum + integer value maximum |
 | 11 | Erased scalar | type identity index (u32) + scalar type |

@@ -109,6 +109,13 @@ pub fn atomic_storage_integer_type_closed(
             semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8).ok()
         }
         ClosedScalarType::Integer(integer)
+            if integer.bits() == 128
+                && semantic_vocabulary::AtomicCellType::from_scalar(logical_type.as_checking())
+                    .is_some_and(|cell| event.supports_cell(cell)) =>
+        {
+            Some(integer)
+        }
+        ClosedScalarType::Integer(integer)
             if !integer.is_address() && ValueShape::for_closed_integer(integer).is_some() =>
         {
             Some(integer)

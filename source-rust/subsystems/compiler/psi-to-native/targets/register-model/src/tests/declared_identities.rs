@@ -177,6 +177,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         atomic_update: None,
         atomic_compare_exchange: None,
         atomic_compare_exchange_once: None,
+        atomic_compare_exchange_wide: None,
         atomic_bitwise_update: None,
         crash: instruction_key(780),
         privileged_crash: None,

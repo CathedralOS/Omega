@@ -25,7 +25,7 @@ pub fn effects(form: AtomicForm) -> MachineEncodedEffects {
         },
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ..MachineEncodedEffects::fallthrough_v1(
-            (0..form.operation.input_count()).collect(),
+            (0..form.input_count()).collect(),
             form.output_operands().collect(),
         )
     };
@@ -69,7 +69,9 @@ pub fn declaration(
 }
 
 pub const fn compare_exchange_byte_count(width: AtomicWidth) -> u16 {
-    if matches!(width, AtomicWidth::Bits8 | AtomicWidth::Bits16) {
+    if matches!(width, AtomicWidth::Bits128) {
+        44
+    } else if matches!(width, AtomicWidth::Bits8 | AtomicWidth::Bits16) {
         40
     } else {
         36

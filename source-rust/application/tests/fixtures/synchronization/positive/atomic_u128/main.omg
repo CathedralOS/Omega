@@ -1,0 +1,57 @@
+use {omega}/language/core/concurrency/atomic_u128.omg as atomic;
+use {omega}/language/core/memory/layout.omg;
+
+data TaggedCell {
+    leading: u8;
+    resident: AtomicU128;
+    trailing: u8;
+}
+
+public trait WideCompareExchangeChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    satisfies WideCompareExchangeChecks::compare
+    crashes? Trap
+{
+    mutable tagged: TaggedCell;
+    let first: u128 = 0x0000000000000001000000000000002au128;
+    let second: u128 = 0x00000000000000020000000000000054u128;
+    let returned_payload: u128 = 0x0000000000000003000000000000002au128;
+    let initial: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, 0u128, first);
+    let changed: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, first, second);
+    let restored: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, second, returned_payload);
+    let stale: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, first, 0u128);
+    let remains: |layout|::AtomicCompareExchangeOutcome<u128> = |atomic|::compare_exchange_u128(@tagged.resident, returned_payload, returned_payload);
+    let initial_succeeded: bool = exchanged(initial);
+    let changed_succeeded: bool = exchanged(changed);
+    let restored_succeeded: bool = exchanged(restored);
+    let remains_succeeded: bool = exchanged(remains);
+    let stale_rejected: bool = match stale {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> observed == returned_payload
+    };
+    transition initial_succeeded && changed_succeeded && restored_succeeded && stale_rejected && remains_succeeded {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {
+    }
+    machine failed()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine exchanged(
+    outcome: |layout|::AtomicCompareExchangeOutcome<u128>
+) -> bool {
+    let succeeded: bool = match outcome {
+        |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
+        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
+    };
+    succeeded
+}

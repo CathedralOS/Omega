@@ -45,6 +45,11 @@ pub enum AtomicAccessEvent<Operand = ValueId> {
 }
 
 impl<Operand: Copy> AtomicAccessEvent<Operand> {
+    pub fn supports_cell(self, cell: semantic_vocabulary::AtomicCellType) -> bool {
+        cell.is_supported()
+            && (!cell.is_compare_exchange_only() || matches!(self, Self::CompareExchange { .. }))
+    }
+
     /// Keep the same atomic family and ordering when an operand consumer
     /// asks what access the instruction performs. Ordinary read/write labels
     /// cannot express the atomic contract or its shared receiver.

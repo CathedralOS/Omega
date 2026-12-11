@@ -8,7 +8,7 @@ pub(crate) fn footprint(
     operands: &[RegisterViewId],
 ) -> Aarch64SelectedFormFootprint {
     Aarch64SelectedFormFootprint {
-        register_reads: operands[..usize::from(form.operation.input_count())].to_vec(),
+        register_reads: operands[..usize::from(form.input_count())].to_vec(),
         register_writes: form
             .output_operands()
             .map(|o| operands[usize::from(o)])
@@ -24,6 +24,9 @@ pub(crate) fn footprint(
 pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     if regs.len() != usize::from(form.operand_count()) {
         return Err(Error::OperandCountMismatch);
+    }
+    if form.width == W::Bits128 {
+        return encode_wide_compare_exchange(form, regs);
     }
     let expected_fixed: &[u8] = if form.operation == Op::CompareExchange {
         &[9, 10, 11, 12]
@@ -46,6 +49,7 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
         W::Bits8 => Some(0x5300_1c00_u32),
         W::Bits16 => Some(0x5300_3c00_u32),
         W::Bits32 | W::Bits64 => None,
+        W::Bits128 => unreachable!("wide compare-exchange is emitted separately"),
     };
     let cmp_op = if form.width == W::Bits64 {
         0xeb00_001f_u32
@@ -117,5 +121,52 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             ]);
         }
     }
+    Ok(words.into_bytes())
+}
+
+fn encode_wide_compare_exchange(form: AtomicForm, registers: &[u8]) -> Result<Vec<u8>, Error> {
+    let [
+        address,
+        expected_low,
+        expected_high,
+        replacement_low,
+        replacement_high,
+        observed_low,
+        observed_high,
+    ] = *registers
+    else {
+        return Err(Error::OperandCountMismatch);
+    };
+    if form != AtomicForm::WIDE_COMPARE_EXCHANGE
+        || registers
+            .iter()
+            .any(|register| *register > 30 || matches!(register, 16 | 17))
+        || registers[..5].contains(&observed_low)
+        || registers[..6].contains(&observed_high)
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let status = 17u8;
+    let pair =
+        |instruction, low, high| enc::rr(instruction, low, address) | (u32::from(high) << 10);
+    let acquire_pair = pair(0xc87f_8000, observed_low, observed_high);
+    let release_pair = |low, high| pair(0xc820_8000, low, high) | (u32::from(status) << 16);
+    let compare = |observed, expected| enc::rrr(0xeb00_0000, 31, observed, expected);
+    // A mismatch also completes a store-exclusive of the observed pair.
+    // Only a successful store-exclusive validates both halves of the paired load.
+    let mut words = enc::WordBuf::<11>::new();
+    words.extend_slice(&[
+        enc::DMB_ISH,
+        acquire_pair,
+        compare(observed_low, expected_low),
+        enc::b_cond(enc::NE, 5),
+        compare(observed_high, expected_high),
+        enc::b_cond(enc::NE, 3),
+        release_pair(replacement_low, replacement_high),
+        enc::b(2),
+        release_pair(observed_low, observed_high),
+        0x35ff_ff11,
+        enc::DMB_ISH,
+    ]);
     Ok(words.into_bytes())
 }

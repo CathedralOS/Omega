@@ -349,6 +349,18 @@ pub(crate) fn lower(
             let field = fields[field_ordinal];
             let shape =
                 crate::target_lowering::scalar_abi::fixed_native_scalar_shape(payload.scalar_type)
+                    .or_else(|| {
+                        match semantic_vocabulary::ClosedScalarType::try_from(payload.scalar_type)
+                            .ok()?
+                        {
+                            semantic_vocabulary::ClosedScalarType::Integer(integer)
+                                if integer.bits() == 128 && !integer.is_address() =>
+                            {
+                                Some(calling_conventions::ValueShape::field_integer(integer))
+                            }
+                            _ => None,
+                        }
+                    })
                     .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
             let field_layout = layout.cases[case_ordinal].fields[field_ordinal];
             if field.field_type.scalar_type() != Some(payload.scalar_type)

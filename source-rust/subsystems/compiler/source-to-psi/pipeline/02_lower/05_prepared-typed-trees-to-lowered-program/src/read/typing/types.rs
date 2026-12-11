@@ -150,6 +150,7 @@ pub(in crate::read) fn atom_type_with_address(
         | BuiltinTypeAtom::AtomicU16
         | BuiltinTypeAtom::AtomicU32
         | BuiltinTypeAtom::AtomicU64
+        | BuiltinTypeAtom::AtomicU128
         | BuiltinTypeAtom::Atomic => Err(crate::reject(
             machine,
             crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),

@@ -81,6 +81,10 @@ pub enum X86DeploymentClaim {
     AvxFma3,
     AvxVnni,
     AvxFma3AvxVnni,
+    AesNi,
+    ShaNi,
+    AesNiShaNi,
+    CompareExchange16Bytes,
 }
 
 impl X86DeploymentClaim {
@@ -94,6 +98,15 @@ impl X86DeploymentClaim {
                 target::X86FeatureSet::from_slice(&target::X86_SCALAR_FMA_REQUIRED_FEATURES)
             }
             Self::AvxVnni => target::X86FeatureSet::from_feature(target::X86TargetFeature::AvxVnni),
+            Self::AesNi => target::X86FeatureSet::from_feature(target::X86TargetFeature::AesNi),
+            Self::ShaNi => target::X86FeatureSet::from_feature(target::X86TargetFeature::ShaNi),
+            Self::AesNiShaNi => target::X86FeatureSet::from_slice(&[
+                target::X86TargetFeature::AesNi,
+                target::X86TargetFeature::ShaNi,
+            ]),
+            Self::CompareExchange16Bytes => target::X86FeatureSet::from_feature(
+                target::X86TargetFeature::CompareExchange16Bytes,
+            ),
             Self::AvxFma3AvxVnni => {
                 target::X86FeatureSet::from_slice(&target::X86_SCALAR_FMA_REQUIRED_FEATURES)
                     .with(target::X86TargetFeature::AvxVnni)
@@ -106,7 +119,16 @@ impl X86DeploymentClaim {
         profile: Option<target::TargetProfile>,
     ) -> Result<Option<target::AdmittedX86ScalarFmaProvider>, String> {
         match (self, profile) {
-            (Self::Baseline | Self::AvxVnni, _) | (_, None) => Ok(None),
+            (
+                Self::Baseline
+                | Self::AvxVnni
+                | Self::AesNi
+                | Self::ShaNi
+                | Self::AesNiShaNi
+                | Self::CompareExchange16Bytes,
+                _,
+            )
+            | (_, None) => Ok(None),
             (Self::AvxFma3 | Self::AvxFma3AvxVnni, Some(profile))
                 if profile.native_target().architecture != target::Architecture::X86_64 =>
             {

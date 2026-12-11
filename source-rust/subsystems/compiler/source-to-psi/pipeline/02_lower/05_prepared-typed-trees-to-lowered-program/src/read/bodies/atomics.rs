@@ -101,7 +101,9 @@ impl Program<'_> {
                 let admitted = match resident {
                     ValueType::Scalar(scalar, qualification) if qualification.policy.is_none() => {
                         AtomicCellType::from_scalar(scalar)
-                            .filter(|cell| cell.is_supported())
+                            .filter(|cell| {
+                                !cell.is_compare_exchange_only() || qualification.domains.is_empty()
+                            })
                             .map(|cell| (cell, qualification))
                     }
                     _ => None,
@@ -111,7 +113,7 @@ impl Program<'_> {
                         machine,
                         source,
                         "`Atomic<T>` needs a hardware atomic carrier (`bool`, `i8`-`i64`, \
-                         `u8`-`u64`), optionally qualified by domains",
+                         `u8`-`u64`, or unqualified `u128`)",
                     )
                 })?
             }
@@ -148,9 +150,10 @@ impl Program<'_> {
         machine: MachineId,
         slots: &[Slot],
         target: ExpressionHandle,
-        read: bool,
-        write: bool,
+        event: AtomicAccessEvent<usize>,
     ) -> Checked<(Expression, ValueType)> {
+        let read = event.observes_resident();
+        let write = event.modifies_resident();
         let mut place = self.place(
             machine,
             slots,
@@ -184,6 +187,13 @@ impl Program<'_> {
                 "an atomic event requires dedicated atomic storage",
             ));
         };
+        if !event.supports_cell(cell) {
+            return Err(reject(
+                machine,
+                place.source,
+                "AtomicU128 requires decisive compare-exchange",
+            ));
+        }
         self.reference_place_access(
             machine,
             slots,
@@ -326,7 +336,7 @@ impl Program<'_> {
                 }
                 _ => return Err(invalid()),
             };
-            let (place, resident) = self.atomic_place(machine, slots, atomic.value, true, true)?;
+            let (place, resident) = self.atomic_place(machine, slots, atomic.value, event)?;
             let result = self.atomic_outcome(machine, expected, resident, identity, source)?;
             let operands = vec![
                 self.atomic_operand(machine, slots, compare, resident)?,
@@ -364,7 +374,12 @@ impl Program<'_> {
                 "malformed atomic load or illegal ordering",
             ));
         }
-        let (place, resident) = self.atomic_place(machine, slots, atomic.value, true, false)?;
+        let (place, resident) = self.atomic_place(
+            machine,
+            slots,
+            atomic.value,
+            AtomicAccessEvent::Load { ordering },
+        )?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
@@ -513,7 +528,12 @@ impl Program<'_> {
                 "malformed atomic store or illegal ordering",
             ));
         }
-        let (place, resident) = self.atomic_place(machine, slots, target, false, true)?;
+        let (place, resident) = self.atomic_place(
+            machine,
+            slots,
+            target,
+            AtomicAccessEvent::Store { value: 0, ordering },
+        )?;
         let operand = self.atomic_operand(machine, slots, atomic.value, resident)?;
         Ok(Statement::Evaluate {
             expression: Expression {
@@ -684,7 +704,7 @@ impl Program<'_> {
                 return Err(foreign(machine, "atomic exchange result custody"));
             }
         };
-        let (place, resident) = self.atomic_place(machine, slots, assignment.target, true, true)?;
+        let (place, resident) = self.atomic_place(machine, slots, assignment.target, event)?;
         let ValueType::Scalar(scalar, _) = resident else {
             unreachable!("an atomic resident is a scalar");
         };

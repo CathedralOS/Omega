@@ -61,6 +61,7 @@ impl SelectedConstraintKeys {
             self.atomic_update,
             self.atomic_compare_exchange,
             self.atomic_compare_exchange_once,
+            self.atomic_compare_exchange_wide,
             if self.atomic_bitwise_update == self.atomic_update {
                 None
             } else {
@@ -238,6 +239,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::MemoryFence => return self.rows.memory_fence,
             MachineSemanticKind::AtomicFence => return self.rows.atomic_fence,
             MachineSemanticKind::AtomicAccess(form) => {
+                if matches!(form.width, crate::AtomicWidth::Bits128) {
+                    return self.rows.atomic_compare_exchange_wide;
+                }
                 return match form.operation {
                     crate::AtomicOperation::Load => self.rows.atomic_load,
                     crate::AtomicOperation::Store => self.rows.atomic_store,

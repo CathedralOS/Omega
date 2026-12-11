@@ -28,6 +28,18 @@ pub(crate) fn emit(
     };
     let (form, geometry, scalar_type) =
         super::atomic_form::form(source, row).ok_or(SelectedInstructionError::custody())?;
+    if form.width == selected_instructions::AtomicWidth::Bits128
+        && builder.environment.target().architecture == target::Architecture::X86_64
+        && !builder.x86_wide_compare_exchange
+    {
+        return Err(SelectedInstructionError::AtomicFormUnavailable {
+            target: builder.environment.target(),
+            form,
+            function,
+            machine: source.machine,
+            operation: row.operation,
+        });
+    }
     let constraint = builder
         .constraints
         .keys
@@ -61,6 +73,81 @@ pub(crate) fn emit(
             },
         ),
     )?;
+    if form.width == selected_instructions::AtomicWidth::Bits128 {
+        let result = row.result.ok_or(SelectedInstructionError::custody())?;
+        let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
+            return Err(SelectedInstructionError::custody());
+        };
+        let terminal_psi::AtomicAccessEvent::CompareExchange {
+            expected,
+            replacement,
+            ..
+        } = *event
+        else {
+            return Err(SelectedInstructionError::custody());
+        };
+        let wide_operand = |value| {
+            builder
+                .resolve_wide(value)
+                .filter(|(_, operand_type)| *operand_type == integer)
+                .map(|(slot, _)| slot)
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "wide compare-exchange operand has no matching stack value",
+                    )
+                })
+        };
+        let expected_slot = wide_operand(expected)?;
+        let replacement_slot = wide_operand(replacement)?;
+        let mut emitter = super::super::wide_integer::WideEmitter::new(builder, row, Vec::new());
+        let expected_address = emitter.slot_addr(expected_slot)?;
+        let replacement_address = emitter.slot_addr(replacement_slot)?;
+        let expected_low = emitter.load_u64(expected_address, 0)?;
+        let expected_high = emitter.load_u64(expected_address, 8)?;
+        let replacement_low = emitter.load_u64(replacement_address, 0)?;
+        let replacement_high = emitter.load_u64(replacement_address, 8)?;
+        let observed_low = emitter.reg()?;
+        let observed_high = emitter.reg()?;
+        for role in [
+            SelectedMemoryAccessRole::ReadPlace,
+            SelectedMemoryAccessRole::WritePlace,
+        ] {
+            memory_at_origin(
+                emitter.builder,
+                SelectedMemoryAccessOrigin::Operation(row.operation),
+                location.place,
+                *field_byte_offset,
+                u32::from(form.width.bytes()),
+                role,
+            )?;
+        }
+        emitter.builder.emit(
+            SelectedInstructionKind::AtomicAccess { form },
+            constraint,
+            &[
+                address,
+                expected_low,
+                expected_high,
+                replacement_low,
+                replacement_high,
+                observed_low,
+                observed_high,
+            ],
+            operation_provenance(row, vec![expected, replacement, result.value]),
+        )?;
+        let result_slot =
+            super::super::wide_integer::ensure_wide_slot(emitter.builder, result.value, integer);
+        let result_address = emitter.slot_addr(result_slot)?;
+        emitter.store_u64(result_address, 0, observed_low)?;
+        emitter.store_u64(result_address, 8, observed_high)?;
+        emitter.builder.wide_definitions.push((
+            result.value,
+            result_slot,
+            result.definition_site,
+            integer,
+        ));
+        return Ok(true);
+    }
     let mut registers = vec![address];
     let values = event.operands();
     for value in &values {

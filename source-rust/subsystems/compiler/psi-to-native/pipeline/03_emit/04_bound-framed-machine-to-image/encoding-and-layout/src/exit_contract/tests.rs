@@ -656,15 +656,16 @@ fn scalar_exit_rejoins_float_type_class_and_abi_home() {
 fn atomic_exit_admission_binds_memory_width_operands_and_control() {
     let physical = isa_aarch64::validated_aarch64_physical_register_model();
     for form in AtomicForm::ALL {
-        let registers =
-            if form.operation == selected_instructions::AtomicOperation::CompareExchange {
-                ["x9", "x10", "x11", "x12", "x4"]
-            } else if form.operation.retries_until_commit(Architecture::Aarch64) {
-                ["x9", "x10", "x11", "x3", "x4"]
-            } else {
-                ["x2", "x0", "x1", "x3", "x4"]
-            }
-            .map(|name| physical.model().view_named(name).unwrap().id);
+        let registers = if form.width == AtomicWidth::Bits128 {
+            ["x1", "x2", "x3", "x4", "x5", "x6", "x7"]
+        } else if form.operation == selected_instructions::AtomicOperation::CompareExchange {
+            ["x9", "x10", "x11", "x12", "x4", "x5", "x6"]
+        } else if form.operation.retries_until_commit(Architecture::Aarch64) {
+            ["x9", "x10", "x11", "x3", "x4", "x5", "x6"]
+        } else {
+            ["x2", "x0", "x1", "x3", "x4", "x5", "x6"]
+        }
+        .map(|name| physical.model().view_named(name).unwrap().id);
         let kind = SelectedInstructionKind::AtomicAccess { form };
         let alternative = MachineAlternativeKey {
             family: MachineAlternativeFamily::AtomicAccess(form),

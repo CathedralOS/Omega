@@ -1,0 +1,10 @@
+use memory/layout.omg;
+
+// Compare the complete resident under global ordering.
+public machine compare_exchange_u128(
+    cell: @AtomicU128,
+    expected: u128,
+    replacement: u128
+) -> |layout|::AtomicCompareExchangeOutcome<u128> {
+    cell.compare_exchange(expected, replacement, GlobalOrder, GlobalOrder)
+}

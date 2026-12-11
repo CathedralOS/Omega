@@ -1072,6 +1072,9 @@ fn resolve_structural_shape(
                 )))
             }
             StructuralTypeShape::PrimitiveScalar(scalar) => scalar_shape(*scalar).map(Some),
+            StructuralTypeShape::AtomicCell(cell) if cell.is_compare_exchange_only() => {
+                Ok(Some(ValueShape::integer(16, 16)))
+            }
             StructuralTypeShape::AtomicCell(cell) => scalar_shape(cell.scalar_type()).map(Some),
             StructuralTypeShape::ByteSequence(carrier) => {
                 byte_sequence_shape(*carrier, structural_type).map(Some)

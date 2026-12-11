@@ -100,6 +100,7 @@ fn build_x86_64_selected_constraint_keys(
             atomic_bitwise_update: Some(crate::X86_64_ATOMIC_BITWISE_UPDATE),
             atomic_compare_exchange: Some(crate::X86_64_ATOMIC_COMPARE_EXCHANGE),
             atomic_compare_exchange_once: Some(crate::X86_64_ATOMIC_COMPARE_EXCHANGE_ONCE),
+            atomic_compare_exchange_wide: Some(crate::X86_64_ATOMIC_COMPARE_EXCHANGE_WIDE),
             crash: crate::X86_64_CRASH,
             privileged_crash: Some(crate::X86_64_PRIVILEGED_CRASH),
             load_packed: Some(crate::X86_64_LOAD_PACKED),

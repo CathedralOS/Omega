@@ -17,6 +17,7 @@ pub(crate) use construction::prepare;
 
 pub(crate) struct EdgeWork {
     pub edge: semantic_vocabulary::EdgeId,
+    pub wide_case_payload: bool,
     pub preparation: Vec<selected_instructions::SelectedInstruction>,
     pub cleanup: Vec<selected_instructions::SelectedInstruction>,
 }

@@ -18,6 +18,8 @@ pub const AARCH64_ATOMIC_COMPARE_EXCHANGE: RegisterConstraintKey =
 
 pub const AARCH64_ATOMIC_COMPARE_EXCHANGE_ONCE: RegisterConstraintKey =
     RegisterConstraintKey::instruction(810);
+pub const AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE: register_model::RegisterConstraintKey =
+    register_model::RegisterConstraintKey::instruction(1998);
 
 pub const AARCH64_CRASH: RegisterConstraintKey = RegisterConstraintKey::instruction(780);
 
@@ -764,7 +766,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 428] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 429] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -881,6 +883,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 428] = 
     AARCH64_ATOMIC_FENCE,
     AARCH64_MEMORY_FENCE,
     AARCH64_ATOMIC_COMPARE_EXCHANGE_ONCE,
+    AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE,
     AARCH64_EXTEND_INTEGER_WORD,
     AARCH64_ACCESSOR_READ,
     AARCH64_ACCESSOR_WRITE,

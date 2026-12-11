@@ -418,7 +418,15 @@ fn successor(
 ) -> Result<SelectedSuccessor, SelectedInstructionError> {
     let mut payloads = Vec::with_capacity(case.payloads.len());
     for payload in &case.payloads {
-        let transport = if builder.required_values.contains(&payload.parameter.value) {
+        let transport = if let Some((_, integer)) = builder.resolve_wide(payload.parameter.value) {
+            if integer.bits() != 128 {
+                return Err(invalid());
+            }
+            // The edge bridge copies this payload into its wide stack slot.
+            // Register payload transport is reserved for register-backed arrivals.
+            builder.edge_work_at(case.edge)?.wide_case_payload = true;
+            SelectedCasePayloadTransport::Unused
+        } else if builder.required_values.contains(&payload.parameter.value) {
             let (_, parameter, site, scalar_type) = builder
                 .resolve(payload.parameter.value)
                 .ok_or_else(|| invalid())?;

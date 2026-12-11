@@ -197,6 +197,9 @@ pub enum DecodedInstruction {
         base: u8,
         bits: u16,
     },
+    AtomicLockedCompareExchangeWide {
+        base: u8,
+    },
     Add {
         source: u8,
         destination: u8,
@@ -735,6 +738,9 @@ fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
                 base,
                 bits: bits(false),
             },
+            0xc7 if locked && wide && !operand_sized && register == 1 => {
+                DecodedInstruction::AtomicLockedCompareExchangeWide { base }
+            }
             0xc0 if locked => DecodedInstruction::AtomicLockedAdd {
                 register,
                 base,

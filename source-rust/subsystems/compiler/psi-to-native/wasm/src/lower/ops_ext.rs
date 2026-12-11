@@ -344,6 +344,11 @@ pub(super) fn lower_atomic_event(
         AbstractAtomicEvent::Fence { .. } => None,
     };
     let scalar = ctx.resolve_atomic_scalar(tip_ty, tip_scalar.or(fallback_scalar));
+    if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {
+        return Err(vec![Diagnostic::error(
+            "WebAssembly does not provide a lock-free 128-bit compare-exchange",
+        )]);
+    }
     let (byte_size, _align_log2, is_64, is_signed) =
         atomic_scalar_geometry(scalar, ctx.is_memory64);
     let memarg = Some(MemArg::new(u32::from(byte_size), 0));

@@ -117,6 +117,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub atomic_update: Option<RegisterConstraintKey>,
     pub atomic_compare_exchange: Option<RegisterConstraintKey>,
     pub atomic_compare_exchange_once: Option<RegisterConstraintKey>, // Single-attempt exchange returns observed resident and outcome tag.
+    pub atomic_compare_exchange_wide: Option<RegisterConstraintKey>,
     pub atomic_bitwise_update: Option<RegisterConstraintKey>, // Bitwise RMW retry sequence with its own register contract.
     pub crash: RegisterConstraintKey,
     pub privileged_crash: Option<RegisterConstraintKey>,

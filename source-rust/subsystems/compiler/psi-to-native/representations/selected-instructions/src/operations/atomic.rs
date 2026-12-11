@@ -19,6 +19,7 @@ pub enum AtomicWidth {
     Bits16,
     Bits32,
     Bits64,
+    Bits128,
 }
 
 impl AtomicWidth {
@@ -34,6 +35,7 @@ impl AtomicWidth {
             Self::Bits16 => 1,
             Self::Bits32 => 2,
             Self::Bits64 => 3,
+            Self::Bits128 => 4,
         }
     }
 }
@@ -119,8 +121,13 @@ pub struct AtomicForm {
 
 impl AtomicForm {
     pub const ONCE_FAMILY_TAG: u8 = 240;
+    pub const WIDE_COMPARE_EXCHANGE_TAG: u8 = 246;
+    pub const WIDE_COMPARE_EXCHANGE: Self = Self {
+        operation: AtomicOperation::CompareExchange,
+        width: AtomicWidth::Bits128,
+    };
 
-    pub const COUNT: usize = AtomicOperation::ALL.len() * AtomicWidth::ALL.len();
+    pub const COUNT: usize = AtomicOperation::ALL.len() * AtomicWidth::ALL.len() + 1;
     pub const ALL: [Self; Self::COUNT] = {
         let mut forms = [Self {
             operation: AtomicOperation::Load,
@@ -138,11 +145,16 @@ impl AtomicForm {
             }
             operation += 1;
         }
+        forms[Self::COUNT - 1] = Self::WIDE_COMPARE_EXCHANGE;
         forms
     };
 
     pub const fn ordinal(self) -> u8 {
-        self.operation.ordinal() * AtomicWidth::ALL.len() as u8 + self.width.ordinal()
+        if matches!(self.width, AtomicWidth::Bits128) {
+            (Self::COUNT - 1) as u8
+        } else {
+            self.operation.ordinal() * AtomicWidth::ALL.len() as u8 + self.width.ordinal()
+        }
     }
 
     pub const fn from_ordinal(ordinal: u8) -> Option<Self> {
@@ -154,7 +166,9 @@ impl AtomicForm {
     }
 
     pub const fn machine_tag(self) -> u8 {
-        if matches!(self.operation, AtomicOperation::CompareExchangeOnce) {
+        if matches!(self.width, AtomicWidth::Bits128) {
+            Self::WIDE_COMPARE_EXCHANGE_TAG
+        } else if matches!(self.operation, AtomicOperation::CompareExchangeOnce) {
             Self::ONCE_FAMILY_TAG
         } else {
             194 + self.ordinal()
@@ -162,7 +176,9 @@ impl AtomicForm {
     }
 
     pub const fn from_machine_tag(tag: u8) -> Option<Self> {
-        if tag >= 194 && tag < 230 {
+        if tag == Self::WIDE_COMPARE_EXCHANGE_TAG {
+            Some(Self::WIDE_COMPARE_EXCHANGE)
+        } else if tag >= 194 && tag < 230 {
             Self::from_ordinal(tag - 194)
         } else {
             None
@@ -197,6 +213,11 @@ impl AtomicForm {
             16 => AtomicWidth::Bits16,
             32 => AtomicWidth::Bits32,
             64 => AtomicWidth::Bits64,
+            128 if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                && matches!(event, AtomicAccessEvent::CompareExchange { .. }) =>
+            {
+                return Some(Self::WIDE_COMPARE_EXCHANGE);
+            }
             _ => return None,
         };
         let operation = match event {
@@ -216,17 +237,26 @@ impl AtomicForm {
         Some(Self { operation, width })
     }
 
+    pub const fn input_count(self) -> u16 {
+        if matches!(self.width, AtomicWidth::Bits128) {
+            5
+        } else {
+            self.operation.input_count()
+        }
+    }
+
     pub const fn observed_operand(self) -> Option<u16> {
         if self.operation.observes_resident() {
-            Some(self.operation.input_count())
+            Some(self.input_count())
         } else {
             None
         }
     }
 
     pub const fn operand_count(self) -> u16 {
-        self.operation.input_count()
+        self.input_count()
             + self.operation.observes_resident() as u16
+            + matches!(self.width, AtomicWidth::Bits128) as u16
             + matches!(self.operation, AtomicOperation::CompareExchangeOnce) as u16
     }
 
@@ -239,7 +269,7 @@ impl AtomicForm {
     }
 
     pub const fn output_operands(self) -> core::ops::Range<u16> {
-        self.operation.input_count()..self.operand_count()
+        self.input_count()..self.operand_count()
     }
 }
 
