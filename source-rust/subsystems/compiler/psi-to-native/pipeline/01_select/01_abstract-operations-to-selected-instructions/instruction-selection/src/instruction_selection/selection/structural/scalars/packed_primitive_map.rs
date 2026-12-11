@@ -147,6 +147,7 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::BitAndU8x32 => P::BitAndU8x32,
                 PackedIntegerBinaryOperation::BitOrU8x32 => P::BitOrU8x32,
                 PackedIntegerBinaryOperation::MinU8x32 => P::MinU8x32,
+                PackedIntegerBinaryOperation::ShuffleBytesU8x32 => P::ShuffleBytesU8x32,
                 PackedIntegerBinaryOperation::MaxU8x32 => P::MaxU8x32,
                 PackedIntegerBinaryOperation::EqualU8x32 => P::EqualU8x32,
                 PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 => {
@@ -1035,6 +1036,7 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::BitAndU8x32
                 | PackedIntegerBinaryOperation::BitOrU8x32
                 | PackedIntegerBinaryOperation::MinU8x32
+                | PackedIntegerBinaryOperation::ShuffleBytesU8x32
                 | PackedIntegerBinaryOperation::MaxU8x32
                 | PackedIntegerBinaryOperation::EqualU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16

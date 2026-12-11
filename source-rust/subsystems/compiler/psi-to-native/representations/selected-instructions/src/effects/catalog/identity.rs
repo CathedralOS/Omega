@@ -589,6 +589,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedAndU8x32Reg => 654,
             $enum::PackedOrU8x32Reg => 655,
             $enum::PackedMinU8x32Reg => 656,
+            $enum::PackedShuffleBytesU8x32Reg => 708,
             $enum::PackedMaxU8x32Reg => 657,
             $enum::PackedEqualU8x32Reg => 658,
             $enum::PackedUnpackLowWordsI16x16Reg => 659,

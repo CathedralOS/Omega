@@ -537,6 +537,29 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedTblU8x16RawReg => {
+            check_alt(physical, alternative, Fam::PackedTblU8x16RawReg)?;
+            let &[table, indices, dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let table = resolve_vec(physical, table)?;
+            let indices = resolve_vec(physical, indices)?;
+            let dst = resolve_vec(physical, dst)?;
+            let words = [
+                0x4f04_e5ff, // movi v31.16b, #0x8f
+                neon_rrr(0x4e20_1c00, 31, indices, 31),
+                neon_rrr(0x4e00_0000, dst, table, 31),
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedAddI16x8Reg
         | Kind::PackedSubI16x8Reg
         | Kind::PackedAddU8x16Reg

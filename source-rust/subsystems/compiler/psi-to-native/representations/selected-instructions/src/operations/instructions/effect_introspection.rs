@@ -473,6 +473,7 @@ impl SelectedInstructionKind {
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
             | Self::PackedMinU8x32Reg
+            | Self::PackedShuffleBytesU8x32Reg
             | Self::PackedMaxU8x32Reg
             | Self::PackedEqualU8x32Reg
             | Self::PackedUnpackLowWordsI16x16Reg
@@ -1403,6 +1404,7 @@ impl SelectedInstructionKind {
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
             | Self::PackedMinU8x32Reg
+            | Self::PackedShuffleBytesU8x32Reg
             | Self::PackedMaxU8x32Reg
             | Self::PackedEqualU8x32Reg
             | Self::PackedUnpackLowWordsI16x16Reg

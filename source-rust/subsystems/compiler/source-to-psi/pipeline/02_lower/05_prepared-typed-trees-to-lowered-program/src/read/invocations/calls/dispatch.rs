@@ -368,6 +368,9 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MinU8x32 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MinU8x32,
             ),
+            PackedIntegerPrimitive::ShuffleBytesU8x32 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ShuffleBytesU8x32,
+            ),
             PackedIntegerPrimitive::MaxU8x32 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MaxU8x32,
             ),

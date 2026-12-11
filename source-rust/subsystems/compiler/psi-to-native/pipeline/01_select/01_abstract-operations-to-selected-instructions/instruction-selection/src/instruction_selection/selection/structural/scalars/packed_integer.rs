@@ -709,6 +709,7 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::BitAndU8x32
                 | PackedIntegerBinaryOperation::BitOrU8x32
                 | PackedIntegerBinaryOperation::MinU8x32
+                | PackedIntegerBinaryOperation::ShuffleBytesU8x32
                 | PackedIntegerBinaryOperation::MaxU8x32
                 | PackedIntegerBinaryOperation::EqualU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16

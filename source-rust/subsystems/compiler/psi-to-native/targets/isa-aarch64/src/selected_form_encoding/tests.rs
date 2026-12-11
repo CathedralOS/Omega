@@ -1286,6 +1286,12 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0x6e22_6c20],
         ),
         (
+            Kind::PackedTblU8x16RawReg,
+            Fam::PackedTblU8x16RawReg,
+            &["q1", "q2", "q0"],
+            &[0x4f04_e5ff, 0x4e3f_1c5f, 0x4e1f_0020],
+        ),
+        (
             Kind::PackedMaxU8x16Reg,
             Fam::PackedMaxU8x16Reg,
             &["q1", "q2", "q0"],

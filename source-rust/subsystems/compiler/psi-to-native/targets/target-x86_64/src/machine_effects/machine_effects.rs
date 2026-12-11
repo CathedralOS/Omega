@@ -648,6 +648,7 @@ fn encoded_effects(
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
         | Semantic::PackedMinU8x32Reg
+        | Semantic::PackedShuffleBytesU8x32Reg
         | Semantic::PackedMaxU8x32Reg
         | Semantic::PackedEqualU8x32Reg
         | Semantic::PackedUnpackLowWordsI16x16Reg
@@ -1079,6 +1080,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
         | Semantic::PackedMinU8x32Reg
+        | Semantic::PackedShuffleBytesU8x32Reg
         | Semantic::PackedMaxU8x32Reg
         | Semantic::PackedEqualU8x32Reg
         | Semantic::PackedUnpackLowWordsI16x16Reg

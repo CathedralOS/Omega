@@ -395,7 +395,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_mul_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_I16X8_REG),
             packed_tbl_u8x16_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
             packed_sanitize_tbl_indices_u8x16_reg: None,
-            packed_tbl_u8x16_raw_reg: None,
+            packed_tbl_u8x16_raw_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
             packed_align_right_bytes_u8x16_reg: Some(
                 crate::AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG,
             ),

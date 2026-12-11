@@ -26,6 +26,32 @@ fn assert_silent_return_under_each_selection(source: &str) {
     }
 }
 
+fn disassemble_linux_x86_64(binary: &std::path::Path) -> String {
+    let bytes = fs::read(binary).unwrap();
+    assert_eq!(&bytes[..6], b"\x7fELF\x02\x01");
+    let first_header = u64::from_le_bytes(bytes[32..40].try_into().unwrap()) as usize;
+    let segment = &bytes[first_header..first_header + 56];
+    let segment_type = u32::from_le_bytes(segment[0..4].try_into().unwrap());
+    let segment_flags = u32::from_le_bytes(segment[4..8].try_into().unwrap());
+    let segment_offset = u64::from_le_bytes(segment[8..16].try_into().unwrap());
+    let segment_size = u64::from_le_bytes(segment[32..40].try_into().unwrap());
+    assert_eq!(segment_type, 1);
+    assert_ne!(segment_flags & 1, 0);
+    assert_eq!(segment_offset, 0);
+
+    // Omega's static ELF has no section table. Its first load segment includes
+    // the headers and padding up to the 4 KiB text offset.
+    let disasm = std::process::Command::new("objdump")
+        .args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel"])
+        .arg("--start-address=0x1000")
+        .arg(format!("--stop-address={segment_size:#x}"))
+        .arg(binary)
+        .output()
+        .unwrap();
+    assert!(disasm.status.success(), "{disasm:?}");
+    String::from_utf8(disasm.stdout).unwrap()
+}
+
 fn project_source(source: &str) -> TemporaryDirectory {
     selected_project_source(source, &[])
 }
@@ -6557,13 +6583,7 @@ public machine main() crashes? Trap {
             Some(0),
             "linux_x86_64 run failed: {run:?}"
         );
-        let disasm = std::process::Command::new("objdump")
-            .args(["-d", "-M", "intel"])
-            .arg(&bin)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        let text = disassemble_linux_x86_64(&bin);
         assert!(
             text.contains("vpshufd"),
             "expected register-only vpshufd in linux_x86_64 disassembly:\n{text}"
@@ -7080,13 +7100,7 @@ public machine main() crashes? Trap {
             Some(0),
             "linux_x86_64 run failed: {run:?}"
         );
-        let disasm = std::process::Command::new("objdump")
-            .args(["-d", "-M", "intel"])
-            .arg(&bin)
-            .output()
-            .unwrap();
-        assert!(disasm.status.success());
-        let text = String::from_utf8_lossy(&disasm.stdout);
+        let text = disassemble_linux_x86_64(&bin);
         assert!(
             text.contains("pmullw") && text.contains("packuswb"),
             "expected baseline SSE2 pmullw + packuswb in linux_x86_64 disassembly:\n{text}"
@@ -8232,4 +8246,16 @@ public machine main() crashes? Trap {
             "missing av1_msac_and_cdef_kernel NEON section:\n{text}"
         );
     }
+}
+
+#[test]
+fn text_simd_shuffle_and_polynomial_product_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/shuffle_and_clmul/main.omg");
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn castagnoli_vectors_and_parallel_bit_masks_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/crc32c_and_bit_masks/main.omg");
+    assert_silent_return_under_each_selection(source);
 }

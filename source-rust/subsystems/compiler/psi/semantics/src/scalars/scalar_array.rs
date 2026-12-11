@@ -195,9 +195,19 @@ pub fn packed_integer_array_type<'types>(
             PackedArrayRole::Result,
         )
         | (
-            WrappingAddU8x32 | WrappingSubU8x32 | BitXorU8x32 | BitAndU8x32 | BitOrU8x32 | MinU8x32
-            | MaxU8x32 | EqualU8x32 | UnpackLowBytesInLanesU8x32 | UnpackHighBytesInLanesU8x32
-            | UnpackLowWordsInLanesU8x32 | UnpackHighWordsInLanesU8x32,
+            WrappingAddU8x32
+            | WrappingSubU8x32
+            | BitXorU8x32
+            | BitAndU8x32
+            | BitOrU8x32
+            | MinU8x32
+            | MaxU8x32
+            | ShuffleBytesU8x32
+            | EqualU8x32
+            | UnpackLowBytesInLanesU8x32
+            | UnpackHighBytesInLanesU8x32
+            | UnpackLowWordsInLanesU8x32
+            | UnpackHighWordsInLanesU8x32,
             _,
         ) => (IntegerSign::Unsigned, 8, 32),
         (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _)

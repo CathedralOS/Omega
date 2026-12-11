@@ -25,6 +25,7 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::BitAndU8x32
                 | Bin::BitOrU8x32
                 | Bin::MinU8x32
+                | Bin::ShuffleBytesU8x32
                 | Bin::MaxU8x32
                 | Bin::EqualU8x32
                 | Bin::UnpackLowWordsInLanesI16x16
@@ -373,6 +374,10 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedMinU8x32Reg,
                         MachineSemanticKind::PackedMinU8x32Reg,
                     ),
+                    Bin::ShuffleBytesU8x32 => (
+                        SelectedInstructionKind::PackedShuffleBytesU8x32Reg,
+                        MachineSemanticKind::PackedShuffleBytesU8x32Reg,
+                    ),
                     Bin::MaxU8x32 => (
                         SelectedInstructionKind::PackedMaxU8x32Reg,
                         MachineSemanticKind::PackedMaxU8x32Reg,
@@ -625,6 +630,7 @@ pub(super) fn emit_int256(
             | Bin::BitAndU8x32
             | Bin::BitOrU8x32
             | Bin::MinU8x32
+            | Bin::ShuffleBytesU8x32
             | Bin::MaxU8x32
             | Bin::EqualU8x32
             | Bin::UnpackLowWordsInLanesI16x16
@@ -699,6 +705,10 @@ pub(super) fn emit_int256(
                     Bin::MinU8x32 => (
                         SelectedInstructionKind::PackedMinU8x16Reg,
                         MachineSemanticKind::PackedMinU8x16Reg,
+                    ),
+                    Bin::ShuffleBytesU8x32 => (
+                        SelectedInstructionKind::PackedTblU8x16RawReg,
+                        MachineSemanticKind::PackedTblU8x16RawReg,
                     ),
                     Bin::MaxU8x32 => (
                         SelectedInstructionKind::PackedMaxU8x16Reg,

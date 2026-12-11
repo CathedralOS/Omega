@@ -1,0 +1,28 @@
+use {system}/simd/u8x32.omg as u8x32;
+use {system}/simd/u64x2.omg as u64x2;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let table: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8] };
+    let indices: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: [31u8, 128u8, 112u8, 255u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 31u8, 128u8, 112u8, 255u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8] };
+    let shuffled: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(@table, @indices);
+    let crossing: |simd|::Lanes<u64, 2> = |u64x2|::clmul(9223372036854775808u64, 3u64);
+    let cancel: |simd|::Lanes<u64, 2> = |u64x2|::clmul(3u64, 3u64);
+    transition shuffled.values[0] == 16u8
+        && shuffled.values[1] == 0u8
+        && shuffled.values[2] == 1u8
+        && shuffled.values[3] == 0u8
+        && shuffled.values[16] == 32u8
+        && shuffled.values[17] == 0u8
+        && shuffled.values[18] == 17u8
+        && shuffled.values[19] == 0u8
+        && crossing.values[0] == 9223372036854775808u64
+        && crossing.values[1] == 1u64
+        && cancel.values[0] == 5u64
+        && cancel.values[1] == 0u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

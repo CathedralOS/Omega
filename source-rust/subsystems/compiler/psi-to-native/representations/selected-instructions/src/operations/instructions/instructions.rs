@@ -793,6 +793,7 @@ pub enum SelectedInstructionKind {
     PackedAndU8x32Reg,
     PackedOrU8x32Reg,
     PackedMinU8x32Reg,
+    PackedShuffleBytesU8x32Reg,
     PackedMaxU8x32Reg,
     PackedEqualU8x32Reg,
     PackedUnpackLowWordsI16x16Reg,
@@ -1640,6 +1641,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedAndU8x32Reg
             | $crate::SelectedInstructionKind::PackedOrU8x32Reg
             | $crate::SelectedInstructionKind::PackedMinU8x32Reg
+            | $crate::SelectedInstructionKind::PackedShuffleBytesU8x32Reg
             | $crate::SelectedInstructionKind::PackedMaxU8x32Reg
             | $crate::SelectedInstructionKind::PackedEqualU8x32Reg
             | $crate::SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
