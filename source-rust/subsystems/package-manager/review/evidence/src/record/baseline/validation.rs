@@ -71,6 +71,7 @@ impl PackagePolicyBaseline {
             self.package,
             self.target,
             &self.selected_providers,
+            true,
         )?;
         self.symbolic_demands()?;
         for row in &self.native_bindings {

@@ -163,6 +163,9 @@ impl PackagePolicySelectedProviders {
     }
 
     fn validate_families(&self) -> Result<(), &'static str> {
+        if self.families.is_empty() {
+            return Ok(());
+        }
         ordered_by(&self.families, |a, b| {
             (
                 &a.family_identity,
@@ -179,6 +182,24 @@ impl PackagePolicySelectedProviders {
                     b.coverage,
                 ))
         })?;
+        let indexed_plans = if self.plans.len() > 4 {
+            let mut entries = self
+                .plans
+                .iter()
+                .enumerate()
+                .filter_map(|(plan_index, plan)| {
+                    plan.provider_type_declaration
+                        .as_ref()
+                        .map(|provider| (&plan.schema_declaration, provider, plan_index))
+                })
+                .collect::<Vec<_>>();
+            entries.sort_unstable_by(|left, right| {
+                (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2))
+            });
+            Some(entries)
+        } else {
+            None
+        };
         for family in &self.families {
             family.family_identity.validate_resolved()?;
             family.provider_type_declaration.validate_resolved()?;
@@ -221,11 +242,7 @@ impl PackagePolicySelectedProviders {
                     );
                 }
             }
-            for (index, plan) in self.plans.iter().enumerate().filter(|(_, plan)| {
-                plan.schema_declaration == family.family_identity
-                    && plan.provider_type_declaration.as_ref()
-                        == Some(&family.provider_type_declaration)
-            }) {
+            let check_plan = |plan_index: usize, plan: &PackagePolicyProviderPlan| {
                 for row in &plan.rows {
                     if !family
                         .coordinates
@@ -236,12 +253,32 @@ impl PackagePolicySelectedProviders {
                             )
                                 .cmp(&(&row.requirement.path, &plan.schema_declaration))
                         })
-                        .is_ok_and(|pos| family.coordinates[pos].plan_index as usize == index)
+                        .is_ok_and(|pos| family.coordinates[pos].plan_index as usize == plan_index)
                     {
                         return Err(
                             "internal compiler error: provider family is missing a selected declaration ID",
                         );
                     }
+                }
+                Ok(())
+            };
+            if let Some(entries) = &indexed_plans {
+                let target_key = (&family.family_identity, &family.provider_type_declaration);
+                let start = entries
+                    .partition_point(|&(schema, provider, _)| (schema, provider) < target_key);
+                for &(schema, provider, plan_index) in &entries[start..] {
+                    if (schema, provider) != target_key {
+                        break;
+                    }
+                    check_plan(plan_index, &self.plans[plan_index])?;
+                }
+            } else {
+                for (plan_index, plan) in self.plans.iter().enumerate().filter(|(_, plan)| {
+                    plan.schema_declaration == family.family_identity
+                        && plan.provider_type_declaration.as_ref()
+                            == Some(&family.provider_type_declaration)
+                }) {
+                    check_plan(plan_index, plan)?;
                 }
             }
         }

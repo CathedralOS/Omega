@@ -1,0 +1,129 @@
+use provider_and_calling_checks.omg;
+
+public trait ProviderAndCallingChecksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_lifetime_partition_and_monotonic_uniqueness()
+    satisfies ProviderAndCallingChecksTests::run
+    crashes? Trap
+{
+    // Normalized partitions: empty, [0, 0, 1, 0, 2].
+    let valid_partition: [u32; 5] = [0u32, 0u32, 1u32, 0u32, 2u32];
+    assert_true(|provider_and_calling_checks|::is_normalized_lifetime_partition(@valid_partition[..], 0u64));
+    assert_true(|provider_and_calling_checks|::is_normalized_lifetime_partition(@valid_partition[..], 5u64));
+
+    // Non-normalized partition skips 1 before introducing 2.
+    let skipped_partition: [u32; 3] = [0u32, 2u32, 1u32];
+    assert_true(!|provider_and_calling_checks|::is_normalized_lifetime_partition(@skipped_partition[..], 3u64));
+
+    // Strictly ascending keys pass via fast path.
+    let ascending_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    assert_true(|provider_and_calling_checks|::has_unique_keys_monotonic(@ascending_keys[..], 4u64));
+
+    // Unsorted unique keys still pass after falling back from monotonic prefix.
+    let unsorted_unique: [u64; 4] = [10u64, 40u64, 20u64, 30u64];
+    assert_true(|provider_and_calling_checks|::has_unique_keys_monotonic(@unsorted_unique[..], 4u64));
+
+    // Adjacent duplicate and non-adjacent duplicate are both rejected.
+    let adjacent_duplicate: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+    let distant_duplicate: [u64; 4] = [10u64, 40u64, 20u64, 10u64];
+    assert_true(!|provider_and_calling_checks|::has_unique_keys_monotonic(@adjacent_duplicate[..], 4u64));
+    assert_true(!|provider_and_calling_checks|::has_unique_keys_monotonic(@distant_duplicate[..], 4u64));
+}
+
+machine test_indexed_family_plan_range()
+    satisfies ProviderAndCallingChecksTests::run
+    crashes? Trap
+{
+    let entries: [|provider_and_calling_checks|::FamilyPlanIndexEntry; 5] = [
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 1u64,
+            provider_identifier: 10u64,
+            plan_index: 0u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 2u64,
+            provider_identifier: 10u64,
+            plan_index: 1u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 2u64,
+            provider_identifier: 10u64,
+            plan_index: 4u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 2u64,
+            provider_identifier: 20u64,
+            plan_index: 2u64
+        },
+        |provider_and_calling_checks|::FamilyPlanIndexEntry {
+            schema_identifier: 3u64,
+            provider_identifier: 10u64,
+            plan_index: 3u64
+        }
+    ];
+
+    let matched_pair: |provider_and_calling_checks|::FamilyPlanRange = |provider_and_calling_checks|::find_indexed_family_plan_range(
+        @entries[..],
+        5u64,
+        2u64,
+        10u64
+    );
+    assert_true(matched_pair.start_index == 1u64 && matched_pair.match_count == 2u64);
+
+    let single_match: |provider_and_calling_checks|::FamilyPlanRange = |provider_and_calling_checks|::find_indexed_family_plan_range(
+        @entries[..],
+        5u64,
+        2u64,
+        20u64
+    );
+    assert_true(single_match.start_index == 3u64 && single_match.match_count == 1u64);
+
+    let missing_match: |provider_and_calling_checks|::FamilyPlanRange = |provider_and_calling_checks|::find_indexed_family_plan_range(
+        @entries[..],
+        5u64,
+        2u64,
+        15u64
+    );
+    assert_true(missing_match.match_count == 0u64);
+}
+
+machine test_calling_parameter_dispatch_sizing()
+    satisfies ProviderAndCallingChecksTests::run
+    crashes? Trap
+{
+    let parameters: [|provider_and_calling_checks|::CallingParameterShape; 2] = [
+        |provider_and_calling_checks|::CallingParameterShape {
+            is_mutable: true,
+            is_const: false,
+            type_identity_byte_count: 3u64
+        },
+        |provider_and_calling_checks|::CallingParameterShape {
+            is_mutable: false,
+            is_const: true,
+            type_identity_byte_count: 4u64
+        }
+    ];
+    // Empty parameter list produces 0 bytes.
+    assert_true(|provider_and_calling_checks|::compute_parameter_dispatch_byte_count(@parameters[..], 0u64) == 0u64);
+    // "parameter(mutable(yes),const(no),u64)" = 10 + 8 + 3 + 2 + 6 + 2 + 2 + 3 + 1 = 37 bytes.
+    assert_true(|provider_and_calling_checks|::compute_parameter_dispatch_byte_count(@parameters[..], 1u64) == 37u64);
+    // Second entry adds "," (1) + "parameter(mutable(no),const(yes),bool)" (38) = 39 -> 76 bytes.
+    assert_true(|provider_and_calling_checks|::compute_parameter_dispatch_byte_count(@parameters[..], 2u64) == 76u64);
+}

@@ -1,0 +1,343 @@
+// Canonical provider lifetime partition normalization, monotonic uniqueness fast
+// paths, indexed family-plan range lookup, and calling parameter dispatch sizing.
+// Mirrors `source-rust/subsystems/package-manager/review/evidence/src/record/{package/provider_policy{,.rs,/validation.rs},calling/application/validation.rs}`.
+
+public const U32_MAX: u32 = 4294967295u32;
+
+public data FamilyPlanIndexEntry [copy] {
+    schema_identifier: u64;
+    provider_identifier: u64;
+    plan_index: u64;
+}
+
+public data FamilyPlanRange [copy] {
+    start_index: u64;
+    match_count: u64;
+}
+
+public data CallingParameterShape [copy] {
+    is_mutable: bool;
+    is_const: bool;
+    type_identity_byte_count: u64;
+}
+
+// Mirrors `provider_policy/validation.rs::is_normalized_lifetime_partition`.
+// Each ordinal must be <= next_fresh, advancing next_fresh by 1 when equal and
+// failing closed on u32 overflow.
+public machine is_normalized_lifetime_partition(
+    partition: @[u32],
+    partition_count: u64
+) -> bool
+    requires partition_count <= partition.length
+{
+    scan_partition(partition, partition_count, 0u64, 0u32)
+
+    machine scan_partition(
+        partition: @[u32],
+        partition_count: u64,
+        entry_index: u64,
+        next_fresh: u32
+    ) -> bool
+        requires partition_count <= partition.length
+        requires entry_index <= partition_count
+        terminates by partition_count - entry_index
+    {
+        transition entry_index < partition_count {
+            false -> {
+                true
+            },
+            true -> {
+                let ordinal: u32 = partition[entry_index];
+                transition ordinal > next_fresh {
+                    true -> {
+                        false
+                    },
+                    false -> {
+                        transition ordinal == next_fresh {
+                            false -> {
+                                scan_partition(partition, partition_count, entry_index + 1u64, next_fresh)
+                            },
+                            true -> {
+                                transition next_fresh < U32_MAX {
+                                    false -> {
+                                        false
+                                    },
+                                    true -> {
+                                        scan_partition(partition, partition_count, entry_index + 1u64, next_fresh + 1u32)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation duplicate check with O(1) per-element fast path while keys stay
+// strictly ascending, falling back to prefix scan only after an out-of-order key.
+// Mirrors `provider_policy.rs` and `calling/application/validation.rs`.
+public machine has_unique_keys_monotonic(
+    keys: @[u64],
+    key_count: u64
+) -> bool
+    requires key_count <= keys.length
+{
+    transition key_count <= 1u64 {
+        true -> {
+            true
+        },
+        false -> {
+            scan_keys(keys, key_count, 1u64, true)
+        }
+    }
+
+    machine scan_keys(
+        keys: @[u64],
+        key_count: u64,
+        entry_index: u64,
+        strictly_ascending: bool
+    ) -> bool
+        requires key_count <= keys.length
+        requires entry_index >= 1u64
+        requires entry_index <= key_count
+        terminates by key_count - entry_index
+    {
+        transition entry_index < key_count {
+            false -> {
+                true
+            },
+            true -> {
+                let previous_key: u64 = keys[entry_index - 1u64];
+                let current_key: u64 = keys[entry_index];
+                transition strictly_ascending && previous_key < current_key {
+                    true -> {
+                        scan_keys(keys, key_count, entry_index + 1u64, true)
+                    },
+                    false -> {
+                        transition previous_key == current_key {
+                            true -> {
+                                false
+                            },
+                            false -> {
+                                transition prefix_contains(keys, entry_index, current_key, 0u64) {
+                                    true -> {
+                                        false
+                                    },
+                                    false -> {
+                                        scan_keys(keys, key_count, entry_index + 1u64, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_contains(
+        keys: @[u64],
+        prefix_count: u64,
+        target_key: u64,
+        probe_index: u64
+    ) -> bool
+        requires prefix_count <= keys.length
+        requires probe_index <= prefix_count
+        terminates by prefix_count - probe_index
+    {
+        transition probe_index < prefix_count {
+            false -> {
+                false
+            },
+            true -> {
+                transition keys[probe_index] == target_key {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        prefix_contains(keys, prefix_count, target_key, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entry_before_target(
+    entry: FamilyPlanIndexEntry,
+    schema_identifier: u64,
+    provider_identifier: u64
+) -> bool {
+    entry.schema_identifier < schema_identifier || (entry.schema_identifier == schema_identifier && entry.provider_identifier < provider_identifier)
+}
+
+machine entry_matches_target(
+    entry: FamilyPlanIndexEntry,
+    schema_identifier: u64,
+    provider_identifier: u64
+) -> bool {
+    entry.schema_identifier == schema_identifier && entry.provider_identifier == provider_identifier
+}
+
+// Binary-searches a sorted `(schema_identifier, provider_identifier)` index for the
+// contiguous range of plans matching a provider family.
+// Mirrors `provider_policy/validation.rs::validate_families`.
+public machine find_indexed_family_plan_range(
+    entries: @[FamilyPlanIndexEntry],
+    entry_count: u64,
+    schema_identifier: u64,
+    provider_identifier: u64
+) -> FamilyPlanRange
+    requires entry_count <= entries.length
+    ensures result.start_index <= entry_count
+    ensures result.match_count <= entry_count - result.start_index
+{
+    let start_index: u64 = lower_bound(entries, entry_count, schema_identifier, provider_identifier, 0u64, entry_count);
+    let match_count: u64 = count_matches(entries, entry_count, schema_identifier, provider_identifier, start_index, entry_count - start_index, 0u64);
+    FamilyPlanRange { start_index: start_index, match_count: match_count }
+
+    machine lower_bound(
+        entries: @[FamilyPlanIndexEntry],
+        entry_count: u64,
+        schema_identifier: u64,
+        provider_identifier: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires entry_count <= entries.length
+        requires low_index <= entry_count
+        requires remaining_span <= entry_count - low_index
+        ensures result <= entry_count
+        terminates by remaining_span
+    {
+        transition remaining_span == 0u64 {
+            true -> {
+                low_index
+            },
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= entry_count - low_index {
+                    false -> {
+                        low_index
+                    },
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let tail_span: u64 = remaining_span - half_span;
+                        transition tail_span >= 1u64 {
+                            false -> {
+                                low_index
+                            },
+                            true -> {
+                                transition entry_before_target(entries[middle_index], schema_identifier, provider_identifier) {
+                                    true -> {
+                                        lower_bound(entries, entry_count, schema_identifier, provider_identifier, middle_index + 1u64, tail_span - 1u64)
+                                    },
+                                    false -> {
+                                        lower_bound(entries, entry_count, schema_identifier, provider_identifier, low_index, half_span)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_matches(
+        entries: @[FamilyPlanIndexEntry],
+        entry_count: u64,
+        schema_identifier: u64,
+        provider_identifier: u64,
+        start_index: u64,
+        available_count: u64,
+        matched_count: u64
+    ) -> u64
+        requires entry_count <= entries.length
+        requires start_index <= entry_count
+        requires available_count == entry_count - start_index
+        requires matched_count <= available_count
+        ensures result <= available_count
+        terminates by available_count - matched_count
+    {
+        transition matched_count < available_count {
+            false -> {
+                matched_count
+            },
+            true -> {
+                transition entry_matches_target(entries[start_index + matched_count], schema_identifier, provider_identifier) {
+                    false -> {
+                        matched_count
+                    },
+                    true -> {
+                        count_matches(entries, entry_count, schema_identifier, provider_identifier, start_index, available_count, matched_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Computes the exact formatted byte length of the single-allocation calling
+// parameter dispatch string:
+// `parameter(mutable(yes|no),const(yes|no),<type_identity>)` joined by `,`.
+// Mirrors `calling/application/validation.rs::validate_for_service`.
+public machine compute_parameter_dispatch_byte_count(
+    parameters: @[CallingParameterShape],
+    parameter_count: u64
+) -> u64
+    requires parameter_count <= parameters.length
+{
+    accumulate_bytes(parameters, parameter_count, 0u64, 0u64)
+
+    machine accumulate_bytes(
+        parameters: @[CallingParameterShape],
+        parameter_count: u64,
+        parameter_index: u64,
+        total_bytes: u64
+    ) -> u64
+        requires parameter_count <= parameters.length
+        requires parameter_index <= parameter_count
+        terminates by parameter_count - parameter_index
+    {
+        transition parameter_index < parameter_count {
+            false -> {
+                total_bytes
+            },
+            true -> {
+                let parameter: CallingParameterShape = parameters[parameter_index];
+                // "parameter(" (10) + "mutable(" (8) + yes/no (3/2) + ")," (2)
+                // + "const(" (6) + yes/no (3/2) + ")," (2) + ")" (1) = 29 + flags
+                let mutable_bytes: u64 = match parameter.is_mutable {
+                    true -> 3u64,
+                    false -> 2u64
+                };
+                let const_bytes: u64 = match parameter.is_const {
+                    true -> 3u64,
+                    false -> 2u64
+                };
+                let comma_bytes: u64 = match parameter_index > 0u64 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                let entry_fixed_bytes: u64 = 29u64 + mutable_bytes + const_bytes + comma_bytes;
+                let max_remaining: u64 = 18446744073709551615u64 - total_bytes;
+                transition entry_fixed_bytes <= max_remaining && parameter.type_identity_byte_count <= max_remaining - entry_fixed_bytes {
+                    false -> {
+                        18446744073709551615u64
+                    },
+                    true -> {
+                        accumulate_bytes(
+                            parameters,
+                            parameter_count,
+                            parameter_index + 1u64,
+                            total_bytes + entry_fixed_bytes + parameter.type_identity_byte_count
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
