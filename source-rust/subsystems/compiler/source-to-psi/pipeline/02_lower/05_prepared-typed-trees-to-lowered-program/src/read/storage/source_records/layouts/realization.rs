@@ -21,14 +21,31 @@ pub(super) fn field_coordinates(
     if symbols.len() != fields.len() {
         return Err(malformed(machine, "layout source and field rosters differ"));
     }
-    let mut coordinates = symbols
-        .iter()
-        .copied()
-        .zip(fields.iter().map(|field| field.id))
-        .collect::<Vec<_>>();
-    coordinates.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-    if coordinates.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(malformed(machine, "layout source field is duplicated"));
+    if symbols.is_empty() {
+        return Ok(Vec::new());
+    }
+    if symbols.len() == 1 {
+        return Ok(vec![(symbols[0], fields[0].id)]);
+    }
+    let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+    let mut coordinates = Vec::with_capacity(symbols.len());
+    let mut strictly_sorted = true;
+    let mut previous_key = None;
+    for (&symbol, field) in symbols.iter().zip(fields) {
+        let current_key = key(symbol);
+        if let Some(prev) = previous_key
+            && prev >= current_key
+        {
+            strictly_sorted = false;
+        }
+        previous_key = Some(current_key);
+        coordinates.push((symbol, field.id));
+    }
+    if !strictly_sorted {
+        coordinates.sort_unstable_by_key(|(symbol, _)| key(*symbol));
+        if coordinates.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(malformed(machine, "layout source field is duplicated"));
+        }
     }
     Ok(coordinates)
 }
@@ -72,7 +89,7 @@ pub(super) fn realization(
         .validated_layout
         .extent()
         .ok_or_else(|| malformed(machine, "layout has no fixed complete extent"))?;
-    let mut placements = Vec::new();
+    let mut placements = Vec::with_capacity(coordinates.common.fields.len());
     let (arguments, tagged) = match &member.geometry.validated_layout {
         crate::source_state::FixedStoragePlan::Record(record)
         | crate::source_state::FixedStoragePlan::Overlay { record, .. } => {
@@ -90,18 +107,30 @@ pub(super) fn realization(
                     "layout fields differ from their semantic declarations",
                 ));
             }
-            let entries = source
-                .iter()
-                .zip(&plan.field_symbols)
-                .map(|(field, symbol)| {
-                    field
-                        .record_storage(record, typed.symbols.name(field.schema_field))
-                        .map(|storage| (field, *symbol, storage))
-                        .map_err(|reason| malformed(machine, reason))
-                })
-                .collect::<Checked<Vec<_>>>()?;
-            let fields = publish_fields(entries, coordinates.common, &mut placements, machine)?;
-            (fields, None)
+            let mut arguments = Vec::with_capacity(coordinates.common.fields.len());
+            for (field, &symbol) in source.iter().zip(&plan.field_symbols) {
+                let storage = field
+                    .record_storage(record, typed.symbols.name(field.schema_field))
+                    .map_err(|reason| malformed(machine, reason))?;
+                push_published_field(
+                    field,
+                    symbol,
+                    storage,
+                    coordinates.common,
+                    &mut arguments,
+                    &mut placements,
+                    machine,
+                )?;
+            }
+            if arguments.len() != coordinates.common.fields.len()
+                || arguments.len() != coordinates.common.schema_fields.len()
+            {
+                return Err(malformed(
+                    machine,
+                    "layout does not cover the exact represented fields",
+                ));
+            }
+            (arguments, None)
         }
         crate::source_state::FixedStoragePlan::Tagged(sum) => {
             let fields = publish_sum_fields(
@@ -186,11 +215,14 @@ pub(super) fn realization(
             )
         }
     };
-    placements.sort_unstable_by_key(|placement| placement.field);
+    if placements.len() > 1 {
+        placements.sort_unstable_by_key(|placement| placement.field);
+    }
     let mut overlay_members = Vec::new();
     if let crate::source_state::FixedStoragePlan::Overlay { members, .. } =
         &member.geometry.validated_layout
     {
+        overlay_members.reserve_exact(members.len());
         for &(key, group) in members {
             let field = arguments
                 .iter()
@@ -201,7 +233,9 @@ pub(super) fn realization(
                 group,
             });
         }
-        overlay_members.sort_unstable_by_key(|member| member.field);
+        if overlay_members.len() > 1 {
+            overlay_members.sort_unstable_by_key(|member| member.field);
+        }
     }
     Ok(TargetLayoutRealization {
         overlay_members,
@@ -258,13 +292,49 @@ fn publish_sum_fields(
     placements: &mut Vec<TargetLayoutFieldStorage>,
     machine: MachineId,
 ) -> Checked<Vec<TargetLayoutSchemaField>> {
-    let mut ordered = fields.iter().collect::<Vec<_>>();
-    ordered.sort_unstable_by_key(|field| field.declaration_position);
-    if ordered.len() != regions.len() {
+    if fields.len() != regions.len() {
         return Err(malformed(
             machine,
             "layout payload region roster differs from its fields",
         ));
+    }
+    if fields.is_empty() {
+        return publish_fields(std::iter::empty(), coordinates, placements, machine);
+    }
+    if fields.len() == 1
+        && let Some(field) = fields.iter().next()
+    {
+        return publish_fields(
+            std::iter::once((
+                field,
+                field.schema_field,
+                AuthoredFieldStorage::Direct {
+                    byte_offset: regions[0].offset,
+                },
+            )),
+            coordinates,
+            placements,
+            machine,
+        );
+    }
+    let mut ordered = Vec::with_capacity(fields.len());
+    let mut sorted_by_pos = true;
+    let mut previous_pos = None;
+    let mut has_identity = false;
+    for field in fields.iter() {
+        if let Some(prev) = previous_pos
+            && prev > field.declaration_position
+        {
+            sorted_by_pos = false;
+        }
+        previous_pos = Some(field.declaration_position);
+        if field.identity.is_some() {
+            has_identity = true;
+        }
+        ordered.push(field);
+    }
+    if !sorted_by_pos {
+        ordered.sort_unstable_by_key(|field| field.declaration_position);
     }
     let mut pairs = ordered
         .into_iter()
@@ -279,10 +349,57 @@ fn publish_sum_fields(
             )
         })
         .collect::<Vec<_>>();
-    if fields.iter().any(|field| field.identity.is_some()) {
+    if has_identity {
         pairs.sort_unstable_by_key(|(field, _, _)| field.identity);
     }
     publish_fields(pairs, coordinates, placements, machine)
+}
+
+fn push_published_field(
+    source: &crate::source_state::PlanLaidSchemaField,
+    record_symbol: SymbolHandle,
+    storage: AuthoredFieldStorage,
+    coordinates: ScopeCoordinates<'_>,
+    arguments: &mut Vec<TargetLayoutSchemaField>,
+    placements: &mut Vec<TargetLayoutFieldStorage>,
+    machine: MachineId,
+) -> Checked<()> {
+    let record_field = field(coordinates.fields, record_symbol, machine)?;
+    arguments.push(TargetLayoutSchemaField {
+        record_field,
+        schema_field: field(coordinates.schema_fields, source.schema_field, machine)?,
+        key: source.key,
+        identity: source.identity,
+        byte_size: source.byte_size,
+        byte_alignment: source.byte_alignment,
+        kind: match source.kind {
+            crate::source_state::PlanLaidSchemaFieldKind::Scalar => {
+                TargetLayoutSchemaFieldKind::Scalar
+            }
+            crate::source_state::PlanLaidSchemaFieldKind::Nested => {
+                TargetLayoutSchemaFieldKind::Nested
+            }
+            crate::source_state::PlanLaidSchemaFieldKind::Repeated => {
+                TargetLayoutSchemaFieldKind::Repeated
+            }
+        },
+        layout_source: match source.layout_source {
+            crate::source_state::PlanLaidFieldLayoutSource::Default => {
+                TargetLayoutFieldLayoutSource::Default
+            }
+            crate::source_state::PlanLaidFieldLayoutSource::Scalar => {
+                TargetLayoutFieldLayoutSource::Scalar
+            }
+            crate::source_state::PlanLaidFieldLayoutSource::Explicit => {
+                TargetLayoutFieldLayoutSource::Explicit
+            }
+        },
+    });
+    placements.push(TargetLayoutFieldStorage {
+        field: record_field,
+        storage,
+    });
+    Ok(())
 }
 
 fn publish_fields<'a>(
@@ -299,41 +416,15 @@ fn publish_fields<'a>(
 ) -> Checked<Vec<TargetLayoutSchemaField>> {
     let mut arguments = Vec::with_capacity(coordinates.fields.len());
     for (source, record_symbol, storage) in entries {
-        let record_field = field(coordinates.fields, record_symbol, machine)?;
-        arguments.push(TargetLayoutSchemaField {
-            record_field,
-            schema_field: field(coordinates.schema_fields, source.schema_field, machine)?,
-            key: source.key,
-            identity: source.identity,
-            byte_size: source.byte_size,
-            byte_alignment: source.byte_alignment,
-            kind: match source.kind {
-                crate::source_state::PlanLaidSchemaFieldKind::Scalar => {
-                    TargetLayoutSchemaFieldKind::Scalar
-                }
-                crate::source_state::PlanLaidSchemaFieldKind::Nested => {
-                    TargetLayoutSchemaFieldKind::Nested
-                }
-                crate::source_state::PlanLaidSchemaFieldKind::Repeated => {
-                    TargetLayoutSchemaFieldKind::Repeated
-                }
-            },
-            layout_source: match source.layout_source {
-                crate::source_state::PlanLaidFieldLayoutSource::Default => {
-                    TargetLayoutFieldLayoutSource::Default
-                }
-                crate::source_state::PlanLaidFieldLayoutSource::Scalar => {
-                    TargetLayoutFieldLayoutSource::Scalar
-                }
-                crate::source_state::PlanLaidFieldLayoutSource::Explicit => {
-                    TargetLayoutFieldLayoutSource::Explicit
-                }
-            },
-        });
-        placements.push(TargetLayoutFieldStorage {
-            field: record_field,
+        push_published_field(
+            source,
+            record_symbol,
             storage,
-        });
+            coordinates,
+            &mut arguments,
+            placements,
+            machine,
+        )?;
     }
     if arguments.len() != coordinates.fields.len()
         || arguments.len() != coordinates.schema_fields.len()
