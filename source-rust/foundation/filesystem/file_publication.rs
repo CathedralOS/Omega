@@ -46,6 +46,27 @@ pub struct StagedFile {
     bytes: Vec<u8>, // Owned for post-install replay after producer buffers drop.
 }
 
+fn format_pid_tmp_suffix(process_id: u32, buffer: &mut [u8; 20]) -> &str {
+    let mut digit_bytes = [0u8; 10];
+    let mut digit_count = 0usize;
+    let mut remaining = process_id;
+    loop {
+        digit_bytes[digit_count] = b'0' + (remaining % 10) as u8;
+        digit_count += 1;
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    buffer[0] = b'.';
+    for digit_index in 0..digit_count {
+        buffer[1 + digit_index] = digit_bytes[digit_count - 1 - digit_index];
+    }
+    let suffix_start = 1 + digit_count;
+    buffer[suffix_start..suffix_start + 4].copy_from_slice(b".tmp");
+    std::str::from_utf8(&buffer[..suffix_start + 4]).expect("ASCII decimal suffix is valid UTF-8")
+}
+
 fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let parent = path
         .parent()
@@ -53,9 +74,12 @@ fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> 
     let file_name = path
         .file_name()
         .ok_or_else(|| "native publication path has no file name".to_owned())?;
-    let mut staged_name = std::ffi::OsString::from(".");
+    let mut suffix_buffer = [0u8; 20];
+    let suffix = format_pid_tmp_suffix(std::process::id(), &mut suffix_buffer);
+    let mut staged_name = std::ffi::OsString::with_capacity(1 + file_name.len() + suffix.len());
+    staged_name.push(".");
     staged_name.push(file_name);
-    staged_name.push(format!(".{}.tmp", std::process::id()));
+    staged_name.push(suffix);
     Ok(parent.join(staged_name))
 }
 
@@ -230,7 +254,9 @@ mod tests {
     fn streaming_publish_exact_file_bytes_verifies_multi_chunk_payloads() {
         let directory = TemporaryDirectory::create("streaming-publish", false).unwrap();
         let output = directory.path().join("artifact.bin");
-        let payload: Vec<u8> = (0..20_000usize).map(|i| (i % 251) as u8).collect();
+        let payload: Vec<u8> = (0..20_000usize)
+            .map(|byte_index| (byte_index % 251) as u8)
+            .collect();
         publish_exact_file_bytes(&output, &payload).unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), payload);
         assert!(verify_exact_file_contents(&output, &payload[..19_999], "mismatch").is_err());

@@ -2,6 +2,7 @@
 // host temporary root, named `omega-<purpose>-<pid>-<seq>` so kept or
 // interrupted directories are attributable to the operation that created them.
 
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,15 +16,22 @@ pub struct TemporaryDirectory {
 
 impl TemporaryDirectory {
     pub fn create(purpose: &str, keep: bool) -> io::Result<Self> {
-        let directory_builder = &mut std::fs::DirBuilder::new();
+        let mut directory_builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(directory_builder, 0o700);
+        std::os::unix::fs::DirBuilderExt::mode(&mut directory_builder, 0o700);
+        let temporary_root = std::env::temp_dir();
+        let mut candidate_name = String::with_capacity(purpose.len() + 32);
+        let _ = write!(
+            &mut candidate_name,
+            "omega-{purpose}-{}-",
+            std::process::id()
+        );
+        let prefix_length = candidate_name.len();
         loop {
             let candidate_sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-            let candidate_path = std::env::temp_dir().join(format!(
-                "omega-{purpose}-{}-{candidate_sequence}",
-                std::process::id()
-            ));
+            candidate_name.truncate(prefix_length);
+            let _ = write!(&mut candidate_name, "{candidate_sequence}");
+            let candidate_path = temporary_root.join(&candidate_name);
             match directory_builder.create(&candidate_path) {
                 Ok(()) => {
                     return Ok(Self {

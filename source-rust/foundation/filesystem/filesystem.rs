@@ -327,9 +327,9 @@ mod link_custody {
 
     pub(super) fn filesystem_handle_identity(entry: &File) -> io::Result<(u64, u64)> {
         let information = information_by_handle(entry)?;
-        let index =
+        let file_index =
             (u64::from(information.file_index_high) << 32) | u64::from(information.file_index_low);
-        Ok((u64::from(information.volume_serial_number), index))
+        Ok((u64::from(information.volume_serial_number), file_index))
     }
 
     pub(super) fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {

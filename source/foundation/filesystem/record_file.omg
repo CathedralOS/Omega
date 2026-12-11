@@ -36,16 +36,17 @@ public data BoundedReserveResult [copy] {
 
 machine scan_single_name_loop(
     path: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= path.length
+    terminates by path.length - byte_index
 {
-    match idx < path.length {
+    transition byte_index < path.length {
         true -> {
-            let b: u8 = path[idx];
-            match b == 0u8 || b == 47u8 || b == 92u8 {
+            let current_byte: u8 = path[byte_index];
+            match current_byte == 0u8 || current_byte == 47u8 || current_byte == 92u8 {
                 true -> false,
-                false -> scan_single_name_loop(path, idx + 1u64)
+                false -> scan_single_name_loop(path, byte_index + 1u64)
             }
         },
         false -> true
@@ -55,9 +56,7 @@ machine scan_single_name_loop(
 // Validate a single-component relative filename (`single_file_name`).
 public machine is_single_file_name(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match path.length == 0u64 {
         true -> false,
         false ->
@@ -108,25 +107,26 @@ public machine verify_regular_file_identity(
     path_id: FileIdentity,
     handle_id: FileIdentity
 ) -> u8 {
-    let ok: bool = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
-    match ok {
+    let matches_identity: bool = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
+    match matches_identity {
         true -> REC_FILE_OK,
         false -> REC_FILE_ERR_NOT_REGULAR
     }
 }
 
 machine bytes_equal_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    expected_bytes: @[u8],
+    actual_bytes: @[u8],
+    byte_index: u64
 ) -> bool
-    requires a.length == b.length
-    terminates?
+    requires expected_bytes.length == actual_bytes.length
+    requires byte_index <= expected_bytes.length
+    terminates by expected_bytes.length - byte_index
 {
-    match idx < a.length {
+    transition byte_index < expected_bytes.length {
         true ->
-            match a[idx] == b[idx] {
-                true -> bytes_equal_loop(a, b, idx + 1u64),
+            match expected_bytes[byte_index] == actual_bytes[byte_index] {
+                true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 1u64),
                 false -> false
             },
         false -> true
@@ -137,16 +137,14 @@ public machine verify_exact_replay_bytes(
     expected: @[u8],
     actual: @[u8],
     limits: RecordFileLimits
-) -> u8
-    terminates?
-{
-    let exp_lim: u8 = enforce_record_byte_limit(expected.length, limits);
-    match exp_lim != REC_FILE_OK {
-        true -> exp_lim,
+) -> u8 {
+    let expected_limit_status: u8 = enforce_record_byte_limit(expected.length, limits);
+    match expected_limit_status != REC_FILE_OK {
+        true -> expected_limit_status,
         false -> {
-            let act_lim: u8 = enforce_record_byte_limit(actual.length, limits);
-            match act_lim != REC_FILE_OK {
-                true -> act_lim,
+            let actual_limit_status: u8 = enforce_record_byte_limit(actual.length, limits);
+            match actual_limit_status != REC_FILE_OK {
+                true -> actual_limit_status,
                 false ->
                     match actual.length != expected.length {
                         true -> REC_FILE_ERR_CONTENTS_CHANGED,
@@ -161,83 +159,71 @@ public machine verify_exact_replay_bytes(
     }
 }
 
-machine copy_slice_at(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
+public machine copy_slice_bytes(
+    destination: @mutable [u8],
+    source: @[u8],
+    byte_index: u64
 )
-    requires dst.length == src.length
-    terminates?
+    requires destination.length == source.length
+    requires byte_index <= source.length
+    terminates by source.length - byte_index
 {
-    match idx < src.length {
+    transition byte_index < source.length {
         true -> {
-            dst[idx] = src[idx];
-            copy_slice_at(dst, src, idx + 1u64)
+            destination[byte_index] = source[byte_index];
+            copy_slice_bytes(destination, source, byte_index + 1u64)
         },
         false -> {
         }
     }
 }
 
-machine count_u64_digits_loop(
-    n: u64,
-    acc: u64
+public machine count_u64_digits(
+    value: u64,
+    digit_count: u64
 ) -> u64
-    terminates?
+    requires digit_count >= 1u64 && digit_count <= 20u64
+    ensures result >= 1u64 && result <= 20u64
+    terminates by 20u64 - digit_count
 {
-    match n >= 10u64 {
-        true ->
-            match acc < 20u64 {
-                true -> count_u64_digits_loop(n / 10u64, acc + 1u64),
-                false -> acc
-            },
-        false -> acc
+    transition value >= 10u64 && digit_count < 20u64 {
+        true -> count_u64_digits(value / 10u64, digit_count + 1u64),
+        false -> digit_count
     }
 }
 
-machine write_u64_digits_rev(
-    out: @mutable [u8],
-    n: u64,
-    pos: u64
+public machine write_u64_digits_reverse(
+    output: @mutable [u8],
+    value: u64,
+    write_index: u64
 )
-    requires pos < out.length
-    terminates?
+    requires write_index < output.length
+    terminates by write_index
 {
-    let d: u64 = n % 10u64;
-    out[pos] = (48u64 + d) as u8;
-    let next: u64 = n / 10u64;
-    match next > 0u64 {
-        true ->
-            match pos > 0u64 {
-                true -> write_u64_digits_rev(out, next, pos - 1u64),
-                false -> {
-                }
-            },
+    let digit: u64 = value % 10u64;
+    output[write_index] = (48u64 + digit) as u8;
+    let remaining: u64 = value / 10u64;
+    transition remaining > 0u64 && write_index > 0u64 {
+        true -> write_u64_digits_reverse(output, remaining, write_index - 1u64),
         false -> {
         }
     }
 }
 
-machine append_u64_decimal(
-    out: @mutable [u8],
-    offset: u64,
+public machine append_u64_decimal(
+    output: @mutable [u8],
+    write_offset: u64,
     value: u64
-) -> FormatNameResult
-    terminates?
-{
-    let digits: u64 = count_u64_digits_loop(value, 1u64);
-    match offset <= out.length {
+) -> FormatNameResult {
+    let digit_count: u64 = count_u64_digits(value, 1u64);
+    match write_offset <= output.length {
         true ->
-            match digits <= out.length - offset {
-                true ->
-                    match digits > 0u64 {
-                        true -> {
-                            let end: u64 = offset + digits;
-                            write_u64_digits_rev(@mutable out[offset..end], value, digits - 1u64);
-                            FormatNameResult { status: REC_FILE_OK, len: end }
-                        },
-                        false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
-                    },
+            match digit_count <= output.length - write_offset {
+                true -> {
+                    let end_offset: u64 = write_offset + digit_count;
+                    write_u64_digits_reverse(@mutable output[write_offset..end_offset], value, digit_count - 1u64);
+                    FormatNameResult { status: REC_FILE_OK, len: end_offset }
+                },
                 false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
             },
         false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
@@ -246,25 +232,23 @@ machine append_u64_decimal(
 
 // Format `.omega-record-stage-<pid>-<stage_id>` without heap allocation.
 public machine format_record_stage_name(
-    pid: u64,
+    process_id: u64,
     stage_id: u64,
-    out: @mutable [u8]
-) -> FormatNameResult
-    terminates?
-{
+    output: @mutable [u8]
+) -> FormatNameResult {
     let prefix: [u8; 20] = ".omega-record-stage-";
-    match out.length < 24u64 {
+    match output.length < 20u64 {
         true -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 },
         false -> {
-            copy_slice_at(@mutable out[0u64..20u64], @prefix[..], 0u64);
-            let r1: FormatNameResult = append_u64_decimal(out, 20u64, pid);
-            match r1.status != REC_FILE_OK {
-                true -> r1,
+            copy_slice_bytes(@mutable output[0u64..20u64], @prefix[..], 0u64);
+            let process_id_result: FormatNameResult = append_u64_decimal(output, 20u64, process_id);
+            match process_id_result.status != REC_FILE_OK {
+                true -> process_id_result,
                 false ->
-                    match r1.len < out.length {
+                    match process_id_result.len < output.length {
                         true -> {
-                            out[r1.len] = 45u8;
-                            append_u64_decimal(out, r1.len + 1u64, stage_id)
+                            output[process_id_result.len] = 45u8;
+                            append_u64_decimal(output, process_id_result.len + 1u64, stage_id)
                         },
                         false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
                     }

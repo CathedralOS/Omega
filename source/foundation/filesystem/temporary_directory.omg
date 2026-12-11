@@ -1,0 +1,62 @@
+// Per-invocation scratch directory naming (`omega-<purpose>-<pid>-<seq>`).
+// Mirrors `source-rust/foundation/filesystem/temporary_directory.rs` 1:1.
+
+use record_file.omg as rf;
+
+public const TEMP_DIR_OK: u8 = 0u8;
+public const TEMP_DIR_ERR_INVALID_PURPOSE: u8 = 1u8;
+public const TEMP_DIR_ERR_CAPACITY: u8 = 2u8;
+
+machine write_temporary_directory_name_checked(
+    purpose: @[u8],
+    process_id: u64,
+    process_id_digits: u64,
+    sequence_number: u64,
+    sequence_digits: u64,
+    output: @mutable [u8]
+) -> |rf|::FormatNameResult
+    requires purpose.length <= 1048576u64
+    requires process_id_digits >= 1u64 && process_id_digits <= 20u64
+    requires sequence_digits >= 1u64 && sequence_digits <= 20u64
+{
+    let purpose_end: u64 = 6u64 + purpose.length;
+    let process_id_start: u64 = purpose_end + 1u64;
+    let process_id_end: u64 = process_id_start + process_id_digits;
+    let sequence_start: u64 = process_id_end + 1u64;
+    let total_length: u64 = sequence_start + sequence_digits;
+    match total_length <= output.length {
+        false -> |rf|::FormatNameResult { status: TEMP_DIR_ERR_CAPACITY, len: 0u64 },
+        true -> {
+            let prefix: [u8; 6] = "omega-";
+            let dash: [u8; 1] = "-";
+            |rf|::copy_slice_bytes(@mutable output[0u64..6u64], @prefix[..], 0u64);
+            |rf|::copy_slice_bytes(@mutable output[6u64..purpose_end], purpose, 0u64);
+            |rf|::copy_slice_bytes(@mutable output[purpose_end..process_id_start], @dash[..], 0u64);
+            |rf|::write_u64_digits_reverse(@mutable output[process_id_start..process_id_end], process_id, process_id_digits - 1u64);
+            |rf|::copy_slice_bytes(@mutable output[process_id_end..sequence_start], @dash[..], 0u64);
+            |rf|::write_u64_digits_reverse(@mutable output[sequence_start..total_length], sequence_number, sequence_digits - 1u64);
+            |rf|::FormatNameResult { status: TEMP_DIR_OK, len: total_length }
+        }
+    }
+}
+
+// Format `omega-<purpose>-<pid>-<seq>` without heap allocation.
+public machine format_temporary_directory_name(
+    purpose: @[u8],
+    process_id: u64,
+    sequence_number: u64,
+    output: @mutable [u8]
+) -> |rf|::FormatNameResult {
+    match |rf|::is_single_file_name(purpose) {
+        false -> |rf|::FormatNameResult { status: TEMP_DIR_ERR_INVALID_PURPOSE, len: 0u64 },
+        true ->
+            match purpose.length <= 1048576u64 {
+                false -> |rf|::FormatNameResult { status: TEMP_DIR_ERR_CAPACITY, len: 0u64 },
+                true -> {
+                    let process_id_digits: u64 = |rf|::count_u64_digits(process_id, 1u64);
+                    let sequence_digits: u64 = |rf|::count_u64_digits(sequence_number, 1u64);
+                    write_temporary_directory_name_checked(purpose, process_id, process_id_digits, sequence_number, sequence_digits, output)
+                }
+            }
+    }
+}
