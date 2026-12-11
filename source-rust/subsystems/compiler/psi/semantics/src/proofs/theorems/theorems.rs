@@ -107,8 +107,9 @@ pub fn contract_subjects(
         }
         subjects.push((formal.id, formal.scalar_type));
     }
-    let is_sum = |place: PlaceId| contract.data_subjects.iter().any(|s| s.place == place);
     let context = contract_context(contract)?;
+    let data_subject_count = contract.data_subjects.len() as u64;
+    let is_sum = |place: PlaceId| place.get() <= data_subject_count;
     let mut pending: Vec<_> = contract.requires.iter().chain(&contract.ensures).collect();
     while let Some(clause) = pending.pop() {
         context
@@ -216,9 +217,7 @@ pub fn parameter(
         return Err("logical parameter is declared more than once");
     }
     let machine = module
-        .machines
-        .iter()
-        .find(|machine| machine.id == owner)
+        .machine(owner)
         .ok_or("logical parameter has no owning machine")?;
     let formal = machine
         .contract
@@ -251,7 +250,25 @@ fn returns_with_operations(
             .iter()
             .all(|action| !matches!(action, Cleanup::InvokeOwned(_)))
     };
-    let position = |id| machine.blocks.iter().position(|block| block.id == id);
+    let sorted_block_positions = if machine.blocks.len() > 8 {
+        let mut entries: Vec<_> = machine
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(at, block)| (block.id, at))
+            .collect();
+        entries.sort_unstable_by_key(|(id, _)| *id);
+        Some(entries)
+    } else {
+        None
+    };
+    let position = |id| match sorted_block_positions.as_deref() {
+        Some(entries) => entries
+            .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
+            .ok()
+            .map(|index| entries[index].1),
+        None => machine.blocks.iter().position(|block| block.id == id),
+    };
     machine
         .blocks
         .first()
@@ -264,8 +281,8 @@ fn returns_with_operations(
                         cleanup_actions,
                         ..
                     } => {
-                        position(*target).is_some_and(|target| target > at)
-                            && passive(cleanup_actions)
+                        passive(cleanup_actions)
+                            && position(*target).is_some_and(|target| target > at)
                     }
                     Terminator::ReturnUnit {
                         cleanup_actions, ..
@@ -501,25 +518,47 @@ pub fn application<'a>(
             return Err("logical subject is not a fixed scalar of its declared carrier");
         }
     }
-    let mut incoming = machine
-        .blocks
-        .iter()
-        .flat_map(|block| block.terminator.successor_edges())
-        .filter(|(_, target)| *target == application.successor);
-    if incoming.next() != Some((application.edge, application.successor))
-        || incoming.next().is_some()
-        || application.successor == machine.entry
-    {
+    if application.successor == machine.entry {
         return Err("logical successor has another incoming path");
     }
-    let mut source = machine.blocks.iter().filter(|block| {
-        matches!(&block.terminator, Terminator::Jump {
-            edge, target, arguments, erased_arguments, erased_proof_arguments, structural_arguments, ..
-        } if *edge == application.edge && *target == application.successor
-            && arguments.is_empty() && erased_arguments.is_empty() && erased_proof_arguments.is_empty()
-            && structural_arguments.is_empty())
-    });
-    if source.next().is_none() || source.next().is_some() {
+    let mut incoming_count = 0usize;
+    let mut incoming_edge = None;
+    let mut ordinary_jump_sources = 0usize;
+    for block in &machine.blocks {
+        for (edge, target) in block.terminator.successor_edges() {
+            if target == application.successor {
+                incoming_count += 1;
+                if incoming_count == 1 {
+                    incoming_edge = Some(edge);
+                } else {
+                    return Err("logical successor has another incoming path");
+                }
+            }
+        }
+        if matches!(
+            &block.terminator,
+            Terminator::Jump {
+                edge,
+                target,
+                arguments,
+                erased_arguments,
+                erased_proof_arguments,
+                structural_arguments,
+                ..
+            } if *edge == application.edge
+                && *target == application.successor
+                && arguments.is_empty()
+                && erased_arguments.is_empty()
+                && erased_proof_arguments.is_empty()
+                && structural_arguments.is_empty()
+        ) {
+            ordinary_jump_sources += 1;
+        }
+    }
+    if incoming_count != 1 || incoming_edge != Some(application.edge) {
+        return Err("logical successor has another incoming path");
+    }
+    if ordinary_jump_sources != 1 {
         return Err("logical application has no unique ordinary continuation edge");
     }
     Ok(formal)
@@ -534,6 +573,16 @@ struct Subjects<'a> {
 impl Subjects<'_> {
     /// The applying machine's place given the contract's sum subject.
     fn sum(&self, root: PlaceId) -> Result<PlaceId, &'static str> {
+        if let Ok(position) = usize::try_from(root.get() - 1)
+            && self
+                .contract
+                .data_subjects
+                .get(position)
+                .is_some_and(|subject| subject.place == root)
+            && let Some(&place) = self.sums.get(position)
+        {
+            return Ok(place);
+        }
         self.contract
             .data_subjects
             .iter()
@@ -813,6 +862,9 @@ fn weaken_closed_proof(
     mut proof: terminal_psi::ProofNode,
     ambient: usize,
 ) -> Result<terminal_psi::ProofNode, &'static str> {
+    if ambient == 0 {
+        return Ok(proof);
+    }
     use terminal_psi::ProofRule as R;
     let mut pending = vec![&mut proof];
     while let Some(node) = pending.pop() {

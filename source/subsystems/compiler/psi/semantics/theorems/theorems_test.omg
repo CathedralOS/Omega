@@ -1,0 +1,227 @@
+use theorems.omg as thm;
+
+public trait TheoremsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contract_subjects_and_parameter_lookup()
+    satisfies TheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let params: [|thm|::ScalarFormalSpec; 2] = [
+        |thm|::ScalarFormalSpec {
+            id: 1u64,
+            scalar_kind: |thm|::SCALAR_FIXED_INT,
+            scalar_type_id: 10u32,
+            qualifications: 0u32
+        },
+        |thm|::ScalarFormalSpec {
+            id: 2u64,
+            scalar_kind: |thm|::SCALAR_BOOLEAN,
+            scalar_type_id: 11u32,
+            qualifications: 0u32
+        }
+    ];
+    let bad_params: [|thm|::ScalarFormalSpec; 1] = [|thm|::ScalarFormalSpec { id: 1u64, scalar_kind: |thm|::SCALAR_UNBOUNDED_INT, scalar_type_id: 12u32, qualifications: 0u32 }];
+    let sums: [|thm|::DataSubjectSpec; 2] = [
+        |thm|::DataSubjectSpec { place: 1u64, structural_type: 100u32 },
+        |thm|::DataSubjectSpec { place: 2u64, structural_type: 101u32 }
+    ];
+    let bad_sums: [|thm|::DataSubjectSpec; 2] = [
+        |thm|::DataSubjectSpec { place: 1u64, structural_type: 100u32 },
+        |thm|::DataSubjectSpec { place: 3u64, structural_type: 101u32 }
+    ];
+    let good_clauses: [|thm|::ClauseSpec; 3] = [
+        |thm|::ClauseSpec {
+            kind: |thm|::CLAUSE_SCALAR_ATOMIC,
+            root_a: 0u64,
+            path_empty_a: true,
+            root_b: 0u64,
+            path_empty_b: true,
+            pair_both_structural_inputs: false
+        },
+        |thm|::ClauseSpec {
+            kind: |thm|::CLAUSE_CASE_MEMBERSHIP,
+            root_a: 2u64,
+            path_empty_a: true,
+            root_b: 0u64,
+            path_empty_b: true,
+            pair_both_structural_inputs: false
+        },
+        |thm|::ClauseSpec {
+            kind: |thm|::CLAUSE_DECL_IDENTITY,
+            root_a: 1u64,
+            path_empty_a: true,
+            root_b: 2u64,
+            path_empty_b: true,
+            pair_both_structural_inputs: true
+        }
+    ];
+    let bad_clauses: [|thm|::ClauseSpec; 1] = [|thm|::ClauseSpec { kind: |thm|::CLAUSE_CASE_MEMBERSHIP, root_a: 3u64, path_empty_a: true, root_b: 0u64, path_empty_b: true, pair_both_structural_inputs: false }];
+    let nested_ok: [u64; 1] = [0u64];
+    let nested_bad: [u64; 1] = [1u64];
+
+    assert_true(|thm|::validate_contract_subjects(@params[..], @sums[..], @good_clauses[..], @nested_ok[..]) == |thm|::ERR_OK);
+    assert_true(|thm|::validate_contract_subjects(@bad_params[..], @sums[..], @good_clauses[..], @nested_ok[..]) == |thm|::ERR_SCALAR_CARRIER);
+    assert_true(|thm|::validate_contract_subjects(@params[..], @bad_sums[..], @good_clauses[..], @nested_ok[..]) == |thm|::ERR_SUM_TELESCOPE);
+    assert_true(|thm|::validate_contract_subjects(@params[..], @sums[..], @bad_clauses[..], @nested_ok[..]) == |thm|::ERR_CLAUSE_VOCAB);
+    assert_true(|thm|::validate_contract_subjects(@params[..], @sums[..], @good_clauses[..], @nested_bad[..]) == |thm|::ERR_NESTED_PROOF_PARAMS);
+
+    let rows: [|thm|::TheoremParamRow; 3] = [
+        |thm|::TheoremParamRow { machine_id: 7u64, proof_position: 0u32, contract_id: 42u32 },
+        |thm|::TheoremParamRow { machine_id: 7u64, proof_position: 1u32, contract_id: 43u32 },
+        |thm|::TheoremParamRow { machine_id: 7u64, proof_position: 1u32, contract_id: 44u32 }
+    ];
+    let erased: [u8; 2] = [|thm|::FORMAL_SOURCE_GENERIC, |thm|::FORMAL_SOURCE_OTHER];
+    let p_ok: |thm|::LookupResult = |thm|::find_unique_parameter(@rows[..], 7u64, 0u32, @erased[..]);
+    let p_dup: |thm|::LookupResult = |thm|::find_unique_parameter(@rows[..], 7u64, 1u32, @erased[..]);
+    let p_miss: |thm|::LookupResult = |thm|::find_unique_parameter(@rows[..], 9u64, 0u32, @erased[..]);
+
+    assert_true(p_ok.status == |thm|::ERR_OK && p_ok.value == 42u64);
+    assert_true(p_dup.status == |thm|::ERR_PARAM_DUPLICATE);
+    assert_true(p_miss.status == |thm|::ERR_PARAM_MISSING);
+}
+
+public machine test_returns_application_subjects_and_citations()
+    satisfies TheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocks_ok: [|thm|::BlockSpec; 2] = [
+        |thm|::BlockSpec {
+            id: 10u64,
+            op_start: 0u64,
+            op_len: 1u64,
+            term_kind: |thm|::TERM_JUMP,
+            jump_edge: 100u64,
+            jump_target: 20u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        },
+        |thm|::BlockSpec {
+            id: 20u64,
+            op_start: 1u64,
+            op_len: 0u64,
+            term_kind: |thm|::TERM_RETURN_UNIT,
+            jump_edge: 0u64,
+            jump_target: 0u64,
+            jump_args_empty: true,
+            cleanup_invokes_owned: false,
+            cleanup_empty: true,
+            extra_target_present: false,
+            extra_target_edge: 0u64,
+            extra_target_block: 0u64
+        }
+    ];
+    let ops: [u8; 1] = [|thm|::OP_SCALAR_LEAF];
+    assert_true(!|thm|::machine_returns_with_operations(@blocks_ok[..], @ops[..], 10u64, false));
+    assert_true(|thm|::machine_returns_with_operations(@blocks_ok[..], @ops[..], 10u64, true));
+
+    let empty_block: [|thm|::BlockSpec; 1] = [|thm|::BlockSpec { id: 1u64, op_start: 0u64, op_len: 0u64, term_kind: |thm|::TERM_RETURN_UNIT, jump_edge: 0u64, jump_target: 0u64, jump_args_empty: true, cleanup_invokes_owned: false, cleanup_empty: true, extra_target_present: false, extra_target_edge: 0u64, extra_target_block: 0u64 }];
+    assert_true(|thm|::machine_does_no_work(@empty_block[..], 1u64));
+
+    assert_true(|thm|::validate_named_contract(|thm|::NamedContractFlags {
+        owner_machine: 1u64,
+        named_machine: 2u64,
+        result_is_unit: true,
+        has_structural_params: true,
+        has_erased_scalar_formals: false,
+        has_erased_proof_formals: false,
+        has_crash_routes: false,
+        has_reach_or_suspend_or_block: false,
+        has_outcome_or_membership_clauses: false,
+        does_no_work: false,
+        returns_without_running: true
+    }) == |thm|::ERR_OK);
+    assert_true(|thm|::validate_named_contract(|thm|::NamedContractFlags {
+        owner_machine: 2u64,
+        named_machine: 2u64,
+        result_is_unit: true,
+        has_structural_params: false,
+        has_erased_scalar_formals: false,
+        has_erased_proof_formals: false,
+        has_crash_routes: false,
+        has_reach_or_suspend_or_block: false,
+        has_outcome_or_membership_clauses: false,
+        does_no_work: true,
+        returns_without_running: true
+    }) == |thm|::ERR_NAMED_SELF);
+
+    let hdr: |thm|::AppHeaderSpec = |thm|::AppHeaderSpec {
+        app_machine: 5u64,
+        owner_machine: 5u64,
+        entry_block: 10u64,
+        edge: 100u64,
+        successor: 20u64,
+        requirement_count: 1u64,
+        formal_require_count: 1u64,
+        instantiation_count: 0u64,
+        formal_proof_param_count: 0u64
+    };
+    let s_args: [|thm|::ScalarArgSpec; 1] = [|thm|::ScalarArgSpec { kind: |thm|::ARG_FIXED_SCALAR, scalar_type_id: 7u32 }];
+    let s_formals: [|thm|::ScalarFormalSpec; 1] = [|thm|::ScalarFormalSpec { id: 1u64, scalar_kind: |thm|::SCALAR_FIXED_INT, scalar_type_id: 7u32, qualifications: 0u32 }];
+    let d_args: [u64; 1] = [50u64];
+    let d_subjects: [|thm|::DataSubjectSpec; 1] = [|thm|::DataSubjectSpec { place: 1u64, structural_type: 99u32 }];
+    let m_places: [|thm|::MachinePlaceSpec; 1] = [|thm|::MachinePlaceSpec { place: 50u64, kind: |thm|::PLACE_OP_RESULT, structural_type: 99u32 }];
+    assert_true(|thm|::validate_theorem_application(hdr, @s_args[..], @s_formals[..], @d_args[..], @d_subjects[..], @m_places[..], @blocks_ok[..]) == |thm|::ERR_OK);
+
+    let actual_types: [u32; 1] = [7u32];
+    let val_res: |thm|::LookupResult = |thm|::resolve_subject_value(@s_formals[..], @actual_types[..], 1u64, 7u32);
+    let sum_res: |thm|::LookupResult = |thm|::resolve_subject_sum(@d_subjects[..], @d_args[..], 1u64);
+    assert_true(val_res.status == 0u32 && val_res.value == 0u64);
+    assert_true(sum_res.status == 0u32 && sum_res.value == 50u64);
+
+    assert_true(|thm|::validate_citation_header(|thm|::CitationFlags {
+        returns_after_logical_calls: true,
+        erased_proof_formal_count: 1u64,
+        all_erased_proof_formals_generic: true,
+        supplied_formal_count: 1u64,
+        expected_proof_param_count: 0u64,
+        instantiated: 1u64,
+        formals_match_expected: false,
+        result_is_unit: true,
+        has_disallowed_contract_extras: false
+    }) == |thm|::ERR_OK);
+    let derivs: [|thm|::DerivationHeader; 3] = [
+        |thm|::DerivationHeader {
+            identity: 1u64,
+            proof_system_marker: |thm|::PROOF_SYSTEM_CURRENT
+        },
+        |thm|::DerivationHeader {
+            identity: 2u64,
+            proof_system_marker: |thm|::PROOF_SYSTEM_CURRENT
+        },
+        |thm|::DerivationHeader {
+            identity: 3u64,
+            proof_system_marker: |thm|::PROOF_SYSTEM_CURRENT
+        }
+    ];
+    assert_true(|thm|::validate_citation_derivations(@derivs[..]) == |thm|::ERR_OK);
+
+    mutable indices: [u64; 2] = [0u64, 3u64];
+    assert_true(|thm|::weaken_assumption_indices(@mutable indices[..], 0u64));
+    assert_true(|thm|::weaken_assumption_indices(@mutable indices[..], 2u64));
+    assert_true(indices[0u64] == 2u64 && indices[1u64] == 5u64);
+}
