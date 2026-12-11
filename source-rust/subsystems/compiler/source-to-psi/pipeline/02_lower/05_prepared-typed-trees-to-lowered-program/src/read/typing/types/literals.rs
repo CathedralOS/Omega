@@ -63,23 +63,53 @@ impl Program<'_> {
     /// (`anonymous_value`). Its partner in a binary operation is therefore
     /// read first.
     pub(in crate::read) fn wholly_anonymous(&self, expression: ExpressionHandle) -> bool {
+        if !expression.is_valid() {
+            return false;
+        }
         let table = &self.typed.expression_table;
-        let mut pending = vec![expression];
-        while let Some(expression) = pending.pop() {
+        let (first_left, first_right) = match table.expression(expression) {
+            ExpressionNode::Integer(literal) if literal.landing().is_none() => return true,
+            ExpressionNode::Float(literal) if literal.landing().is_none() => return true,
+            // A suffixed operator has no anonymous meaning
+            // (numeric_values.md, "Policy operators": "A wholly
+            // anonymous tree rejects"), so a tree holding one is read
+            // operator by operator and refused there.
+            ExpressionNode::Binary(binary)
+                if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact =>
+            {
+                (binary.left, binary.right)
+            }
+            _ => return false,
+        };
+        let mut inline_stack = [ExpressionHandle::invalid(); 16];
+        inline_stack[0] = first_left;
+        inline_stack[1] = first_right;
+        let mut inline_len = 2usize;
+        let mut overflow: Vec<ExpressionHandle> = Vec::new();
+        while let Some(expression) = overflow.pop().or_else(|| {
+            if inline_len > 0 {
+                inline_len -= 1;
+                Some(inline_stack[inline_len])
+            } else {
+                None
+            }
+        }) {
             if !expression.is_valid() {
                 return false;
             }
             match table.expression(expression) {
                 ExpressionNode::Integer(literal) if literal.landing().is_none() => {}
                 ExpressionNode::Float(literal) if literal.landing().is_none() => {}
-                // A suffixed operator has no anonymous meaning
-                // (numeric_values.md, "Policy operators": "A wholly
-                // anonymous tree rejects"), so a tree holding one is read
-                // operator by operator and refused there.
                 ExpressionNode::Binary(binary)
                     if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact =>
                 {
-                    pending.extend([binary.left, binary.right]);
+                    if inline_len + 2 <= inline_stack.len() && overflow.is_empty() {
+                        inline_stack[inline_len] = binary.left;
+                        inline_stack[inline_len + 1] = binary.right;
+                        inline_len += 2;
+                    } else {
+                        overflow.extend([binary.left, binary.right]);
+                    }
                 }
                 _ => return false,
             }
@@ -171,19 +201,16 @@ impl Program<'_> {
                 ),
             });
         };
-        let destination = format!(
-            "`{}`",
-            crate::read::rejections::scalar_named(ScalarType::Integer(integer))
-        );
         // numeric_values.md, "Fractional-intermediate diagnostics": "Integer
         // landing of a fractional final value rejects with its exact value and
         // destination type."
         let Some(value) = evaluated.value.to_integer_exact() else {
+            let destination = crate::read::rejections::scalar_named(ScalarType::Integer(integer));
             return Err(crate::reject(
                 id,
                 at(expression),
                 format!(
-                    "this anonymous calculation has the exact value {} and lands in {destination}, which holds only integers; typing a computational integer operand asks for integer quotient, typing only the destination does not",
+                    "this anonymous calculation has the exact value {} and lands in `{destination}`, which holds only integers; typing a computational integer operand asks for integer quotient, typing only the destination does not",
                     evaluated.value
                 ),
             ));
@@ -193,11 +220,12 @@ impl Program<'_> {
         // diagnostic identifies that origin: `(7 / 2) * 2` is 7, but lands
         // only through an `as`.
         if evaluated.fractional_origin.is_valid() && landing == AnonymousLanding::Implicit {
+            let destination = crate::read::rejections::scalar_named(ScalarType::Integer(integer));
             return Err(crate::reject(
                 id,
                 at(evaluated.fractional_origin),
                 format!(
-                    "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in {destination} without `as`: write `as` around the whole calculation to land its exact value, or type an operand if integer arithmetic was intended"
+                    "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in `{destination}` without `as`: write `as` around the whole calculation to land its exact value, or type an operand if integer arithmetic was intended"
                 ),
             ));
         }
