@@ -30,6 +30,7 @@ impl Program<'_> {
             return None;
         }
         if matches!(scope, Scope::Own)
+            && !self.scope.is_empty()
             && let Some(machine) = self.typed.machine_by_symbol(self.lifetime_owner)
         {
             // Only the generic body's own, already formed structural
@@ -366,6 +367,9 @@ impl Program<'_> {
                 Some(TypeTruth::Known(*value))
             }
             ExpressionNode::Name(path) if matches!(scope, Scope::Own) => {
+                if self.static_truths.is_empty() {
+                    return None;
+                }
                 let resolved = path.resolved_symbol()?;
                 if table.name_path_members(path.members).len() != 1 {
                     return None;
