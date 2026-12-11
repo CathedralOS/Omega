@@ -1,0 +1,99 @@
+use stack_demand.omg as sd;
+
+public trait StackDemandTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_local_stack_extent_derivation()
+    satisfies StackDemandTests::run
+    crashes? Trap
+{
+    let settlements: [|sd|::BoundarySettlementSummary; 2] = [
+        |sd|::BoundarySettlementSummary {
+            machine_id: 10u64,
+            is_hosted_exit_process_i32: true,
+            code_offset: 0u64,
+            byte_count: 14u64
+        },
+        |sd|::BoundarySettlementSummary {
+            machine_id: 20u64,
+            is_hosted_exit_process_i32: true,
+            code_offset: 4u64,
+            byte_count: 14u64
+        }
+    ];
+
+    // Unit + scalar both present -> conflicting.
+    let conf: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(true, 32u64, true, 16u64, 10u64, 14u64, @settlements[..]);
+    assert_true(conf.kind == |sd|::EXTENT_CONFLICTING);
+
+    // Unit only -> finite(32).
+    let unit: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(true, 32u64, false, 0u64, 10u64, 14u64, @settlements[..]);
+    assert_true(unit.kind == |sd|::EXTENT_FINITE && unit.peak_bytes == 32u64);
+
+    // Stackless HostedExitProcessI32 matching exact function span -> finite(0).
+    let exit_ok: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(false, 0u64, false, 0u64, 10u64, 14u64, @settlements[..]);
+    assert_true(exit_ok.kind == |sd|::EXTENT_FINITE && exit_ok.peak_bytes == 0u64);
+
+    // Non-zero code_offset settlement -> unaccounted.
+    let exit_bad_off: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(false, 0u64, false, 0u64, 20u64, 14u64, @settlements[..]);
+    assert_true(exit_bad_off.kind == |sd|::EXTENT_UNACCOUNTED);
+}
+
+public machine test_canonical_stack_program_check()
+    satisfies StackDemandTests::run
+    crashes? Trap
+{
+    let funcs_ok: [|sd|::StackFunctionRow; 2] = [
+        |sd|::StackFunctionRow {
+            machine_id: 1u64,
+            extent_kind: |sd|::EXTENT_FINITE,
+            extent_peak_bytes: 32u64,
+            calls_start: 0u64,
+            calls_len: 2u64,
+            foreign_start: 0u64,
+            foreign_len: 1u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 5u64,
+            extent_kind: |sd|::EXTENT_FINITE,
+            extent_peak_bytes: 16u64,
+            calls_start: 2u64,
+            calls_len: 0u64,
+            foreign_start: 1u64,
+            foreign_len: 1u64
+        }
+    ];
+    let calls_ok: [|sd|::StackCallRow; 2] = [
+        |sd|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 16u64 },
+        |sd|::StackCallRow { owner_id: 1u64, target_id: 5u64, caller_live_bytes: 32u64 }
+    ];
+    let foreign_ok: [|sd|::ForeignStackCallRow; 2] = [
+        |sd|::ForeignStackCallRow { owner_id: 2u64, caller_live_bytes: 16u64, extent_tag: 0u64 },
+        |sd|::ForeignStackCallRow { owner_id: 9u64, caller_live_bytes: 16u64, extent_tag: 1u64 }
+    ];
+    assert_true(|sd|::is_canonical_stack_program(@funcs_ok[..], @calls_ok[..], @foreign_ok[..]));
+
+    // Unsorted calls inside function 0 returns false (triggers clone+sort fallback in Rust).
+    let calls_unsorted: [|sd|::StackCallRow; 2] = [calls_ok[1], calls_ok[0]];
+    assert_true(!|sd|::is_canonical_stack_program(@funcs_ok[..], @calls_unsorted[..], @foreign_ok[..]));
+
+    // Unsorted functions returns false.
+    let funcs_unsorted: [|sd|::StackFunctionRow; 2] = [funcs_ok[1], funcs_ok[0]];
+    assert_true(!|sd|::is_canonical_stack_program(@funcs_unsorted[..], @calls_ok[..], @foreign_ok[..]));
+}

@@ -1,0 +1,230 @@
+// Physical stack-fact local extent derivation and canonical program validation.
+// 1:1 port of image-emission/src/object_artifact/stack_demand.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const EXTENT_FINITE: u64 = 0u64;
+public const EXTENT_CONFLICTING: u64 = 1u64;
+public const EXTENT_UNACCOUNTED: u64 = 2u64;
+
+public data LocalStackExtent [copy] {
+    kind: u64;
+    peak_bytes: u64;
+}
+
+public data BoundarySettlementSummary [copy] {
+    machine_id: u64;
+    is_hosted_exit_process_i32: bool;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data StackFunctionRow [copy] {
+    machine_id: u64;
+    extent_kind: u64;
+    extent_peak_bytes: u64;
+    calls_start: u64;
+    calls_len: u64;
+    foreign_start: u64;
+    foreign_len: u64;
+}
+
+public data StackCallRow [copy] {
+    owner_id: u64;
+    target_id: u64;
+    caller_live_bytes: u64;
+}
+
+public data ForeignStackCallRow [copy] {
+    owner_id: u64;
+    caller_live_bytes: u64;
+    extent_tag: u64;
+}
+
+data SettlementScan [copy] {
+    match_count: u64;
+    stackless_ok: bool;
+}
+
+machine scan_settlements_loop(
+    machine_id: u64,
+    function_byte_count: u64,
+    settlements: @[BoundarySettlementSummary],
+    index: u64,
+    state: SettlementScan
+) -> SettlementScan
+    requires index <= settlements.length
+    terminates by settlements.length - index
+{
+    match state.match_count >= 2u64 || index >= settlements.length {
+        true -> state,
+        false -> {
+            let row: BoundarySettlementSummary = settlements[index];
+            match row.machine_id != machine_id {
+                true -> scan_settlements_loop(machine_id, function_byte_count, settlements, index + 1u64, state),
+                false -> {
+                    let ok_here: bool = row.is_hosted_exit_process_i32 && row.code_offset == 0u64 && row.byte_count == function_byte_count;
+                    let next_count: u64 = state.match_count + 1u64;
+                    let next_ok: bool = next_count == 1u64 && ok_here;
+                    scan_settlements_loop(
+                        machine_id,
+                        function_byte_count,
+                        settlements,
+                        index + 1u64,
+                        SettlementScan { match_count: next_count, stackless_ok: next_ok }
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine derive_local_stack_extent(
+    has_unit_stack: bool,
+    unit_peak_bytes: u64,
+    has_scalar_stack: bool,
+    scalar_peak_bytes: u64,
+    machine_id: u64,
+    function_byte_count: u64,
+    settlements: @[BoundarySettlementSummary]
+) -> LocalStackExtent {
+    match has_unit_stack && has_scalar_stack {
+        true -> LocalStackExtent { kind: EXTENT_CONFLICTING, peak_bytes: 0u64 },
+        false ->
+            match has_unit_stack {
+                true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: unit_peak_bytes },
+                false ->
+                    match has_scalar_stack {
+                        true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: scalar_peak_bytes },
+                        false -> {
+                            let scan: SettlementScan = scan_settlements_loop(
+                                machine_id,
+                                function_byte_count,
+                                settlements,
+                                0u64,
+                                SettlementScan { match_count: 0u64, stackless_ok: false }
+                            );
+                            match scan.match_count == 1u64 && scan.stackless_ok {
+                                true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: 0u64 },
+                                false -> LocalStackExtent { kind: EXTENT_UNACCOUNTED, peak_bytes: 0u64 }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine call_le(
+    a: StackCallRow,
+    b: StackCallRow
+) -> bool {
+    a.owner_id < b.owner_id || (a.owner_id == b.owner_id && (a.target_id < b.target_id || (a.target_id == b.target_id && a.caller_live_bytes <= b.caller_live_bytes)))
+}
+
+machine calls_sorted_range_loop(
+    calls: @[StackCallRow],
+    start: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires start <= index
+    requires index <= end
+    requires end <= calls.length
+    terminates by end - index
+{
+    match index >= end {
+        true -> true,
+        false ->
+            match index == start {
+                true -> calls_sorted_range_loop(calls, start, end, index + 1u64),
+                false ->
+                    match call_le(calls[index - 1u64], calls[index]) {
+                        false -> false,
+                        true -> calls_sorted_range_loop(calls, start, end, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine foreign_sorted_range_loop(
+    foreign_calls: @[ForeignStackCallRow],
+    start: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires start <= index
+    requires index <= end
+    requires end <= foreign_calls.length
+    terminates by end - index
+{
+    match index >= end {
+        true -> true,
+        false ->
+            match index == start {
+                true -> foreign_sorted_range_loop(foreign_calls, start, end, index + 1u64),
+                false ->
+                    match foreign_calls[index - 1u64].owner_id <= foreign_calls[index].owner_id {
+                        false -> false,
+                        true -> foreign_sorted_range_loop(foreign_calls, start, end, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine functions_canonical_loop(
+    functions: @[StackFunctionRow],
+    calls: @[StackCallRow],
+    foreign_calls: @[ForeignStackCallRow],
+    index: u64
+) -> bool
+    requires index <= functions.length
+    terminates by functions.length - index
+{
+    match index >= functions.length {
+        true -> true,
+        false -> {
+            let cur: StackFunctionRow = functions[index];
+            let order_ok: bool = match index == 0u64 {
+                true -> true,
+                false -> functions[index - 1u64].machine_id <= cur.machine_id
+            };
+            match !order_ok {
+                true -> false,
+                false -> {
+                    let c_start: u64 = cur.calls_start;
+                    let c_len: u64 = cur.calls_len;
+                    let f_start: u64 = cur.foreign_start;
+                    let f_len: u64 = cur.foreign_len;
+                    match c_len > MAX_U64 - c_start || f_len > MAX_U64 - f_start {
+                        true -> false,
+                        false -> {
+                            let c_end: u64 = c_start + c_len;
+                            let f_end: u64 = f_start + f_len;
+                            match c_end > calls.length || f_end > foreign_calls.length {
+                                true -> false,
+                                false ->
+                                    match calls_sorted_range_loop(calls, c_start, c_end, c_start) && foreign_sorted_range_loop(
+                                            foreign_calls,
+                                            f_start,
+                                            f_end,
+                                            f_start
+                                        ) {
+                                        false -> false,
+                                        true -> functions_canonical_loop(functions, calls, foreign_calls, index + 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_canonical_stack_program(
+    functions: @[StackFunctionRow],
+    calls: @[StackCallRow],
+    foreign_calls: @[ForeignStackCallRow]
+) -> bool {
+    functions_canonical_loop(functions, calls, foreign_calls, 0u64)
+}

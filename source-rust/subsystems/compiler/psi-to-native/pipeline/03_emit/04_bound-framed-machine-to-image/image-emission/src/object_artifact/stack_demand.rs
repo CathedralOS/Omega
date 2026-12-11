@@ -81,22 +81,53 @@ fn describe(artifact: &ObjectArtifact, entry: MachineId, entry_cost: u64) -> Cal
     }
 }
 
-pub(crate) fn validate_carried_stack_facts(artifact: &ObjectArtifact) -> bool {
-    let canonical = |mut program: PhysicalStackProgram| {
+fn is_canonical_stack_program(program: &PhysicalStackProgram) -> bool {
+    program
+        .functions
+        .is_sorted_by_key(|function| function.machine)
+        && program.functions.iter().all(|function| {
+            function
+                .calls
+                .is_sorted_by_key(|call| (call.owner, call.target, call.caller_live_bytes))
+                && function.foreign_calls.is_sorted_by_key(|call| call.owner)
+        })
+}
+
+fn canonicalize_stack_program(mut program: PhysicalStackProgram) -> PhysicalStackProgram {
+    if !program
+        .functions
+        .is_sorted_by_key(|function| function.machine)
+    {
         program
             .functions
             .sort_unstable_by_key(|function| function.machine);
-        for function in &mut program.functions {
+    }
+    for function in &mut program.functions {
+        if !function
+            .calls
+            .is_sorted_by_key(|call| (call.owner, call.target, call.caller_live_bytes))
+        {
             function
                 .calls
                 .sort_unstable_by_key(|call| (call.owner, call.target, call.caller_live_bytes));
+        }
+        if !function.foreign_calls.is_sorted_by_key(|call| call.owner) {
             function
                 .foreign_calls
                 .sort_unstable_by_key(|call| call.owner);
         }
-        program
-    };
-    canonical(artifact.physical_facts().stack.clone()) == canonical(physical_stack_facts(artifact))
+    }
+    program
+}
+
+pub(crate) fn validate_carried_stack_facts(artifact: &ObjectArtifact) -> bool {
+    let carried = &artifact.physical_facts().stack;
+    let expected = canonicalize_stack_program(physical_stack_facts(artifact));
+    if is_canonical_stack_program(carried) {
+        *carried == expected
+    } else {
+        canonicalize_stack_program(carried.clone()) == expected
+    }
 }
 
 fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
@@ -137,28 +168,33 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                         }
                     }
                 };
-                PhysicalStackFunction {
-                    machine: function.machine,
-                    local,
-                    calls: function
+                let mut calls = Vec::with_capacity(
+                    function.unit_call_stacks.len() + function.scalar_call_stacks.len(),
+                );
+                calls.extend(
+                    function
                         .unit_call_stacks
                         .iter()
                         .map(|call| PhysicalStackCall {
                             target: call.target,
                             owner: call.owner,
                             caller_live_bytes: call.caller_live_bytes,
-                        })
-                        .chain(
-                            function
-                                .scalar_call_stacks
-                                .iter()
-                                .map(|call| PhysicalStackCall {
-                                    target: call.target,
-                                    owner: call.owner,
-                                    caller_live_bytes: call.caller_live_bytes,
-                                }),
-                        )
-                        .collect(),
+                        }),
+                );
+                calls.extend(
+                    function
+                        .scalar_call_stacks
+                        .iter()
+                        .map(|call| PhysicalStackCall {
+                            target: call.target,
+                            owner: call.owner,
+                            caller_live_bytes: call.caller_live_bytes,
+                        }),
+                );
+                PhysicalStackFunction {
+                    machine: function.machine,
+                    local,
+                    calls,
                     foreign_calls: artifact
                         .foreign_calls
                         .iter()
