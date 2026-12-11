@@ -1,4 +1,5 @@
 use copies_and_result.omg as cr;
+use flat_result_cases_and_equivalents.omg as frc;
 use zeroed_subtree.omg as zs;
 
 public trait PsiSemanticsReplayCaseFlowTests {
@@ -166,4 +167,68 @@ public machine test_zeroed_subtree_exclusions_and_intersect()
     assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f1));
     assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f2));
     assert_true(!|zs|::zeroed_excludes_tag(joined, elem4_f1));
+}
+
+public machine test_flat_result_cases_and_graph_keys()
+    satisfies PsiSemanticsReplayCaseFlowTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let p_f1: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(1u64), z, z, z] };
+    let p_f2: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_field(2u64), z, z, z] };
+    let p_f1_case0_x: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_field(1u64),
+            |cr|::seg_case(0u64),
+            |cr|::seg_field(9u64),
+            z
+        ]
+    };
+    let p_f1_case2_x: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_field(1u64),
+            |cr|::seg_case(2u64),
+            |cr|::seg_field(9u64),
+            z
+        ]
+    };
+
+    mutable left: |frc|::FlatResultCases;
+    mutable right: |frc|::FlatResultCases;
+    mutable joined: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_init(@mutable left, 12u64);
+    |frc|::flat_result_cases_init(@mutable right, 12u64);
+    // Insert out of sorted order to exercise binary search + shift
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, p_f2, 2u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, p_f1, 1u64));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, p_f1, 8u64));
+
+    // Join keeps only common paths (p_f1) with unioned masks (1 | 8 = 9); p_f2 drops
+    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
+    assert_true(joined.has_root_type && joined.root_type == 12u64 && joined.len == 1u64);
+    let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f1);
+    let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f2);
+    assert_true(f1_res.found && f1_res.case_mask == 9u64);
+    assert_true(!f2_res.found);
+
+    // Payload exclusion: case 0 (bit 0) is active -> not excluded; case 2 (bit 2) absent -> excluded
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_f1_case0_x));
+    assert_true(|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_f1_case2_x));
+    // Wrong root_type never excludes
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 99u64, p_f1_case2_x));
+
+    // GraphKeys dense visited array: 0 = missing, 1 = newly entered, 2 = already visited
+    mutable gk: |frc|::GraphKeys;
+    gk.len = 4u64;
+    gk.keys[0u64] = 10u64;
+    gk.keys[1u64] = 20u64;
+    gk.keys[2u64] = 35u64;
+    gk.keys[3u64] = 50u64;
+    assert_true(|frc|::graph_keys_enter(@mutable gk, 20u64) == 1u8);
+    assert_true(|frc|::graph_keys_enter(@mutable gk, 20u64) == 2u8);
+    assert_true(|frc|::graph_keys_enter(@mutable gk, 35u64) == 1u8);
+    assert_true(|frc|::graph_keys_enter(@mutable gk, 25u64) == 0u8);
 }
