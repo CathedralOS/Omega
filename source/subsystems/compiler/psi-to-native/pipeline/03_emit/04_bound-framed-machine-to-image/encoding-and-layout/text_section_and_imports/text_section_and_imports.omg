@@ -1,0 +1,492 @@
+// Relocation-free object import symbol derivation, import stub byte encoding,
+// and short helper branch patching.
+// 1:1 port of encoding-and-layout/src/{text_section.rs,encoding/entries/imports.rs,encoding/entries/windows_internet.rs}.
+
+public const STATE_IMPORT: u64 = 0u64;
+public const STATE_FIXED_ACTIVATION: u64 = 1u64;
+
+public const RECIPE_EMPTY: u64 = 0u64;
+public const RECIPE_X86_INDIRECT: u64 = 1u64;
+public const RECIPE_AARCH64_INDIRECT: u64 = 2u64;
+public const RECIPE_X86_ELF: u64 = 3u64;
+public const RECIPE_AARCH64_ELF: u64 = 4u64;
+
+public const BRANCH_COND_NONE: u64 = 0u64;
+public const BRANCH_COND_UGE: u64 = 1u64;
+public const BRANCH_COND_NE: u64 = 2u64;
+
+public data ForeignFieldRow [copy] {
+    state: u64;
+    boundary: u64;
+    ordinal: u64;
+}
+
+public data NormalizedImportDecl [copy] {
+    symbol: u64;
+    boundary: u64;
+    ordinal: u64;
+}
+
+public data BoundImportField [copy] {
+    symbol: u64;
+    field_index: u64;
+}
+
+public data BuildImportsResult [copy] {
+    ok: bool;
+    import_count: u64;
+    field_count: u64;
+    fixed_activation_count: u64;
+}
+
+public data ImportStubLayout [copy] {
+    ok: bool;
+    body_bytes: u64;
+    body_operands: u64;
+    has_resolver: bool;
+    resolver_bytes: u64;
+    resolver_operands: u64;
+}
+
+machine key_gt(
+    a: NormalizedImportDecl,
+    b: NormalizedImportDecl
+) -> bool {
+    a.boundary > b.boundary || (a.boundary == b.boundary && a.ordinal > b.ordinal)
+}
+
+machine key_eq(
+    a: NormalizedImportDecl,
+    b: NormalizedImportDecl
+) -> bool {
+    a.boundary == b.boundary && a.ordinal == b.ordinal
+}
+
+machine insert_import_key_loop(
+    items: @mutable [NormalizedImportDecl],
+    key: NormalizedImportDecl,
+    pos: u64
+)
+    requires pos < items.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            items[0u64] = key;
+        },
+        false -> {
+            let prev: NormalizedImportDecl = items[pos - 1u64];
+            match key_gt(prev, key) {
+                false -> {
+                    items[pos] = key;
+                },
+                true -> {
+                    items[pos] = prev;
+                    insert_import_key_loop(items, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_import_keys_loop(
+    items: @mutable [NormalizedImportDecl],
+    count: u64,
+    index: u64
+)
+    requires count <= items.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: NormalizedImportDecl = items[index];
+            insert_import_key_loop(items, key, index);
+            sort_import_keys_loop(items, count, index + 1u64)
+        }
+    }
+}
+
+machine dedup_and_assign_symbols_loop(
+    items: @mutable [NormalizedImportDecl],
+    function_count: u64,
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= items.length && read_idx <= count && write_idx <= read_idx && function_count <= 0xffffffffu64 && count <= 0xffffffffu64
+    terminates by count - read_idx
+{
+    match read_idx >= count {
+        true -> write_idx,
+        false -> {
+            let cur: NormalizedImportDecl = items[read_idx];
+            match write_idx > 0u64 && key_eq(items[write_idx - 1u64], cur) {
+                true -> dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx),
+                false -> {
+                    items[write_idx] = NormalizedImportDecl {
+                        symbol: function_count + write_idx + 1u64,
+                        boundary: cur.boundary,
+                        ordinal: cur.ordinal
+                    };
+                    dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_import_symbol_loop(
+    imports: @[NormalizedImportDecl],
+    import_count: u64,
+    boundary: u64,
+    ordinal: u64,
+    index: u64
+) -> u64
+    requires import_count <= imports.length && index <= import_count
+    terminates by import_count - index
+{
+    match index >= import_count {
+        true -> 0u64,
+        false -> {
+            let decl: NormalizedImportDecl = imports[index];
+            match decl.boundary == boundary && decl.ordinal == ordinal {
+                true -> decl.symbol,
+                false -> find_import_symbol_loop(imports, import_count, boundary, ordinal, index + 1u64)
+            }
+        }
+    }
+}
+
+data PartitionCounts [copy] {
+    ok: bool;
+    import_fields: u64;
+    fixed_activations: u64;
+}
+
+machine collect_import_keys_loop(
+    fields: @[ForeignFieldRow],
+    out_imports: @mutable [NormalizedImportDecl],
+    index: u64,
+    imp_count: u64,
+    fixed_count: u64
+) -> PartitionCounts
+    requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 0xffffffffu64
+    terminates by fields.length - index
+{
+    match index >= fields.length {
+        true -> PartitionCounts {
+                ok: true,
+                import_fields: imp_count,
+                fixed_activations: fixed_count
+            },
+        false -> {
+            let row: ForeignFieldRow = fields[index];
+            match row.state == STATE_IMPORT {
+                true ->
+                    match imp_count < out_imports.length {
+                        false -> PartitionCounts { ok: false, import_fields: 0u64, fixed_activations: 0u64 },
+                        true -> {
+                            out_imports[imp_count] = NormalizedImportDecl { symbol: 0u64, boundary: row.boundary, ordinal: row.ordinal };
+                            collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count + 1u64, fixed_count)
+                        }
+                    },
+                false ->
+                    match row.state == STATE_FIXED_ACTIVATION {
+                        true -> collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count, fixed_count + 1u64),
+                        false -> collect_import_keys_loop(fields, out_imports, index + 1u64, imp_count, fixed_count)
+                    }
+            }
+        }
+    }
+}
+
+machine bind_import_fields_loop(
+    fields: @[ForeignFieldRow],
+    imports: @[NormalizedImportDecl],
+    import_count: u64,
+    out_bindings: @mutable [BoundImportField],
+    index: u64,
+    written: u64
+) -> BuildImportsResult
+    requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 0xffffffffu64
+    terminates by fields.length - index
+{
+    match index >= fields.length {
+        true -> BuildImportsResult {
+                ok: true,
+                import_count: import_count,
+                field_count: written,
+                fixed_activation_count: 0u64
+            },
+        false -> {
+            let row: ForeignFieldRow = fields[index];
+            match row.state == STATE_IMPORT {
+                false -> bind_import_fields_loop(fields, imports, import_count, out_bindings, index + 1u64, written),
+                true ->
+                    match written < out_bindings.length {
+                        false -> BuildImportsResult {
+                                ok: false,
+                                import_count: 0u64,
+                                field_count: 0u64,
+                                fixed_activation_count: 0u64
+                            },
+                        true -> {
+                            let sym: u64 = find_import_symbol_loop(imports, import_count, row.boundary, row.ordinal, 0u64);
+                            match sym == 0u64 {
+                                true -> BuildImportsResult {
+                                        ok: false,
+                                        import_count: 0u64,
+                                        field_count: 0u64,
+                                        fixed_activation_count: 0u64
+                                    },
+                                false -> {
+                                    out_bindings[written] = BoundImportField { symbol: sym, field_index: index };
+                                    bind_import_fields_loop(fields, imports, import_count, out_bindings, index + 1u64, written + 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_normalized_imports_and_bindings(
+    function_count: u64,
+    fields: @[ForeignFieldRow],
+    out_imports: @mutable [NormalizedImportDecl],
+    out_bindings: @mutable [BoundImportField]
+) -> BuildImportsResult {
+    match function_count <= 0xffffffffu64 && fields.length <= 0xffffffffu64 && out_imports.length <= 0xffffffffu64 {
+        false -> BuildImportsResult {
+                ok: false,
+                import_count: 0u64,
+                field_count: 0u64,
+                fixed_activation_count: 0u64
+            },
+        true -> {
+            let counts: PartitionCounts = collect_import_keys_loop(fields, out_imports, 0u64, 0u64, 0u64);
+            match counts.ok && counts.import_fields <= out_imports.length {
+                false -> BuildImportsResult {
+                        ok: false,
+                        import_count: 0u64,
+                        field_count: 0u64,
+                        fixed_activation_count: 0u64
+                    },
+                true -> {
+                    match counts.import_fields > 1u64 {
+                        true -> sort_import_keys_loop(out_imports, counts.import_fields, 1u64),
+                        false -> {
+                        }
+                    };
+                    let unique: u64 = dedup_and_assign_symbols_loop(out_imports, function_count, counts.import_fields, 0u64, 0u64);
+                    match unique <= out_imports.length {
+                        false -> BuildImportsResult {
+                                ok: false,
+                                import_count: 0u64,
+                                field_count: 0u64,
+                                fixed_activation_count: 0u64
+                            },
+                        true -> {
+                            let bound: BuildImportsResult = bind_import_fields_loop(fields, @out_imports[..], unique, out_bindings, 0u64, 0u64);
+                            BuildImportsResult {
+                                ok: bound.ok,
+                                import_count: bound.import_count,
+                                field_count: bound.field_count,
+                                fixed_activation_count: counts.fixed_activations
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_u32_le(
+    out: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires out.length >= 4u64 && offset <= out.length - 4u64
+{
+    out[offset] = (value & 0xffu32) as u8;
+    out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    out[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+}
+
+public machine encode_import_stub_bytes(
+    recipe: u64,
+    out_body: @mutable [u8],
+    out_resolver: @mutable [u8]
+) -> ImportStubLayout {
+    let fail: ImportStubLayout = ImportStubLayout {
+        ok: false,
+        body_bytes: 0u64,
+        body_operands: 0u64,
+        has_resolver: false,
+        resolver_bytes: 0u64,
+        resolver_operands: 0u64
+    };
+    match recipe == RECIPE_EMPTY {
+        true -> ImportStubLayout {
+                ok: true,
+                body_bytes: 0u64,
+                body_operands: 0u64,
+                has_resolver: false,
+                resolver_bytes: 0u64,
+                resolver_operands: 0u64
+            },
+        false ->
+            match recipe == RECIPE_X86_INDIRECT {
+                true ->
+                    match out_body.length >= 6u64 {
+                        false -> fail,
+                        true -> {
+                            out_body[0u64] = 0xffu8;
+                            out_body[1u64] = 0x25u8;
+                            write_u32_le(out_body, 2u64, 0u32);
+                            ImportStubLayout {
+                                ok: true,
+                                body_bytes: 6u64,
+                                body_operands: 1u64,
+                                has_resolver: false,
+                                resolver_bytes: 0u64,
+                                resolver_operands: 0u64
+                            }
+                        }
+                    },
+                false ->
+                    match recipe == RECIPE_AARCH64_INDIRECT {
+                        true ->
+                            match out_body.length >= 12u64 {
+                                false -> fail,
+                                true -> {
+                                    write_u32_le(out_body, 0u64, 0x90000010u32);
+                                    write_u32_le(out_body, 4u64, 0xf9400210u32);
+                                    write_u32_le(out_body, 8u64, 0xd61f0200u32);
+                                    ImportStubLayout {
+                                        ok: true,
+                                        body_bytes: 12u64,
+                                        body_operands: 2u64,
+                                        has_resolver: false,
+                                        resolver_bytes: 0u64,
+                                        resolver_operands: 0u64
+                                    }
+                                }
+                            },
+                        false ->
+                            match recipe == RECIPE_X86_ELF {
+                                true ->
+                                    match out_body.length >= 16u64 && out_resolver.length >= 16u64 {
+                                        false -> fail,
+                                        true -> {
+                                            out_body[0u64] = 0xffu8;
+                                            out_body[1u64] = 0x25u8;
+                                            write_u32_le(out_body, 2u64, 0u32);
+                                            out_body[6u64] = 0x68u8;
+                                            write_u32_le(out_body, 7u64, 0u32);
+                                            out_body[11u64] = 0xe9u8;
+                                            write_u32_le(out_body, 12u64, 0u32);
+                                            out_resolver[0u64] = 0xffu8;
+                                            out_resolver[1u64] = 0x35u8;
+                                            write_u32_le(out_resolver, 2u64, 0u32);
+                                            out_resolver[6u64] = 0xffu8;
+                                            out_resolver[7u64] = 0x25u8;
+                                            write_u32_le(out_resolver, 8u64, 0u32);
+                                            out_resolver[12u64] = 0x0fu8;
+                                            out_resolver[13u64] = 0x1fu8;
+                                            out_resolver[14u64] = 0x40u8;
+                                            out_resolver[15u64] = 0u8;
+                                            ImportStubLayout {
+                                                ok: true,
+                                                body_bytes: 16u64,
+                                                body_operands: 3u64,
+                                                has_resolver: true,
+                                                resolver_bytes: 16u64,
+                                                resolver_operands: 2u64
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match recipe == RECIPE_AARCH64_ELF && out_body.length >= 16u64 && out_resolver.length >= 32u64 {
+                                        false -> fail,
+                                        true -> {
+                                            write_u32_le(out_body, 0u64, 0x90000010u32);
+                                            write_u32_le(out_body, 4u64, 0xf9400211u32);
+                                            write_u32_le(out_body, 8u64, 0x91000210u32);
+                                            write_u32_le(out_body, 12u64, 0xd61f0220u32);
+                                            write_u32_le(out_resolver, 0u64, 0xa9bf7bf0u32);
+                                            write_u32_le(out_resolver, 4u64, 0x90000010u32);
+                                            write_u32_le(out_resolver, 8u64, 0xf9400211u32);
+                                            write_u32_le(out_resolver, 12u64, 0x91000210u32);
+                                            write_u32_le(out_resolver, 16u64, 0xd61f0220u32);
+                                            write_u32_le(out_resolver, 20u64, 0xd503201fu32);
+                                            write_u32_le(out_resolver, 24u64, 0xd503201fu32);
+                                            write_u32_le(out_resolver, 28u64, 0xd503201fu32);
+                                            ImportStubLayout {
+                                                ok: true,
+                                                body_bytes: 16u64,
+                                                body_operands: 3u64,
+                                                has_resolver: true,
+                                                resolver_bytes: 32u64,
+                                                resolver_operands: 3u64
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine helper_branch_opcode(
+    cond: u64
+) -> u8 {
+    match cond == BRANCH_COND_UGE {
+        true -> 0x73u8,
+        false ->
+            match cond == BRANCH_COND_NE {
+                true -> 0x75u8,
+                false -> 0xebu8
+            }
+    }
+}
+
+public machine patch_short_helper_branch(
+    bytes: @mutable [u8],
+    field: u64,
+    target: u64
+) -> bool {
+    match bytes.length >= 1u64 && field <= bytes.length - 1u64 && field <= 0xffffffffu64 {
+        false -> false,
+        true -> {
+            let next_pc: u64 = field + 1u64;
+            match target >= next_pc {
+                true -> {
+                    let diff: u64 = target -next_pc;
+                    match diff <= 127u64 {
+                        false -> false,
+                        true -> {
+                            bytes[field] = diff as u8;
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    let diff: u64 = next_pc - target;
+                    match diff > 0u64 && diff <= 128u64 {
+                        false -> false,
+                        true -> {
+                            bytes[field] = (256u64 - diff) as u8;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

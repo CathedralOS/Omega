@@ -9,9 +9,9 @@ fn encode(
 ) -> Result<machine_code::EncodedAuxiliaryExport, &'static str> {
     let (steps, effects) = program.into_parts();
     let model = isa_x86_64::validated_x86_64_physical_register_model();
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(steps.len() * 6);
     let mut labels = [None; 4];
-    let mut fixups = Vec::new();
+    let mut fixups = Vec::with_capacity(4);
     for step in steps {
         match step {
             Step::Instruction(operation) => {

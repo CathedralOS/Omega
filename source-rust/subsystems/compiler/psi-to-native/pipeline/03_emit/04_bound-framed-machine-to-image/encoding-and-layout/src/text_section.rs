@@ -87,20 +87,19 @@ fn assemble_object(
     selections: OptimizationSelectionIdentity,
 ) -> Result<RelocationFreeObjectPlan, RelocationFreeObjectFromTextError> {
     use machine_code::NormalizedForeignCallResolutionState as State;
-    let import_fields = text
-        .unresolved_normalized_foreign_calls
-        .iter()
-        .filter(|field| field.state == State::UnresolvedImportFieldV1);
-    let unresolved_fixed_activation_calls: Vec<_> = text
-        .unresolved_normalized_foreign_calls
-        .iter()
-        .filter(|field| field.state == State::UnresolvedFixedActivationFieldV1)
-        .cloned()
-        .collect();
-    let mut import_keys: Vec<_> = import_fields
-        .clone()
-        .map(|call| (call.boundary, call.ordinal))
-        .collect();
+    let mut unresolved_fixed_activation_calls = Vec::new();
+    let mut import_keys = Vec::new();
+    for field in &text.unresolved_normalized_foreign_calls {
+        match field.state {
+            State::UnresolvedImportFieldV1 => {
+                import_keys.push((field.boundary, field.ordinal));
+            }
+            State::UnresolvedFixedActivationFieldV1 => {
+                unresolved_fixed_activation_calls.push(field.clone());
+            }
+        }
+    }
+    let import_field_count = import_keys.len();
     import_keys.sort_unstable();
     import_keys.dedup();
     let mut normalized_imports = Vec::with_capacity(import_keys.len());
@@ -114,17 +113,19 @@ fn assemble_object(
             name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal),
         });
     }
-    let unresolved_normalized_foreign_calls = import_fields
-        .map(|resolution| {
-            let index = import_keys
-                .binary_search(&(resolution.boundary, resolution.ordinal))
-                .expect("import key was collected from import_fields");
-            RelocationFreeObjectUnresolvedForeignCall {
-                symbol: normalized_imports[index].symbol,
-                resolution: resolution.clone(),
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut unresolved_normalized_foreign_calls = Vec::with_capacity(import_field_count);
+    for resolution in &text.unresolved_normalized_foreign_calls {
+        if resolution.state != State::UnresolvedImportFieldV1 {
+            continue;
+        }
+        let index = import_keys
+            .binary_search(&(resolution.boundary, resolution.ordinal))
+            .expect("import key was collected from import fields");
+        unresolved_normalized_foreign_calls.push(RelocationFreeObjectUnresolvedForeignCall {
+            symbol: normalized_imports[index].symbol,
+            resolution: resolution.clone(),
+        });
+    }
     let relocation_requirements = match text.relocation_requirements {
         TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1 => {
             RelocationFreeObjectRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1
