@@ -357,23 +357,31 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         occurrences: impl IntoIterator<Item = AuthoredDeclarationSelectionOccurrenceId>,
     ) {
-        let mut occurrences = occurrences.into_iter().peekable();
-        if occurrences.peek().is_none() {
-            return;
-        }
-        let mut combined = self
-            .authored_selection_occurrences(handle)
-            .collect::<Vec<_>>();
-        let initial_len = combined.len();
-
+        let mut combined: Option<Vec<AuthoredDeclarationSelectionOccurrenceId>> = None;
         for occurrence in occurrences {
-            if !combined.contains(&occurrence) {
-                combined.push(occurrence);
+            if let Some(combined) = &mut combined {
+                if !combined.contains(&occurrence) {
+                    combined.push(occurrence);
+                }
+            } else {
+                let existing = self
+                    .authored_selection_occurrence_ids
+                    .span_or_empty(self.metadata(handle).authored_selection_occurrences);
+                if existing
+                    .iter()
+                    .any(|stored| stored.occurrence() == occurrence)
+                {
+                    continue;
+                }
+                let mut next = Vec::with_capacity(existing.len() + 1);
+                next.extend(existing.iter().map(|stored| stored.occurrence()));
+                next.push(occurrence);
+                combined = Some(next);
             }
         }
-        if combined.len() == initial_len {
+        let Some(combined) = combined else {
             return;
-        }
+        };
 
         let retained = self.authored_selection_occurrence_ids.insert_many(
             combined
@@ -391,6 +399,13 @@ impl ExpressionTable {
         shared: AuthoredDeclarationSelectionOccurrenceId,
         own: AuthoredDeclarationSelectionOccurrenceId,
     ) {
+        if shared == own
+            || !self
+                .authored_selection_occurrences(handle)
+                .any(|occurrence| occurrence == shared)
+        {
+            return;
+        }
         let replaced = self
             .authored_selection_occurrences(handle)
             .map(|occurrence| {
@@ -635,6 +650,10 @@ impl ExpressionTable {
         &mut self,
         mut retain: impl FnMut(&Self, ExpressionHandle) -> bool,
     ) {
+        let original_len = self.expression_roots.len();
+        if original_len == 0 {
+            return;
+        }
         let table = &*self;
         let retained = table
             .expression_roots
@@ -642,6 +661,9 @@ impl ExpressionTable {
             .map(|(_, handle)| *handle)
             .filter(|handle| retain(table, *handle))
             .collect::<Vec<_>>();
+        if retained.len() == original_len {
+            return;
+        }
         self.expression_roots.reset_retain_capacity();
         self.expression_roots.insert_many(retained);
     }

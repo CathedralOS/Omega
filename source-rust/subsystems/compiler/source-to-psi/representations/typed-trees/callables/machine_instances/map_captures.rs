@@ -59,7 +59,16 @@ impl NamedConformanceCaptureIndex {
     }
 
     pub fn new(program: &TypedTrees) -> Self {
-        let mut index = Self::default();
+        let count = program.captured_machine_applications.len();
+        let mut index = if count == 0 {
+            Self::default()
+        } else {
+            let cap = ((count * 10) / 7 + 1).next_power_of_two().max(8);
+            Self {
+                slots: vec![None; cap],
+                len: 0,
+            }
+        };
         for (handle, _) in program.captured_machine_applications.iter() {
             // Unrelated unsupported records grant no authority. A demanded
             // named application still needs one valid, unambiguous entry.
@@ -350,16 +359,16 @@ impl NamedConformanceCaptureIndex {
         {
             return Err("named capture changed its actual constructor bindings");
         }
+        let binding_args =
+            program.static_machine_application_arguments(capture.binding_application());
         if supplied_identity.is_some_and(|identity| identity != selected)
-            || Some(selected)
-                != identity(
-                    program.static_machine_application_arguments(capture.binding_application()),
-                )
             || program
                 .type_identity_text(selected)
                 .as_deref()
                 .map(str::as_bytes)
                 != Some(capture.conformance_application.identity_encoding.as_ref())
+            || (binding_args != &capture.conformance_application.arguments[..]
+                && Some(selected) != identity(binding_args))
         {
             return Err("named capture constructor disagrees with its complete map tuple");
         }
@@ -372,6 +381,9 @@ fn introduces_nested_type(
     current: &[TypeReferenceHandle],
     older: &[TypeReferenceHandle],
 ) -> bool {
+    if current.is_empty() || older.is_empty() {
+        return false;
+    }
     let previous = older
         .iter()
         .map(|&reference| program.normalized_type_identity(reference))
