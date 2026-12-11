@@ -3,23 +3,31 @@ use super::super::filesystem::TerminalBuildFilesystemHost;
 use package_compilation::{
     ForwardedProgramFiles, ProgramOutputBacking, ProgramOutputSink, RestrictedProgramLaunch,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 impl TerminalBuildFilesystemHost {
     pub(super) fn initial_program_files(
         &self,
         paths: &[Vec<u8>],
-    ) -> Result<BTreeMap<Vec<u8>, Arc<[u8]>>, String> {
+    ) -> Result<Vec<(Vec<u8>, Arc<[u8]>)>, String> {
         if paths.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(Vec::new());
         }
         self.with_program_files(|runtime| {
             let mut remaining = 64 << 20;
-            let mut files = BTreeMap::new();
+            let mut files: Vec<(Vec<u8>, Arc<[u8]>)> = Vec::with_capacity(paths.len());
             for path in paths {
                 let bytes = read_input(runtime, path, remaining)?;
                 remaining -= bytes.len();
-                files.insert(path.clone(), bytes.into());
+                let entry: Arc<[u8]> = bytes.into();
+                if files.last().is_some_and(|(last, _)| last < path) || files.is_empty() {
+                    files.push((path.clone(), entry));
+                } else {
+                    match files.binary_search_by(|(existing, _)| existing.cmp(path)) {
+                        Ok(index) => files[index].1 = entry,
+                        Err(index) => files.insert(index, (path.clone(), entry)),
+                    }
+                }
             }
             Ok(files)
         })
@@ -30,7 +38,7 @@ impl TerminalBuildFilesystemHost {
         grant: &RestrictedProgramLaunch,
     ) -> Result<Arc<ForwardedProgramFiles>, String> {
         let initial = self.initial_program_files(&grant.readable)?;
-        let bytes = initial.values().map(|file| file.len() as u64).sum();
+        let bytes = initial.iter().map(|(_, file)| file.len() as u64).sum();
         let storage = self
             .program_file_account()
             .reserve_storage(initial.len() as u64, bytes)
