@@ -150,8 +150,14 @@ machine lower_contract_plain_leaf(
             try_subst(src, prog, i, pos, len, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir),
         k == |lex|::TOK_PIPE && i < 4090 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT ->
             try_qual_const(src, prog, ts, i, expected_ty, pos, base, scope_file, ir),
-        (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && |lcor|::lookup_place(src, ir, pos, len) == 0 && i < |lex|::TOK_LAST ->
-            try_const(src, prog, i, pos, len, expected_ty, scope_file, ir.decl_id, rval_sub, ir),
+        (k == |lex|::TOK_IDENT || k == |lex|::TOK_DATA) && i < |lex|::TOK_LAST -> {
+            let local_place: u64 = |lcor|::lookup_place(src, ir, pos, len);
+            match {
+                local_place > 0 && local_place < |psi|::MAX_PLACES -> emit_local_rd(prog, i + 1, local_place, expected_ty, pos, ir),
+                local_place == 0 -> try_const(src, prog, i, pos, len, expected_ty, scope_file, ir.decl_id, rval_sub, ir),
+                _ -> |lcor|::err_expr_d(ir, 112, pos)
+            }
+        },
         _ -> |llfp|::lower_leaf_slice(src, @ts.tokens[..], ts.count, i, base, expected_ty, ir)
     }
     machine do_bare_data_dot(

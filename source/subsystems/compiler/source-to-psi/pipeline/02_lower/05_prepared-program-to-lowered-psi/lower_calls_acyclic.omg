@@ -13,6 +13,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 
 public machine resolve_declared_field_type(
     src: @[u8],
@@ -2060,7 +2061,7 @@ public machine lower_nested_inline_rec_by_did(
         terminates?
     {
         transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_nf(cur + 1, pid, ty, ck, pos, ir),
+            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_nf(src, prog, mono, cur + 1, pid, did, ty, ck, pos, ir),
             cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step_nf(src, prog, mono, ts, cur, pid, did, ty, ck, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
@@ -2278,8 +2279,12 @@ public machine lower_nested_inline_rec_by_did(
         }
     }
     machine finish_nf(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         next_i: u64,
         pid: u64,
+        declaration: u64,
         ty: u16,
         ck: u8,
         pos: u64,
@@ -2295,7 +2300,10 @@ public machine lower_nested_inline_rec_by_did(
             true -> |psi|::FIELD_WHOLE,
             _ -> 0
         };
-        let vid: u64 = |lcor|::emit_val_inst_local(op, ty, pid, a1, 0, pos, ir);
+        let vid: u64 = match |ldin|::emit_data_construction_reqs(src, prog, mono, declaration, pid, pos, ir) {
+            true -> |lcor|::emit_val_inst_local(op, ty, pid, a1, 0, pos, ir),
+            _ -> 0
+        };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 130, pos)
