@@ -1,0 +1,277 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) integer carrier family
+// facet algebra, assumption consistency, and zero-alloc query recognition.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/carriers.rs`.
+
+public const TRISTATE_UNKNOWN: u64 = 0u64;
+public const TRISTATE_FALSE: u64 = 1u64;
+public const TRISTATE_TRUE: u64 = 2u64;
+
+public const FACET_INTEGER: u64 = 1u64;
+public const FACET_SIGNED: u64 = 2u64;
+public const FACET_FIXED_WIDTH: u64 = 3u64;
+public const FACET_QUALIFIED: u64 = 4u64;
+
+public const FIELD_NONE: u64 = 0u64;
+public const FIELD_INTEGER: u64 = 1u64;
+public const FIELD_SIGNED: u64 = 2u64;
+public const FIELD_FIXED_WIDTH: u64 = 3u64;
+public const FIELD_QUALIFIED: u64 = 4u64;
+public const FIELD_WIDTH_BITS: u64 = 5u64;
+public const FIELD_MINIMUM: u64 = 6u64;
+public const FIELD_MAXIMUM: u64 = 7u64;
+
+public const ENDPOINT_MINIMUM: u64 = 1u64;
+public const ENDPOINT_MAXIMUM: u64 = 2u64;
+
+public const FAMILY_FIXED_SIGNED: u64 = 1u64;
+public const FAMILY_FIXED_UNSIGNED: u64 = 2u64;
+public const FAMILY_UNBOUNDED_SIGNED: u64 = 3u64;
+public const FAMILY_UNBOUNDED_UNSIGNED: u64 = 4u64;
+public const FAMILY_OTHER: u64 = 5u64;
+
+public data CarrierFacts [copy] {
+    integer: u64;
+    signed: u64;
+    fixed_width: u64;
+    qualified: u64;
+}
+
+public data AssumeOutcome [copy] {
+    ok: bool;
+    facts: CarrierFacts;
+}
+
+public data QueryExprRow [copy] {
+    is_member: bool;
+    member_field_tag: u64;
+    has_case_variant: bool;
+    receiver_is_call: bool;
+    is_carrier_query: bool;
+    is_bounds_query: bool;
+    has_call_receiver: bool;
+    call_arg_count: u64;
+    static_binding_count: u64;
+    first_static_arg: u64;
+}
+
+public data QueryMatchOutcome [copy] {
+    matched: bool;
+    tag: u64;
+    arg_id: u64;
+}
+
+public machine bool_to_tristate(
+    v: bool
+) -> u64 {
+    match v {
+        true -> TRISTATE_TRUE,
+        false -> TRISTATE_FALSE
+    }
+}
+
+public machine carrier_facts_unknown(
+) -> CarrierFacts {
+    CarrierFacts {
+        integer: TRISTATE_UNKNOWN,
+        signed: TRISTATE_UNKNOWN,
+        fixed_width: TRISTATE_UNKNOWN,
+        qualified: TRISTATE_UNKNOWN
+    }
+}
+
+public machine carrier_facts_not_integer(
+) -> CarrierFacts {
+    CarrierFacts {
+        integer: TRISTATE_FALSE,
+        signed: TRISTATE_FALSE,
+        fixed_width: TRISTATE_FALSE,
+        qualified: TRISTATE_UNKNOWN
+    }
+}
+
+public machine carrier_facts_integer(
+    is_signed: bool,
+    is_fixed_width: bool,
+    qualified_state: u64
+) -> CarrierFacts {
+    CarrierFacts {
+        integer: TRISTATE_TRUE,
+        signed: bool_to_tristate(is_signed),
+        fixed_width: bool_to_tristate(is_fixed_width),
+        qualified: qualified_state
+    }
+}
+
+public machine carrier_facts_for_family(
+    family: u64
+) -> CarrierFacts {
+    match family == FAMILY_FIXED_SIGNED {
+        true -> carrier_facts_integer(true, true, TRISTATE_UNKNOWN),
+        false ->
+            match family == FAMILY_FIXED_UNSIGNED {
+                true -> carrier_facts_integer(false, true, TRISTATE_UNKNOWN),
+                false ->
+                    match family == FAMILY_UNBOUNDED_SIGNED {
+                        true -> carrier_facts_integer(true, false, TRISTATE_UNKNOWN),
+                        false ->
+                            match family == FAMILY_UNBOUNDED_UNSIGNED {
+                                true -> carrier_facts_integer(false, false, TRISTATE_UNKNOWN),
+                                false -> carrier_facts_not_integer()
+                            }
+                    }
+            }
+    }
+}
+
+// Returns `facet` including direct implications: signed or fixed-width
+// implies integer, and non-integer implies neither.
+public machine carrier_facet(
+    facts: CarrierFacts,
+    facet: u64
+) -> u64 {
+    match facet == FACET_INTEGER {
+        true ->
+            match facts.integer != TRISTATE_UNKNOWN {
+                true -> facts.integer,
+                false ->
+                    match facts.signed == TRISTATE_TRUE || facts.fixed_width == TRISTATE_TRUE {
+                        true -> TRISTATE_TRUE,
+                        false -> TRISTATE_UNKNOWN
+                    }
+            },
+        false ->
+            match facet == FACET_SIGNED {
+                true ->
+                    match facts.integer == TRISTATE_FALSE {
+                        true -> TRISTATE_FALSE,
+                        false -> facts.signed
+                    },
+                false ->
+                    match facet == FACET_FIXED_WIDTH {
+                        true ->
+                            match facts.integer == TRISTATE_FALSE {
+                                true -> TRISTATE_FALSE,
+                                false -> facts.fixed_width
+                            },
+                        false -> facts.qualified
+                    }
+            }
+    }
+}
+
+// Records `facet == truth`; returns `ok: false` if this contradicts an
+// existing or implied fact.
+public machine carrier_assume(
+    facts: CarrierFacts,
+    facet: u64,
+    truth: bool
+) -> AssumeOutcome {
+    let desired: u64 = bool_to_tristate(truth);
+    let known: u64 = carrier_facet(facts, facet);
+    match known != TRISTATE_UNKNOWN && known != desired {
+        true -> AssumeOutcome { ok: false, facts: facts },
+        false ->
+            match facet == FACET_INTEGER {
+                true ->
+                    AssumeOutcome {
+                        ok: true,
+                        facts: CarrierFacts {
+                            integer: desired,
+                            signed: facts.signed,
+                            fixed_width: facts.fixed_width,
+                            qualified: facts.qualified
+                        }
+                    },
+                false ->
+                    match facet == FACET_SIGNED {
+                        true ->
+                            AssumeOutcome {
+                                ok: true,
+                                facts: CarrierFacts {
+                                    integer: facts.integer,
+                                    signed: desired,
+                                    fixed_width: facts.fixed_width,
+                                    qualified: facts.qualified
+                                }
+                            },
+                        false ->
+                            match facet == FACET_FIXED_WIDTH {
+                                true ->
+                                    AssumeOutcome {
+                                        ok: true,
+                                        facts: CarrierFacts {
+                                            integer: facts.integer,
+                                            signed: facts.signed,
+                                            fixed_width: desired,
+                                            qualified: facts.qualified
+                                        }
+                                    },
+                                false ->
+                                    AssumeOutcome {
+                                        ok: true,
+                                        facts: CarrierFacts {
+                                            integer: facts.integer,
+                                            signed: facts.signed,
+                                            fixed_width: facts.fixed_width,
+                                            qualified: desired
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Fast-path matcher for `integer::carrier::<X>().{integer,signed,fixed_width,qualified}`:
+// rejects non-carrier field names BEFORE checking the callee query identity
+// and extracts the single static type binding directly without allocation.
+public machine match_carrier_read(
+    row: QueryExprRow
+) -> QueryMatchOutcome {
+    let is_facet_field: bool = row.member_field_tag == FIELD_INTEGER || row.member_field_tag == FIELD_SIGNED || row.member_field_tag == FIELD_FIXED_WIDTH
+        || row.member_field_tag == FIELD_QUALIFIED;
+    let valid: bool = row.is_member && !row.has_case_variant && is_facet_field && row.receiver_is_call && row.is_carrier_query && !row.has_call_receiver
+        && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
+    match valid {
+        false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },
+        true -> QueryMatchOutcome {
+                matched: true,
+                tag: row.member_field_tag,
+                arg_id: row.first_static_arg
+            }
+    }
+}
+
+public machine match_carrier_width_read(
+    row: QueryExprRow
+) -> QueryMatchOutcome {
+    let valid: bool = row.is_member && !row.has_case_variant && row.member_field_tag == FIELD_WIDTH_BITS && row.receiver_is_call && row.is_carrier_query
+        && !row.has_call_receiver && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
+    match valid {
+        false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },
+        true -> QueryMatchOutcome {
+                matched: true,
+                tag: FIELD_WIDTH_BITS,
+                arg_id: row.first_static_arg
+            }
+    }
+}
+
+public machine match_bounds_endpoint_read(
+    row: QueryExprRow
+) -> QueryMatchOutcome {
+    let endpoint: u64 = match row.member_field_tag == FIELD_MINIMUM {
+        true -> ENDPOINT_MINIMUM,
+        false ->
+            match row.member_field_tag == FIELD_MAXIMUM {
+                true -> ENDPOINT_MAXIMUM,
+                false -> 0u64
+            }
+    };
+    let valid: bool = row.is_member && !row.has_case_variant && endpoint != 0u64 && row.receiver_is_call && row.is_bounds_query && !row.has_call_receiver
+        && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
+    match valid {
+        false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },
+        true -> QueryMatchOutcome { matched: true, tag: endpoint, arg_id: row.first_static_arg }
+    }
+}

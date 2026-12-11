@@ -1,0 +1,181 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) same-family record
+// transport admission with deferred region snapshots.
+// Ports `admit_same_family_record_transport_with_substitutions` decision logic
+// from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/record_transport.rs`.
+//
+// Rejects declaration, application, arity, and shape mismatches BEFORE
+// cloning/unifying region variables, and skips region snapshot cloning
+// altogether whenever `src.region_id == dst.region_id`.
+
+public const TRANSPORT_REJECTED: u64 = 0u64;
+public const TRANSPORT_ADMITTED_IDENTICAL: u64 = 1u64;
+public const TRANSPORT_ADMITTED_WITH_OBLIGATIONS: u64 = 2u64;
+public const TRANSPORT_ERR_CAPACITY: u64 = 3u64;
+
+public data RecordTransportMeta [copy] {
+    record_id: u64;
+    declaration_id: u64;
+    has_application: bool;
+    sub_start: u64;
+    sub_len: u64;
+    shape_fingerprint: u64;
+    region_id: u64;
+    policy_id: u64;
+    domain_mask: u64;
+}
+
+public data SubArgRow [copy] {
+    binder_symbol: u64;
+    is_const_or_value: bool;
+    has_index_identity: bool;
+    index_identity: u64;
+    can_lower_term: bool;
+    lowered_term_id: u64;
+}
+
+public data IndexObligationOut [copy] {
+    left_term_id: u64;
+    right_term_id: u64;
+}
+
+public data RecordTransportOutcome [copy] {
+    status: u64;
+    obligation_count: u64;
+    cloned_regions: bool;
+}
+
+machine check_substitutions_loop(
+    src_subs: @[SubArgRow],
+    src_start: u64,
+    dst_subs: @[SubArgRow],
+    dst_start: u64,
+    len: u64,
+    offset: u64,
+    cloned_regions: bool,
+    out_obligations: @mutable [IndexObligationOut],
+    ob_len: u64
+) -> RecordTransportOutcome
+    requires src_start <= src_subs.length
+    requires len <= src_subs.length - src_start
+    requires dst_start <= dst_subs.length
+    requires len <= dst_subs.length - dst_start
+    requires offset <= len
+    requires ob_len <= out_obligations.length
+    terminates by len - offset
+{
+    match offset == len {
+        true ->
+            match ob_len == 0u64 {
+                true -> RecordTransportOutcome {
+                        status: TRANSPORT_ADMITTED_IDENTICAL,
+                        obligation_count: 0u64,
+                        cloned_regions: cloned_regions
+                    },
+                false -> RecordTransportOutcome {
+                        status: TRANSPORT_ADMITTED_WITH_OBLIGATIONS,
+                        obligation_count: ob_len,
+                        cloned_regions: cloned_regions
+                    }
+            },
+        false -> {
+            let left: SubArgRow = src_subs[src_start + offset];
+            let right: SubArgRow = dst_subs[dst_start + offset];
+            match left.binder_symbol == right.binder_symbol {
+                false -> RecordTransportOutcome {
+                        status: TRANSPORT_REJECTED,
+                        obligation_count: 0u64,
+                        cloned_regions: cloned_regions
+                    },
+                true -> {
+                    let identical_idx: bool = left.has_index_identity && right.has_index_identity && left.index_identity == right.index_identity;
+                    match identical_idx {
+                        true -> check_substitutions_loop(src_subs, src_start, dst_subs, dst_start, len, offset + 1u64, cloned_regions, out_obligations, ob_len),
+                        false ->
+                            match left.is_const_or_value && right.is_const_or_value && left.can_lower_term && right.can_lower_term {
+                                false -> RecordTransportOutcome {
+                                        status: TRANSPORT_REJECTED,
+                                        obligation_count: 0u64,
+                                        cloned_regions: cloned_regions
+                                    },
+                                true ->
+                                    match left.lowered_term_id == right.lowered_term_id {
+                                        true ->
+                                            check_substitutions_loop(
+                                                src_subs,
+                                                src_start,
+                                                dst_subs,
+                                                dst_start,
+                                                len,
+                                                offset + 1u64,
+                                                cloned_regions,
+                                                out_obligations,
+                                                ob_len
+                                            ),
+                                        false ->
+                                            match ob_len < out_obligations.length {
+                                                false ->
+                                                    RecordTransportOutcome {
+                                                        status: TRANSPORT_ERR_CAPACITY,
+                                                        obligation_count: ob_len,
+                                                        cloned_regions: cloned_regions
+                                                    },
+                                                true -> {
+                                                    out_obligations[ob_len] = IndexObligationOut {
+                                                        left_term_id: left.lowered_term_id,
+                                                        right_term_id: right.lowered_term_id
+                                                    };
+                                                    check_substitutions_loop(
+                                                        src_subs,
+                                                        src_start,
+                                                        dst_subs,
+                                                        dst_start,
+                                                        len,
+                                                        offset + 1u64,
+                                                        cloned_regions,
+                                                        out_obligations,
+                                                        ob_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Admits same-family record transport while performing cheap structural
+// prechecks before any region snapshot/unification.
+public machine admit_same_family_record_transport(
+    src: RecordTransportMeta,
+    dst: RecordTransportMeta,
+    regions_unifiable: bool,
+    src_subs: @[SubArgRow],
+    dst_subs: @[SubArgRow],
+    out_obligations: @mutable [IndexObligationOut]
+) -> RecordTransportOutcome {
+    let basic_compatible: bool = src.record_id != dst.record_id && src.policy_id == dst.policy_id && src.domain_mask == dst.domain_mask && src.declaration_id == dst.declaration_id
+        && src.has_application && dst.has_application && src.sub_len > 0u64 && src.sub_len == dst.sub_len && src.shape_fingerprint == dst.shape_fingerprint
+        && src.sub_start <= src_subs.length && src.sub_len <= src_subs.length - src.sub_start && dst.sub_start <= dst_subs.length && dst.sub_len <= dst_subs.length - dst.sub_start;
+    match basic_compatible {
+        false -> RecordTransportOutcome {
+                status: TRANSPORT_REJECTED,
+                obligation_count: 0u64,
+                cloned_regions: false
+            },
+        true -> {
+            let need_region_snapshot: bool = src.region_id != dst.region_id;
+            match need_region_snapshot && !regions_unifiable {
+                true -> RecordTransportOutcome {
+                        status: TRANSPORT_REJECTED,
+                        obligation_count: 0u64,
+                        cloned_regions: true
+                    },
+                false ->
+                    check_substitutions_loop(src_subs, src.sub_start, dst_subs, dst.sub_start, src.sub_len, 0u64, need_region_snapshot, out_obligations, 0u64)
+            }
+        }
+    }
+}
