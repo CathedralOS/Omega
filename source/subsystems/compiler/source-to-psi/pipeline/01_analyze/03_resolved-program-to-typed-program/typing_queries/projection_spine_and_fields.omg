@@ -1,0 +1,308 @@
+// Stage 03 declared projection spine replay, contract owner-kind dispatch, and
+// direct payload-vs-record field selection.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/projections.rs.
+
+public const PROJECTION_ABSENT: u32 = 4294967295u32;
+
+public const SPINE_NODE_NAME_ROOT: u32 = 0u32;
+public const SPINE_NODE_MEMBER: u32 = 1u32;
+public const SPINE_NODE_DEREFERENCE: u32 = 2u32;
+public const SPINE_NODE_INDEXED: u32 = 3u32;
+public const SPINE_NODE_INDEXED_RANGE: u32 = 4u32;
+public const SPINE_NODE_OTHER: u32 = 5u32;
+
+public const PROJECTION_TYPE_CONSTRAINED: u32 = 0u32;
+public const PROJECTION_TYPE_REFERENCE: u32 = 1u32;
+public const PROJECTION_TYPE_COLLECTION: u32 = 2u32;
+public const PROJECTION_TYPE_RECORD: u32 = 3u32;
+public const PROJECTION_TYPE_LEAF: u32 = 4u32;
+
+public const OWNER_KIND_MACHINE: u32 = 0u32;
+public const OWNER_KIND_STATE: u32 = 1u32;
+public const OWNER_KIND_TRAIT_SIGNATURE: u32 = 2u32;
+public const OWNER_KIND_CALLABLE_CONTRACT: u32 = 3u32;
+public const OWNER_KIND_TYPE_PARAMETER: u32 = 4u32;
+public const OWNER_KIND_DATA: u32 = 5u32;
+public const OWNER_KIND_OTHER: u32 = 6u32;
+
+public const OWNER_ROLE_CALLABLE_STATES: u32 = 0u32;
+public const OWNER_ROLE_CALLABLE_SIGNATURE: u32 = 1u32;
+public const OWNER_ROLE_DATA_FIELDS: u32 = 2u32;
+public const OWNER_ROLE_UNAVAILABLE: u32 = 3u32;
+
+public data ProjectionExpressionNode [copy] {
+    node_kind: u32;
+    child_expression: u32;
+    root_type_node: u32;
+    member_name_hash: u64;
+}
+
+public data ProjectionTypeNode [copy] {
+    node_kind: u32;
+    inner_type_node: u32;
+    field_start: u32;
+    field_count: u32;
+}
+
+public data ProjectionFieldRow [copy] {
+    field_name_hash: u64;
+    field_symbol: u32;
+    field_type_node: u32;
+}
+
+// Select the unique field matching `target_name_hash` from either a variant payload
+// slice or a record's direct fields (without scanning record fields when payload is active).
+public machine select_unique_field_in_slice(
+    fields: @[ProjectionFieldRow],
+    range_start: u64,
+    remaining_count: u64,
+    target_name_hash: u64,
+    expected_symbol: u32
+) -> u32
+    terminates?
+{
+    let found_index: u64 = scan_matching_field(fields, range_start, remaining_count, target_name_hash, fields.length, 0u32);
+    transition found_index >= fields.length {
+        true -> PROJECTION_ABSENT,
+        false -> {
+            let row: ProjectionFieldRow = fields[found_index];
+            match expected_symbol != PROJECTION_ABSENT && row.field_symbol != expected_symbol {
+                true -> PROJECTION_ABSENT,
+                false -> row.field_type_node
+            }
+        }
+    }
+
+    machine scan_matching_field(
+        fields: @[ProjectionFieldRow],
+        offset: u64,
+        remaining: u64,
+        target_name_hash: u64,
+        matched_slot: u64,
+        match_count: u32
+    ) -> u64
+        terminates?
+    {
+        transition remaining == 0u64 || offset >= fields.length {
+            true ->
+                match match_count == 1u32 {
+                    true -> matched_slot,
+                    false -> fields.length
+                },
+            false ->
+                match fields[offset].field_name_hash == target_name_hash {
+                    true -> scan_matching_field(fields, offset +% 1u64, remaining - 1u64, target_name_hash, offset, match_count +% 1u32),
+                    false -> scan_matching_field(fields, offset +% 1u64, remaining - 1u64, target_name_hash, matched_slot, match_count)
+                }
+        }
+    }
+}
+
+machine peel_unconstrained_type(
+    type_nodes: @[ProjectionTypeNode],
+    current_type: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
+        true -> PROJECTION_ABSENT,
+        false -> {
+            let node: ProjectionTypeNode = type_nodes[current_type as u64];
+            match node.node_kind == PROJECTION_TYPE_CONSTRAINED {
+                true -> peel_unconstrained_type(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                false -> current_type
+            }
+        }
+    }
+}
+
+machine peel_reference_and_constrained(
+    type_nodes: @[ProjectionTypeNode],
+    current_type: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (current_type as u64) >= type_nodes.length {
+        true -> PROJECTION_ABSENT,
+        false -> {
+            let node: ProjectionTypeNode = type_nodes[current_type as u64];
+            match node.node_kind == PROJECTION_TYPE_CONSTRAINED || node.node_kind == PROJECTION_TYPE_REFERENCE {
+                true -> peel_reference_and_constrained(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                false -> current_type
+            }
+        }
+    }
+}
+
+// Collect the projection spine from `target_expression` down to its root `Name`,
+// then replay `Dereference`, `Member`, and `Indexed` selectors in reverse order.
+public machine resolve_projection_spine_type(
+    expressions: @[ProjectionExpressionNode],
+    type_nodes: @[ProjectionTypeNode],
+    fields: @[ProjectionFieldRow],
+    target_expression: u32,
+    spine_stack: @mutable [u32]
+) -> u32
+    terminates?
+{
+    collect_spine(expressions, type_nodes, fields, target_expression, spine_stack, 0u64, expressions.length)
+
+    machine replay_spine(
+        expressions: @[ProjectionExpressionNode],
+        type_nodes: @[ProjectionTypeNode],
+        fields: @[ProjectionFieldRow],
+        spine_stack: @[u32],
+        stack_depth: u64,
+        current_type: u32
+    ) -> u32
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> current_type,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= spine_stack.length {
+                    true -> PROJECTION_ABSENT,
+                    false -> {
+                        let expression_index: u64 = spine_stack[popped_depth] as u64;
+                        transition expression_index >= expressions.length {
+                            true -> PROJECTION_ABSENT,
+                            false -> {
+                                let node: ProjectionExpressionNode = expressions[expression_index];
+                                let next_type: u32 = match node.node_kind {
+                                    1u32 -> {
+                                        let peeled: u32 = peel_reference_and_constrained(type_nodes, current_type, 32u32);
+                                        let peeled_slot: u64 = peeled as u64;
+                                        match peeled_slot < type_nodes.length {
+                                            false -> PROJECTION_ABSENT,
+                                            true -> {
+                                                let record: ProjectionTypeNode = type_nodes[peeled_slot];
+                                                match record.node_kind == PROJECTION_TYPE_RECORD {
+                                                    false -> PROJECTION_ABSENT,
+                                                    true ->
+                                                        select_unique_field_in_slice(
+                                                            fields,
+                                                            record.field_start as u64,
+                                                            record.field_count as u64,
+                                                            node.member_name_hash,
+                                                            PROJECTION_ABSENT
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    2u32 -> {
+                                        let base: u32 = peel_unconstrained_type(type_nodes, current_type, 32u32);
+                                        let base_slot: u64 = base as u64;
+                                        match base_slot < type_nodes.length {
+                                            false -> PROJECTION_ABSENT,
+                                            true -> {
+                                                let reference_node: ProjectionTypeNode = type_nodes[base_slot];
+                                                match reference_node.node_kind == PROJECTION_TYPE_REFERENCE {
+                                                    true -> reference_node.inner_type_node,
+                                                    false -> PROJECTION_ABSENT
+                                                }
+                                            }
+                                        }
+                                    },
+                                    3u32 -> {
+                                        let peeled: u32 = peel_reference_and_constrained(type_nodes, current_type, 32u32);
+                                        let peeled_slot: u64 = peeled as u64;
+                                        match peeled_slot < type_nodes.length {
+                                            false -> PROJECTION_ABSENT,
+                                            true -> {
+                                                let collection_node: ProjectionTypeNode = type_nodes[peeled_slot];
+                                                match collection_node.node_kind == PROJECTION_TYPE_COLLECTION {
+                                                    true -> collection_node.inner_type_node,
+                                                    false -> PROJECTION_ABSENT
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> PROJECTION_ABSENT
+                                };
+                                match next_type == PROJECTION_ABSENT || (next_type as u64) >= type_nodes.length {
+                                    true -> PROJECTION_ABSENT,
+                                    false -> replay_spine(expressions, type_nodes, fields, spine_stack, popped_depth, next_type)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_spine(
+        expressions: @[ProjectionExpressionNode],
+        type_nodes: @[ProjectionTypeNode],
+        fields: @[ProjectionFieldRow],
+        cursor_expression: u32,
+        spine_stack: @mutable [u32],
+        stack_depth: u64,
+        remaining_budget: u64
+    ) -> u32
+        terminates?
+    {
+        let cursor_slot: u64 = cursor_expression as u64;
+        transition remaining_budget == 0u64 || cursor_slot >= expressions.length {
+            true -> PROJECTION_ABSENT,
+            false -> {
+                let node: ProjectionExpressionNode = expressions[cursor_slot];
+                match node.node_kind {
+                    0u32 -> replay_spine(expressions, type_nodes, fields, @spine_stack[..], stack_depth, node.root_type_node),
+                    1u32 -> {
+                        transition stack_depth >= spine_stack.length {
+                            true -> PROJECTION_ABSENT,
+                            false -> {
+                                spine_stack[stack_depth] = cursor_expression;
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                            }
+                        }
+                    },
+                    2u32 -> {
+                        transition stack_depth >= spine_stack.length {
+                            true -> PROJECTION_ABSENT,
+                            false -> {
+                                spine_stack[stack_depth] = cursor_expression;
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                            }
+                        }
+                    },
+                    3u32 -> {
+                        transition stack_depth >= spine_stack.length {
+                            true -> PROJECTION_ABSENT,
+                            false -> {
+                                spine_stack[stack_depth] = cursor_expression;
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                            }
+                        }
+                    },
+                    _ -> PROJECTION_ABSENT
+                }
+            }
+        }
+    }
+}
+
+// Dispatch contract-value owner kind once so non-machine owners skip unrelated lookups.
+public machine classify_contract_owner_role(
+    owner_kind: u32,
+    has_resolved_entry: bool
+) -> u32 {
+    match has_resolved_entry {
+        false -> OWNER_ROLE_UNAVAILABLE,
+        true ->
+            match owner_kind {
+                0u32 -> OWNER_ROLE_CALLABLE_STATES,
+                1u32 -> OWNER_ROLE_CALLABLE_STATES,
+                2u32 -> OWNER_ROLE_CALLABLE_SIGNATURE,
+                3u32 -> OWNER_ROLE_CALLABLE_SIGNATURE,
+                4u32 -> OWNER_ROLE_CALLABLE_SIGNATURE,
+                5u32 -> OWNER_ROLE_DATA_FIELDS,
+                _ -> OWNER_ROLE_UNAVAILABLE
+            }
+    }
+}

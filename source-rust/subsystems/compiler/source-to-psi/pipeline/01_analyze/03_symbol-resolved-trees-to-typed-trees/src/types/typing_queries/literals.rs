@@ -134,53 +134,48 @@ pub(crate) fn scoped_expression_type_reference(
             ExpressionNode::Name(path) => {
                 if program.expression_table.names_reserved_result(expression) {
                     result.is_valid().then_some(result)
-                } else if let Some(state) = state_scope
-                    && path.resolved_symbol().is_some_and(|symbol| {
+                } else {
+                    let is_local_or_parameter = path.resolved_symbol().is_some_and(|symbol| {
                         program.symbols.symbols().nodes().is_valid(symbol)
                             && matches!(
                                 program.symbols.get(symbol).kind,
                                 SymbolKind::Parameter | SymbolKind::Local
                             )
-                    })
-                {
-                    Some(declared_place_type(program, state, expression)?)
-                } else if let Some(parameter) = parameters.iter().find(|parameter| {
-                    parameter.symbol == path.symbol || parameter.symbol == path.head_symbol
-                }) {
-                    Some(parameter.type_reference)
-                } else if path.resolved_symbol().is_some_and(|symbol| {
-                    program.symbols.symbols().nodes().is_valid(symbol)
-                        && matches!(
-                            program.symbols.get(symbol).kind,
-                            SymbolKind::Parameter | SymbolKind::Local
-                        )
-                }) {
-                    None
-                } else if let Some(constant) = program.named_const_declaration(path) {
-                    if constant.declared_type.is_valid() {
-                        Some(constant.declared_type)
-                    } else if constant.materialized_initializer.is_valid() {
-                        match program
-                            .expression_table
-                            .expression(constant.materialized_initializer)
-                        {
-                            ExpressionNode::MachineValue(value)
-                                if value.type_reference.is_valid() =>
-                            {
-                                Some(value.type_reference)
-                            }
-                            _ => None,
-                        }
-                    } else if let Ok(Some(bound)) =
-                        program.named_bound_callable_selection(constant.symbol)
-                        && bound.type_reference.is_valid()
-                    {
-                        Some(bound.type_reference)
-                    } else {
+                    });
+                    if is_local_or_parameter && let Some(state) = state_scope {
+                        Some(declared_place_type(program, state, expression)?)
+                    } else if let Some(parameter) = parameters.iter().find(|parameter| {
+                        parameter.symbol == path.symbol || parameter.symbol == path.head_symbol
+                    }) {
+                        Some(parameter.type_reference)
+                    } else if is_local_or_parameter {
                         None
+                    } else if let Some(constant) = program.named_const_declaration(path) {
+                        if constant.declared_type.is_valid() {
+                            Some(constant.declared_type)
+                        } else if constant.materialized_initializer.is_valid() {
+                            match program
+                                .expression_table
+                                .expression(constant.materialized_initializer)
+                            {
+                                ExpressionNode::MachineValue(value)
+                                    if value.type_reference.is_valid() =>
+                                {
+                                    Some(value.type_reference)
+                                }
+                                _ => None,
+                            }
+                        } else if let Ok(Some(bound)) =
+                            program.named_bound_callable_selection(constant.symbol)
+                            && bound.type_reference.is_valid()
+                        {
+                            Some(bound.type_reference)
+                        } else {
+                            None
+                        }
+                    } else {
+                        program.first_named_value_declared_type(path.symbol, path.head_symbol)
                     }
-                } else {
-                    program.first_named_value_declared_type(path.symbol, path.head_symbol)
                 }
             }
             ExpressionNode::Member(member) => {

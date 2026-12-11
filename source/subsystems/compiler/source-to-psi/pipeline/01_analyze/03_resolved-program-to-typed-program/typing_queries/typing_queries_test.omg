@@ -1,0 +1,260 @@
+use call_and_field_queries.omg;
+use projection_spine_and_fields.omg;
+
+public trait Stage03TypingQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Call target parameter owner selection respects precedence and index-gated trait signatures.
+public machine test_call_target_parameter_owner_selection()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let unindexed_trait_miss: |call_and_field_queries|::CallTargetLookupFlags = |call_and_field_queries|::CallTargetLookupFlags {
+        target_valid: true,
+        has_closed_requirement: false,
+        has_state: false,
+        has_machine_with_state: false,
+        has_machine_parameter: false,
+        has_proof_parameter: false,
+        has_operator: false,
+        trait_signature_indexed: false,
+        trait_signature_unique: true,
+        has_evidence_requirement: true
+    };
+    assert_equal_u32(
+        |call_and_field_queries|::select_call_target_parameter_owner(unindexed_trait_miss),
+        |call_and_field_queries|::PARAMETER_OWNER_EVIDENCE_REQUIREMENT
+    );
+
+    let indexed_unique_trait: |call_and_field_queries|::CallTargetLookupFlags = |call_and_field_queries|::CallTargetLookupFlags {
+        target_valid: true,
+        has_closed_requirement: false,
+        has_state: false,
+        has_machine_with_state: false,
+        has_machine_parameter: false,
+        has_proof_parameter: false,
+        has_operator: false,
+        trait_signature_indexed: true,
+        trait_signature_unique: true,
+        has_evidence_requirement: true
+    };
+    assert_equal_u32(
+        |call_and_field_queries|::select_call_target_parameter_owner(indexed_unique_trait),
+        |call_and_field_queries|::PARAMETER_OWNER_UNIQUE_TRAIT_SIGNATURE
+    );
+}
+
+// 2. Fixed byte-array literal landing peels constraints and checks u8 element and exact width.
+public machine test_byte_array_literal_landing_and_scoped_names()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Carrier 0: Constrained -> Carrier 1: FixedArray(width 4) -> Carrier 2: u8
+    // Carrier 3: FixedArray(width 4) -> Carrier 4: Other (not u8)
+    mutable carriers: [|call_and_field_queries|::ByteArrayCarrierNode; 5];
+    carriers[0u64] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_CONSTRAINED,
+        inner_type_node: 1u32,
+        has_closed_width: false,
+        closed_width: 0u64
+    };
+    carriers[1u64] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_FIXED_ARRAY,
+        inner_type_node: 2u32,
+        has_closed_width: true,
+        closed_width: 4u64
+    };
+    carriers[2u64] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_PRIMITIVE_U8,
+        inner_type_node: |call_and_field_queries|::QUERY_ABSENT,
+        has_closed_width: false,
+        closed_width: 0u64
+    };
+    carriers[3u64] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_FIXED_ARRAY,
+        inner_type_node: 4u32,
+        has_closed_width: true,
+        closed_width: 4u64
+    };
+    carriers[4u64] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_OTHER,
+        inner_type_node: |call_and_field_queries|::QUERY_ABSENT,
+        has_closed_width: false,
+        closed_width: 0u64
+    };
+
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 4u64, @carriers[..], 0u32),
+        |call_and_field_queries|::BYTE_LITERAL_LANDED
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 3u64, @carriers[..], 0u32),
+        |call_and_field_queries|::BYTE_LITERAL_LENGTH_MISMATCH
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 4u64, @carriers[..], 3u32),
+        |call_and_field_queries|::BYTE_LITERAL_INVALID_ELEMENT_TYPE
+    );
+
+    let local_without_state: |call_and_field_queries|::ScopedNameInput = |call_and_field_queries|::ScopedNameInput {
+        is_reserved_result: false,
+        has_valid_result_type: false,
+        has_state_scope: false,
+        is_local_or_parameter: true,
+        matches_signature_parameter: false,
+        has_const_declaration: true
+    };
+    assert_equal_u32(|call_and_field_queries|::route_scoped_name_type_source(local_without_state), |call_and_field_queries|::SCOPED_NAME_NONE);
+    assert_equal_bool(|call_and_field_queries|::is_static_namespace_symbol_kind(|call_and_field_queries|::SYMBOL_KIND_CONFORMANCE), true);
+    assert_equal_bool(|call_and_field_queries|::is_static_namespace_symbol_kind(|call_and_field_queries|::SYMBOL_KIND_VALUE_OTHER), false);
+}
+
+// 3. Projection spine replays Dereference -> Member -> Indexed in exact outer-to-inner order.
+public machine test_projection_spine_replay_through_deref_member_and_index()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 0: Reference -> Type 1: Record(field 500 -> Type 2)
+    // Type 2: Collection -> Type 3: Leaf
+    mutable type_nodes: [|projection_spine_and_fields|::ProjectionTypeNode; 4];
+    type_nodes[0u64] = |projection_spine_and_fields|::ProjectionTypeNode {
+        node_kind: |projection_spine_and_fields|::PROJECTION_TYPE_REFERENCE,
+        inner_type_node: 1u32,
+        field_start: 0u32,
+        field_count: 0u32
+    };
+    type_nodes[1u64] = |projection_spine_and_fields|::ProjectionTypeNode {
+        node_kind: |projection_spine_and_fields|::PROJECTION_TYPE_RECORD,
+        inner_type_node: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        field_start: 0u32,
+        field_count: 1u32
+    };
+    type_nodes[2u64] = |projection_spine_and_fields|::ProjectionTypeNode {
+        node_kind: |projection_spine_and_fields|::PROJECTION_TYPE_COLLECTION,
+        inner_type_node: 3u32,
+        field_start: 0u32,
+        field_count: 0u32
+    };
+    type_nodes[3u64] = |projection_spine_and_fields|::ProjectionTypeNode {
+        node_kind: |projection_spine_and_fields|::PROJECTION_TYPE_LEAF,
+        inner_type_node: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        field_start: 0u32,
+        field_count: 0u32
+    };
+    mutable fields: [|projection_spine_and_fields|::ProjectionFieldRow; 1];
+    fields[0u64] = |projection_spine_and_fields|::ProjectionFieldRow {
+        field_name_hash: 500u64,
+        field_symbol: 88u32,
+        field_type_node: 2u32
+    };
+
+    // Expression 0: Name root (type 0)
+    // Expression 1: Dereference(0) -> type 1
+    // Expression 2: Member(1, hash 500) -> type 2
+    // Expression 3: Indexed(2) -> type 3
+    mutable expressions: [|projection_spine_and_fields|::ProjectionExpressionNode; 4];
+    expressions[0u64] = |projection_spine_and_fields|::ProjectionExpressionNode {
+        node_kind: |projection_spine_and_fields|::SPINE_NODE_NAME_ROOT,
+        child_expression: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        root_type_node: 0u32,
+        member_name_hash: 0u64
+    };
+    expressions[1u64] = |projection_spine_and_fields|::ProjectionExpressionNode {
+        node_kind: |projection_spine_and_fields|::SPINE_NODE_DEREFERENCE,
+        child_expression: 0u32,
+        root_type_node: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        member_name_hash: 0u64
+    };
+    expressions[2u64] = |projection_spine_and_fields|::ProjectionExpressionNode {
+        node_kind: |projection_spine_and_fields|::SPINE_NODE_MEMBER,
+        child_expression: 1u32,
+        root_type_node: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        member_name_hash: 500u64
+    };
+    expressions[3u64] = |projection_spine_and_fields|::ProjectionExpressionNode {
+        node_kind: |projection_spine_and_fields|::SPINE_NODE_INDEXED,
+        child_expression: 2u32,
+        root_type_node: |projection_spine_and_fields|::PROJECTION_ABSENT,
+        member_name_hash: 0u64
+    };
+    mutable spine_stack: [u32; 8];
+
+    assert_equal_u32(
+        |projection_spine_and_fields|::resolve_projection_spine_type(@expressions[..], @type_nodes[..], @fields[..], 3u32, @mutable spine_stack[..]),
+        3u32
+    );
+}
+
+// 4. Unique projection field selection rejects ambiguous names and mismatched symbols; owner kind dispatches cleanly.
+public machine test_unique_field_selection_and_owner_role_dispatch()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fields: [|projection_spine_and_fields|::ProjectionFieldRow; 2];
+    fields[0u64] = |projection_spine_and_fields|::ProjectionFieldRow {
+        field_name_hash: 700u64,
+        field_symbol: 10u32,
+        field_type_node: 5u32
+    };
+    fields[1u64] = |projection_spine_and_fields|::ProjectionFieldRow {
+        field_name_hash: 700u64,
+        field_symbol: 11u32,
+        field_type_node: 6u32
+    };
+
+    // Single-element slice finds unique field 10; 2-element duplicate-name slice rejects ambiguity.
+    assert_equal_u32(|projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 10u32), 5u32);
+    assert_equal_u32(
+        |projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 1u64, 700u64, 99u32),
+        |projection_spine_and_fields|::PROJECTION_ABSENT
+    );
+    assert_equal_u32(
+        |projection_spine_and_fields|::select_unique_field_in_slice(@fields[..], 0u64, 2u64, 700u64, |projection_spine_and_fields|::PROJECTION_ABSENT),
+        |projection_spine_and_fields|::PROJECTION_ABSENT
+    );
+    assert_equal_u32(
+        |projection_spine_and_fields|::classify_contract_owner_role(|projection_spine_and_fields|::OWNER_KIND_DATA, true),
+        |projection_spine_and_fields|::OWNER_ROLE_DATA_FIELDS
+    );
+    assert_equal_u32(
+        |projection_spine_and_fields|::classify_contract_owner_role(|projection_spine_and_fields|::OWNER_KIND_CALLABLE_CONTRACT, true),
+        |projection_spine_and_fields|::OWNER_ROLE_CALLABLE_SIGNATURE
+    );
+}

@@ -81,25 +81,21 @@ pub(crate) fn declared_callable_value_type(
     }
     // A suffixed literal fixes its own carrier. Reading a receiving type here
     // could re-land it in a different carrier or silently drop its policy.
-    let literal = if table.expression_is_valid(target) {
-        match table.expression(target) {
-            ExpressionNode::Integer(literal) => literal.landing().map(|landing| {
-                (
-                    crate::source_state::types::builtin_type_atom(landing.landed_type),
-                    landing.domain,
-                )
-            }),
-            ExpressionNode::Float(literal) => literal
-                .landing()
-                .map(|format| (float_literal_atom(format), ArithmeticDomain::Exact)),
-            ExpressionNode::Boolean(_) => Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact)),
-            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
-                Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact))
-            }
-            _ => None,
+    let literal = match table.expression(target) {
+        ExpressionNode::Integer(literal) => literal.landing().map(|landing| {
+            (
+                crate::source_state::types::builtin_type_atom(landing.landed_type),
+                landing.domain,
+            )
+        }),
+        ExpressionNode::Float(literal) => literal
+            .landing()
+            .map(|format| (float_literal_atom(format), ArithmeticDomain::Exact)),
+        ExpressionNode::Boolean(_) => Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact)),
+        ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
+            Some((BuiltinTypeAtom::Bool, ArithmeticDomain::Exact))
         }
-    } else {
-        None
+        _ => None,
     };
     if let Some((atom, policy)) = literal {
         let symbol = program
@@ -425,24 +421,31 @@ pub(crate) fn declared_projection_field<'program>(
     };
     // A case payload uses its exact selected namespace. Reading that
     // declaration supplies its type, not a fact that the case is active.
-    let mut fields = program
-        .data_members(data)
-        .iter()
-        .filter_map(crate::source_state::data::DataMember::as_field)
-        .filter(|_| payload.is_none())
-        .chain(
-            payload
-                .as_ref()
-                .into_iter()
-                .flat_map(|fields| fields.iter()),
-        )
-        .filter(|field| field.name.as_str() == name);
-    let field = fields
-        .next()
-        .ok_or_else(|| crate::unavailable_judgment("assignment field declaration"))?;
-    if fields.next().is_some() {
-        return Err(crate::unavailable_judgment("assignment field identity"));
-    }
+    let field = if let Some(payload_fields) = payload {
+        let mut fields = payload_fields
+            .iter()
+            .filter(|field| field.name.as_str() == name);
+        let field = fields
+            .next()
+            .ok_or_else(|| crate::unavailable_judgment("assignment field declaration"))?;
+        if fields.next().is_some() {
+            return Err(crate::unavailable_judgment("assignment field identity"));
+        }
+        field
+    } else {
+        let mut fields = program
+            .data_members(data)
+            .iter()
+            .filter_map(crate::source_state::data::DataMember::as_field)
+            .filter(|field| field.name.as_str() == name);
+        let field = fields
+            .next()
+            .ok_or_else(|| crate::unavailable_judgment("assignment field declaration"))?;
+        if fields.next().is_some() {
+            return Err(crate::unavailable_judgment("assignment field identity"));
+        }
+        field
+    };
     if selected != SymbolHandle::invalid() {
         let actual = program
             .data_constructor_field(carrier, data.symbol, selected)
