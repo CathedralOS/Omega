@@ -7131,7 +7131,18 @@ public machine main() crashes? Trap terminates? {
     ]);
     let add16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@a16, @b16);
     let sub16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_sub(@a16, @b16);
+    let mul16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_mul(@a16, @b16);
     let sra16: |simd|::Lanes<i16, 16> = |i16x16|::shift_right_arithmetic::<2u64>(@a16);
+
+    let q15_a: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        -32768i16, 32767i16, -32768i16, 16384i16, -16384i16, 1000i16, 1i16, -1i16,
+        0i16, 12345i16, -12345i16, 32767i16, -32768i16, 20000i16, -20000i16, -32768i16
+    ]);
+    let q15_b: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        -32768i16, 32767i16, 32767i16, 16384i16, 16384i16, 16384i16, 16384i16, 16384i16,
+        32767i16, 16384i16, 16384i16, -32768i16, 0i16, 16384i16, 16384i16, -32768i16
+    ]);
+    let q15: |simd|::Lanes<i16, 16> = |i16x16|::mul_high_round_scale(@q15_a, @q15_b);
 
     let m_a: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
         2i16, 3i16, -4i16, 5i16, 100i16, -200i16, 300i16, 400i16,
@@ -7207,6 +7218,8 @@ public machine main() crashes? Trap terminates? {
     let uhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_words_in_lanes(@a16, @b16);
     let udlo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_dwords_in_lanes(@a16, @b16);
     let udhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_dwords_in_lanes(@a16, @b16);
+    let udlo32: |simd|::Lanes<i32, 8> = |i32x8|::unpack_low_dwords_in_lanes(@a32, @b32);
+    let udhi32: |simd|::Lanes<i32, 8> = |i32x8|::unpack_high_dwords_in_lanes(@a32, @b32);
     let uqlo: |simd|::Lanes<i16, 16> = |i16x16|::unpack_low_qwords_in_lanes(@a16, @b16);
     let uqhi: |simd|::Lanes<i16, 16> = |i16x16|::unpack_high_qwords_in_lanes(@a16, @b16);
     let pin: |simd|::Lanes<i16, 16> = |i32x8|::pack_pair_in_lanes_i16x16_saturating(@a32, @b32);
@@ -7230,6 +7243,14 @@ public machine main() crashes? Trap terminates? {
         && add16.values[10] == -32768i16 && add16.values[15] == -522i16
         && sub16.values[0] == 5i16 && sub16.values[1] == -24i16
         && sub16.values[11] == -32767i16 && sub16.values[14] == 502i16
+        && mul16.values[0] == 50i16 && mul16.values[1] == -80i16
+        && mul16.values[2] == -23808i16 && mul16.values[11] == -32768i16
+        && mul16.values[15] == 5120i16
+        && q15.values[0] == 32767i16 && q15.values[1] == 32766i16
+        && q15.values[2] == -32767i16 && q15.values[3] == 8192i16
+        && q15.values[4] == -8192i16 && q15.values[5] == 500i16
+        && q15.values[6] == 1i16 && q15.values[7] == 0i16
+        && q15.values[11] == -32767i16 && q15.values[15] == 32767i16
         && sra16.values[0] == 2i16 && sra16.values[1] == -5i16
         && sra16.values[11] == -8192i16 && sra16.values[15] == -128i16;
 
@@ -7331,7 +7352,15 @@ public machine main() crashes? Trap terminates? {
         && whi.values[0] == 8i16 && whi.values[7] == 15i16
         && whi.values[8] == 208i16 && whi.values[15] == 255i16
         && lane_lo.values[0] == 0u8 && lane_lo.values[15] == 15u8
-        && lane_hi.values[0] == 200u8 && lane_hi.values[15] == 255u8;
+        && lane_hi.values[0] == 200u8 && lane_hi.values[15] == 255u8
+        && udlo32.values[0] == 100i32 && udlo32.values[1] == 25i32
+        && udlo32.values[2] == -200i32 && udlo32.values[3] == 50i32
+        && udlo32.values[4] == 1000i32 && udlo32.values[5] == 3i32
+        && udlo32.values[6] == -1000i32 && udlo32.values[7] == -4i32
+        && udhi32.values[0] == 50000i32 && udhi32.values[1] == -10000i32
+        && udhi32.values[2] == -50000i32 && udhi32.values[3] == 10000i32
+        && udhi32.values[4] == 32767i32 && udhi32.values[5] == 2i32
+        && udhi32.values[6] == -32768i32 && udhi32.values[7] == -2i32;
 
     transition ok_16 && ok_madd && ok_32 && ok_pack && ok_narrow && ok_widen && ok_u8x32 && ok_in_lanes {
         true -> done(),

@@ -260,6 +260,44 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (1, 1, false, 0x71) if reg == 6 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 16 {
+                            return None;
+                        }
+                        (
+                            Self::VpsllwImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (1, 1, false, 0xd5) => (
+                        Self::VpmullwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x0b) => (
+                        Self::VpmulhrswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x75) => (
+                        Self::VpcmpeqwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (3, 1, false, 0x02) => {
                         let (&imm, tail) = after_modrm.split_first()?;
                         (

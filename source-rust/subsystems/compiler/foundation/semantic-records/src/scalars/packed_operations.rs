@@ -124,6 +124,10 @@ pub enum PackedIntegerBinaryOperation {
     SubHalvingU16x8,
     ShiftLanesI16x8,
     ShiftLanesU16x8,
+    WrappingMulI16x16,
+    MulHighRoundScaleI16x16,
+    UnpackLowDwordsInLanesI32x8,
+    UnpackHighDwordsInLanesI32x8,
 }
 
 /// One read-only packed array produces a fresh fixed array.

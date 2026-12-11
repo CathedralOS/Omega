@@ -606,6 +606,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedBlendHalvesI256Reg => 693,
             $enum::PackedWidenLowInLanesU8x32Reg => 694,
             $enum::PackedWidenHighInLanesU8x32Reg => 695,
+            $enum::PackedMulI16x16Reg => 701,
+            $enum::PackedMulHighRoundScaleI16x16Reg => 702,
             $enum::PackedToGpr64 => 418,
             $enum::PackedHighToGpr64 => 460,
             $enum::PackedMovemaskU8x16Reg => 606,

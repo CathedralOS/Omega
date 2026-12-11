@@ -57,6 +57,7 @@ pub(super) struct MachineEffectUnits {
     pub(super) xmm0_3: Vec<register_model::RegisterUnitId>,
     pub(super) xmm0_4: Vec<register_model::RegisterUnitId>,
     pub(super) xmm0_5: Vec<register_model::RegisterUnitId>,
+    pub(super) ymm0_3: Vec<register_model::RegisterUnitId>,
     pub(super) ymm_high: Vec<register_model::RegisterUnitId>,
     pub(super) linux_syscall_key: register_model::RegisterConstraintKey,
     pub(super) sysv_foreign_key: register_model::RegisterConstraintKey,
@@ -80,6 +81,7 @@ pub(super) fn cached_units() -> &'static MachineEffectUnits {
         xmm0_3: units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]),
         xmm0_4: units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"]),
         xmm0_5: units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]),
+        ymm0_3: units_of(&["ymm0", "ymm1", "ymm2", "ymm3"]),
         ymm_high: crate::register_model::ymm_high_units(),
         linux_syscall_key: *crate::x86_64_linux_system_call_keys()
             .first()
@@ -629,6 +631,7 @@ fn encoded_effects(
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
         | Semantic::PackedSubI16x16Reg
+        | Semantic::PackedMulI16x16Reg
         | Semantic::PackedMaddI16x16ToI32x8Reg
         | Semantic::PackedAddI32x8Reg
         | Semantic::PackedSubI32x8Reg
@@ -750,6 +753,11 @@ fn encoded_effects(
         | Semantic::PackedWidenMulU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects
+        }
+        Semantic::PackedMulHighRoundScaleI16x16Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
             effects
         }
         Semantic::PackedMulI16x8Reg
@@ -1048,6 +1056,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
         | Semantic::PackedSubI16x16Reg
+        | Semantic::PackedMulI16x16Reg
         | Semantic::PackedMaddI16x16ToI32x8Reg
         | Semantic::PackedAddI32x8Reg
         | Semantic::PackedSubI32x8Reg
@@ -1145,7 +1154,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedReduceFloatReg => crate::encoder_resolved(8, Some(128)),
         Semantic::PackedWidenAddHighU8x16ToI16x8Reg => crate::encoder_resolved(20, Some(28)),
         Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
-        Semantic::PackedMulHighRoundScaleI16x8Reg => crate::encoder_resolved(22, Some(26)),
+        Semantic::PackedMulHighRoundScaleI16x8Reg
+        | Semantic::PackedMulHighRoundScaleI16x16Reg => crate::encoder_resolved(22, Some(26)),
         Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),
         Semantic::PackedClmulXorU64x2Reg => crate::encoder_resolved(20, Some(22)),
         Semantic::PackedTableLookup2U8x16Reg => crate::encoder_resolved(80, Some(120)),

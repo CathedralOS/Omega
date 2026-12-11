@@ -510,6 +510,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_shift_right_bytes_u8x16_reg,
         selected_keys.packed_mul_high_i16x8_reg,
         selected_keys.packed_mul_high_round_scale_i16x8_reg,
+        selected_keys.packed_mul_high_round_scale_i16x16_reg,
         selected_keys.packed_add_u64x2_reg,
         selected_keys.packed_sub_u64x2_reg,
         selected_keys.packed_max_i16x8_reg,

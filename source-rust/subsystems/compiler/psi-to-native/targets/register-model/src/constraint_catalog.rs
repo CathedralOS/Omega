@@ -397,6 +397,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_shift_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
     pub packed_mul_high_i16x8_reg: Option<RegisterConstraintKey>,
     pub packed_mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
+    pub packed_mul_high_round_scale_i16x16_reg: Option<RegisterConstraintKey>,
     pub packed_add_u64x2_reg: Option<RegisterConstraintKey>,
     pub packed_sub_u64x2_reg: Option<RegisterConstraintKey>,
     pub packed_max_i16x8_reg: Option<RegisterConstraintKey>,

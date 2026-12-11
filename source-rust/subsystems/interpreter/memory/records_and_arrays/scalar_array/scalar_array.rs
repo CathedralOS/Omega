@@ -2860,7 +2860,11 @@ fn packed_binary_lanes(
         | ShiftLanesI16x8
         | ShiftLanesU16x8
         | BroadcastPairI16x4ToI16x16
-        | ConcatPairU8x16ToU8x32 => {
+        | ConcatPairU8x16ToU8x32
+        | WrappingMulI16x16
+        | MulHighRoundScaleI16x16
+        | UnpackLowDwordsInLanesI32x8
+        | UnpackHighDwordsInLanesI32x8 => {
             return Err(malformed());
         }
     })

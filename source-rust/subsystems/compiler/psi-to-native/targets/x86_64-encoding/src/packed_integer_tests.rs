@@ -1419,6 +1419,26 @@ fn avx2_int256_instructions_round_trip() {
                     source_ymm: r1,
                     count: 8,
                 },
+                VpsllwImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: 15,
+                },
+                VpmullwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmulhrswYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpcmpeqwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
                 VpblenddYmm {
                     destination_ymm: r0,
                     left_ymm: r1,

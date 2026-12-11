@@ -1382,8 +1382,11 @@ unsigned 16-bit halving subtraction over `u16x8` (118), signed 16-bit per-lane
 variable shift over `i16x8` (119), unsigned 16-bit per-lane variable shift
 over `u16x8` with signed `i16x8` shift counts (120), a pair of `i16x4` inputs
 each repeated across both quadwords of its own 128-bit lane of an `i16x16`
-result (121), or a pair of `u8x16` inputs joined into one `u8x32` in linear
-order (122).
+result (121), a pair of `u8x16` inputs joined into one `u8x32` in linear
+order (122), wrapping signed 16-bit multiplication over `i16x16` (123), Q15
+rounding high multiplication with saturation over `i16x16` (124), per-128-bit-lane
+low doubleword interleave over `i32x8` (125), or per-128-bit-lane high doubleword
+interleave over `i32x8` (126).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte

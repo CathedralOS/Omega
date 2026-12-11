@@ -374,6 +374,26 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16,
                 )
             }
+            PackedIntegerPrimitive::WrappingMulI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulI16x16,
+                )
+            }
+            PackedIntegerPrimitive::MulHighRoundScaleI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulHighRoundScaleI16x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowDwordsInLanesI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDwordsInLanesI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8,
+                )
+            }
             PackedIntegerPrimitive::UnpackLowQuadwordsInLanesI16x16 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::UnpackLowQuadwordsInLanesI16x16,

@@ -365,7 +365,11 @@ pub const fn packed_primitive_features(
         | P::WidenLowInLanesU8x32ToI16x16
         | P::WidenHighInLanesU8x32ToI16x16
         | P::LowHalfU8x32
-        | P::HighHalfU8x32 => SimdTargetFeatureRequirement {
+        | P::HighHalfU8x32
+        | P::WrappingMulI16x16
+        | P::MulHighRoundScaleI16x16
+        | P::UnpackLowDwordsInLanesI32x8
+        | P::UnpackHighDwordsInLanesI32x8 => SimdTargetFeatureRequirement {
             x86_64: avx2,
             aarch64: neon,
         },

@@ -720,7 +720,11 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
                 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
-                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => {
+                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
+                | PackedIntegerBinaryOperation::WrappingMulI16x16
+                | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
+                | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
+                | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
                     unreachable!("handled by emit_int256")
                 }
             };

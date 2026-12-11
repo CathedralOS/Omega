@@ -763,6 +763,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
                 return self.rows.packed_mul_high_round_scale_i16x8_reg;
             }
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
+                return self.rows.packed_mul_high_round_scale_i16x16_reg;
+            }
             MachineSemanticKind::PackedAddU64x2Reg => return self.rows.packed_add_u64x2_reg,
             MachineSemanticKind::PackedSubU64x2Reg => return self.rows.packed_sub_u64x2_reg,
             MachineSemanticKind::PackedMaxI16x8Reg => return self.rows.packed_max_i16x8_reg,
@@ -898,7 +901,8 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedUnpackLowQuadwordsI16x16Reg
             | MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg
             | MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
-            | MachineSemanticKind::PackedBlendHalvesI256Reg => {
+            | MachineSemanticKind::PackedBlendHalvesI256Reg
+            | MachineSemanticKind::PackedMulI16x16Reg => {
                 return self.rows.packed_add_f32x8_reg;
             }
             MachineSemanticKind::PackedSraI16x16Reg

@@ -386,7 +386,11 @@ impl TerminalExecution<'_> {
                     | Bin::UnpackHighQuadwordsInLanesI16x16
                     | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
                     | Bin::BroadcastPairI16x4ToI16x16
-                    | Bin::ConcatPairU8x16ToU8x32),
+                    | Bin::ConcatPairU8x16ToU8x32
+                    | Bin::WrappingMulI16x16
+                    | Bin::MulHighRoundScaleI16x16
+                    | Bin::UnpackLowDwordsInLanesI32x8
+                    | Bin::UnpackHighDwordsInLanesI32x8),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -431,17 +435,24 @@ impl TerminalExecution<'_> {
         };
         let values: Vec<TerminalScalarValue> = match op {
             PackedIntegerBinaryOperation::WrappingAddI16x16
-            | PackedIntegerBinaryOperation::WrappingSubI16x16 => {
+            | PackedIntegerBinaryOperation::WrappingSubI16x16
+            | PackedIntegerBinaryOperation::WrappingMulI16x16
+            | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => {
                 let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
                 let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
                 (0..16)
                     .map(|i| {
                         let a = l[i] as i16;
                         let b = r[i] as i16;
-                        let v = if matches!(op, PackedIntegerBinaryOperation::WrappingAddI16x16) {
-                            a.wrapping_add(b)
-                        } else {
-                            a.wrapping_sub(b)
+                        let v = match op {
+                            PackedIntegerBinaryOperation::WrappingAddI16x16 => a.wrapping_add(b),
+                            PackedIntegerBinaryOperation::WrappingSubI16x16 => a.wrapping_sub(b),
+                            PackedIntegerBinaryOperation::WrappingMulI16x16 => a.wrapping_mul(b),
+                            PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => {
+                                let scaled = (((i32::from(a) * i32::from(b)) >> 14) + 1) >> 1;
+                                scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+                            }
+                            _ => unreachable!(),
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
@@ -572,6 +583,31 @@ impl TerminalExecution<'_> {
                             out.push(TerminalScalarValue::Integer {
                                 scalar_type: result_int,
                                 value: IntegerValue::Signed(i128::from(raw as i16)),
+                            });
+                        }
+                    }
+                }
+                out
+            }
+            PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
+            | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
+                let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 8] = self.packed_input_i64_lanes(right, input_check)?;
+                let start = if matches!(
+                    op,
+                    PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
+                ) {
+                    0usize
+                } else {
+                    2usize
+                };
+                let mut out = Vec::with_capacity(8);
+                for half in [0usize, 4usize] {
+                    for k in start..(start + 2) {
+                        for raw in [l[half + k], r[half + k]] {
+                            out.push(TerminalScalarValue::Integer {
+                                scalar_type: result_int,
+                                value: IntegerValue::Signed(i128::from(raw as i32)),
                             });
                         }
                     }

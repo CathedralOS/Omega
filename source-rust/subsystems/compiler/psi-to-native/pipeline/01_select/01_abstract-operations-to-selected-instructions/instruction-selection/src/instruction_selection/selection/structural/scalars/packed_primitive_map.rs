@@ -182,6 +182,14 @@ pub(super) fn packed_instruction_primitive(
                     P::BroadcastPairI16x4ToI16x16
                 }
                 PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => P::ConcatPairU8x16ToU8x32,
+                PackedIntegerBinaryOperation::WrappingMulI16x16 => P::WrappingMulI16x16,
+                PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => P::MulHighRoundScaleI16x16,
+                PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
+                    P::UnpackLowDwordsInLanesI32x8
+                }
+                PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
+                    P::UnpackHighDwordsInLanesI32x8
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
@@ -1025,7 +1033,11 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::UnpackHighQuadwordsInLanesI16x16
                 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
-                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => {
+                | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
+                | PackedIntegerBinaryOperation::WrappingMulI16x16
+                | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
+                | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
+                | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
                     return false;
                 }
             };

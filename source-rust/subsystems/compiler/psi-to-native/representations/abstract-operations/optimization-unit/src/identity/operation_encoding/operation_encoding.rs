@@ -488,6 +488,14 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::ShiftLanesU16x8 => bytes.u8(120),
         semantic_vocabulary::PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16 => bytes.u8(121),
         semantic_vocabulary::PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => bytes.u8(122),
+        semantic_vocabulary::PackedIntegerBinaryOperation::WrappingMulI16x16 => bytes.u8(123),
+        semantic_vocabulary::PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => bytes.u8(124),
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
+            bytes.u8(125)
+        }
+        semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
+            bytes.u8(126)
+        }
     }
     }
 );

@@ -105,3 +105,25 @@ public machine pack_pair_in_lanes_i16x16_saturating(
     asm { vpackssdw_in_lanes_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane interleave of low two 32-bit dwords from each half:
+// [l0, r0, l1, r1, l4, r4, l5, r5].
+public machine unpack_low_dwords_in_lanes(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpunpckldq_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high two 32-bit dwords from each half:
+// [l2, r2, l3, r3, l6, r6, l7, r7].
+public machine unpack_high_dwords_in_lanes(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpunpckhdq_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

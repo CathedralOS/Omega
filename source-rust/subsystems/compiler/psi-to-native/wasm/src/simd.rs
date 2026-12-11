@@ -1153,6 +1153,12 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::WrappingMulI32x8 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MUL, out);
         }
+        PackedIntegerBinaryOperation::WrappingMulI16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MUL, out);
+        }
+        PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_Q15MULR_SAT_S, out);
+        }
         PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
@@ -1248,7 +1254,8 @@ pub fn emit_packed_integer_binary(
                 out,
             );
         }
-        PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
@@ -1261,7 +1268,8 @@ pub fn emit_packed_integer_binary(
                 ]);
             }
         }
-        PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),

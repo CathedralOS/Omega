@@ -444,6 +444,8 @@ machine_semantic_kinds! {
     { fixed PackedBlendHalvesI256Reg },
     { fixed PackedWidenLowInLanesU8x32Reg },
     { fixed PackedWidenHighInLanesU8x32Reg },
+    { fixed PackedMulI16x16Reg },
+    { fixed PackedMulHighRoundScaleI16x16Reg },
     { fixed PackedConcatU8x8Reg },
     { fixed PackedWidenAddU8x8ToI16x8Reg },
     { fixed PackedWidenAddHighU8x16ToI16x8Reg },
@@ -1099,6 +1101,8 @@ pub enum MachineAlternativeFamily {
     PackedBlendHalvesI256Reg,
     PackedWidenLowInLanesU8x32Reg,
     PackedWidenHighInLanesU8x32Reg,
+    PackedMulI16x16Reg,
+    PackedMulHighRoundScaleI16x16Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1739,6 +1743,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg => {
                 Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            }
+            MachineSemanticKind::PackedMulI16x16Reg => Self::PackedMulI16x16Reg,
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
+                Self::PackedMulHighRoundScaleI16x16Reg
             }
             MachineSemanticKind::PackedConcatU8x8Reg => Self::PackedConcatU8x8Reg,
             MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg => Self::PackedWidenAddU8x8ToI16x8Reg,

@@ -470,6 +470,9 @@ fn build_x86_64_selected_constraint_keys(
             packed_mul_high_round_scale_i16x8_reg: Some(
                 crate::X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
             ),
+            packed_mul_high_round_scale_i16x16_reg: Some(
+                crate::X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X16_REG,
+            ),
             packed_add_u64x2_reg: Some(crate::X86_64_PACKED_ADD_U64X2_REG),
             packed_sub_u64x2_reg: Some(crate::X86_64_PACKED_SUB_U64X2_REG),
             packed_max_i16x8_reg: Some(crate::X86_64_PACKED_MAX_I16X8_REG),

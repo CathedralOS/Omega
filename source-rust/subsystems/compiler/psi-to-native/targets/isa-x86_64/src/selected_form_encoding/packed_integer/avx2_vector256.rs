@@ -78,6 +78,8 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedHsumF32x8ToF32Reg
             | Kind::PackedAddI16x16Reg
             | Kind::PackedSubI16x16Reg
+            | Kind::PackedMulI16x16Reg
+            | Kind::PackedMulHighRoundScaleI16x16Reg
             | Kind::PackedMaddI16x16ToI32x8Reg
             | Kind::PackedAddI32x8Reg
             | Kind::PackedSubI32x8Reg
@@ -387,6 +389,7 @@ fn spec(
         | Kind::PackedMulF32x8Reg
         | Kind::PackedAddI16x16Reg
         | Kind::PackedSubI16x16Reg
+        | Kind::PackedMulI16x16Reg
         | Kind::PackedMaddI16x16ToI32x8Reg
         | Kind::PackedAddI32x8Reg
         | Kind::PackedSubI32x8Reg
@@ -413,6 +416,7 @@ fn spec(
                 Kind::PackedMulF32x8Reg => Family::PackedMulF32x8Reg,
                 Kind::PackedAddI16x16Reg => Family::PackedAddI16x16Reg,
                 Kind::PackedSubI16x16Reg => Family::PackedSubI16x16Reg,
+                Kind::PackedMulI16x16Reg => Family::PackedMulI16x16Reg,
                 Kind::PackedMaddI16x16ToI32x8Reg => Family::PackedMaddI16x16ToI32x8Reg,
                 Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
                 Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
@@ -476,6 +480,11 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedSubI16x16Reg => Insn::VpsubwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMulI16x16Reg => Insn::VpmullwYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -589,6 +598,65 @@ fn spec(
                 vec![0, 1],
                 vec![2],
             ))
+        }
+        Kind::PackedMulHighRoundScaleI16x16Reg => {
+            check_alt(physical, alternative, Family::PackedMulHighRoundScaleI16x16Reg)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_ymm = resolve_ymm(physical, lhs_id)?;
+            let right_ymm = resolve_ymm(physical, rhs_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let scratch = (0..4)
+                .find(|&candidate| {
+                    candidate != left_ymm && candidate != right_ymm && candidate != destination_ymm
+                })
+                .expect("four candidates minus at most three operands");
+            let insns = vec![
+                Insn::VpmulhrswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Insn::VpcmpeqwYmm {
+                    destination_ymm: scratch,
+                    left_ymm: scratch,
+                    right_ymm: scratch,
+                },
+                Insn::VpsllwImmYmm {
+                    destination_ymm: scratch,
+                    source_ymm: scratch,
+                    count: 15,
+                },
+                Insn::VpcmpeqwYmm {
+                    destination_ymm: scratch,
+                    left_ymm: destination_ymm,
+                    right_ymm: scratch,
+                },
+                Insn::VpxorYmm {
+                    destination_ymm,
+                    left_ymm: destination_ymm,
+                    right_ymm: scratch,
+                },
+            ];
+            let mut clobbers = Vec::with_capacity(8);
+            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![lhs_id, rhs_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0, 1],
+                ext_writes: vec![2],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
         }
         Kind::PackedPackI32x8ToI16x16Reg | Kind::PackedNarrowI16x16ToU8x32Reg => {
             let family = match kind {

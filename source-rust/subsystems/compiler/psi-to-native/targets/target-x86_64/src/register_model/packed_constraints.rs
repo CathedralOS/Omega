@@ -64,7 +64,8 @@ use crate::register_model::{
     X86_64_PACKED_MUL_F32X4, X86_64_PACKED_MUL_F32X4_REG, X86_64_PACKED_MUL_F32X8_REG,
     X86_64_PACKED_MUL_F64X2, X86_64_PACKED_MUL_F64X2_REG, X86_64_PACKED_MUL_HIGH_I16X8,
     X86_64_PACKED_MUL_HIGH_I16X8_REG, X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8,
-    X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG, X86_64_PACKED_MUL_HIGH_U16X8,
+    X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG, X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X16_REG,
+    X86_64_PACKED_MUL_HIGH_U16X8,
     X86_64_PACKED_MUL_HIGH_U16X8_REG, X86_64_PACKED_MUL_I16X8, X86_64_PACKED_MUL_I16X8_REG,
     X86_64_PACKED_MUL_I32X4, X86_64_PACKED_MUL_I32X4_REG,
     X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING, X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
@@ -137,10 +138,11 @@ enum PackedClobberSet {
     Deinterleave3Mem = 9,
     Deinterleave3Reg = 10,
     Interleave3Reg = 11,
+    Ymm0123 = 12,
 }
 
 impl PackedClobberSet {
-    const COUNT: usize = 12;
+    const COUNT: usize = 13;
 
     const NAMES: [&'static [&'static str]; Self::COUNT] = [
         &[],
@@ -159,6 +161,7 @@ impl PackedClobberSet {
             "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
         ],
         &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"],
+        &["ymm0", "ymm1", "ymm2", "ymm3"],
     ];
 }
 
@@ -174,6 +177,7 @@ const XMM0123456: PackedClobberSet = PackedClobberSet::Xmm0123456;
 const DEINTERLEAVE3_MEM_CLOBBERS: PackedClobberSet = PackedClobberSet::Deinterleave3Mem;
 const DEINTERLEAVE3_REG_CLOBBERS: PackedClobberSet = PackedClobberSet::Deinterleave3Reg;
 const INTERLEAVE3_REG_CLOBBERS: PackedClobberSet = PackedClobberSet::Interleave3Reg;
+const YMM0123: PackedClobberSet = PackedClobberSet::Ymm0123;
 
 #[derive(Clone, Copy)]
 struct PackedLaneSpec {
@@ -1069,6 +1073,11 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
         PackedRegShape::Vec128Binary,
         XMM0123,
+    ),
+    reg(
+        X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X16_REG,
+        PackedRegShape::Vec256Binary,
+        YMM0123,
     ),
     reg(
         X86_64_PACKED_UDOT_U8X16_TO_U32X4_REG,

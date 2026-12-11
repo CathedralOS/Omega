@@ -1110,6 +1110,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BroadcastPairI16x4ToI16x16 => (i16_atom, 4),
             PackedIntegerPrimitive::WrappingAddI16x16
             | PackedIntegerPrimitive::WrappingSubI16x16
+            | PackedIntegerPrimitive::WrappingMulI16x16
+            | PackedIntegerPrimitive::MulHighRoundScaleI16x16
             | PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
             | PackedIntegerPrimitive::NarrowPairI16x16ToU8x32Saturating
             | PackedIntegerPrimitive::NarrowPairInLanesI16x16ToU8x32Saturating
@@ -1125,6 +1127,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WrappingMulI32x8
             | PackedIntegerPrimitive::PackI32x8PairToI16x16Saturating
             | PackedIntegerPrimitive::PackI32x8PairInLanesToI16x16Saturating
+            | PackedIntegerPrimitive::UnpackLowDwordsInLanesI32x8
+            | PackedIntegerPrimitive::UnpackHighDwordsInLanesI32x8
             | PackedIntegerPrimitive::ShiftRightI32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddU8x32
             | PackedIntegerPrimitive::WrappingSubU8x32
@@ -1279,6 +1283,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::HmaxF64x2 => (f64_atom, 1),
             PackedIntegerPrimitive::WrappingAddI16x16
             | PackedIntegerPrimitive::WrappingSubI16x16
+            | PackedIntegerPrimitive::WrappingMulI16x16
+            | PackedIntegerPrimitive::MulHighRoundScaleI16x16
             | PackedIntegerPrimitive::PackI32x8PairToI16x16Saturating
             | PackedIntegerPrimitive::PackI32x8PairInLanesToI16x16Saturating
             | PackedIntegerPrimitive::UnpackLowWordsInLanesI16x16
@@ -1296,6 +1302,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8
             | PackedIntegerPrimitive::WrappingMulI32x8
+            | PackedIntegerPrimitive::UnpackLowDwordsInLanesI32x8
+            | PackedIntegerPrimitive::UnpackHighDwordsInLanesI32x8
             | PackedIntegerPrimitive::ShiftRightI32x8
             | PackedIntegerPrimitive::WidenI16x8ToI32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddI32x4

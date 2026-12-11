@@ -1690,3 +1690,34 @@ public machine vstore_le_f64x2<'input>(
     source: @'input[f64; 2]
 ) -> [u8; 16]
     reaches none;
+
+// Lane-wise wrapping signed 16-bit multiplication across sixteen i16 lanes (256-bit).
+public machine vpmullw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Lane-wise Q15 rounding high multiply across sixteen i16 lanes (256-bit):
+// ((i32(left[i]) * i32(right[i]) + 16384) >> 15) saturating -32768 * -32768 -> 32767.
+public machine vpmulhrsw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Per-128-bit-lane interleave of low two 32-bit dwords from each half:
+// [l0, r0, l1, r1, l4, r4, l5, r5].
+public machine vpunpckldq_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i32; 8]
+    reaches none;
+
+// Per-128-bit-lane interleave of high two 32-bit dwords from each half:
+// [l2, r2, l3, r3, l6, r6, l7, r7].
+public machine vpunpckhdq_i32x8<'left, 'right>(
+    left: @'left[i32; 8],
+    right: @'right[i32; 8]
+) -> [i32; 8]
+    reaches none;

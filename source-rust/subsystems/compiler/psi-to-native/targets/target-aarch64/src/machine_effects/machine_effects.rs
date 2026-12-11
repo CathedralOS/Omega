@@ -1973,6 +1973,8 @@ fn encoded_effects(
         | S::PackedUnpackLowQuadwordsI16x16Reg
         | S::PackedUnpackHighQuadwordsI16x16Reg
         | S::PackedNarrowPairInLanesI16x16ToU8x32Reg
+        | S::PackedMulI16x16Reg
+        | S::PackedMulHighRoundScaleI16x16Reg
         | S::PackedSanitizeTblIndicesU8x16Reg
         | S::PackedTblU8x16RawReg
         | S::CompareMemI64

@@ -420,6 +420,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedExtractHigh128Of256Reg
         | SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
         | SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
+        | SelectedInstructionKind::PackedMulI16x16Reg
+        | SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
         | SelectedInstructionKind::PackedConcatU8x8Reg
         | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
         | SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg

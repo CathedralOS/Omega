@@ -147,6 +147,8 @@ pub fn packed_integer_array_type<'types>(
         (
             WrappingAddI16x16
             | WrappingSubI16x16
+            | WrappingMulI16x16
+            | MulHighRoundScaleI16x16
             | UnpackLowWordsInLanesI16x16
             | UnpackHighWordsInLanesI16x16
             | UnpackLowDoublewordsInLanesI16x16
@@ -173,7 +175,14 @@ pub fn packed_integer_array_type<'types>(
         (ConcatPairU8x16ToU8x32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 16)
         }
-        (WrappingAddI32x8 | WrappingSubI32x8 | WrappingMulI32x8, _)
+        (
+            WrappingAddI32x8
+            | WrappingSubI32x8
+            | WrappingMulI32x8
+            | UnpackLowDwordsInLanesI32x8
+            | UnpackHighDwordsInLanesI32x8,
+            _,
+        )
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
         | (
             PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
