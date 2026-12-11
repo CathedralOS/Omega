@@ -67,12 +67,19 @@ public machine test_dependency_first_package_order_diamond_and_canonical_sort(
     bufs.graph.edge_targets[2u64] = 3u64;
     bufs.graph.edge_targets[3u64] = 3u64;
 
-    let res: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
-    assert_true(res.status == |ord|::ORDER_OK && res.count == 4u64);
+    let stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_stats(@bufs.graph, @mutable bufs.ordered[..]);
+    assert_true(stats.status == |ord|::ORDER_OK && stats.count == 4u64 && stats.sorts_performed == 1u64);
     assert_true(bufs.ordered[0u64] == 10u64);
     assert_true(bufs.ordered[1u64] == 20u64);
     assert_true(bufs.ordered[2u64] == 30u64);
     assert_true(bufs.ordered[3u64] == 100u64);
+
+    // Already-sorted edges perform zero sorts.
+    bufs.graph.edge_targets[0u64] = 1u64;
+    bufs.graph.edge_targets[1u64] = 2u64;
+    let sorted_stats: |ord|::PackageOrderStats = |ord|::dependency_first_package_order_with_stats(@bufs.graph, @mutable bufs.ordered[..]);
+    assert_true(sorted_stats.status == |ord|::ORDER_OK && sorted_stats.count == 4u64 && sorted_stats.sorts_performed == 0u64);
+    assert_true(bufs.ordered[0u64] == 10u64 && bufs.ordered[3u64] == 100u64);
 
     // Invalid root position fails closed.
     bufs.graph.root_pos = 9u64;
