@@ -4161,8 +4161,64 @@ public machine check_deref_read_inst(
                 |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, lid, cs),
+            lid == 0 && raw_lid == 0 && pty == |fir|::TY_BORROW && ety == ins.type_id && !is_acc && (eff_op == |fir|::ACC_OP_DIRECT || eff_op == |fir|::ACC_OP_READ) && incoming_shared_field(prog, ir, cs, pid, idx, ety) ->
+                |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ety), |cint|::carrier_max_sm_p(prog, ety), cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
+    }
+
+    // Incoming aggregate fields carry their shared lifetime in the parameter.
+    // Without a local loan, a copy read can use the carrier range alone.
+    machine incoming_shared_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        pid: u64,
+        before: u64,
+        ty: u16
+    ) -> bool
+        requires pid < |fir|::MAX_PLACES
+        terminates?
+    {
+        let slot: u64 = |cint|::place_slot(ir, pid);
+        transition slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && cs.place_state[pid] == |cst|::PSTATE_INIT && cs.place_rest_mask[pid] == 0
+                && |cown|::type_is_copy(prog, ty) && |fir|::int_bit_width(ty) > 0 {
+            true -> from_param_field(prog, ir, cs, cs.place_val[slot], before, ty),
+            _ -> false
+        }
+    }
+    machine from_param_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64,
+        ty: u16
+    ) -> bool
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && cs.val_loan_id[value] == 0 && |fir|::strip_domains(
+                prog,
+                ir.vals[value].type_id
+            ) == |fir|::TY_BORROW && ir.val_elem_types[value] == ty && def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_FIELD_READ
+                && (ir.inst_flags[def] & |fir|::INST_ERASED) == 0 {
+            true -> intact_param(prog, ir, cs, ir.insts[def].arg0),
+            _ -> false
+        }
+    }
+    machine intact_param(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        root: u64
+    ) -> bool
+        terminates?
+    {
+        root > 0 && root < |fir|::MAX_PLACES && ir.places[root].kind == |fir|::PLACE_PARAM && |fir|::is_data_type(|fir|::strip_domains(
+            prog,
+            ir.places[root].type_id
+        )) && cs.place_ver[root] == 0 && cs.place_state[root] == |cst|::PSTATE_INIT && cs.place_rest_mask[root] == 0
     }
     machine check_l(
         prog: @|pops|::ProgramArena,

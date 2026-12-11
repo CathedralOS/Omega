@@ -187,7 +187,7 @@ machine dispatch_check_inst(
         transition ins.op {
             66 -> |cdom|::check_lemma_call_inst(ins, idx, cs), // OP_LEMMA_CALL
             67 -> |cdom|::check_proof_assert_inst(ir, ins, idx, cs), // OP_PROOF_ASSERT
-            68 -> |cdom|::check_proof_assume_inst(ir, ins, cs), // OP_PROOF_ASSUME
+            68 -> |cdom|::check_proof_assume_inst(prog, ir, ins, idx, cs), // OP_PROOF_ASSUME
             69 -> |cdom|::check_squash_intro_inst(ins, idx, cs), // OP_SQUASH_INTRO
             70 -> |cdom|::check_squash_elim_inst(ir, ins, idx, cs), // OP_SQUASH_ELIM
             71 -> |cmem|::check_atomic_inst(prog, ir, ins, idx, cs), // OP_ATOMIC_LOAD

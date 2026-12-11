@@ -2971,7 +2971,7 @@ public machine check_assume_inst(
     {
         record_embedded_sum_bound(ir, cv, idx, cs);
         |cbr|::tighten_branch(ir, cv, true, cs);
-        propagate_integer_assumption(prog, ir, cv, idx, cs);
+        propagate_conjunct_facts(prog, ir, cv, idx, cs);
         let nle: u64 = match cs.rel_le_count <= 16 {
             true -> cs.rel_le_count,
             _ -> 16
@@ -2998,8 +2998,8 @@ public machine check_assume_inst(
     }
 }
 
-// Carry bounds through value-preserving integer conversions to entry reads.
-machine propagate_integer_assumption(
+// Record each true conjunct. Carry integer bounds through checked conversions to entry reads.
+machine propagate_conjunct_facts(
     prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cv: u64,
@@ -3062,6 +3062,10 @@ machine propagate_integer_assumption(
                 pending[top] = |fir|::defining_inst(ir, ins.arg0, def);
                 pending[top + 1] = |fir|::defining_inst(ir, ins.arg1, def);
                 walk_conjunction(prog, ir, pending, top + 2, steps + 1, cs)
+            },
+            ins.op == |fir|::OP_MATH_APP && def < |fir|::MAX_INSTS && (ir.inst_flags[def] & |fir|::INST_ERASED) != 0 -> {
+                |cown|::record_math_app_fact(ir, ins.arg0, ins.arg1, ins.imm, cs);
+                walk_conjunction(prog, ir, pending, top, steps + 1, cs)
             },
             _ -> {
                 propagate_comparison(prog, ir, ins, def, cs);
@@ -3970,10 +3974,27 @@ public machine check_assert_inst(
                     let adi: u64 = ir.vals[a].def_inst;
                     let cdi: u64 = ir.vals[c].def_inst;
                     let a_ok: bool = adi > 0 && adi < |fir|::MAX_INSTS && leaf_place_unmodified(ir, cs, ir.insts[adi]);
-                    let same_call: bool = adi > 0 && adi < |fir|::MAX_INSTS && cdi > 0 && cdi < |fir|::MAX_INSTS && ir.insts[cdi].op == |fir|::OP_CALL
-                        && ir.insts[adi].op == |fir|::OP_CALL && ir.insts[cdi].arg0 == ir.insts[adi].arg0 && ir.insts[cdi].imm == 0 && ir.insts[adi].imm == 0;
-                    c == a || both_eq_const || (a_ok && |crel|::same_val_cs(ir, cs, c, a)) || same_call
+                    let same_field: bool = a_ok && cdi > 0 && cdi < |fir|::MAX_INSTS && adi > 0 && adi < |fir|::MAX_INSTS && same_entry_field(
+                        ir,
+                        cs,
+                        ir.insts[cdi],
+                        ir.insts[adi]
+                    );
+                    c == a || both_eq_const || same_field || (a_ok && |crel|::same_val_cs(ir, cs, c, a))
                 }
+            }
+            machine same_entry_field(
+                ir: @|fir|::FlatIR,
+                cs: @|cst|::CheckState,
+                c: |fir|::Inst,
+                a: |fir|::Inst
+            ) -> bool
+                terminates?
+            {
+                let root: u64 = a.arg0;
+                a.op == |fir|::OP_FIELD_READ && c.op == a.op && c.type_id == a.type_id && c.arg0 == root && c.arg1 == a.arg1 && c.imm == a.imm
+                    && root > 0 && root < |fir|::MAX_PLACES && ir.places[root].kind == |fir|::PLACE_PARAM && ir.places[root].mutable_flag == 0
+                    && cs.place_ver[root] == 0
             }
             machine walk_eq(
                 ir: @|fir|::FlatIR,
@@ -4062,7 +4083,7 @@ public machine check_assert_inst(
                         sa[ntop] = a1;
                         walk_eq(ir, cs, sc, sa, ntop + 1, steps + 1)
                     },
-                    is_bin && ntop + 1 < 16 -> {
+                    is_bin && ci.type_id == ai.type_id && ci.imm == ai.imm && ntop + 1 < 16 -> {
                         sc[ntop] = c0;
                         sa[ntop] = match use_swap {
                             true -> a1,
@@ -6344,8 +6365,10 @@ public machine check_proof_assert_inst(
 }
 
 public machine check_proof_assume_inst(
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     ins: |fir|::Inst,
+    idx: u64,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -6359,6 +6382,7 @@ public machine check_proof_assume_inst(
     match ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
         true -> {
             |cbr|::tighten_branch(ir, ins.arg1, true, cs);
+            propagate_conjunct_facts(prog, ir, ins.arg1, idx, cs);
         },
         _ -> {
         }
