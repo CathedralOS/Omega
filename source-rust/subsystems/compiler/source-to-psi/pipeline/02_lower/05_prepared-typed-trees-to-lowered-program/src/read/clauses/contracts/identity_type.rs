@@ -174,6 +174,9 @@ impl Program<'_> {
                     }
                 }
             }
+            if pending.is_empty() {
+                continue;
+            }
             let bindings = expressions
                 .static_machine_application_bindings(application)
                 .iter()
@@ -220,6 +223,18 @@ impl Program<'_> {
                 && typed.contains_type_reference(argument.type_reference)
             {
                 let authored = argument.type_reference;
+                if !applied
+                    && !matches!(
+                        typed.type_reference_table.type_reference(authored),
+                        TypeReferenceNode::Named { symbol, .. }
+                            if bindings.iter().any(|binding| {
+                                binding.parameter == *symbol
+                                    && matches!(binding.value, StaticMachineBindingValue::Type(_))
+                            })
+                    )
+                {
+                    return Ok(None);
+                }
                 let substitutions: Vec<_> = bindings
                     .iter()
                     .filter_map(|binding| {
@@ -230,12 +245,6 @@ impl Program<'_> {
                         }
                     })
                     .collect();
-                if !applied
-                    && !matches!(typed.type_reference_table.type_reference(authored),
-                    TypeReferenceNode::Named { symbol, .. } if substitutions.iter().any(|(parameter, _)| parameter == symbol))
-                {
-                    return Ok(None);
-                }
                 let expected =
                     typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
                         substitutions: &substitutions,
@@ -264,11 +273,93 @@ impl Program<'_> {
         mut selections: Vec<(SourceSpan, SymbolHandle)>,
     ) -> Checked<()> {
         let typed = self.typed;
-        selections.sort_unstable_by_key(|(source, _)| source.span.start);
+        if selections.len() > 1 {
+            selections.sort_unstable_by_key(|(source, _)| source.span.start);
+        }
         let mut selections = selections.into_iter();
+        if !typed.contains_type_reference(reference) {
+            return Err(foreign_identity(
+                id,
+                "Identity has an unavailable nested type",
+            ));
+        }
+        let mut pending: Vec<TypeReferenceHandle> =
+            match typed.type_reference_table.type_reference(reference) {
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity has an unavailable nested declaration",
+                        ));
+                    }
+                    if selections.next().is_some() {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity has an extra nested type selection",
+                        ));
+                    }
+                    return Ok(());
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } => {
+                    if !typed.symbols.symbols().nodes().is_valid(*base_symbol) {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity has an unavailable nested declaration",
+                        ));
+                    }
+                    let definition = typed
+                        .unique_data_definition_by_symbol(*base_symbol)
+                        .ok_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Contract("Identity needs a nominal data application"),
+                            )
+                        })?;
+                    let parameters = typed.data_type_parameters(definition);
+                    let arguments = typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments);
+                    if lifetime_arguments.len() != definition.lifetime_parameters.len()
+                        || (lifetime_arguments.is_empty() && arguments.is_empty())
+                        || parameters.len() != arguments.len()
+                    {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity needs the complete declared type argument tuple",
+                        ));
+                    }
+                    if parameters
+                        .iter()
+                        .any(|parameter| parameter.kind != TypeParameterKind::Type)
+                    {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract(
+                                "Identity needs the complete declared type argument tuple",
+                            ),
+                        ));
+                    }
+                    arguments.iter().rev().copied().collect()
+                }
+                TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Unit => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("Identity has an unsupported nested type argument"),
+                    ));
+                }
+            };
         let mut previous_end = head.span.end;
-        let mut first = true;
-        let mut pending = vec![reference];
         while let Some(next) = pending.pop() {
             if !typed.contains_type_reference(next) {
                 return Err(foreign_identity(
@@ -343,9 +434,6 @@ impl Program<'_> {
                     id,
                     "Identity has an unavailable nested declaration",
                 ));
-            }
-            if std::mem::take(&mut first) {
-                continue;
             }
             if typed.symbols.get(symbol).kind == SymbolKind::TypeParameter {
                 if !self.scope.iter().any(|(parameter, _)| *parameter == symbol)

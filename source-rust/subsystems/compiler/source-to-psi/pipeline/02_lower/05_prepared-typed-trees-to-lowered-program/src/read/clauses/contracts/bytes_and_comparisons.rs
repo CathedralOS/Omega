@@ -86,17 +86,14 @@ impl Program<'_> {
                 "byte predicate of something that is not a byte carrier",
             ));
         };
-        let explicit_loan = matches!(
-            self.typed.expression_table.expression(argument),
-            ExpressionNode::Borrow(_)
-        ) || matches!(
-            self.typed.expression_table.expression(argument),
-            ExpressionNode::Name(path)
-                if scope.slots.iter().any(|slot| {
-                    slot.symbol == path.symbol
-                        && slot.borrowed == Some(language_core::ReferenceAccess::Shared)
-                })
-        );
+        let explicit_loan = match self.typed.expression_table.expression(argument) {
+            ExpressionNode::Borrow(_) => true,
+            ExpressionNode::Name(path) => scope.slots.iter().any(|slot| {
+                slot.symbol == path.symbol
+                    && slot.borrowed == Some(language_core::ReferenceAccess::Shared)
+            }),
+            _ => false,
+        };
         let valid = match self.data_type(id, row)?.shape {
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: Some(terminal_psi::StructuralAccess::SharedBorrow),
@@ -323,7 +320,8 @@ impl Program<'_> {
             }
             ExpressionNode::Member(member) => {
                 self.write_clause_text(slots, member.receiver, text);
-                text.push_text(&language_core::PLACE_MEMBER_SEPARATOR.to_string());
+                let mut sep = [0u8; 4];
+                text.push_text(language_core::PLACE_MEMBER_SEPARATOR.encode_utf8(&mut sep));
                 text.push_text(member.member.as_str());
             }
             ExpressionNode::Call(call) if call.authored_operator.is_some() => {
@@ -508,12 +506,33 @@ impl Program<'_> {
     /// what makes the comparison it stands in one between mathematical
     /// integers. An `embed` inside a call's or a cast's operand does not; that
     /// operand is the call's or the cast's to read.
-    pub(super) fn mathematical(&self, expression: ExpressionHandle) -> bool {
+    pub(super) fn mathematical(&self, mut expression: ExpressionHandle) -> bool {
         if self.is_mathematical_term(expression) {
             return true;
         }
         let table = &self.typed.expression_table;
-        let mut pending = vec![expression];
+        let mut pending = loop {
+            if !expression.is_valid() {
+                return false;
+            }
+            match table.expression(expression) {
+                ExpressionNode::Call(call)
+                    if self.embeds(call) || self.integer_math_operation(call).is_some() =>
+                {
+                    return true;
+                }
+                ExpressionNode::Unary(unary) => expression = unary.operand,
+                ExpressionNode::Binary(binary) => break vec![binary.left, binary.right],
+                ExpressionNode::Match(matched) => {
+                    let arms = table.match_arms(matched.arms);
+                    if arms.is_empty() {
+                        return false;
+                    }
+                    break arms.iter().map(|arm| arm.value).collect();
+                }
+                _ => return false,
+            }
+        };
         while let Some(expression) = pending.pop() {
             if !expression.is_valid() {
                 continue;
@@ -560,9 +579,37 @@ impl Program<'_> {
 
     /// Whether `expression` contains mathematical rational division `/` or an
     /// unsuffixed decimal literal outside integer-only subterms (`%`, calls).
-    fn is_rational_expression(&self, expression: ExpressionHandle) -> bool {
+    fn is_rational_expression(&self, mut expression: ExpressionHandle) -> bool {
         let table = &self.typed.expression_table;
-        let mut pending = vec![expression];
+        let mut pending = loop {
+            if !expression.is_valid() {
+                return false;
+            }
+            match table.expression(expression) {
+                ExpressionNode::Binary(binary) => {
+                    if binary.operator == BinaryOperator::Divide {
+                        return true;
+                    }
+                    if matches!(
+                        binary.operator,
+                        BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
+                    ) {
+                        break vec![binary.left, binary.right];
+                    }
+                    return false;
+                }
+                ExpressionNode::Unary(unary) => expression = unary.operand,
+                ExpressionNode::Float(literal) if literal.landing().is_none() => return true,
+                ExpressionNode::Match(matched) => {
+                    let arms = table.match_arms(matched.arms);
+                    if arms.is_empty() {
+                        return false;
+                    }
+                    break arms.iter().map(|arm| arm.value).collect();
+                }
+                _ => return false,
+            }
+        };
         while let Some(expression) = pending.pop() {
             if !expression.is_valid() {
                 continue;
