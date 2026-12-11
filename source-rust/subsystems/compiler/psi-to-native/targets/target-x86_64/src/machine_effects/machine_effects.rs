@@ -1213,7 +1213,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedReduceIntReg => crate::encoder_resolved(20, Some(160)),
         Semantic::PackedReduceFloatReg => crate::encoder_resolved(8, Some(128)),
         Semantic::PackedWidenAddHighU8x16ToI16x8Reg => crate::encoder_resolved(20, Some(28)),
-        Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
+        Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(12, Some(15)),
         Semantic::PackedAbsDiffI16x16Reg => crate::encoder_resolved(12, Some(15)),
         Semantic::PackedMulHighRoundScaleI16x8Reg | Semantic::PackedMulHighRoundScaleI16x16Reg => {
             crate::encoder_resolved(22, Some(26))

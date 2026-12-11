@@ -83,29 +83,24 @@ fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     ]
 }
 
-// a + b - 2 * min(a, b) preserves the unsigned distance modulo 2^16.
-// Compute the minimum before writing the result in case it aliases an input.
-fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 4] {
+// Signed max minus signed min preserves the distance modulo 2^16.
+// Save the maximum before writing the result, which may alias either input.
+fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     [
-        Insn::Vpminsw {
+        Insn::Vpmaxsw {
             destination_xmm: scratch,
             left_xmm: left,
             right_xmm: right,
         },
-        Insn::Vpaddw {
+        Insn::Vpminsw {
             destination_xmm: result,
             left_xmm: left,
             right_xmm: right,
-        },
-        Insn::Vpaddw {
-            destination_xmm: scratch,
-            left_xmm: scratch,
-            right_xmm: scratch,
         },
         Insn::Vpsubw {
             destination_xmm: result,
-            left_xmm: result,
-            right_xmm: scratch,
+            left_xmm: scratch,
+            right_xmm: result,
         },
     ]
 }
@@ -1194,6 +1189,7 @@ fn spec(
                 operands,
                 3,
             )?;
+            let [maximum, minimum, distance] = signed_word_distance(0, 1, 0, 2);
             Ok(mem_spec(
                 vec![
                     Insn::VmovdquLoad {
@@ -1206,37 +1202,9 @@ fn spec(
                         base: right,
                         disp: 0,
                     },
-                    // XMM2 starts as a copy of the left input so it can hold twice the minimum.
-                    Insn::Vpxor {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    },
-                    Insn::Vpor {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 0,
-                    },
-                    Insn::Vpminsw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpaddw {
-                        destination_xmm: 2,
-                        left_xmm: 2,
-                        right_xmm: 2,
-                    },
-                    Insn::Vpaddw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 1,
-                    },
-                    Insn::Vpsubw {
-                        destination_xmm: 0,
-                        left_xmm: 0,
-                        right_xmm: 2,
-                    },
+                    maximum,
+                    minimum,
+                    distance,
                     Insn::VmovdquStore {
                         base: dst,
                         disp: 0,

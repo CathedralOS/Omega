@@ -394,7 +394,7 @@ pub(super) fn declaration(
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {
                 crate::encoder_resolved(53, Some(59))
             } else if semantic == Semantic::PackedAbsDiffI16x8 {
-                crate::encoder_resolved(36, Some(42))
+                crate::encoder_resolved(24, Some(30))
             } else if semantic == Semantic::PackedMulHighRoundScaleI16x8 {
                 crate::encoder_resolved(34, Some(40))
             } else if matches!(
