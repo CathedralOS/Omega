@@ -64,8 +64,9 @@ pub(crate) mod applied_receivers {
         for scope in scopes {
             let unavailable =
                 |reason| super::projection_failure(program, scope.declaration.symbol, reason);
-            let mut argument_identities = Vec::new();
-            for parameter in program.trait_type_parameters(scope.declaration) {
+            let type_parameters = program.trait_type_parameters(scope.declaration);
+            let mut argument_identities = Vec::with_capacity(type_parameters.len());
+            for parameter in type_parameters {
                 let Some(identity) = scope.portable_parameter_identity(program, parameter.symbol)
                 else {
                     return Ok(Vec::new());
@@ -259,6 +260,7 @@ pub(crate) mod correspondence {
             }
             _ => return Ok(()),
         };
+        let traits = program.traits();
         let mut pending = vec![owner];
         let mut visited = Vec::new();
         let mut declarations = Vec::new();
@@ -268,9 +270,10 @@ pub(crate) mod correspondence {
             }
             visited.push(symbol);
             let mut matches = program
-                .traits()
-                .iter()
-                .filter(|declaration| declaration.symbol == symbol);
+                .tables
+                .traits
+                .positions_for_symbol(program.roots.traits, symbol)
+                .map(|position| traits.at(position));
             let Some(declaration) = matches.next() else {
                 return Err(
                     Diagnostic::error("service inheritance has no exact declaration")
@@ -857,6 +860,7 @@ fn collect_service_methods<'a>(
                     "boundary method has no complete applied signature type identity",
                 )
             })?;
+        let parameters = program.state_signature_parameters(signature);
         requirements.push(ServiceRequirementSource {
             declaring_trait: trait_definition.symbol,
             symbol: signature.symbol,
@@ -869,7 +873,7 @@ fn collect_service_methods<'a>(
                 .symbols
                 .symbol_package_identity(trait_definition.symbol),
             requirement_identity,
-            parameter_count: program.state_signature_parameters(signature).iter().count(),
+            parameter_count: parameters.len(),
             declared_type_signature: service_surface::declared_type_signature(
                 parameter_types.iter(),
                 &result_type,
@@ -899,7 +903,7 @@ fn collect_service_methods<'a>(
             domain_memberships: memberships
                 .collect(
                     signature.symbol,
-                    program.state_signature_parameters(signature),
+                    parameters,
                     signature.contracts,
                     Some(scope),
                 )
@@ -994,6 +998,9 @@ fn service_progress_establishment_routes(
         crate::source_state::domain::DomainIssuance::Unrestricted
         | crate::source_state::domain::DomainIssuance::Planned(_) => &[],
     };
+    if routes_slice.is_empty() {
+        return Vec::new();
+    }
     let mut routes = routes_slice
         .iter()
         .filter(|route| {
@@ -1027,14 +1034,16 @@ fn service_progress_establishment_routes(
             }
         })
         .collect::<Vec<_>>();
-    routes.sort_by(|left, right| {
-        left.kind.cmp(&right.kind).then_with(|| {
-            identities
-                .text(left.requirement_identity)
-                .cmp(identities.text(right.requirement_identity))
-        })
-    });
-    routes.dedup();
+    if routes.len() > 1 {
+        routes.sort_by(|left, right| {
+            left.kind.cmp(&right.kind).then_with(|| {
+                identities
+                    .text(left.requirement_identity)
+                    .cmp(identities.text(right.requirement_identity))
+            })
+        });
+        routes.dedup();
+    }
     routes
 }
 
@@ -1064,21 +1073,23 @@ fn service_entry_claims(
             &mut claims,
         );
     }
-    claims.sort_by(|left, right| {
-        left.parameter_index
-            .cmp(&right.parameter_index)
-            .then_with(|| {
-                identities
-                    .text(left.carrier_identity)
-                    .cmp(identities.text(right.carrier_identity))
-            })
-            .then_with(|| left.domain.cmp(&right.domain))
-    });
-    claims.dedup_by(|left, right| {
-        left.parameter_index == right.parameter_index
-            && identities.text(left.carrier_identity) == identities.text(right.carrier_identity)
-            && left.domain == right.domain
-    });
+    if claims.len() > 1 {
+        claims.sort_by(|left, right| {
+            left.parameter_index
+                .cmp(&right.parameter_index)
+                .then_with(|| {
+                    identities
+                        .text(left.carrier_identity)
+                        .cmp(identities.text(right.carrier_identity))
+                })
+                .then_with(|| left.domain.cmp(&right.domain))
+        });
+        claims.dedup_by(|left, right| {
+            left.parameter_index == right.parameter_index
+                && identities.text(left.carrier_identity) == identities.text(right.carrier_identity)
+                && left.domain == right.domain
+        });
+    }
     claims
 }
 
@@ -1101,8 +1112,10 @@ fn service_result_claims(
         signature.symbol,
         &mut claims,
     );
-    claims.sort_by(|left, right| left.domain.cmp(&right.domain));
-    claims.dedup_by(|left, right| left.domain == right.domain);
+    if claims.len() > 1 {
+        claims.sort_by(|left, right| left.domain.cmp(&right.domain));
+        claims.dedup_by(|left, right| left.domain == right.domain);
+    }
     claims
 }
 
@@ -1319,8 +1332,12 @@ fn service_reach_names<'program>(
     receiver: Option<&AppliedTraitScope<'program>>,
     row: semantic_vocabulary::ServiceReachRowId,
 ) -> Result<Vec<String>, &'static str> {
-    let mut names = Vec::new();
-    for &id in program.service_reach_rows.services(row) {
+    let services = program.service_reach_rows.services(row);
+    if services.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::with_capacity(services.len());
+    for &id in services {
         program
             .service_effect_scope(id, receiver)?
             .try_visit(program, &mut |parent| {
@@ -1333,8 +1350,10 @@ fn service_reach_names<'program>(
                 Ok(())
             })?;
     }
-    names.sort_unstable();
-    names.dedup();
+    if names.len() > 1 {
+        names.sort_unstable();
+        names.dedup();
+    }
     Ok(names)
 }
 
@@ -1371,14 +1390,22 @@ fn invocation_entries<'program>(
     parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
     receiver: Option<&AppliedTraitScope<'program>>,
 ) -> Option<Vec<ServiceSynchronousInvocation>> {
-    let relevant: Vec<_> = parameters
-        .iter()
-        .filter(|formal| formal.relevance == language_core::BindingRelevance::Relevant)
-        .collect();
+    if targets.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut relevant: Option<Vec<_>> = None;
     let mut entries = Vec::with_capacity(targets.len());
     for target in targets {
         match target {
             InvocationTarget::Parameter(position) => {
+                let relevant = relevant.get_or_insert_with(|| {
+                    parameters
+                        .iter()
+                        .filter(|formal| {
+                            formal.relevance == language_core::BindingRelevance::Relevant
+                        })
+                        .collect()
+                });
                 let formal = relevant.get(position as usize)?;
                 if let Some(fields) =
                     program.finite_family_record_fields_of_type(formal.type_reference)
@@ -1402,17 +1429,16 @@ fn invocation_entries<'program>(
                 )?));
             }
             InvocationTarget::Service(symbol) => {
-                let definition = program
-                    .traits()
-                    .iter()
-                    .find(|definition| definition.symbol == symbol)?;
+                let definition = program.trait_definition_by_symbol(symbol)?;
                 entries.push(ServiceSynchronousInvocation::Service(
                     program.trait_declaration_path(definition),
                 ));
             }
         }
     }
-    entries.sort_unstable();
-    entries.dedup();
+    if entries.len() > 1 {
+        entries.sort_unstable();
+        entries.dedup();
+    }
     Some(entries)
 }

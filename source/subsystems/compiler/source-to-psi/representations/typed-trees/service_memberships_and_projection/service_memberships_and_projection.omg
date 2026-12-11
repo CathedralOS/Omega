@@ -1,0 +1,264 @@
+// Pure-Omega port of typed-trees service membership classification,
+// applied-scope deduplication/cycle checks, live-roster trait uniqueness,
+// and inherited requirement correspondence checks.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/service_declarations/memberships.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/service_declarations/projection.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/trait_declarations.rs`
+
+public const CONTRACT_OTHER: u8 = 0u8;
+public const CONTRACT_REQUIRES: u8 = 1u8;
+public const CONTRACT_ENSURES: u8 = 2u8;
+
+public const SUBJECT_INVALID: u8 = 0u8;
+public const SUBJECT_INPUT: u8 = 1u8;
+public const SUBJECT_NORMAL_RESULT: u8 = 2u8;
+public const SUBJECT_NORMAL_INPUT: u8 = 3u8;
+
+public const TRAIT_MISSING: u8 = 0u8;
+public const TRAIT_UNIQUE: u8 = 1u8;
+public const TRAIT_AMBIGUOUS: u8 = 2u8;
+
+public const SCOPE_INSERT: u8 = 0u8;
+public const SCOPE_DUPLICATE_SAME: u8 = 1u8;
+public const SCOPE_CONFLICT_DIFFERENT: u8 = 2u8;
+public const SCOPE_CYCLE: u8 = 3u8;
+
+public data FormalRow [copy] {
+    symbol: u32;
+    is_erased: bool;
+}
+
+public data TraitRosterRow [copy] {
+    symbol: u32;
+    is_boundary: bool;
+    in_live_roster: bool;
+}
+
+public data UniqueTraitOutcome [copy] {
+    status: u8;
+    first_index: u64;
+}
+
+public data InheritedRequirementRow [copy] {
+    package_id: u32;
+    callable_id: u32;
+    declaring_trait: u32;
+    member_symbol: u32;
+}
+
+public data ScopeEntry [copy] {
+    trait_symbol: u32;
+    application_id: u32;
+}
+
+// 1:1 port of `ServiceMemberships::collect` subject reclassification.
+public machine classify_membership_subject(
+    contract_kind: u8,
+    raw_subject_kind: u8
+) -> u8
+    reaches none
+{
+    match contract_kind {
+        1u8 ->
+            match raw_subject_kind {
+                1u8 -> SUBJECT_INPUT,
+                _ -> SUBJECT_INVALID
+            },
+        2u8 ->
+            match raw_subject_kind {
+                2u8 -> SUBJECT_NORMAL_RESULT,
+                1u8 -> SUBJECT_NORMAL_INPUT,
+                _ -> SUBJECT_INVALID
+            },
+        _ -> SUBJECT_INVALID
+    }
+}
+
+// 1:1 port of relevant (non-erased) formal ordinal lookup.
+public machine relevant_formal_ordinal(
+    formals: @[FormalRow],
+    target_symbol: u32
+) -> u64
+    ensures result <= formals.length
+    reaches none
+{
+    scan(formals, target_symbol, 0u64, 0u64)
+
+    machine scan(
+        rows: @[FormalRow],
+        target: u32,
+        idx: u64,
+        relevant_seen: u64
+    ) -> u64
+        requires idx <= rows.length
+        requires relevant_seen <= idx
+        ensures result <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> rows.length,
+            true -> {
+                let row: FormalRow = rows[idx];
+                match row.is_erased {
+                    true -> scan(rows, target, idx + 1u64, relevant_seen),
+                    false ->
+                        match row.symbol == target {
+                            true -> relevant_seen,
+                            false -> scan(rows, target, idx + 1u64, relevant_seen + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of live-roster trait uniqueness check (`positions_for_symbol` + `correspondence::validate`).
+public machine classify_live_trait_by_symbol(
+    rows: @[TraitRosterRow],
+    symbol: u32
+) -> UniqueTraitOutcome
+    reaches none
+{
+    match symbol == 0u32 {
+        true -> UniqueTraitOutcome { status: TRAIT_MISSING, first_index: 0u64 },
+        false -> scan(rows, symbol, 0u64, 0u64, 0u64)
+    }
+
+    machine scan(
+        roster: @[TraitRosterRow],
+        target: u32,
+        idx: u64,
+        hits: u64,
+        first_index: u64
+    ) -> UniqueTraitOutcome
+        requires idx <= roster.length
+        requires hits <= idx
+        reaches none
+        terminates by roster.length - idx
+    {
+        match idx < roster.length {
+            false ->
+                match hits {
+                    0u64 -> UniqueTraitOutcome { status: TRAIT_MISSING, first_index: 0u64 },
+                    1u64 -> UniqueTraitOutcome { status: TRAIT_UNIQUE, first_index: first_index },
+                    _ -> UniqueTraitOutcome { status: TRAIT_AMBIGUOUS, first_index: first_index }
+                },
+            true -> {
+                let row: TraitRosterRow = roster[idx];
+                match row.in_live_roster && row.symbol == target {
+                    true ->
+                        match hits == 0u64 {
+                            true -> scan(roster, target, idx + 1u64, 1u64, idx),
+                            false -> UniqueTraitOutcome { status: TRAIT_AMBIGUOUS, first_index: first_index }
+                        },
+                    false -> scan(roster, target, idx + 1u64, hits, first_index)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `InheritedRequirements::has_unique_source`.
+public machine has_unique_inherited_requirement(
+    rows: @[InheritedRequirementRow],
+    package_id: u32,
+    callable_id: u32,
+    member_symbol: u32
+) -> bool
+    reaches none
+{
+    scan(rows, package_id, callable_id, member_symbol, 0u64, 0u64, false)
+
+    machine scan(
+        table: @[InheritedRequirementRow],
+        pkg: u32,
+        callable: u32,
+        member: u32,
+        idx: u64,
+        key_hits: u64,
+        symbol_matched: bool
+    ) -> bool
+        requires idx <= table.length
+        requires key_hits <= idx
+        reaches none
+        terminates by table.length - idx
+    {
+        match idx < table.length {
+            false -> key_hits == 1u64 && symbol_matched,
+            true -> {
+                let row: InheritedRequirementRow = table[idx];
+                match row.package_id == pkg && row.callable_id == callable {
+                    true ->
+                        match key_hits >= 1u64 {
+                            true -> false,
+                            false -> scan(table, pkg, callable, member, idx + 1u64, 1u64, row.member_symbol == member)
+                        },
+                    false -> scan(table, pkg, callable, member, idx + 1u64, key_hits, symbol_matched)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `applied_receivers::collect_scopes` cycle, duplicate, and conflict check.
+public machine check_scope_insertion(
+    active: @[u32],
+    collected: @[ScopeEntry],
+    trait_symbol: u32,
+    application_id: u32
+) -> u8
+    reaches none
+{
+    match active_contains(active, trait_symbol, 0u64) {
+        true -> SCOPE_CYCLE,
+        false -> scan_collected(collected, trait_symbol, application_id, 0u64)
+    }
+
+    machine active_contains(
+        stack: @[u32],
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= stack.length
+        reaches none
+        terminates by stack.length - idx
+    {
+        match idx < stack.length {
+            false -> false,
+            true ->
+                match stack[idx] == target {
+                    true -> true,
+                    false -> active_contains(stack, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_collected(
+        scopes: @[ScopeEntry],
+        target: u32,
+        app_id: u32,
+        idx: u64
+    ) -> u8
+        requires idx <= scopes.length
+        reaches none
+        terminates by scopes.length - idx
+    {
+        match idx < scopes.length {
+            false -> SCOPE_INSERT,
+            true -> {
+                let entry: ScopeEntry = scopes[idx];
+                match entry.trait_symbol == target {
+                    true ->
+                        match entry.application_id == app_id {
+                            true -> SCOPE_DUPLICATE_SAME,
+                            false -> SCOPE_CONFLICT_DIFFERENT
+                        },
+                    false -> scan_collected(scopes, target, app_id, idx + 1u64)
+                }
+            }
+        }
+    }
+}

@@ -211,22 +211,29 @@ impl TraitDeclarationTable {
         shared_index_get(&self.by_symbol, &symbol)
     }
 
+    pub(crate) fn positions_for_symbol(
+        &self,
+        roster: HandleSpan<TraitDefinition>,
+        symbol: SymbolHandle,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        let handles = if !symbol.is_valid() || live_len == 0 {
+            &[][..]
+        } else {
+            shared_index_get(&self.by_symbol, &symbol)
+        };
+        handles
+            .iter()
+            .filter_map(move |&handle| roster_offset(roster, live_len, handle))
+            .map(|position| position as usize)
+    }
+
     pub(crate) fn first_position_for_symbol(
         &self,
         roster: HandleSpan<TraitDefinition>,
         symbol: SymbolHandle,
     ) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let live_len = self.arena.span_or_empty(roster).len() as u32;
-        if live_len == 0 {
-            return None;
-        }
-        shared_index_get(&self.by_symbol, &symbol)
-            .iter()
-            .find_map(|&handle| roster_offset(roster, live_len, handle))
-            .map(|position| position as usize)
+        self.positions_for_symbol(roster, symbol).next()
     }
 
     pub(crate) fn traits_owning_signature(
