@@ -8,6 +8,8 @@ use worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
 
+const SLICE_DISPATCH_SPIN_BUDGET: u64 = 16384u64;
+
 // Portable fixed-size lock-free WorkerPool coordinator API.
 //
 // Usage:
@@ -131,7 +133,6 @@ public machine initialize(
     pool.ticket_pad4 = 0u64;
     pool.ticket_pad5 = 0u64;
     pool.ticket_pad6 = 0u64;
-    pool.ticket_pad7 = 0u64;
     pool.ticket_pad8 = 0u64;
     pool.ticket_pad9 = 0u64;
     pool.ticket_pad10 = 0u64;
@@ -165,7 +166,6 @@ public machine initialize(
     pool.accum_pad4 = 0u64;
     pool.accum_pad5 = 0u64;
     pool.accum_pad6 = 0u64;
-    pool.accum_pad7 = 0u64;
     pool.accum_pad8 = 0u64;
     pool.accum_pad9 = 0u64;
     pool.accum_pad10 = 0u64;
@@ -1252,7 +1252,7 @@ machine compute_locked_slice_dispatch(
     let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
     FloatSliceShardTask::run(weights, activations, @mutable output[0u64..first_width], 0u64);
     let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
-    spin_for_idle(pool, 64u64);
+    spin_for_idle(pool, SLICE_DISPATCH_SPIN_BUDGET);
     blocks? wait_idle(pool);
     pool.weights_addr.store(0u64, NoOrdering);
     pool.weights_len.store(0u64, NoOrdering);
@@ -1363,6 +1363,35 @@ machine spin_for_idle(
     }
 }
 
+machine spin_for_dispatch_epoch(
+    pool: @|pool_state|::WorkerPoolState,
+    seen_epoch: u64,
+    remaining: u64
+)
+    reaches none
+    terminates by remaining
+{
+    let current_epoch: u64 = pool.dispatch_epoch.load(Receive);
+    transition current_epoch != seen_epoch || remaining == 0u64 {
+        true -> {
+        },
+        false -> pause_before_polling(pool, seen_epoch, remaining)
+    }
+
+    machine pause_before_polling(
+        pool: @|pool_state|::WorkerPoolState,
+        seen_epoch: u64,
+        remaining: u64
+    )
+        requires remaining > 0u64
+        reaches none
+        terminates by remaining
+    {
+        |hints|::cpu_pause();
+        spin_for_dispatch_epoch(pool, seen_epoch, remaining - 1u64)
+    }
+}
+
 machine run_dispatched_slice_shard(
     pool: @|pool_state|::WorkerPoolState,
     shard_index: u64
@@ -1460,6 +1489,7 @@ public machine worker_pool_run_float_slice_loop(
         crashes? Trap
         crashes? Abort
     {
+        spin_for_dispatch_epoch(pool, seen_epoch, SLICE_DISPATCH_SPIN_BUDGET);
         let current_epoch: u64 = pool.dispatch_epoch.load(Receive);
         let stopping: u64 = pool.shutdown.load(Receive);
         transition stopping != 0u64 {
