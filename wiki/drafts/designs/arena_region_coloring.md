@@ -1,6 +1,6 @@
 # Compiler-Verified Arena-Region Coloring for Phased Workspaces
 
-**Status:** Design draft (linked from [OWNER_QUESTIONS.md](../../../OWNER_QUESTIONS.md))  
+**Status:** Settled — Layer 2 compiler `workspace` syntax/coloring rejected; library-only approach ratified in [allocation.md](../../spec/resources/allocation.md#phased-workspaces-and-backing-reuse)  
 **Customer:** Zero-allocation, zero-page-fault streaming pipelines (`omega-prism` video/image codecs, ML inference graphs, compiler/IR phase arenas).
 
 ## 1. Problem
@@ -89,8 +89,9 @@ Given a machine whose states claim and retire these linear region tokens:
 | [Runtime-sized activation storage](../../spec/resources/activation_storage.md) | Orthogonal: activation storage lives on the execution stack with a static WCSU bound and strict LIFO release. Phased workspaces live in caller-provided extents with runtime-dimensioned bounds and general DAG lifetimes. |
 | [Extent authority & conservation](../../spec/resources/extents.md) | Preserved: no new ambient authority is created. The caller still provides the backing `Extent` or slice; coloring is a checked zero-copy decomposition and recomposition of that existing authority. |
 
-## 5. Phased Rollout
+## 5. Settled Ruling
 
-1. **Now (Zero compiler risk):** Ship Layer 1 (`PhaseArena` with linear `PhaseMark` + aligned `RegionSpan` + `max_cut` planner) in `omega-prism` (`frame/arena.omg`) and exercise it across real codecs (AV1, HEVC, JPEG 2000, H.264) to validate ergonomics and prove what fraction of real pipelines need general non-LIFO coloring vs. scoped phase watermarks.
-2. **Owner decision:** Decide in [OWNER_QUESTIONS.md](../../../OWNER_QUESTIONS.md) whether Layer 2 belongs in the language/compiler after the Omega self-host port, or whether Omega should keep arena layout strictly in libraries.
-3. **Post-port implementation (if approved):** Implement as an additive stage/side-table over lowered-form liveness in the Omega-written product compiler (`source/subsystems/compiler/`), with 1:1 differential verification against `source-rust/` if required.
+Owner ruling (2026-12-11, recorded in [allocation.md](../../spec/resources/allocation.md#phased-workspaces-and-backing-reuse)):
+
+1. **Keep phased workspaces strictly in libraries (Layer 1):** Do not add `workspace`/`region` keywords or a compiler region-coloring pass. Ordinary checked sub-slicing/views over a caller-supplied `@mutable [u8]` or linear `Extent`, a checked library `PhaseArena` with shared `max_cut` sizing helpers, and exact separated `Extent` split/merge for non-LIFO slot handoffs already satisfy the customer with zero compiler complexity.
+2. **Layer 2 retained as historical reference only:** Reopen only if a concrete customer later demonstrates an irreducible gap that ordinary checked slicing, `PhaseArena`, and linear `Extent` split/merge cannot express.
