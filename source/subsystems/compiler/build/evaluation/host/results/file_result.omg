@@ -1,0 +1,407 @@
+// Build host filesystem operation result admission and error-case dispatch.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/filesystem/file_result.rs` 1:1.
+
+public const FILESYSTEM_OPERATION_READ_FILE: u8 = 0u8;
+public const FILESYSTEM_OPERATION_READ_ALL: u8 = 1u8;
+public const FILESYSTEM_OPERATION_MEMORY_READ: u8 = 2u8;
+public const FILESYSTEM_OPERATION_OPEN_FILE: u8 = 3u8;
+public const FILESYSTEM_OPERATION_WRITE_ALL: u8 = 4u8;
+public const FILESYSTEM_OPERATION_CREATE_DIRECTORY: u8 = 5u8;
+public const FILESYSTEM_OPERATION_CLOSE_FILE: u8 = 6u8;
+public const FILESYSTEM_OPERATION_MEMORY_WRITE: u8 = 7u8;
+
+public const SUCCESS_PATH_UNIT: u8 = 0u8;
+public const SUCCESS_PATH_WORD_FIELD: u8 = 1u8;
+public const SUCCESS_PATH_FILE_HANDLE: u8 = 2u8;
+
+public const ERROR_CASE_NAME_OTHER_UNKNOWN: u8 = 0u8;
+public const ERROR_CASE_NAME_NOT_FOUND: u8 = 1u8;
+public const ERROR_CASE_NAME_ALREADY_EXISTS: u8 = 2u8;
+public const ERROR_CASE_NAME_INVALID_INPUT: u8 = 3u8;
+public const ERROR_CASE_NAME_IS_A_DIRECTORY: u8 = 4u8;
+public const ERROR_CASE_NAME_PERMISSION_DENIED: u8 = 5u8;
+public const ERROR_CASE_NAME_WOULD_BLOCK: u8 = 6u8;
+public const ERROR_CASE_NAME_UNSUPPORTED: u8 = 7u8;
+public const ERROR_CASE_NAME_WRITE_ZERO: u8 = 8u8;
+public const ERROR_CASE_NAME_BAD_DESCRIPTOR: u8 = 9u8;
+public const ERROR_CASE_NAME_OTHER: u8 = 10u8;
+
+public const BUILD_FILE_ERROR_BAD_DESCRIPTOR: u8 = 0u8;
+public const BUILD_FILE_ERROR_NOT_FOUND: u8 = 1u8;
+public const BUILD_FILE_ERROR_ALREADY_EXISTS: u8 = 2u8;
+public const BUILD_FILE_ERROR_INVALID_INPUT: u8 = 3u8;
+public const BUILD_FILE_ERROR_IS_A_DIRECTORY: u8 = 4u8;
+public const BUILD_FILE_ERROR_PERMISSION_DENIED: u8 = 5u8;
+public const BUILD_FILE_ERROR_WOULD_BLOCK: u8 = 6u8;
+public const BUILD_FILE_ERROR_UNSUPPORTED: u8 = 7u8;
+public const BUILD_FILE_ERROR_WRITE_ZERO: u8 = 8u8;
+public const BUILD_FILE_ERROR_OTHER_IO: u8 = 9u8;
+
+public const FILE_RESULT_ADMIT_OK: u8 = 0u8;
+public const FILE_RESULT_ADMIT_WRONG_SUCCESS_PAYLOAD: u8 = 1u8;
+public const FILE_RESULT_ADMIT_MISSING_ERROR_CASE: u8 = 2u8;
+public const FILE_RESULT_ADMIT_MISSING_FILE_OPERAND: u8 = 3u8;
+
+public data ErrorKindCaseCandidate [copy] {
+    name_tag: u8;
+    case_identity: u64;
+}
+
+public data FileErrorCases [copy] {
+    not_found_case: u64;
+    already_exists_case: u64;
+    invalid_input_case: u64;
+    is_a_directory_case: u64;
+    permission_denied_case: u64;
+    would_block_case: u64;
+    unsupported_case: u64;
+    write_zero_case: u64;
+    bad_descriptor_case: u64;
+    other_case: u64;
+    present_mask: u16;
+}
+
+public data FileResultAdmission [copy] {
+    status: u8;
+    success_path_kind: u8;
+    requires_file_operand: bool;
+    error_cases: FileErrorCases;
+}
+
+public machine empty_file_error_cases(
+) -> FileErrorCases {
+    FileErrorCases {
+        not_found_case: 0u64,
+        already_exists_case: 0u64,
+        invalid_input_case: 0u64,
+        is_a_directory_case: 0u64,
+        permission_denied_case: 0u64,
+        would_block_case: 0u64,
+        unsupported_case: 0u64,
+        write_zero_case: 0u64,
+        bad_descriptor_case: 0u64,
+        other_case: 0u64,
+        present_mask: 0u16
+    }
+}
+
+public machine operation_requires_file_operand(
+    operation: u8
+) -> bool {
+    operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_CLOSE_FILE
+}
+
+public machine classify_success_path(
+    operation: u8,
+    ok_field_count: u64,
+    first_field_is_word: bool,
+    first_field_is_valid_file_handle: bool
+) -> u8 {
+    let is_word_read: bool = operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_READ_ALL || operation == FILESYSTEM_OPERATION_MEMORY_READ;
+    let is_unit_operation: bool = operation == FILESYSTEM_OPERATION_WRITE_ALL || operation == FILESYSTEM_OPERATION_CREATE_DIRECTORY || operation == FILESYSTEM_OPERATION_CLOSE_FILE
+        || operation == FILESYSTEM_OPERATION_MEMORY_WRITE;
+    match is_word_read && ok_field_count == 1u64 && first_field_is_word {
+        true -> SUCCESS_PATH_WORD_FIELD,
+        false ->
+            match operation == FILESYSTEM_OPERATION_OPEN_FILE && ok_field_count == 1u64 && first_field_is_valid_file_handle {
+                true -> SUCCESS_PATH_FILE_HANDLE,
+                false ->
+                    match is_unit_operation && ok_field_count == 0u64 {
+                        true -> SUCCESS_PATH_UNIT,
+                        false -> 255u8
+                    }
+            }
+    }
+}
+
+machine record_error_case(
+    cases: FileErrorCases,
+    candidate: ErrorKindCaseCandidate
+) -> FileErrorCases {
+    let tag: u8 = candidate.name_tag;
+    let id: u64 = candidate.case_identity;
+    match tag == ERROR_CASE_NAME_NOT_FOUND && (cases.present_mask & 1u16) == 0u16 {
+        true ->
+            FileErrorCases {
+                not_found_case: id,
+                already_exists_case: cases.already_exists_case,
+                invalid_input_case: cases.invalid_input_case,
+                is_a_directory_case: cases.is_a_directory_case,
+                permission_denied_case: cases.permission_denied_case,
+                would_block_case: cases.would_block_case,
+                unsupported_case: cases.unsupported_case,
+                write_zero_case: cases.write_zero_case,
+                bad_descriptor_case: cases.bad_descriptor_case,
+                other_case: cases.other_case,
+                present_mask: cases.present_mask | 1u16
+            },
+        false ->
+            match tag == ERROR_CASE_NAME_ALREADY_EXISTS && (cases.present_mask & 2u16) == 0u16 {
+                true ->
+                    FileErrorCases {
+                        not_found_case: cases.not_found_case,
+                        already_exists_case: id,
+                        invalid_input_case: cases.invalid_input_case,
+                        is_a_directory_case: cases.is_a_directory_case,
+                        permission_denied_case: cases.permission_denied_case,
+                        would_block_case: cases.would_block_case,
+                        unsupported_case: cases.unsupported_case,
+                        write_zero_case: cases.write_zero_case,
+                        bad_descriptor_case: cases.bad_descriptor_case,
+                        other_case: cases.other_case,
+                        present_mask: cases.present_mask | 2u16
+                    },
+                false ->
+                    match tag == ERROR_CASE_NAME_INVALID_INPUT && (cases.present_mask & 4u16) == 0u16 {
+                        true ->
+                            FileErrorCases {
+                                not_found_case: cases.not_found_case,
+                                already_exists_case: cases.already_exists_case,
+                                invalid_input_case: id,
+                                is_a_directory_case: cases.is_a_directory_case,
+                                permission_denied_case: cases.permission_denied_case,
+                                would_block_case: cases.would_block_case,
+                                unsupported_case: cases.unsupported_case,
+                                write_zero_case: cases.write_zero_case,
+                                bad_descriptor_case: cases.bad_descriptor_case,
+                                other_case: cases.other_case,
+                                present_mask: cases.present_mask | 4u16
+                            },
+                        false ->
+                            match tag == ERROR_CASE_NAME_IS_A_DIRECTORY && (cases.present_mask & 8u16) == 0u16 {
+                                true ->
+                                    FileErrorCases {
+                                        not_found_case: cases.not_found_case,
+                                        already_exists_case: cases.already_exists_case,
+                                        invalid_input_case: cases.invalid_input_case,
+                                        is_a_directory_case: id,
+                                        permission_denied_case: cases.permission_denied_case,
+                                        would_block_case: cases.would_block_case,
+                                        unsupported_case: cases.unsupported_case,
+                                        write_zero_case: cases.write_zero_case,
+                                        bad_descriptor_case: cases.bad_descriptor_case,
+                                        other_case: cases.other_case,
+                                        present_mask: cases.present_mask | 8u16
+                                    },
+                                false ->
+                                    match tag == ERROR_CASE_NAME_PERMISSION_DENIED && (cases.present_mask & 16u16) == 0u16 {
+                                        true ->
+                                            FileErrorCases {
+                                                not_found_case: cases.not_found_case,
+                                                already_exists_case: cases.already_exists_case,
+                                                invalid_input_case: cases.invalid_input_case,
+                                                is_a_directory_case: cases.is_a_directory_case,
+                                                permission_denied_case: id,
+                                                would_block_case: cases.would_block_case,
+                                                unsupported_case: cases.unsupported_case,
+                                                write_zero_case: cases.write_zero_case,
+                                                bad_descriptor_case: cases.bad_descriptor_case,
+                                                other_case: cases.other_case,
+                                                present_mask: cases.present_mask | 16u16
+                                            },
+                                        false ->
+                                            match tag == ERROR_CASE_NAME_WOULD_BLOCK && (cases.present_mask & 32u16) == 0u16 {
+                                                true ->
+                                                    FileErrorCases {
+                                                        not_found_case: cases.not_found_case,
+                                                        already_exists_case: cases.already_exists_case,
+                                                        invalid_input_case: cases.invalid_input_case,
+                                                        is_a_directory_case: cases.is_a_directory_case,
+                                                        permission_denied_case: cases.permission_denied_case,
+                                                        would_block_case: id,
+                                                        unsupported_case: cases.unsupported_case,
+                                                        write_zero_case: cases.write_zero_case,
+                                                        bad_descriptor_case: cases.bad_descriptor_case,
+                                                        other_case: cases.other_case,
+                                                        present_mask: cases.present_mask | 32u16
+                                                    },
+                                                false ->
+                                                    match tag == ERROR_CASE_NAME_UNSUPPORTED && (cases.present_mask & 64u16) == 0u16 {
+                                                        true ->
+                                                            FileErrorCases {
+                                                                not_found_case: cases.not_found_case,
+                                                                already_exists_case: cases.already_exists_case,
+                                                                invalid_input_case: cases.invalid_input_case,
+                                                                is_a_directory_case: cases.is_a_directory_case,
+                                                                permission_denied_case: cases.permission_denied_case,
+                                                                would_block_case: cases.would_block_case,
+                                                                unsupported_case: id,
+                                                                write_zero_case: cases.write_zero_case,
+                                                                bad_descriptor_case: cases.bad_descriptor_case,
+                                                                other_case: cases.other_case,
+                                                                present_mask: cases.present_mask | 64u16
+                                                            },
+                                                        false ->
+                                                            match tag == ERROR_CASE_NAME_WRITE_ZERO && (cases.present_mask & 128u16) == 0u16 {
+                                                                true ->
+                                                                    FileErrorCases {
+                                                                        not_found_case: cases.not_found_case,
+                                                                        already_exists_case: cases.already_exists_case,
+                                                                        invalid_input_case: cases.invalid_input_case,
+                                                                        is_a_directory_case: cases.is_a_directory_case,
+                                                                        permission_denied_case: cases.permission_denied_case,
+                                                                        would_block_case: cases.would_block_case,
+                                                                        unsupported_case: cases.unsupported_case,
+                                                                        write_zero_case: id,
+                                                                        bad_descriptor_case: cases.bad_descriptor_case,
+                                                                        other_case: cases.other_case,
+                                                                        present_mask: cases.present_mask | 128u16
+                                                                    },
+                                                                false ->
+                                                                    match tag == ERROR_CASE_NAME_BAD_DESCRIPTOR && (cases.present_mask & 256u16) == 0u16 {
+                                                                        true ->
+                                                                            FileErrorCases {
+                                                                                not_found_case: cases.not_found_case,
+                                                                                already_exists_case: cases.already_exists_case,
+                                                                                invalid_input_case: cases.invalid_input_case,
+                                                                                is_a_directory_case: cases.is_a_directory_case,
+                                                                                permission_denied_case: cases.permission_denied_case,
+                                                                                would_block_case: cases.would_block_case,
+                                                                                unsupported_case: cases.unsupported_case,
+                                                                                write_zero_case: cases.write_zero_case,
+                                                                                bad_descriptor_case: id,
+                                                                                other_case: cases.other_case,
+                                                                                present_mask: cases.present_mask | 256u16
+                                                                            },
+                                                                        false ->
+                                                                            match tag == ERROR_CASE_NAME_OTHER && (cases.present_mask & 512u16) == 0u16 {
+                                                                                true ->
+                                                                                    FileErrorCases {
+                                                                                        not_found_case: cases.not_found_case,
+                                                                                        already_exists_case: cases.already_exists_case,
+                                                                                        invalid_input_case: cases.invalid_input_case,
+                                                                                        is_a_directory_case: cases.is_a_directory_case,
+                                                                                        permission_denied_case: cases.permission_denied_case,
+                                                                                        would_block_case: cases.would_block_case,
+                                                                                        unsupported_case: cases.unsupported_case,
+                                                                                        write_zero_case: cases.write_zero_case,
+                                                                                        bad_descriptor_case: cases.bad_descriptor_case,
+                                                                                        other_case: id,
+                                                                                        present_mask: cases.present_mask | 512u16
+                                                                                    },
+                                                                                false -> cases
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_error_kind_cases(
+    candidates: @[ErrorKindCaseCandidate],
+    candidate_count: u64,
+    candidate_index: u64,
+    accumulated: FileErrorCases
+) -> FileErrorCases
+    requires candidate_count <= candidates.length
+    requires candidate_index <= candidate_count
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        true -> {
+            let next_cases: FileErrorCases = record_error_case(accumulated, candidates[candidate_index]);
+            scan_error_kind_cases(candidates, candidate_count, candidate_index + 1u64, next_cases)
+        },
+        false -> accumulated
+    }
+}
+
+public machine admit_file_result(
+    operation: u8,
+    ok_field_count: u64,
+    first_field_is_word: bool,
+    first_field_is_valid_file_handle: bool,
+    has_valid_owned_file_operand: bool,
+    error_candidates: @[ErrorKindCaseCandidate],
+    error_candidate_count: u64
+) -> FileResultAdmission
+    requires error_candidate_count <= error_candidates.length
+{
+    let path_kind: u8 = classify_success_path(operation, ok_field_count, first_field_is_word, first_field_is_valid_file_handle);
+    let needs_operand: bool = operation_requires_file_operand(operation);
+    match path_kind == 255u8 {
+        true ->
+            FileResultAdmission {
+                status: FILE_RESULT_ADMIT_WRONG_SUCCESS_PAYLOAD,
+                success_path_kind: SUCCESS_PATH_UNIT,
+                requires_file_operand: needs_operand,
+                error_cases: empty_file_error_cases()
+            },
+        false ->
+            match needs_operand && !has_valid_owned_file_operand {
+                true ->
+                    FileResultAdmission {
+                        status: FILE_RESULT_ADMIT_MISSING_FILE_OPERAND,
+                        success_path_kind: path_kind,
+                        requires_file_operand: needs_operand,
+                        error_cases: empty_file_error_cases()
+                    },
+                false -> {
+                    let cases: FileErrorCases = scan_error_kind_cases(error_candidates, error_candidate_count, 0u64, empty_file_error_cases());
+                    match cases.present_mask == 1023u16 {
+                        true ->
+                            FileResultAdmission {
+                                status: FILE_RESULT_ADMIT_OK,
+                                success_path_kind: path_kind,
+                                requires_file_operand: needs_operand,
+                                error_cases: cases
+                            },
+                        false ->
+                            FileResultAdmission {
+                                status: FILE_RESULT_ADMIT_MISSING_ERROR_CASE,
+                                success_path_kind: path_kind,
+                                requires_file_operand: needs_operand,
+                                error_cases: cases
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine select_file_error_case(
+    cases: FileErrorCases,
+    error_tag: u8
+) -> u64 {
+    match error_tag == BUILD_FILE_ERROR_BAD_DESCRIPTOR {
+        true -> cases.bad_descriptor_case,
+        false ->
+            match error_tag == BUILD_FILE_ERROR_NOT_FOUND {
+                true -> cases.not_found_case,
+                false ->
+                    match error_tag == BUILD_FILE_ERROR_ALREADY_EXISTS {
+                        true -> cases.already_exists_case,
+                        false ->
+                            match error_tag == BUILD_FILE_ERROR_INVALID_INPUT {
+                                true -> cases.invalid_input_case,
+                                false ->
+                                    match error_tag == BUILD_FILE_ERROR_IS_A_DIRECTORY {
+                                        true -> cases.is_a_directory_case,
+                                        false ->
+                                            match error_tag == BUILD_FILE_ERROR_PERMISSION_DENIED {
+                                                true -> cases.permission_denied_case,
+                                                false ->
+                                                    match error_tag == BUILD_FILE_ERROR_WOULD_BLOCK {
+                                                        true -> cases.would_block_case,
+                                                        false ->
+                                                            match error_tag == BUILD_FILE_ERROR_UNSUPPORTED {
+                                                                true -> cases.unsupported_case,
+                                                                false ->
+                                                                    match error_tag == BUILD_FILE_ERROR_WRITE_ZERO {
+                                                                        true -> cases.write_zero_case,
+                                                                        false -> cases.other_case
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

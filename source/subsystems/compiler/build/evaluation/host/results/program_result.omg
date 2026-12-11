@@ -1,0 +1,303 @@
+// Build host ProgramLaunch result-shape admission and borrowed byte-view validation.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/programs/programs.rs` 1:1.
+
+public const LAUNCHER_CASE_NAME_OTHER: u8 = 0u8;
+public const LAUNCHER_CASE_NAME_EXITED: u8 = 1u8;
+public const LAUNCHER_CASE_NAME_START_FAILED: u8 = 2u8;
+public const LAUNCHER_CASE_NAME_ABNORMAL_EXIT: u8 = 3u8;
+public const LAUNCHER_CASE_NAME_TIMED_OUT: u8 = 4u8;
+
+public const RUN_STATUS_EXITED: u8 = 0u8;
+public const RUN_STATUS_START_FAILED: u8 = 1u8;
+public const RUN_STATUS_ABNORMAL_EXIT: u8 = 2u8;
+public const RUN_STATUS_TIMED_OUT: u8 = 3u8;
+
+public const RESULT_SHAPE_OK: u8 = 0u8;
+public const RESULT_SHAPE_MISSING_EXITED: u8 = 1u8;
+public const RESULT_SHAPE_MISSING_STATUS_FIELD: u8 = 2u8;
+public const RESULT_SHAPE_MISSING_START_FAILED: u8 = 3u8;
+public const RESULT_SHAPE_MISSING_ABNORMAL_EXIT: u8 = 4u8;
+public const RESULT_SHAPE_MISSING_TIMED_OUT: u8 = 5u8;
+
+public const BYTE_VIEWS_OK: u8 = 0u8;
+public const BYTE_VIEWS_OVER_LIMIT: u8 = 1u8;
+public const BYTE_VIEWS_INVALID_ARGUMENT: u8 = 2u8;
+public const BYTE_VIEWS_INVALID_ELEMENT: u8 = 3u8;
+
+public data LauncherCaseCandidate [copy] {
+    name_tag: u8;
+    case_identity: u64;
+    field_count: u64;
+    first_field_identity: u64;
+}
+
+public data LauncherResultShape [copy] {
+    status: u8;
+    exited_case: u64;
+    status_field: u64;
+    failed_case: u64;
+    abnormal_case: u64;
+    timeout_case: u64;
+}
+
+data LauncherCaseAccumulator [copy] {
+    has_exited: bool;
+    exited_case: u64;
+    exited_field_count: u64;
+    exited_status_field: u64;
+    has_failed: bool;
+    failed_case: u64;
+    has_abnormal: bool;
+    abnormal_case: u64;
+    has_timeout: bool;
+    timeout_case: u64;
+}
+
+public data BorrowedByteElementSummary [copy] {
+    is_bytes: bool;
+    fixed_index: u64;
+    byte_length: u64;
+}
+
+machine empty_launcher_accumulator(
+) -> LauncherCaseAccumulator {
+    LauncherCaseAccumulator {
+        has_exited: false,
+        exited_case: 0u64,
+        exited_field_count: 0u64,
+        exited_status_field: 0u64,
+        has_failed: false,
+        failed_case: 0u64,
+        has_abnormal: false,
+        abnormal_case: 0u64,
+        has_timeout: false,
+        timeout_case: 0u64
+    }
+}
+
+machine scan_launcher_cases(
+    candidates: @[LauncherCaseCandidate],
+    candidate_count: u64,
+    candidate_index: u64,
+    accumulated: LauncherCaseAccumulator
+) -> LauncherCaseAccumulator
+    requires candidate_count <= candidates.length
+    requires candidate_index <= candidate_count
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        true -> {
+            let candidate: LauncherCaseCandidate = candidates[candidate_index];
+            let next_accumulated: LauncherCaseAccumulator = match candidate.name_tag == LAUNCHER_CASE_NAME_EXITED && !accumulated.has_exited {
+                true ->
+                    LauncherCaseAccumulator {
+                        has_exited: true,
+                        exited_case: candidate.case_identity,
+                        exited_field_count: candidate.field_count,
+                        exited_status_field: candidate.first_field_identity,
+                        has_failed: accumulated.has_failed,
+                        failed_case: accumulated.failed_case,
+                        has_abnormal: accumulated.has_abnormal,
+                        abnormal_case: accumulated.abnormal_case,
+                        has_timeout: accumulated.has_timeout,
+                        timeout_case: accumulated.timeout_case
+                    },
+                false ->
+                    match candidate.name_tag == LAUNCHER_CASE_NAME_START_FAILED && !accumulated.has_failed {
+                        true ->
+                            LauncherCaseAccumulator {
+                                has_exited: accumulated.has_exited,
+                                exited_case: accumulated.exited_case,
+                                exited_field_count: accumulated.exited_field_count,
+                                exited_status_field: accumulated.exited_status_field,
+                                has_failed: true,
+                                failed_case: candidate.case_identity,
+                                has_abnormal: accumulated.has_abnormal,
+                                abnormal_case: accumulated.abnormal_case,
+                                has_timeout: accumulated.has_timeout,
+                                timeout_case: accumulated.timeout_case
+                            },
+                        false ->
+                            match candidate.name_tag == LAUNCHER_CASE_NAME_ABNORMAL_EXIT && !accumulated.has_abnormal {
+                                true ->
+                                    LauncherCaseAccumulator {
+                                        has_exited: accumulated.has_exited,
+                                        exited_case: accumulated.exited_case,
+                                        exited_field_count: accumulated.exited_field_count,
+                                        exited_status_field: accumulated.exited_status_field,
+                                        has_failed: accumulated.has_failed,
+                                        failed_case: accumulated.failed_case,
+                                        has_abnormal: true,
+                                        abnormal_case: candidate.case_identity,
+                                        has_timeout: accumulated.has_timeout,
+                                        timeout_case: accumulated.timeout_case
+                                    },
+                                false ->
+                                    match candidate.name_tag == LAUNCHER_CASE_NAME_TIMED_OUT && !accumulated.has_timeout {
+                                        true ->
+                                            LauncherCaseAccumulator {
+                                                has_exited: accumulated.has_exited,
+                                                exited_case: accumulated.exited_case,
+                                                exited_field_count: accumulated.exited_field_count,
+                                                exited_status_field: accumulated.exited_status_field,
+                                                has_failed: accumulated.has_failed,
+                                                failed_case: accumulated.failed_case,
+                                                has_abnormal: accumulated.has_abnormal,
+                                                abnormal_case: accumulated.abnormal_case,
+                                                has_timeout: true,
+                                                timeout_case: candidate.case_identity
+                                            },
+                                        false -> accumulated
+                                    }
+                            }
+                    }
+            };
+            scan_launcher_cases(candidates, candidate_count, candidate_index + 1u64, next_accumulated)
+        },
+        false -> accumulated
+    }
+}
+
+public machine admit_launcher_result_shape(
+    candidates: @[LauncherCaseCandidate],
+    candidate_count: u64
+) -> LauncherResultShape
+    requires candidate_count <= candidates.length
+{
+    let scanned: LauncherCaseAccumulator = scan_launcher_cases(candidates, candidate_count, 0u64, empty_launcher_accumulator());
+    match !scanned.has_exited {
+        true ->
+            LauncherResultShape {
+                status: RESULT_SHAPE_MISSING_EXITED,
+                exited_case: 0u64,
+                status_field: 0u64,
+                failed_case: 0u64,
+                abnormal_case: 0u64,
+                timeout_case: 0u64
+            },
+        false ->
+            match scanned.exited_field_count != 1u64 {
+                true ->
+                    LauncherResultShape {
+                        status: RESULT_SHAPE_MISSING_STATUS_FIELD,
+                        exited_case: 0u64,
+                        status_field: 0u64,
+                        failed_case: 0u64,
+                        abnormal_case: 0u64,
+                        timeout_case: 0u64
+                    },
+                false ->
+                    match !scanned.has_failed {
+                        true ->
+                            LauncherResultShape {
+                                status: RESULT_SHAPE_MISSING_START_FAILED,
+                                exited_case: 0u64,
+                                status_field: 0u64,
+                                failed_case: 0u64,
+                                abnormal_case: 0u64,
+                                timeout_case: 0u64
+                            },
+                        false ->
+                            match !scanned.has_abnormal {
+                                true ->
+                                    LauncherResultShape {
+                                        status: RESULT_SHAPE_MISSING_ABNORMAL_EXIT,
+                                        exited_case: 0u64,
+                                        status_field: 0u64,
+                                        failed_case: 0u64,
+                                        abnormal_case: 0u64,
+                                        timeout_case: 0u64
+                                    },
+                                false ->
+                                    match !scanned.has_timeout {
+                                        true ->
+                                            LauncherResultShape {
+                                                status: RESULT_SHAPE_MISSING_TIMED_OUT,
+                                                exited_case: 0u64,
+                                                status_field: 0u64,
+                                                failed_case: 0u64,
+                                                abnormal_case: 0u64,
+                                                timeout_case: 0u64
+                                            },
+                                        false ->
+                                            LauncherResultShape {
+                                                status: RESULT_SHAPE_OK,
+                                                exited_case: scanned.exited_case,
+                                                status_field: scanned.exited_status_field,
+                                                failed_case: scanned.failed_case,
+                                                abnormal_case: scanned.abnormal_case,
+                                                timeout_case: scanned.timeout_case
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine select_run_status_case(
+    shape: LauncherResultShape,
+    run_status: u8
+) -> u64 {
+    match run_status == RUN_STATUS_EXITED {
+        true -> shape.exited_case,
+        false ->
+            match run_status == RUN_STATUS_START_FAILED {
+                true -> shape.failed_case,
+                false ->
+                    match run_status == RUN_STATUS_ABNORMAL_EXIT {
+                        true -> shape.abnormal_case,
+                        false -> shape.timeout_case
+                    }
+            }
+    }
+}
+
+machine scan_borrowed_byte_elements(
+    elements: @[BorrowedByteElementSummary],
+    element_count: u64,
+    element_index: u64,
+    remaining_bytes: u64
+) -> u8
+    requires element_count <= elements.length
+    requires element_index <= element_count
+    terminates by element_count - element_index
+{
+    match element_index < element_count {
+        true -> {
+            let element: BorrowedByteElementSummary = elements[element_index];
+            match !element.is_bytes || element.fixed_index != element_index {
+                true -> BYTE_VIEWS_INVALID_ELEMENT,
+                false ->
+                    match element.byte_length > remaining_bytes {
+                        true -> BYTE_VIEWS_OVER_LIMIT,
+                        false -> scan_borrowed_byte_elements(elements, element_count, element_index + 1u64, remaining_bytes - element.byte_length)
+                    }
+            }
+        },
+        false -> BYTE_VIEWS_OK
+    }
+}
+
+public machine validate_borrowed_byte_views(
+    argument_index: u64,
+    expected_argument_index: u64,
+    is_shared_borrow: bool,
+    outer_path_is_empty: bool,
+    declared_length: u64,
+    elements: @[BorrowedByteElementSummary],
+    element_count: u64,
+    maximum_items: u64,
+    maximum_total_bytes: u64
+) -> u8
+    requires element_count <= elements.length
+{
+    match argument_index != expected_argument_index || !is_shared_borrow || !outer_path_is_empty || declared_length != element_count {
+        true -> BYTE_VIEWS_INVALID_ARGUMENT,
+        false ->
+            match declared_length > maximum_items {
+                true -> BYTE_VIEWS_OVER_LIMIT,
+                false -> scan_borrowed_byte_elements(elements, element_count, 0u64, maximum_total_bytes)
+            }
+    }
+}
