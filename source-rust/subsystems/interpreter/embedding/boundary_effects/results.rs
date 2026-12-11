@@ -155,37 +155,39 @@ impl TerminalExecution<'_> {
                 reason: "host import cannot establish result provenance owned by another issuer",
             });
         }
-        if let Some(result) = result.as_structural()
-            && ((requires_materialized_host_custody(
-                &self.structural_types(),
-                result.structural_type,
-            ) && !self.supports_boundary_aggregate_result(boundary, result)
+        if let Some(result) = result.as_structural() {
+            if !result.projected_qualifications.is_empty()
+                || (!result.claims.is_empty()
+                    && result.multiplicity != StructuralMultiplicity::Linear)
+                || self.structural_values.contains_key(&result.place)
+                || self
+                    .live_affine_frontier
+                    .iter()
+                    .any(|value| value.place == result.place)
+            {
+                return Err(malformed());
+            }
+            if requires_materialized_host_custody(&self.structural_types(), result.structural_type)
+                && !self.supports_boundary_aggregate_result(boundary, result)
                 && !self.supports_byte_sequence_result(result)
                 && !self.supports_captured_reference_result(boundary, result)
                 && !(self.supports_host_reference_result(result)
-                    && (self.supports_provider_reference_result(boundary, result)
+                    && (self.has_provider_reference_result_slot(boundary, result)
                         || boundary.result_reference_regions.iter().any(|region| {
                             region.path.is_empty()
                                 && matches!(
                                     region.origin,
                                     terminal_psi::TerminalDynamicReferenceOrigin::Invocation { .. }
                                 )
-                        }))))
-                || self.structural_values.contains_key(&result.place)
-                || self
-                    .live_affine_frontier
-                    .iter()
-                    .any(|value| value.place == result.place)
-                || (!result.claims.is_empty()
-                    && result.multiplicity != StructuralMultiplicity::Linear)
-                || !result.projected_qualifications.is_empty())
-        {
-            return Err(malformed());
+                        })))
+            {
+                return Err(malformed());
+            }
         }
         Ok(())
     }
 
-    pub(crate) fn supports_provider_reference_result(
+    fn has_provider_reference_result_slot(
         &self,
         boundary: &BoundaryMachineDeclaration,
         result: &terminal_psi::StructuralOperationResult,
@@ -193,16 +195,15 @@ impl TerminalExecution<'_> {
         use terminal_semantics::descriptor_results::{
             DescriptorProviderOutput, DescriptorSlotKind, DescriptorStoredOrigin,
         };
-        if !self.supports_host_reference_result(result)
-            || !self
-                .reference_contract(result.structural_type)
-                .is_ok_and(|(_, access)| {
-                    matches!(
-                        access,
-                        terminal_psi::StructuralAccess::SharedBorrow
-                            | terminal_psi::StructuralAccess::MutableBorrow
-                    )
-                })
+        if !self
+            .reference_contract(result.structural_type)
+            .is_ok_and(|(_, access)| {
+                matches!(
+                    access,
+                    terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                )
+            })
         {
             return false;
         }
@@ -215,6 +216,15 @@ impl TerminalExecution<'_> {
             if matches!(slot.origins.as_slice(), [DescriptorStoredOrigin::Provider(origin)]
                 if origin.boundary == boundary.id
                     && matches!(&origin.output, DescriptorProviderOutput::Result(path) if path.is_empty()))))
+    }
+
+    pub(crate) fn supports_provider_reference_result(
+        &self,
+        boundary: &BoundaryMachineDeclaration,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> bool {
+        self.supports_host_reference_result(result)
+            && self.has_provider_reference_result_slot(boundary, result)
     }
 
     pub(crate) fn supports_captured_reference_result(
@@ -288,40 +298,43 @@ impl TerminalExecution<'_> {
         &self,
         result: &terminal_psi::StructuralOperationResult,
     ) -> bool {
-        result.qualifications.is_empty()
-            && result.projected_qualifications.is_empty()
-            && result.claims.is_empty()
-            && self
-                .reference_contract(result.structural_type)
-                .is_ok_and(|(referent, _)| {
-                    self.structural_types()
-                        .get(&referent)
-                        .is_some_and(|declaration| {
-                            crate::boundary::values::AggregatePlan::new(declaration, |identity| {
-                                self.structural_types().get(&identity)
-                            })
-                            .is_ok_and(|plan| plan.is_scalar())
-                        })
-                        || terminal_semantics::zeroed_structural_leaves_modulo_references(
-                            self.structural_types().values(),
-                            referent,
-                        )
-                        .is_some()
-                })
+        if !result.qualifications.is_empty()
+            || !result.projected_qualifications.is_empty()
+            || !result.claims.is_empty()
+        {
+            return false;
+        }
+        let types = self.structural_types();
+        self.reference_contract(result.structural_type)
+            .is_ok_and(|(referent, _)| {
+                types.get(&referent).is_some_and(|declaration| {
+                    crate::boundary::values::AggregatePlan::new(declaration, |identity| {
+                        types.get(&identity)
+                    })
+                    .is_ok_and(|plan| plan.is_scalar())
+                }) || terminal_semantics::zeroed_structural_leaves_modulo_references(
+                    types.values(),
+                    referent,
+                )
+                .is_some()
+            })
     }
 
     fn supports_aggregate_result(&self, result: &terminal_psi::StructuralOperationResult) -> bool {
-        result.projected_qualifications.is_empty()
-            && (result.claims.is_empty() || result.multiplicity == StructuralMultiplicity::Linear)
-            && self
-                .structural_types()
-                .get(&result.structural_type)
-                .is_some_and(|declaration| {
-                    crate::boundary::values::AggregatePlan::supports_host_result(
-                        declaration,
-                        |identity| self.structural_types().get(&identity),
-                    )
-                })
+        if !result.projected_qualifications.is_empty()
+            || (!result.claims.is_empty() && result.multiplicity != StructuralMultiplicity::Linear)
+        {
+            return false;
+        }
+        let types = self.structural_types();
+        types
+            .get(&result.structural_type)
+            .is_some_and(|declaration| {
+                crate::boundary::values::AggregatePlan::supports_host_result(
+                    declaration,
+                    |identity| types.get(&identity),
+                )
+            })
     }
 
     fn supports_boundary_aggregate_result(
@@ -343,53 +356,108 @@ impl TerminalExecution<'_> {
     }
 }
 
+fn is_literal_scalar_array(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    root: StructuralTypeId,
+) -> bool {
+    let limit = types.values().len();
+    let mut current = root;
+    let mut leaf_count = Some(1_u64);
+    let mut empty = false;
+    let mut saw_array = false;
+    for _ in 0..limit {
+        let Some(declaration) = types.get(&current) else {
+            return false;
+        };
+        match declaration.shape {
+            StructuralTypeShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(length),
+            } => {
+                saw_array = true;
+                empty |= length == 0;
+                leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
+                current = element;
+            }
+            StructuralTypeShape::PrimitiveScalar(_) if saw_array => {
+                return empty || leaf_count.is_some();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn inspect_custody_declaration(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    type_id: StructuralTypeId,
+    pending: &mut Vec<StructuralTypeId>,
+) -> bool {
+    let Some(declaration) = types.get(&type_id) else {
+        return true;
+    };
+    match &declaration.shape {
+        StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::TargetSum { .. } => {
+            return true;
+        }
+        StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(_),
+        } => {
+            if is_literal_scalar_array(types, type_id) {
+                return true;
+            }
+            pending.push(*element);
+        }
+        StructuralTypeShape::FixedArray { element, .. }
+        | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::Mixed { .. } => {}
+    }
+    for field in declaration.shape.fields() {
+        match field.field_type {
+            terminal_psi::StructuralFieldType::BoundedInteger(_)
+            | terminal_psi::StructuralFieldType::RefinedScalar(_)
+            | terminal_psi::StructuralFieldType::ByteSequence(_)
+            | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => return true,
+            terminal_psi::StructuralFieldType::Structural(child) => pending.push(child),
+            terminal_psi::StructuralFieldType::Scalar(_)
+            | terminal_psi::StructuralFieldType::Atomic(_)
+            | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
+            | terminal_psi::StructuralFieldType::IeeeFloat(_)
+            | terminal_psi::StructuralFieldType::Erased { .. } => {}
+        }
+    }
+    false
+}
+
 pub(crate) fn requires_materialized_host_custody(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     root: StructuralTypeId,
 ) -> bool {
-    let mut pending = vec![root];
-    let mut visited = Vec::new();
+    let mut pending = Vec::new();
+    if inspect_custody_declaration(types, root, &mut pending) {
+        return true;
+    }
+    if pending.is_empty() {
+        return false;
+    }
+    let mut visited = vec![root];
     while let Some(current) = pending.pop() {
         match visited.binary_search(&current) {
             Ok(_) => continue,
-            Err(index) => visited.insert(index, current),
+            Err(insert_index) => visited.insert(insert_index, current),
         }
-        if terminal_semantics::scalar_array_leaf_shape(types.values(), current).is_some() {
+        if inspect_custody_declaration(types, current, &mut pending) {
             return true;
-        }
-        let Some(declaration) = types.get(&current) else {
-            return true;
-        };
-        match &declaration.shape {
-            StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::TypeParameter => {
-                return true;
-            }
-            StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::AtomicCell(_) => {
-                return true;
-            }
-            StructuralTypeShape::Opaque | StructuralTypeShape::PrimitiveScalar(_) => {}
-            StructuralTypeShape::FixedArray { element, .. }
-            | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
-            StructuralTypeShape::Record { .. } | StructuralTypeShape::Mixed { .. } => {}
-            StructuralTypeShape::Sum { .. } | StructuralTypeShape::TargetSum { .. } => return true,
-        }
-        for field in declaration.shape.fields() {
-            match field.field_type {
-                terminal_psi::StructuralFieldType::BoundedInteger(_)
-                | terminal_psi::StructuralFieldType::RefinedScalar(_) => return true,
-                terminal_psi::StructuralFieldType::Structural(child) => pending.push(child),
-                terminal_psi::StructuralFieldType::Scalar(_)
-                | terminal_psi::StructuralFieldType::Atomic(_)
-                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_)
-                | terminal_psi::StructuralFieldType::IeeeFloat(_)
-                | terminal_psi::StructuralFieldType::Erased { .. } => {}
-                terminal_psi::StructuralFieldType::ByteSequence(_)
-                | terminal_psi::StructuralFieldType::PredicateByteSequence { .. } => {
-                    return true;
-                }
-            }
         }
     }
     false

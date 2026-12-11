@@ -1,0 +1,670 @@
+// Omega port of `source-rust/subsystems/interpreter/embedding/boundary_effects/results.rs`.
+// Mirrors boundary crash site admission, materialized host custody graph traversal
+// (including literal scalar-array detection), carrier support checks, fail-fast
+// boundary result preflight, and commit-time result validation.
+
+public const RESULT_OK: u32 = 0u32;
+public const RESULT_ERR_MALFORMED: u32 = 1u32;
+public const RESULT_ERR_CHECKED_PROVENANCE_REJECTED: u32 = 2u32;
+public const RESULT_ERR_CRASH_NOT_PERMITTED: u32 = 3u32;
+
+public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public const ACCESS_NONE: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const MULTIPLICITY_UNRESTRICTED: u32 = 0u32;
+public const MULTIPLICITY_AFFINE: u32 = 1u32;
+public const MULTIPLICITY_LINEAR: u32 = 2u32;
+
+public const SHAPE_OPAQUE: u32 = 0u32;
+public const SHAPE_PRIMITIVE_SCALAR: u32 = 1u32;
+public const SHAPE_FIXED_ARRAY_LITERAL: u32 = 2u32;
+public const SHAPE_FIXED_ARRAY_APPLICATION: u32 = 3u32;
+public const SHAPE_ELEMENT_VIEW: u32 = 4u32;
+public const SHAPE_RECORD: u32 = 5u32;
+public const SHAPE_MIXED: u32 = 6u32;
+public const SHAPE_REFERENCE: u32 = 7u32;
+public const SHAPE_BORROWING_OPAQUE: u32 = 8u32;
+public const SHAPE_TYPE_PARAMETER: u32 = 9u32;
+public const SHAPE_BYTE_SEQUENCE_SHARED_VIEW: u32 = 10u32;
+public const SHAPE_BYTE_SEQUENCE_OTHER: u32 = 11u32;
+public const SHAPE_ATOMIC_CELL: u32 = 12u32;
+public const SHAPE_SUM: u32 = 13u32;
+public const SHAPE_TARGET_SUM: u32 = 14u32;
+
+public const FIELD_SCALAR: u32 = 0u32;
+public const FIELD_STRUCTURAL: u32 = 1u32;
+public const FIELD_BOUNDED_INTEGER: u32 = 2u32;
+public const FIELD_REFINED_SCALAR: u32 = 3u32;
+public const FIELD_BYTE_SEQUENCE: u32 = 4u32;
+public const FIELD_PREDICATE_BYTE_SEQUENCE: u32 = 5u32;
+public const FIELD_ATOMIC: u32 = 6u32;
+public const FIELD_IEEE_FLOAT: u32 = 7u32;
+public const FIELD_ERASED: u32 = 8u32;
+
+public const REGION_ORIGIN_PARAMETER: u32 = 0u32;
+public const REGION_ORIGIN_INVOCATION: u32 = 1u32;
+public const REGION_ORIGIN_OTHER: u32 = 2u32;
+
+public const OPERATION_RESULT_UNIT: u32 = 0u32;
+public const OPERATION_RESULT_SCALAR: u32 = 1u32;
+public const OPERATION_RESULT_STRUCTURAL: u32 = 2u32;
+
+public const EFFECT_RESULT_UNIT: u32 = 0u32;
+public const EFFECT_RESULT_SCALAR: u32 = 1u32;
+public const EFFECT_RESULT_BYTE_SEQUENCE: u32 = 2u32;
+public const EFFECT_RESULT_AGGREGATE: u32 = 3u32;
+public const EFFECT_RESULT_STRUCTURAL: u32 = 4u32;
+public const EFFECT_RESULT_REFERENCE_AGGREGATE: u32 = 5u32;
+public const EFFECT_RESULT_REFERENCE_RESIDENT: u32 = 6u32;
+public const EFFECT_RESULT_REFERENCE_ZEROED: u32 = 7u32;
+
+public data StructuralTypeEntry [copy] {
+    shape_kind: u32;
+    element_type_index: u64;
+    literal_array_length: u64;
+    reference_access: u32;
+    field_start_index: u64;
+    field_count: u64;
+}
+
+public data StructuralFieldEntry [copy] {
+    field_kind: u32;
+    child_type_index: u64;
+}
+
+public data ResultReferenceRegionEntry [copy] {
+    path_is_empty: bool;
+    origin_kind: u32;
+}
+
+public data BoundaryCrashAdmissionRequest [copy] {
+    effect_is_boundary_call: bool;
+    program_matches: bool;
+    machine_matches: bool;
+    block_matches: bool;
+    boundary_matches: bool;
+    scalar_arguments_valid: bool;
+    crash_outcome_permitted: bool;
+}
+
+public data StructuralResultFacts [copy] {
+    structural_type_index: u64;
+    multiplicity: u32;
+    qualifications_count: u64;
+    projected_qualifications_count: u64;
+    claims_count: u64;
+    place_already_bound: bool;
+    place_in_live_affine_frontier: bool;
+    byte_sequence_place_already_bound: bool;
+    referent_is_scalar_aggregate: bool;
+    referent_is_zeroed_modulo_references: bool;
+    aggregate_supports_host_result: bool;
+    declared_result_lifetimes_valid: bool;
+    has_single_provider_borrowed_result_slot: bool;
+}
+
+public data BoundaryResultCommitRequest [copy] {
+    operation_result_kind: u32;
+    expected_result_kind: u32;
+    effect_result_kind: u32;
+    scalar_type_matches_expected: bool;
+    scalar_value_type_matches_expected: bool;
+    structural_type_matches_expected: bool;
+    multiplicity_matches_expected: bool;
+    qualifications_match_expected: bool;
+    expected_qualifications_empty: bool;
+    expected_projected_qualifications_empty: bool;
+    returned_structural_type_matches: bool;
+    returned_qualifications_match: bool;
+    returned_path_is_empty: bool;
+}
+
+public machine validate_boundary_crash_admission(
+    request: BoundaryCrashAdmissionRequest
+) -> u32 {
+    match request.effect_is_boundary_call && request.program_matches && request.machine_matches && request.block_matches && request.boundary_matches
+            && request.scalar_arguments_valid {
+        false -> RESULT_ERR_MALFORMED,
+        true ->
+            match request.crash_outcome_permitted {
+                true -> RESULT_OK,
+                false -> RESULT_ERR_CRASH_NOT_PERMITTED
+            }
+    }
+}
+
+public machine is_borrow_access(
+    access_kind: u32
+) -> bool {
+    access_kind == ACCESS_SHARED_BORROW || access_kind == ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `scalar_array_leaf_declaration_with` for literal-length FixedArray chains
+// terminating in a PrimitiveScalar, using O(depth) indexed lookups.
+machine walk_literal_scalar_array(
+    type_table: @[StructuralTypeEntry],
+    current_type_index: u64,
+    accumulated_count: u64,
+    saw_empty_dimension: bool,
+    saw_array_dimension: bool,
+    remaining_steps: u64
+) -> bool
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || current_type_index >= type_table.length {
+        true -> false,
+        false -> {
+            let entry: StructuralTypeEntry = type_table[current_type_index];
+            match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                true -> {
+                    let next_empty: bool = saw_empty_dimension || entry.literal_array_length == 0u64;
+                    let product: u128 = (accumulated_count as u128) * (entry.literal_array_length as u128);
+                    match !next_empty && product >(U64_MAXIMUM as u128) {
+                        true -> false,
+                        false -> {
+                            let next_count: u64 = match next_empty {
+                                true -> 0u64,
+                                false -> product as u64
+                            };
+                            walk_literal_scalar_array(type_table, entry.element_type_index, next_count, next_empty, true, remaining_steps - 1u64)
+                        }
+                    }
+                },
+                false -> entry.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array_dimension
+            }
+        }
+    }
+}
+
+public machine is_literal_scalar_array(
+    type_table: @[StructuralTypeEntry],
+    root_type_index: u64
+) -> bool {
+    match root_type_index >= type_table.length {
+        true -> false,
+        false ->
+            match type_table[root_type_index].shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                false -> false,
+                true -> walk_literal_scalar_array(type_table, root_type_index, 1u64, false, false, type_table.length)
+            }
+    }
+}
+
+machine shape_immediately_requires_custody(
+    shape_kind: u32
+) -> bool {
+    shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BORROWING_OPAQUE || shape_kind == SHAPE_TYPE_PARAMETER || shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW
+        || shape_kind == SHAPE_BYTE_SEQUENCE_OTHER || shape_kind == SHAPE_ATOMIC_CELL || shape_kind == SHAPE_SUM || shape_kind == SHAPE_TARGET_SUM
+}
+
+machine field_immediately_requires_custody(
+    field_kind: u32
+) -> bool {
+    field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE
+}
+
+data FieldScanOutcome [copy] {
+    requires_custody: bool;
+    new_stack_length: u64;
+}
+
+machine scan_fields_for_custody(
+    field_table: @[StructuralFieldEntry],
+    field_index: u64,
+    field_end_index: u64,
+    pending_stack: @mutable [u64],
+    stack_length: u64
+) -> FieldScanOutcome
+    requires field_index <= field_end_index
+    terminates by field_end_index - field_index
+{
+    match field_index == field_end_index {
+        true -> FieldScanOutcome { requires_custody: false, new_stack_length: stack_length },
+        false ->
+            match field_index >= field_table.length {
+                true -> FieldScanOutcome { requires_custody: true, new_stack_length: stack_length },
+                false -> {
+                    let field_entry: StructuralFieldEntry = field_table[field_index];
+                    match field_immediately_requires_custody(field_entry.field_kind) {
+                        true -> FieldScanOutcome { requires_custody: true, new_stack_length: stack_length },
+                        false ->
+                            match field_entry.field_kind == FIELD_STRUCTURAL {
+                                true ->
+                                    match stack_length >= pending_stack.length {
+                                        true -> FieldScanOutcome { requires_custody: true, new_stack_length: stack_length },
+                                        false -> {
+                                            pending_stack[stack_length] = field_entry.child_type_index;
+                                            scan_fields_for_custody(field_table, field_index + 1u64, field_end_index, pending_stack, stack_length + 1u64)
+                                        }
+                                    },
+                                false -> scan_fields_for_custody(field_table, field_index + 1u64, field_end_index, pending_stack, stack_length)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine drain_custody_stack(
+    type_table: @[StructuralTypeEntry],
+    field_table: @[StructuralFieldEntry],
+    pending_stack: @mutable [u64],
+    stack_length: u64,
+    visited_flags: @mutable [bool],
+    remaining_steps: u64
+) -> bool
+    terminates by remaining_steps
+{
+    match stack_length == 0u64 {
+        true -> false,
+        false ->
+            match remaining_steps == 0u64 || stack_length > pending_stack.length {
+                true -> true,
+                false -> {
+                    let next_stack_length: u64 = stack_length - 1u64;
+                    let current_type_index: u64 = pending_stack[next_stack_length];
+                    match current_type_index >= type_table.length || current_type_index >= visited_flags.length {
+                        true -> true,
+                        false ->
+                            match visited_flags[current_type_index] {
+                                true -> drain_custody_stack(type_table, field_table, pending_stack, next_stack_length, visited_flags, remaining_steps - 1u64),
+                                false -> {
+                                    visited_flags[current_type_index] = true;
+                                    let entry: StructuralTypeEntry = type_table[current_type_index];
+                                    match shape_immediately_requires_custody(entry.shape_kind) || is_literal_scalar_array(type_table, current_type_index) {
+                                        true -> true,
+                                        false -> {
+                                            let pushed_stack_length: u64 = match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
+                                                    || entry.shape_kind == SHAPE_ELEMENT_VIEW {
+                                                true -> {
+                                                    pending_stack[next_stack_length] = entry.element_type_index;
+                                                    next_stack_length + 1u64
+                                                },
+                                                false -> next_stack_length
+                                            };
+                                            match entry.field_count > U64_MAXIMUM - entry.field_start_index {
+                                                true -> true,
+                                                false -> {
+                                                    let field_end_index: u64 = entry.field_start_index + entry.field_count;
+                                                    let scan: FieldScanOutcome = scan_fields_for_custody(
+                                                        field_table,
+                                                        entry.field_start_index,
+                                                        field_end_index,
+                                                        pending_stack,
+                                                        pushed_stack_length
+                                                    );
+                                                    match scan.requires_custody {
+                                                        true -> true,
+                                                        false ->
+                                                            drain_custody_stack(
+                                                                type_table,
+                                                                field_table,
+                                                                pending_stack,
+                                                                scan.new_stack_length,
+                                                                visited_flags,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_visited_flags(
+    visited_flags: @mutable [bool],
+    flag_index: u64,
+    flag_limit: u64
+) -> bool
+    requires flag_index <= flag_limit
+    terminates by flag_limit - flag_index
+{
+    match flag_index == flag_limit || flag_index >= visited_flags.length {
+        true -> true,
+        false -> {
+            visited_flags[flag_index] = false;
+            clear_visited_flags(visited_flags, flag_index + 1u64, flag_limit)
+        }
+    }
+}
+
+// Mirrors `requires_materialized_host_custody`, with a flat fast-path that inspects
+// the root declaration before initializing the worklist for nested children.
+public machine requires_materialized_host_custody(
+    type_table: @[StructuralTypeEntry],
+    field_table: @[StructuralFieldEntry],
+    root_type_index: u64,
+    pending_stack: @mutable [u64],
+    visited_flags: @mutable [bool],
+    step_budget: u64
+) -> bool {
+    match root_type_index >= type_table.length {
+        true -> true,
+        false -> {
+            let root_entry: StructuralTypeEntry = type_table[root_type_index];
+            match shape_immediately_requires_custody(root_entry.shape_kind) || is_literal_scalar_array(type_table, root_type_index) {
+                true -> true,
+                false -> {
+                    let root_is_container: bool = root_entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || root_entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
+                        || root_entry.shape_kind == SHAPE_ELEMENT_VIEW;
+                    match !root_is_container && root_entry.field_count == 0u64 {
+                        true -> false,
+                        false ->
+                            match root_entry.field_count > U64_MAXIMUM - root_entry.field_start_index {
+                                true -> true,
+                                false -> {
+                                    let initial_stack_length: u64 = match root_is_container {
+                                        true ->
+                                            match pending_stack.length > 0u64 {
+                                                true -> {
+                                                    pending_stack[0u64] = root_entry.element_type_index;
+                                                    1u64
+                                                },
+                                                false -> U64_MAXIMUM
+                                            },
+                                        false -> 0u64
+                                    };
+                                    match initial_stack_length == U64_MAXIMUM {
+                                        true -> true,
+                                        false -> {
+                                            let field_end_index: u64 = root_entry.field_start_index + root_entry.field_count;
+                                            let root_scan: FieldScanOutcome = scan_fields_for_custody(
+                                                field_table,
+                                                root_entry.field_start_index,
+                                                field_end_index,
+                                                pending_stack,
+                                                initial_stack_length
+                                            );
+                                            match root_scan.requires_custody {
+                                                true -> true,
+                                                false ->
+                                                    match root_scan.new_stack_length == 0u64 {
+                                                        true -> false,
+                                                        false ->
+                                                            match root_type_index >= visited_flags.length {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let visited_limit: u64 = visited_flags.length;
+                                                                    _ = clear_visited_flags(visited_flags, 0u64, visited_limit);
+                                                                    visited_flags[root_type_index] = true;
+                                                                    drain_custody_stack(
+                                                                        type_table,
+                                                                        field_table,
+                                                                        pending_stack,
+                                                                        root_scan.new_stack_length,
+                                                                        visited_flags,
+                                                                        step_budget
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine supports_byte_sequence_result(
+    type_table: @[StructuralTypeEntry],
+    facts: StructuralResultFacts
+) -> bool {
+    match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && facts.structural_type_index < type_table.length {
+        false -> false,
+        true -> type_table[facts.structural_type_index].shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW
+    }
+}
+
+machine all_regions_capture_root_parameter(
+    regions: @[ResultReferenceRegionEntry],
+    region_index: u64,
+    region_count: u64
+) -> bool
+    requires region_index <= region_count
+    terminates by region_count - region_index
+{
+    match region_index == region_count {
+        true -> true,
+        false ->
+            match region_index >= regions.length {
+                true -> false,
+                false -> {
+                    let region: ResultReferenceRegionEntry = regions[region_index];
+                    match region.path_is_empty && region.origin_kind == REGION_ORIGIN_PARAMETER {
+                        false -> false,
+                        true -> all_regions_capture_root_parameter(regions, region_index + 1u64, region_count)
+                    }
+                }
+            }
+    }
+}
+
+machine any_region_is_root_invocation(
+    regions: @[ResultReferenceRegionEntry],
+    region_index: u64,
+    region_count: u64
+) -> bool
+    requires region_index <= region_count
+    terminates by region_count - region_index
+{
+    match region_index == region_count || region_index >= regions.length {
+        true -> false,
+        false -> {
+            let region: ResultReferenceRegionEntry = regions[region_index];
+            match region.path_is_empty && region.origin_kind == REGION_ORIGIN_INVOCATION {
+                true -> true,
+                false -> any_region_is_root_invocation(regions, region_index + 1u64, region_count)
+            }
+        }
+    }
+}
+
+public machine supports_captured_reference_result(
+    type_table: @[StructuralTypeEntry],
+    regions: @[ResultReferenceRegionEntry],
+    region_count: u64,
+    facts: StructuralResultFacts
+) -> bool {
+    match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && region_count > 0u64
+            && region_count <= regions.length && facts.structural_type_index < type_table.length {
+        false -> false,
+        true -> {
+            let entry: StructuralTypeEntry = type_table[facts.structural_type_index];
+            entry.shape_kind == SHAPE_REFERENCE && is_borrow_access(entry.reference_access) && all_regions_capture_root_parameter(regions, 0u64, region_count)
+        }
+    }
+}
+
+public machine supports_host_reference_result(
+    type_table: @[StructuralTypeEntry],
+    facts: StructuralResultFacts
+) -> bool {
+    match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && facts.structural_type_index < type_table.length {
+        false -> false,
+        true -> {
+            let entry: StructuralTypeEntry = type_table[facts.structural_type_index];
+            entry.shape_kind == SHAPE_REFERENCE && (facts.referent_is_scalar_aggregate || facts.referent_is_zeroed_modulo_references)
+        }
+    }
+}
+
+public machine has_provider_reference_result_slot(
+    type_table: @[StructuralTypeEntry],
+    facts: StructuralResultFacts
+) -> bool {
+    match facts.structural_type_index < type_table.length {
+        false -> false,
+        true -> {
+            let entry: StructuralTypeEntry = type_table[facts.structural_type_index];
+            entry.shape_kind == SHAPE_REFERENCE && is_borrow_access(entry.reference_access) && facts.has_single_provider_borrowed_result_slot
+        }
+    }
+}
+
+public machine supports_provider_reference_result(
+    type_table: @[StructuralTypeEntry],
+    facts: StructuralResultFacts
+) -> bool {
+    supports_host_reference_result(type_table, facts) && has_provider_reference_result_slot(type_table, facts)
+}
+
+public machine supports_aggregate_result(
+    facts: StructuralResultFacts
+) -> bool {
+    facts.projected_qualifications_count == 0u64 && (facts.claims_count == 0u64 || facts.multiplicity == MULTIPLICITY_LINEAR) && facts.aggregate_supports_host_result
+}
+
+public machine supports_boundary_aggregate_result(
+    facts: StructuralResultFacts
+) -> bool {
+    supports_aggregate_result(facts) && facts.declared_result_lifetimes_valid
+}
+
+public machine preflight_boundary_result(
+    requires_checked_result: bool,
+    operation_result_kind: u32,
+    type_table: @[StructuralTypeEntry],
+    field_table: @[StructuralFieldEntry],
+    regions: @[ResultReferenceRegionEntry],
+    region_count: u64,
+    facts: StructuralResultFacts,
+    pending_stack: @mutable [u64],
+    visited_flags: @mutable [bool],
+    step_budget: u64
+) -> u32 {
+    match requires_checked_result {
+        true -> RESULT_ERR_CHECKED_PROVENANCE_REJECTED,
+        false ->
+            match operation_result_kind == OPERATION_RESULT_STRUCTURAL {
+                false -> RESULT_OK,
+                true ->
+                    match facts.projected_qualifications_count > 0u64 || (facts.claims_count > 0u64 && facts.multiplicity != MULTIPLICITY_LINEAR)
+                            || facts.place_already_bound || facts.place_in_live_affine_frontier {
+                        true -> RESULT_ERR_MALFORMED,
+                        false -> {
+                            let needs_custody: bool = requires_materialized_host_custody(
+                                type_table,
+                                field_table,
+                                facts.structural_type_index,
+                                pending_stack,
+                                visited_flags,
+                                step_budget
+                            );
+                            match needs_custody {
+                                false -> RESULT_OK,
+                                true -> {
+                                    let has_invocation_root_region: bool = match region_count <= regions.length {
+                                        true -> any_region_is_root_invocation(regions, 0u64, region_count),
+                                        false -> false
+                                    };
+                                    let supported: bool = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
+                                        || supports_captured_reference_result(type_table, regions, region_count, facts) || (supports_host_reference_result(
+                                        type_table,
+                                        facts
+                                    ) && (has_provider_reference_result_slot(type_table, facts) || has_invocation_root_region));
+                                    match supported {
+                                        true -> RESULT_OK,
+                                        false -> RESULT_ERR_MALFORMED
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_commit_host_boundary_result(
+    type_table: @[StructuralTypeEntry],
+    field_table: @[StructuralFieldEntry],
+    facts: StructuralResultFacts,
+    request: BoundaryResultCommitRequest,
+    pending_stack: @mutable [u64],
+    visited_flags: @mutable [bool],
+    step_budget: u64
+) -> u32 {
+    match request.effect_result_kind == EFFECT_RESULT_REFERENCE_RESIDENT && (request.operation_result_kind != OPERATION_RESULT_STRUCTURAL || !supports_provider_reference_result(
+            type_table,
+            facts
+        )) {
+        true -> RESULT_ERR_MALFORMED,
+        false ->
+            match request.operation_result_kind == OPERATION_RESULT_UNIT && request.expected_result_kind == OPERATION_RESULT_UNIT && request.effect_result_kind == EFFECT_RESULT_UNIT {
+                true -> RESULT_OK,
+                false ->
+                    match request.operation_result_kind == OPERATION_RESULT_SCALAR && request.expected_result_kind == OPERATION_RESULT_SCALAR
+                            && request.effect_result_kind == EFFECT_RESULT_SCALAR && request.scalar_type_matches_expected && request.scalar_value_type_matches_expected {
+                        true -> RESULT_OK,
+                        false ->
+                            match request.operation_result_kind == OPERATION_RESULT_STRUCTURAL && request.expected_result_kind == OPERATION_RESULT_STRUCTURAL
+                                    && request.structural_type_matches_expected && request.multiplicity_matches_expected {
+                                false -> RESULT_ERR_MALFORMED,
+                                true ->
+                                    match request.effect_result_kind == EFFECT_RESULT_BYTE_SEQUENCE {
+                                        true ->
+                                            match request.expected_qualifications_empty && request.expected_projected_qualifications_empty && !facts.byte_sequence_place_already_bound
+                                                    && supports_byte_sequence_result(type_table, facts) {
+                                                true -> RESULT_OK,
+                                                false -> RESULT_ERR_MALFORMED
+                                            },
+                                        false ->
+                                            match request.qualifications_match_expected && facts.projected_qualifications_count == 0u64 && request.expected_projected_qualifications_empty {
+                                                false -> RESULT_ERR_MALFORMED,
+                                                true ->
+                                                    match request.effect_result_kind == EFFECT_RESULT_AGGREGATE {
+                                                        true ->
+                                                            match supports_aggregate_result(facts) {
+                                                                true -> RESULT_OK,
+                                                                false -> RESULT_ERR_MALFORMED
+                                                            },
+                                                        false ->
+                                                            match request.effect_result_kind == EFFECT_RESULT_STRUCTURAL {
+                                                                true ->
+                                                                    match request.returned_structural_type_matches && request.returned_qualifications_match
+                                                                            && request.returned_path_is_empty && !requires_materialized_host_custody(
+                                                                            type_table,
+                                                                            field_table,
+                                                                            facts.structural_type_index,
+                                                                            pending_stack,
+                                                                            visited_flags,
+                                                                            step_budget
+                                                                        ) {
+                                                                        true -> RESULT_OK,
+                                                                        false -> RESULT_ERR_MALFORMED
+                                                                    },
+                                                                false ->
+                                                                    match request.effect_result_kind == EFFECT_RESULT_REFERENCE_AGGREGATE || request.effect_result_kind == EFFECT_RESULT_REFERENCE_RESIDENT
+                                                                            || request.effect_result_kind == EFFECT_RESULT_REFERENCE_ZEROED {
+                                                                        true ->
+                                                                            match facts.claims_count == 0u64 && supports_host_reference_result(
+                                                                                    type_table,
+                                                                                    facts
+                                                                                ) {
+                                                                                true -> RESULT_OK,
+                                                                                false -> RESULT_ERR_MALFORMED
+                                                                            },
+                                                                        false -> RESULT_ERR_MALFORMED
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
