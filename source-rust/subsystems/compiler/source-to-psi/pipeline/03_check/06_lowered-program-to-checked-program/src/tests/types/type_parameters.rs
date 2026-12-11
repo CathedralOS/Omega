@@ -72,7 +72,7 @@ fn a_borrowed_parameter_retains_unknown_contents_without_owning_them() {
             .unwrap();
     assert_eq!(
         terminal_semantics::owned_structure::claim_catalogue(&claims, storage, 1).unwrap(),
-        std::collections::BTreeSet::from([Vec::new()])
+        vec![Vec::new()]
     );
     let verdict = judge(Ok(form)).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");

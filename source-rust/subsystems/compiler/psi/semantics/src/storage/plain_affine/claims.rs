@@ -440,9 +440,7 @@ impl<'types> Catalogues<'types> {
         if paths.is_none() {
             *paths = Some(
                 crate::owned_structure::claim_catalogue(&self.types, root, usize::MAX)
-                    .map_err(Error::malformed)?
-                    .into_iter()
-                    .collect(),
+                    .map_err(Error::malformed)?,
             );
         }
         Ok(paths.as_deref().expect("queried claim catalogue retained"))

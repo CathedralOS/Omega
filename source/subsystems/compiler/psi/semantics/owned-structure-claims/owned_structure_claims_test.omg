@@ -1,5 +1,6 @@
 use claim_roster_and_intrinsic.omg as cri;
 use claim_transfer_and_catalog.omg as ctc;
+use flat_claim_catalogue.omg as fcc;
 
 public trait PsiSemanticsOwnedStructureClaimsTests {
     machine run()
@@ -175,4 +176,43 @@ public machine test_claim_path_overlap_and_return_catalog()
         rb_pad
     ];
     assert_true(!|ctc|::return_matches_catalog(cat, 3u64, ret_bad_order, 2u64));
+}
+
+public machine test_flat_claim_catalogue_canonicalize_overlap_and_lookup()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    let p_1_2: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 2u64, false);
+    let p_1_5: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 5u64, false);
+    let p_2: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
+    let p_1: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
+    let p_9: |ctc|::ClaimPath4 = |ctc|::path_1(9u64, false);
+
+    // 1. Positive twin: already-sorted disjoint paths hit O(N) fast path with no overlaps.
+    mutable sorted_cat: [|ctc|::ClaimPath4; 3] = [p_1_2, p_1_5, p_2];
+    let r_fast: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable sorted_cat[..], 3u64, 4u64);
+    assert_true(r_fast.status == |fcc|::CAT_OK && r_fast.fast_path);
+    assert_true(!|fcc|::sorted_catalogue_has_overlap(@sorted_cat[..], 3u64));
+    assert_true(|fcc|::catalogue_contains_path(@sorted_cat[..], 3u64, p_1_5));
+    assert_true(!|fcc|::catalogue_contains_path(@sorted_cat[..], 3u64, p_9));
+
+    // 2. Unsorted disjoint paths sort in place into canonical order.
+    mutable unsorted_cat: [|ctc|::ClaimPath4; 3] = [p_2, p_1_5, p_1_2];
+    let r_sort: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable unsorted_cat[..], 3u64, 4u64);
+    assert_true(r_sort.status == |fcc|::CAT_OK && !r_sort.fast_path);
+    assert_true(unsorted_cat[0u64].len == 2u64 && unsorted_cat[0u64].segs[0u64] == 1u64 && unsorted_cat[0u64].segs[1u64] == 2u64);
+    assert_true(unsorted_cat[2u64].len == 1u64 && unsorted_cat[2u64].segs[0u64] == 2u64);
+
+    // 3. Negative twins: duplicate path, maximum limit exceeded, and prefix overlap.
+    mutable dup_cat: [|ctc|::ClaimPath4; 3] = [p_2, p_1_2, p_2];
+    let r_dup: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable dup_cat[..], 3u64, 4u64);
+    assert_true(r_dup.status == |fcc|::CAT_ERR_DUPLICATE && !r_dup.fast_path);
+
+    let r_lim: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable sorted_cat[..], 3u64, 2u64);
+    assert_true(r_lim.status == |fcc|::CAT_ERR_LIMIT);
+
+    mutable overlap_cat: [|ctc|::ClaimPath4; 3] = [p_1_5, p_2, p_1];
+    let r_ov_sort: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable overlap_cat[..], 3u64, 4u64);
+    assert_true(r_ov_sort.status == |fcc|::CAT_OK);
+    assert_true(|fcc|::sorted_catalogue_has_overlap(@overlap_cat[..], 3u64));
 }

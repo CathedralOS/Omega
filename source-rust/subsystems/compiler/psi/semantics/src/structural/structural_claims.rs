@@ -89,14 +89,26 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         crate::canonical_static_projection(lookup, root, &binding.path)
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
-    if catalogue.len() > 1
-        && catalogue.iter().enumerate().any(|(index, binding)| {
-            catalogue[index + 1..].iter().any(|other| {
-                binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+    if catalogue.len() > 1 {
+        let overlaps = if catalogue.len() > 8 {
+            let mut sorted: Vec<&[StructuralPathSegment]> = catalogue
+                .iter()
+                .map(|binding| binding.path.as_slice())
+                .collect();
+            if !sorted.windows(2).all(|pair| pair[0] <= pair[1]) {
+                sorted.sort_unstable();
+            }
+            sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
+        } else {
+            catalogue.iter().enumerate().any(|(index, binding)| {
+                catalogue[index + 1..].iter().any(|other| {
+                    binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+                })
             })
-        })
-    {
-        return Err(ResultClaimCatalogError::OverlappingPaths);
+        };
+        if overlaps {
+            return Err(ResultClaimCatalogError::OverlappingPaths);
+        }
     }
     // This is the guarded type catalogue, not evidence of a selected live
     // case. Every returning edge still proves its own active membership.
@@ -107,7 +119,7 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     if expected.len() != catalogue.len()
         || catalogue
             .iter()
-            .any(|binding| !expected.contains(&binding.path))
+            .any(|binding| expected.binary_search(&binding.path).is_err())
     {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
     }

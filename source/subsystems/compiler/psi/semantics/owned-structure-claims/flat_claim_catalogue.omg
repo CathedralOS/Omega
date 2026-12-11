@@ -1,0 +1,285 @@
+// Flat sorted claim catalogue canonicalization, O(N) sorted adjacent prefix
+// overlap check, and O(log N) binary-search membership verification.
+// Mirrors `claim_catalogue` in `owned_structure.rs` and `validate_result_claim_catalogue`
+// in `structural_claims.rs` 1:1.
+
+use claim_transfer_and_catalog.omg as ctc;
+
+public const CAT_OK: u8 = 0u8;
+public const CAT_ERR_DUPLICATE: u8 = 1u8;
+public const CAT_ERR_LIMIT: u8 = 2u8;
+public const CAT_ERR_OVERLAP: u8 = 3u8;
+
+public data CanonicalCatalogueResult [copy] {
+    status: u8;
+    fast_path: bool;
+}
+
+machine compare_claim_paths_at(
+    a: |ctc|::ClaimPath4,
+    b: |ctc|::ClaimPath4,
+    idx: u64
+) -> i8
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+    requires idx <= a.len
+    requires idx <= b.len
+    terminates by a.len - idx
+{
+    match idx < a.len && idx < b.len {
+        true -> {
+            let sa: u64 = a.segs[idx];
+            let sb: u64 = b.segs[idx];
+            match sa < sb {
+                true -> -1i8,
+                false ->
+                    match sa > sb {
+                        true -> 1i8,
+                        false -> compare_claim_paths_at(a, b, idx + 1u64)
+                    }
+            }
+        },
+        false ->
+            match a.len < b.len {
+                true -> -1i8,
+                false ->
+                    match a.len > b.len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+public machine compare_claim_paths(
+    a: |ctc|::ClaimPath4,
+    b: |ctc|::ClaimPath4
+) -> i8
+    requires a.len <= 4u64
+    requires b.len <= 4u64
+{
+    compare_claim_paths_at(a, b, 0u64)
+}
+
+machine is_strictly_sorted(
+    paths: @[|ctc|::ClaimPath4],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= paths.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        true -> {
+            let a: |ctc|::ClaimPath4 = paths[idx];
+            let b: |ctc|::ClaimPath4 = paths[idx + 1u64];
+            match a.len <= 4u64 && b.len <= 4u64 && compare_claim_paths(a, b) < 0i8 {
+                true -> is_strictly_sorted(paths, len, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine sift_claim_path_left(
+    paths: @mutable [|ctc|::ClaimPath4],
+    cursor: u64
+)
+    reaches none
+    requires cursor < paths.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            let a: |ctc|::ClaimPath4 = paths[prev];
+            let b: |ctc|::ClaimPath4 = paths[cursor];
+            match a.len <= 4u64 && b.len <= 4u64 && compare_claim_paths(a, b) > 0i8 {
+                true -> {
+                    paths[prev] = b;
+                    paths[cursor] = a;
+                    sift_claim_path_left(paths, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_claim_paths_from(
+    paths: @mutable [|ctc|::ClaimPath4],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= paths.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            sift_claim_path_left(paths, idx);
+            sort_claim_paths_from(paths, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine has_adjacent_duplicate(
+    paths: @[|ctc|::ClaimPath4],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= paths.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        true -> {
+            let a: |ctc|::ClaimPath4 = paths[idx];
+            let b: |ctc|::ClaimPath4 = paths[idx + 1u64];
+            match a.len <= 4u64 && b.len <= 4u64 {
+                true ->
+                    match compare_claim_paths(a, b) == 0i8 {
+                        true -> true,
+                        false -> has_adjacent_duplicate(paths, len, idx + 1u64)
+                    },
+                false -> true
+            }
+        },
+        false -> false
+    }
+}
+
+// Mirrors flat sorted `claim_catalogue` canonicalization with O(N) sorted fast path
+// and duplicate-path rejection.
+public machine canonicalize_claim_catalogue(
+    paths: @mutable [|ctc|::ClaimPath4],
+    len: u64,
+    maximum: u64
+) -> CanonicalCatalogueResult
+    requires len <= paths.length
+{
+    match len > maximum {
+        true -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
+        false ->
+            match len <= 1u64 {
+                true -> CanonicalCatalogueResult { status: CAT_OK, fast_path: true },
+                false ->
+                    match is_strictly_sorted(paths, len, 0u64) {
+                        true -> CanonicalCatalogueResult { status: CAT_OK, fast_path: true },
+                        false -> {
+                            sort_claim_paths_from(paths, len, 1u64);
+                            match has_adjacent_duplicate(paths, len, 0u64) {
+                                true -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
+                                false -> CanonicalCatalogueResult { status: CAT_OK, fast_path: false }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors O(N) adjacent prefix-overlap detection over sorted claim paths in `structural_claims.rs`.
+public machine sorted_catalogue_has_overlap(
+    paths: @[|ctc|::ClaimPath4],
+    len: u64
+) -> bool
+    requires len <= paths.length
+{
+    match len <= 1u64 {
+        true -> false,
+        false -> scan(paths, len, 0u64)
+    }
+
+    machine scan(
+        xs: @[|ctc|::ClaimPath4],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= xs.length
+        requires n >= 2u64
+        requires idx <= n - 1u64
+        terminates by n - idx
+    {
+        match idx < n - 1u64 {
+            true -> {
+                let a: |ctc|::ClaimPath4 = xs[idx];
+                let b: |ctc|::ClaimPath4 = xs[idx + 1u64];
+                match a.len <= 4u64 && b.len <= 4u64 {
+                    true ->
+                        match |ctc|::path_starts_with(b, a) {
+                            true -> true,
+                            false -> scan(xs, n, idx + 1u64)
+                        },
+                    false -> true
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Mirrors `expected.binary_search(&binding.path)` on sorted flat `claim_catalogue`.
+public machine catalogue_contains_path(
+    expected: @[|ctc|::ClaimPath4],
+    len: u64,
+    target: |ctc|::ClaimPath4
+) -> bool
+    requires len <= expected.length
+    requires target.len <= 4u64
+{
+    search(expected, target, 0u64, len)
+
+    machine search(
+        xs: @[|ctc|::ClaimPath4],
+        t: |ctc|::ClaimPath4,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires t.len <= 4u64
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: |ctc|::ClaimPath4 = xs[mid];
+                        match cur.len <= 4u64 {
+                            true -> {
+                                let ord: i8 = compare_claim_paths(cur, t);
+                                match ord == 0i8 {
+                                    true -> true,
+                                    false ->
+                                        match ord < 0i8 {
+                                            true -> search(xs, t, mid + 1u64, span_m1 - half),
+                                            false -> search(xs, t, lo, half)
+                                        }
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
