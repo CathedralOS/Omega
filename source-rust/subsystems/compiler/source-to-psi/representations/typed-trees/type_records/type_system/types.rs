@@ -1267,11 +1267,21 @@ impl TypeReferenceTable {
         mut element: TypeReferenceHandle,
         symbols: &crate::source_symbols::SymbolTable,
     ) -> bool {
+        let mut first_visited = None;
         let mut visited = Vec::new();
-        while self.contains_type_reference(element) && !visited.contains(&element) {
-            visited.push(element);
+        while self.contains_type_reference(element) {
             match self.type_reference(element) {
-                TypeReferenceNode::Constrained { base_type, .. } => element = *base_type,
+                TypeReferenceNode::Constrained { base_type, .. } => {
+                    if let Some(first) = first_visited {
+                        if first == element || visited.contains(&element) {
+                            return false;
+                        }
+                        visited.push(element);
+                    } else {
+                        first_visited = Some(element);
+                    }
+                    element = *base_type;
+                }
                 TypeReferenceNode::FixedArray { .. } | TypeReferenceNode::Slice { .. } => {
                     return true;
                 }
@@ -1314,16 +1324,16 @@ impl TypeReferenceTable {
         self.type_reference(handle).primitive_type(self, symbols)
     }
 
-    pub fn named_type(&self, handle: TypeReferenceHandle) -> Option<&Identifier> {
-        if !handle.is_valid() {
-            return None;
+    pub fn named_type(&self, mut handle: TypeReferenceHandle) -> Option<&Identifier> {
+        while handle.is_valid() {
+            match self.type_reference(handle) {
+                TypeReferenceNode::Reference { referee, .. } => handle = *referee,
+                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                TypeReferenceNode::Named { name, .. } => return Some(name),
+                _ => return None,
+            }
         }
-        match self.type_reference(handle) {
-            TypeReferenceNode::Reference { referee, .. } => self.named_type(*referee),
-            TypeReferenceNode::Constrained { base_type, .. } => self.named_type(*base_type),
-            TypeReferenceNode::Named { name, .. } => Some(name),
-            _ => None,
-        }
+        None
     }
 
     pub fn is_borrowed_byte_slice(

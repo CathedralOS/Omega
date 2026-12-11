@@ -1,0 +1,125 @@
+use composite_index.omg as ci;
+use type_system_queries.omg as tsq;
+
+public trait CompositeIndexAndTypeQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_composite_index()
+    satisfies CompositeIndexAndTypeQueriesTests::run
+    crashes? Trap
+{
+    mutable buckets: [u32; 16] = zero_value::<[u32; 16]>();
+    |ci|::init_empty_buckets(@mutable buckets[..]);
+    mutable entries: [|ci|::CompositeEntry; 8] = zero_value::<[|ci|::CompositeEntry; 8]>();
+    mutable len: u64 = 0u64;
+
+    let k1: |ci|::CompositeKey = |ci|::CompositeKey { tag_id: 1u32, part0: 10u32, part1: 20u32, part_count: 2u32 };
+    let k2: |ci|::CompositeKey = |ci|::CompositeKey { tag_id: 1u32, part0: 10u32, part1: 21u32, part_count: 2u32 };
+
+    let miss: |ci|::LookupResult = |ci|::composite_get(@buckets[..], @entries[..], len, k1);
+    require_true(!miss.found);
+
+    let ins1: |ci|::InsertResult = |ci|::composite_insert(@mutable buckets[..], @mutable entries[..], len, k1, 42u32);
+    len = ins1.entries_len;
+    require_true(ins1.inserted && len == 1u64 && ins1.identity == 42u32);
+
+    let dup: |ci|::InsertResult = |ci|::composite_insert(@mutable buckets[..], @mutable entries[..], len, k1, 99u32);
+    len = dup.entries_len;
+    require_true(!dup.inserted && len == 1u64 && dup.identity == 42u32);
+
+    let ins2: |ci|::InsertResult = |ci|::composite_insert(@mutable buckets[..], @mutable entries[..], len, k2, 43u32);
+    len = ins2.entries_len;
+    require_true(ins2.inserted && len == 2u64 && ins2.identity == 43u32);
+
+    let hit1: |ci|::LookupResult = |ci|::composite_get(@buckets[..], @entries[..], len, k1);
+    let hit2: |ci|::LookupResult = |ci|::composite_get(@buckets[..], @entries[..], len, k2);
+    require_true(hit1.found && hit1.identity == 42u32);
+    require_true(hit2.found && hit2.identity == 43u32);
+
+    require_true(!|ci|::needs_rehash(10u64, 16u64));
+    require_true(|ci|::needs_rehash(11u64, 16u64));
+}
+
+public machine test_type_system_queries()
+    satisfies CompositeIndexAndTypeQueriesTests::run
+    crashes? Trap
+{
+    // 0: Named U8 (name 100)
+    // 1: Constrained -> 0
+    // 2: Slice -> 1
+    // 3: Reference -> 2 (@[u8])
+    // 4: Named Bool (name 101)
+    // 5: Constrained -> 5 (cycle)
+    let nodes: [|tsq|::TypeRefEntry; 6] = [
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Named,
+            valid: true,
+            inner: 0u32,
+            name_id: 100u32,
+            atom: |tsq|::BuiltinAtomKind::U8
+        },
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Constrained,
+            valid: true,
+            inner: 0u32,
+            name_id: 0u32,
+            atom: |tsq|::BuiltinAtomKind::None
+        },
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Slice,
+            valid: true,
+            inner: 1u32,
+            name_id: 0u32,
+            atom: |tsq|::BuiltinAtomKind::None
+        },
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Reference,
+            valid: true,
+            inner: 2u32,
+            name_id: 0u32,
+            atom: |tsq|::BuiltinAtomKind::None
+        },
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Named,
+            valid: true,
+            inner: 0u32,
+            name_id: 101u32,
+            atom: |tsq|::BuiltinAtomKind::Bool
+        },
+        |tsq|::TypeRefEntry {
+            kind: |tsq|::TypeRefKind::Constrained,
+            valid: true,
+            inner: 5u32,
+            name_id: 0u32,
+            atom: |tsq|::BuiltinAtomKind::None
+        }
+    ];
+
+    require_true(|tsq|::element_inherits_collection_arithmetic_policy(@nodes[..], 1u32));
+    require_true(|tsq|::element_inherits_collection_arithmetic_policy(@nodes[..], 2u32));
+    require_true(!|tsq|::element_inherits_collection_arithmetic_policy(@nodes[..], 4u32));
+    require_true(!|tsq|::element_inherits_collection_arithmetic_policy(@nodes[..], 5u32));
+
+    let nt: |tsq|::NamedTypeLookup = |tsq|::named_type_lookup(@nodes[..], 1u32);
+    require_true(nt.found && nt.name_id == 100u32);
+
+    require_true(|tsq|::is_borrowed_byte_slice(@nodes[..], 3u32));
+    require_true(!|tsq|::is_borrowed_byte_slice(@nodes[..], 4u32));
+}
