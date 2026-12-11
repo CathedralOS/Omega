@@ -78,11 +78,21 @@ mod tests {
                 1,
                 StructuralTypeShape::Record {
                     fields: vec![
-                        field(1, idx("text"), BindingRelevance::Relevant, qualified(OWNER)),
-                        field(2, idx("name"), BindingRelevance::Relevant, qualified(VIEW)),
+                        field(
+                            1,
+                            fixture_identity_index("text"),
+                            BindingRelevance::Relevant,
+                            qualified(OWNER),
+                        ),
+                        field(
+                            2,
+                            fixture_identity_index("name"),
+                            BindingRelevance::Relevant,
+                            qualified(VIEW),
+                        ),
                         field(
                             3,
-                            idx("proof"),
+                            fixture_identity_index("proof"),
                             BindingRelevance::Erased,
                             StructuralFieldType::ByteSequence(OWNER),
                         ),
@@ -97,16 +107,16 @@ mod tests {
                         StructuralCaseDeclaration {
                             declaration_identity: Default::default(),
                             id: StructuralCaseId::new(1).unwrap(),
-                            identity: idx("Empty"),
+                            identity: fixture_identity_index("Empty"),
                             fields: Vec::new(),
                         },
                         StructuralCaseDeclaration {
                             declaration_identity: Default::default(),
                             id: StructuralCaseId::new(2).unwrap(),
-                            identity: idx("Full"),
+                            identity: fixture_identity_index("Full"),
                             fields: vec![field(
                                 4,
-                                idx("bytes"),
+                                fixture_identity_index("bytes"),
                                 BindingRelevance::Relevant,
                                 StructuralFieldType::ByteSequence(OWNER),
                             )],
@@ -117,7 +127,7 @@ mod tests {
         ]
     }
 
-    fn idx(name: &str) -> terminal_psi::TerminalIdentityIndex {
+    fn fixture_identity_index(name: &str) -> terminal_psi::TerminalIdentityIndex {
         let index = match name {
             "text" => 1,
             "name" => 2,
@@ -139,8 +149,16 @@ mod tests {
     #[test]
     fn byte_fields_without_a_declared_carrier_name_their_field_storage() {
         let types = catalog();
-        let owner = structural_storage_projection(types.iter(), type_id(1), &[named(idx("text"))]);
-        let view = structural_storage_projection(types.iter(), type_id(1), &[named(idx("name"))]);
+        let owner = structural_storage_projection(
+            types.iter(),
+            type_id(1),
+            &[named(fixture_identity_index("text"))],
+        );
+        let view = structural_storage_projection(
+            types.iter(),
+            type_id(1),
+            &[named(fixture_identity_index("name"))],
+        );
         assert_eq!(
             owner,
             Some(StructuralStorageProjection::ByteField {
@@ -159,7 +177,11 @@ mod tests {
         assert!(owner.matches(types.iter(), owner));
         assert!(!owner.matches(types.iter(), view));
         assert_eq!(
-            structural_storage_projection(types.iter(), type_id(1), &[named(idx("proof"))]),
+            structural_storage_projection(
+                types.iter(),
+                type_id(1),
+                &[named(fixture_identity_index("proof"))]
+            ),
             None
         );
     }
@@ -169,7 +191,11 @@ mod tests {
         let types = catalog();
         let full = StructuralPathSegment::Case(StructuralCaseId::new(2).unwrap());
         assert_eq!(
-            structural_storage_projection(types.iter(), type_id(2), &[full, named(idx("bytes"))]),
+            structural_storage_projection(
+                types.iter(),
+                type_id(2),
+                &[full, named(fixture_identity_index("bytes"))]
+            ),
             Some(StructuralStorageProjection::ByteField {
                 carrier: OWNER,
                 predicates: ByteSequencePredicateSet::EMPTY,
@@ -177,7 +203,11 @@ mod tests {
         );
         let empty = StructuralPathSegment::Case(StructuralCaseId::new(1).unwrap());
         assert_eq!(
-            structural_storage_projection(types.iter(), type_id(2), &[empty, named(idx("bytes"))]),
+            structural_storage_projection(
+                types.iter(),
+                type_id(2),
+                &[empty, named(fixture_identity_index("bytes"))]
+            ),
             None
         );
     }
@@ -187,11 +217,19 @@ mod tests {
         let mut types = catalog();
         types.push(declaration(3, StructuralTypeShape::ByteSequence(OWNER)));
         assert_eq!(
-            structural_storage_projection(types.iter(), type_id(1), &[named(idx("text"))]),
+            structural_storage_projection(
+                types.iter(),
+                type_id(1),
+                &[named(fixture_identity_index("text"))]
+            ),
             Some(StructuralStorageProjection::Endpoint(type_id(3)))
         );
         assert!(matches!(
-            structural_storage_projection(types.iter(), type_id(1), &[named(idx("name"))]),
+            structural_storage_projection(
+                types.iter(),
+                type_id(1),
+                &[named(fixture_identity_index("name"))]
+            ),
             Some(StructuralStorageProjection::ByteField { carrier: VIEW, .. })
         ));
     }
@@ -213,21 +251,29 @@ mod tests {
                 fields: vec![
                     field(
                         1,
-                        idx("byte"),
+                        fixture_identity_index("byte"),
                         BindingRelevance::Relevant,
                         StructuralFieldType::Scalar(u8_scalar),
                     ),
                     field(
                         2,
-                        idx("wide"),
+                        fixture_identity_index("wide"),
                         BindingRelevance::Relevant,
                         StructuralFieldType::Scalar(u16_scalar),
                     ),
                 ],
             },
         )];
-        let byte = structural_storage_projection(types.iter(), type_id(1), &[named(idx("byte"))]);
-        let wide = structural_storage_projection(types.iter(), type_id(1), &[named(idx("wide"))]);
+        let byte = structural_storage_projection(
+            types.iter(),
+            type_id(1),
+            &[named(fixture_identity_index("byte"))],
+        );
+        let wide = structural_storage_projection(
+            types.iter(),
+            type_id(1),
+            &[named(fixture_identity_index("wide"))],
+        );
         assert_eq!(
             byte,
             Some(StructuralStorageProjection::ScalarField(u8_scalar))
