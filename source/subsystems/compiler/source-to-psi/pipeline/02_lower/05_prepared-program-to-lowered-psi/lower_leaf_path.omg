@@ -1654,16 +1654,27 @@ public machine lower_leaf_slice(
                 let pid: u64 = |lcor|::lookup_place(src, ir, name, len);
                 let full: bool = |lcor|::stok_kind(toks, tcnt, i + 2) == |lex|::TOK_LBRACKET && |lcor|::stok_kind(toks, tcnt, i + 3) == |lex|::TOK_DOT2
                     && |lcor|::stok_kind(toks, tcnt, i + 4) == |lex|::TOK_RBRACKET;
-                transition full && pid > 0 && pid < |fir|::MAX_PLACES && (want == |fir|::TY_NONE || want == |fir|::TY_SLICE) && ir.places[pid].type_id == |fir|::TY_ARRAY
-                        && ir.places[pid].elem_type != |fir|::TY_NONE {
-                    true -> {
-                        let place: |fir|::Place = ir.places[pid];
-                        whole_array_view(i + 5, pid, 0, |arena|::COPY_COPY, place.elem_type, place.field_count, pos, ir)
-                    },
+                transition full && pid > 0 && pid < |fir|::MAX_PLACES && (want == |fir|::TY_NONE || want == |fir|::TY_SLICE) {
+                    true -> emit_shared_leaf(i + 5, pid, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 123, pos)
                 }
             },
             _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
+        machine emit_shared_leaf(
+            next_i: u64,
+            pid: u64,
+            pos: u64,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires pid < |fir|::MAX_PLACES
+            terminates?
+        {
+            let place: |fir|::Place = ir.places[pid];
+            transition place.type_id == |fir|::TY_ARRAY && place.elem_type != |fir|::TY_NONE {
+                true -> whole_array_view(next_i, pid, 0, |arena|::COPY_COPY, place.elem_type, place.field_count, pos, ir),
+                _ -> |lcor|::err_expr_d(ir, 123, pos)
+            }
         }
     }
 
