@@ -4894,14 +4894,17 @@ public machine resolve_proof_decls(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
+        let saved_file: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = d.file_id;
         let ret_tid: u16 = match d.ret_type_len > 0 {
             true -> |ityp|::resolve_base_tid(src, prog, d.ret_type_start, d.ret_type_len, |arena|::MAX_DECLS - 1),
             _ -> 1
         };
-        let ret_erased: bool = ret_tid == 19 || ret_tid == 20 || ret_tid == 21 || ret_tid == 22 || ret_tid == 23;
+        let ret_erased: bool = erased_signature_type(src, prog, ret_tid, d.ret_type_start, d.ret_type_len);
         let ret_ok: bool = d.ret_type_len == 0 || ret_erased;
         let pure_ok: bool = prog.effects.decl_reaches[did] == 0 && prog.effects.decl_crashes[did] == 0;
         let p_info: u8 = scan_p_flags(src, prog, d.first_param, d.param_count);
+        prog.mods.active_fid = saved_file;
         let has_mut: bool = (p_info & 1) != 0;
         let has_er_p: bool = (p_info & 2) != 0;
         let has_ens: bool = |icor|::decl_has_ensures(prog, did);
@@ -4962,7 +4965,7 @@ public machine resolve_proof_decls(
             true -> p.type_id,
             _ -> |ityp|::resolve_base_tid(src, prog, p.type_start, p.type_len, |arena|::MAX_DECLS - 1)
         };
-        let is_er_ty: bool = ptid == 19 || ptid == 20 || ptid == 21 || ptid == 22 || ptid == 23;
+        let is_er_ty: bool = erased_signature_type(src, prog, ptid, p.type_start, p.type_len);
         let b0: u8 = match is_mut {
             true -> 1,
             _ -> 0
@@ -4973,6 +4976,31 @@ public machine resolve_proof_decls(
         };
         transition {
             _ -> walk_p(src, prog, fp, pc, k + 1, acc | b0 | b1)
+        }
+    }
+
+    machine erased_signature_type(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        type_id: u16,
+        type_start: u64,
+        type_length: u64
+    ) -> bool
+        terminates?
+    {
+        transition |psi|::is_erased_type(program, type_id) {
+            true -> true,
+            _ -> {
+                let qualified: |ptab|::QualNameSpan = |arena|::split_file_qual_span(source, type_start, type_length);
+                let owner: u64 = program.mods.active_fid;
+                transition qualified.is_qual && |icor|::span_eq_lit(source, qualified.name_s, qualified.name_l, "Nat") {
+                    true -> {
+                        let import: u64 = |pops|::find_file_import(source, program, owner, qualified.alias_s, qualified.alias_l);
+                        |pops|::is_core_natural_import(source, program, owner, import)
+                    },
+                    _ -> false
+                }
+            }
         }
     }
     machine find_mut_in_span(
