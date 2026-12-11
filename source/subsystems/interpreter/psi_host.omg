@@ -1490,6 +1490,141 @@ machine reserve_host_record(
     }
 }
 
+// Commit bytes already validated against the adapter's checked result
+// application. These are guest representation bytes, never host addresses.
+public machine complete_native_provider_result(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    result_bytes: @[u8]
+) -> u8
+    terminates?
+{
+    let frame_index: u64 = request.frame;
+    let operation_index: u64 = request.oidx;
+    transition request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && !module.build_invocation && module.has_native_provider_calls && request_step != 0
+            && request_step == state.steps && request_step == state.pending_native_provider_step && frame_index < |pw_cod|::PSI_MAX_FRAMES && state.frame_depth == frame_index + 1
+            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS {
+        true -> check_pending_site(module, state, frame_index, operation_index, request.cid, result_bytes),
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+machine check_pending_site(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    frame_index: u64,
+    operation_index: u64,
+    import_row: u64,
+    result_bytes: @[u8]
+) -> u8
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
+    let block_index: u64 = state.frame_blk[frame_index];
+    let program_counter: u64 = state.frame_pc[frame_index];
+    let operation_tag: u8 = module.op_tag[operation_index];
+    let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
+    transition is_call && import_row > 0 && import_row == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
+            && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
+            && program_counter == operation_index - module.blk_first_op[block_index] {
+        true -> {
+            let status: u8 = write_provider_result(module, state, frame_index, operation_index, result_bytes);
+            match status == CHK_HOST_OK {
+                true -> {
+                    state.frame_pc[frame_index] = program_counter + 1;
+                    state.pending_native_provider_step = 0;
+                },
+                _ -> {
+                }
+            };
+            status
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+machine write_provider_result(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    frame_index: u64,
+    operation_index: u64,
+    result_bytes: @[u8]
+) -> u8
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
+    let destination: u64 = module.op_dst[operation_index];
+    let result_type: u16 = module.op_res_ty[operation_index];
+    let scalar_width: u64 = |psi|::scalar_byte_size(result_type);
+    let scalar_result: bool = |psi|::int_bit_width(result_type) > 0 || |psi|::is_float_type(result_type);
+    let destination_slot: u64 = |pw_cod|::slot(state.frame_values[frame_index], destination, |pw_cod|::PSI_MAX_SLOTS);
+    transition {
+        destination == 0 && result_type == |psi|::TY_UNIT && result_bytes.length == 0 -> CHK_HOST_OK,
+        destination == 0 || destination_slot >= |pw_cod|::PSI_MAX_SLOTS -> CHK_HOST_DENIED,
+        scalar_result && scalar_width > 0 && scalar_width <= 8 && scalar_width == result_bytes.length -> {
+            let result_bits: u64 = read_provider_scalar(result_bytes, 0, 0);
+            match result_type == |psi|::TY_BOOL && result_bits > 1 {
+                true -> CHK_HOST_DENIED,
+                _ -> {
+                    state.result_width = |pw_cod|::atomic_width(result_type);
+                    |pw_cod|::set_val(state, frame_index, destination, |pw_cod|::mask_carrier(result_type, result_bits));
+                    CHK_HOST_OK
+                }
+            }
+        },
+        |psi|::is_data_type(result_type) -> {
+            mutable guest_address: u64 = 0;
+            mutable storage: HostResultStorage;
+            let reserved: u8 = reserve_host_record(module, state, frame_index, operation_index, result_bytes.length, @mutable guest_address, @mutable storage);
+            transition reserved == CHK_HOST_OK {
+                true -> {
+                    copy_provider_result(state, result_bytes, guest_address, 0);
+                    state.result_width = 0;
+                    |pw_cod|::set_val(state, frame_index, destination, guest_address);
+                    |pw_cod|::set_val_agg(state, frame_index, destination, 1);
+                    |pw_cod|::set_val_agg_size(state, frame_index, destination, storage.owned_bytes);
+                    CHK_HOST_OK
+                },
+                _ -> reserved
+            }
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+machine read_provider_scalar(
+    result_bytes: @[u8],
+    byte_index: u64,
+    accumulated: u64
+) -> u64
+    terminates?
+{
+    transition byte_index < result_bytes.length && byte_index < 8 {
+        true -> read_provider_scalar(result_bytes, byte_index + 1, accumulated | ((result_bytes[byte_index] as u64) << (byte_index * 8))),
+        _ -> accumulated
+    }
+}
+
+machine copy_provider_result(
+    state: @mutable |pw_cod|::PsiExecState,
+    result_bytes: @[u8],
+    guest_address: u64,
+    byte_index: u64
+)
+    terminates?
+{
+    transition guest_address < |pw_cod|::PSI_MAX_MEM && byte_index < result_bytes.length && byte_index < |pw_cod|::PSI_MAX_MEM - guest_address {
+        true -> {
+            |pw_cod|::mem_write_le(state, guest_address + byte_index, 1, result_bytes[byte_index] as u64);
+            copy_provider_result(state, result_bytes, guest_address, byte_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
 machine dispatch_host_svc_call(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,

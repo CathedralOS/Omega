@@ -274,6 +274,7 @@ public data PsiExecState {
     act_pool: PsiActivationPool;
     work_budget: u64;
     steps: u64;
+    pending_native_provider_step: u64;
 }
 
 // --- Reset helpers (O(1) metadata reset) ---

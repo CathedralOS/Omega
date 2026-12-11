@@ -1654,6 +1654,7 @@ public machine run_psi_module(
     |pw_cod|::reset_shapes(st, 0);
     st.work_budget = budget;
     st.steps = 0;
+    st.pending_native_provider_step = 0;
     transition m.ok && !m.build_invocation && m.entry_machine_id > 0 {
         true -> start_entry(m, budget, st),
         _ -> |pw_cod|::PsiExecResult {
@@ -2211,6 +2212,7 @@ public machine run_psi_build_module(
     |pw_cod|::reset_shapes(st, 0);
     st.work_budget = budget;
     st.steps = 0;
+    st.pending_native_provider_step = 0;
     transition m.ok && !m.build_invocation && m.entry_machine_id > 0 && ticket != 0 {
         true -> start_entry(m, budget, ticket, st, host),
         _ -> fail_start(host)
@@ -2523,8 +2525,14 @@ machine step_external_call(
                 }
         };
         // Polling a pending Build effect leaves the VM unchanged until completion.
-        match step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST {
-            true -> {
+        match {
+            step.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && st.pending_native_provider_step != 0 -> {
+                st.steps = cur_steps;
+            },
+            step.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER -> {
+                st.pending_native_provider_step = st.steps;
+            },
+            step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST -> {
                 st.steps = cur_steps;
             },
             _ -> {
