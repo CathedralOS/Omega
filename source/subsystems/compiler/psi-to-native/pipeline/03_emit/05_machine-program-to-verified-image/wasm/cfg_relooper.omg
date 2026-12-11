@@ -70,9 +70,7 @@ machine push_op(
     a1: u32,
     a2: u32,
     a3: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u32 = plan.op_count;
     transition idx < 2048 {
         true -> do_p(plan, idx, kind, a0, a1, a2, a3),
@@ -88,7 +86,6 @@ machine push_op(
         a3: u32
     ) -> bool
         requires idx < 2048
-        terminates?
     {
         plan.ops[idx] = ReloopOp { kind: kind, arg0: a0, arg1: a1, arg2: a2, arg3: a3 };
         plan.op_count = idx + 1;
@@ -96,9 +93,7 @@ machine push_op(
     }
     machine fail_p(
         plan: @mutable WasmCfgPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         plan.ok = false;
         false
     }
@@ -107,18 +102,14 @@ machine push_op(
 public machine reloop_terminal_machine(
     body: @|psi|::TerminalMachine,
     plan: @mutable WasmCfgPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     reloop_terminal_machine_mode(body, plan, false)
 }
 
 public machine reloop_terminal_machine_dispatch(
     body: @|psi|::TerminalMachine,
     plan: @mutable WasmCfgPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     reloop_terminal_machine_mode(body, plan, true)
 }
 
@@ -126,9 +117,7 @@ machine reloop_terminal_machine_mode(
     ir: @|psi|::TerminalMachine,
     plan: @mutable WasmCfgPlan,
     force_dispatch: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     plan.block_count = match ir.block_count <= 255 {
         true -> ir.block_count as u32,
         _ -> 255u32
@@ -147,9 +136,7 @@ machine reloop_terminal_machine_mode(
         ir: @|psi|::TerminalMachine,
         plan: @mutable WasmCfgPlan,
         force_dispatch: bool
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // Fast path for single-block functions unless dispatch loop is forced (e.g. coroutine worker).
         transition ir.block_count == 1 && !force_dispatch {
             true -> emit_single_block(plan),
@@ -159,9 +146,7 @@ machine reloop_terminal_machine_mode(
 
     machine emit_single_block(
         plan: @mutable WasmCfgPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         plan.rpo_count = 1;
         plan.rpo_order[0] = 1;
         plan.rpo_pos[1] = 1;
@@ -172,9 +157,7 @@ machine reloop_terminal_machine_mode(
         ir: @|psi|::TerminalMachine,
         plan: @mutable WasmCfgPlan,
         force_dispatch: bool
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         clear_tables(plan, 0);
         extract_cfg_edges(ir, plan, 1);
         mutable po_count: u32 = 0;
@@ -195,7 +178,8 @@ machine reloop_terminal_machine_mode(
         plan: @mutable WasmCfgPlan,
         i: u64
     )
-        terminates?
+        requires i <= 256
+        terminates by 256 - i
     {
         transition i < 256 {
             true -> step_cl(plan, i),
@@ -207,7 +191,6 @@ machine reloop_terminal_machine_mode(
             i: u64
         )
             requires i < 256
-            terminates?
         {
             plan.succ0[i] = 0;
             plan.succ1[i] = 0;
@@ -228,7 +211,8 @@ machine reloop_terminal_machine_mode(
         arr: @mutable [u8],
         i: u64
     )
-        terminates?
+        requires i <= 256
+        terminates by 256 - i
     {
         transition i < arr.length && i < 256 {
             true -> step_z(arr, i),
@@ -239,8 +223,7 @@ machine reloop_terminal_machine_mode(
             arr: @mutable [u8],
             i: u64
         )
-            requires i < arr.length
-            terminates?
+            requires i < arr.length, i < 256
         {
             arr[i] = 0;
             transition {
@@ -254,7 +237,8 @@ machine reloop_terminal_machine_mode(
         plan: @mutable WasmCfgPlan,
         b: u64
     )
-        terminates?
+        requires b <= 256
+        terminates by 256 - b
     {
         transition b <= ir.block_count && b < 256 {
             true -> step_ex(ir, plan, b),
@@ -267,7 +251,6 @@ machine reloop_terminal_machine_mode(
             b: u64
         )
             requires b < 256, b < |psi|::MAX_BLOCKS
-            terminates?
         {
             let blk: |psi|::Block = ir.blocks[b];
             let tid: u64 = blk.term_inst;
@@ -287,7 +270,6 @@ machine reloop_terminal_machine_mode(
             tid: u64
         )
             requires b < 256, tid < |psi|::MAX_INSTS
-            terminates?
         {
             let inst: |psi|::Inst = ir.insts[tid];
             transition inst.op {
@@ -333,9 +315,7 @@ machine reloop_terminal_machine_mode(
         po: @mutable [u16],
         po_cnt: @mutable u32,
         depth: u64
-    )
-        terminates?
-    {
+    ) {
         mutable stk_blk: [u16; 256];
         mutable stk_ph: [u8; 256];
         mutable sp: u32 = 0;
@@ -360,7 +340,8 @@ machine reloop_terminal_machine_mode(
             sp: @mutable u32,
             steps: u64
         )
-            terminates?
+            requires steps <= 2048
+            terminates by 2048 - steps
         {
             let cur_sp: u32 = $sp;
             transition cur_sp > 0 && steps < 2048 {
@@ -381,7 +362,6 @@ machine reloop_terminal_machine_mode(
             steps: u64
         )
             requires steps < 2048
-            terminates?
         {
             transition (top as u64) < sb.length && (top as u64) < sph.length {
                 true -> do_dfs_step(plan, visited, po, po_cnt, sb, sph, sp, top, steps),
@@ -401,7 +381,6 @@ machine reloop_terminal_machine_mode(
             steps: u64
         )
             requires (top as u64) < sb.length, (top as u64) < sph.length, steps < 2048
-            terminates?
         {
             let cur: u16 = sb[top];
             let ph: u8 = sph[top];
@@ -464,7 +443,8 @@ machine reloop_terminal_machine_mode(
         po_cnt: u32,
         i: u32
     )
-        terminates?
+        requires i <= 255
+        terminates by 255 - i
     {
         transition i < po_cnt && i < 255 && (i as u64) < po.length {
             true -> step_rev(plan, po, po_cnt, i),
@@ -479,7 +459,6 @@ machine reloop_terminal_machine_mode(
             i: u32
         )
             requires i < po_cnt, i < 255, (i as u64) < po.length
-            terminates?
         {
             let src_idx: u32 = (po_cnt - 1) - i;
             let b: u16 = match (src_idx as u64) < po.length {
@@ -504,9 +483,7 @@ machine reloop_terminal_machine_mode(
         plan: @WasmCfgPlan,
         dom_rpo1: u16,
         node_rpo1: u16
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         walk_up(plan, dom_rpo1, node_rpo1, 0)
         machine walk_up(
             plan: @WasmCfgPlan,
@@ -514,7 +491,8 @@ machine reloop_terminal_machine_mode(
             cur: u16,
             steps: u64
         ) -> bool
-            terminates?
+            requires steps <= 256
+            terminates by 256 - steps
         {
             transition {
                 steps >= 256 || cur == 0 -> false,
@@ -530,7 +508,6 @@ machine reloop_terminal_machine_mode(
             steps: u64
         ) -> bool
             requires cur >= 1, steps < 256
-            terminates?
         {
             let idx: u64 = (cur - 1) as u64;
             let next: u16 = match idx < 256 {
@@ -548,9 +525,7 @@ machine reloop_terminal_machine_mode(
         plan: @WasmCfgPlan,
         b1: u16,
         b2: u16
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         step_int(plan, b1, b2, 0)
         machine step_int(
             plan: @WasmCfgPlan,
@@ -558,7 +533,8 @@ machine reloop_terminal_machine_mode(
             f2: u16,
             steps: u64
         ) -> u16
-            terminates?
+            requires steps <= 512
+            terminates by 512 - steps
         {
             transition {
                 steps >= 512 || f1 == 0 || f2 == 0 -> 1u16,
@@ -585,9 +561,7 @@ machine reloop_terminal_machine_mode(
 
     machine compute_idom(
         plan: @mutable WasmCfgPlan
-    )
-        terminates?
-    {
+    ) {
         plan.idom[0] = 1; // RPO 0 (1-based = 1) dominates itself
         iter_dom(plan, 0);
 
@@ -595,7 +569,8 @@ machine reloop_terminal_machine_mode(
             plan: @mutable WasmCfgPlan,
             pass: u64
         )
-            terminates?
+            requires pass <= 64
+            terminates by 64 - pass
         {
             transition pass < 64 {
                 true -> step_id(plan, pass),
@@ -607,7 +582,6 @@ machine reloop_terminal_machine_mode(
                 pass: u64
             )
                 requires pass < 64
-                terminates?
             {
                 transition sweep_rpo(plan, 1, false) {
                     true -> iter_dom(plan, pass + 1),
@@ -621,7 +595,8 @@ machine reloop_terminal_machine_mode(
             r: u32,
             changed: bool
         ) -> bool
-            terminates?
+            requires r <= 256
+            terminates by 256 - r
         {
             transition r < plan.rpo_count && r < 256 {
                 true -> upd_node(plan, r, changed),
@@ -634,7 +609,6 @@ machine reloop_terminal_machine_mode(
             changed: bool
         ) -> bool
             requires r < 256
-            terminates?
         {
             let blk: u16 = plan.rpo_order[r];
             let new_d: u16 = find_idom_pred(plan, blk, 0, 0);
@@ -654,7 +628,8 @@ machine reloop_terminal_machine_mode(
             pr: u32,
             acc: u16
         ) -> u16
-            terminates?
+            requires pr <= 256
+            terminates by 256 - pr
         {
             transition pr < plan.rpo_count && pr < 256 {
                 true -> step_pr(plan, tgt_blk, pr, acc),
@@ -668,7 +643,6 @@ machine reloop_terminal_machine_mode(
             acc: u16
         ) -> u16
             requires pr < 256
-            terminates?
         {
             let pblk: u16 = plan.rpo_order[pr];
             let has_edge: bool = pblk >= 1 && (pblk as u64) < 256 && edge_exists(plan, pblk as u64, tgt_blk);
@@ -691,22 +665,20 @@ machine reloop_terminal_machine_mode(
         dst_blk: u16
     ) -> bool
         requires src_blk < 256
-        terminates?
     {
         plan.succ0[src_blk] == dst_blk || plan.succ1[src_blk] == dst_blk
     }
 
     machine detect_loops(
         plan: @mutable WasmCfgPlan
-    )
-        terminates?
-    {
+    ) {
         scan_rpo(plan, 0);
         machine scan_rpo(
             plan: @mutable WasmCfgPlan,
             sr: u32
         )
-            terminates?
+            requires sr <= 256
+            terminates by 256 - sr
         {
             transition sr < plan.rpo_count && sr < 256 {
                 true -> check_succs(plan, sr),
@@ -719,7 +691,6 @@ machine reloop_terminal_machine_mode(
             sr: u32
         )
             requires sr < 256
-            terminates?
         {
             let sblk: u16 = plan.rpo_order[sr];
             match sblk >= 1 && (sblk as u64) < 256 {
@@ -743,7 +714,6 @@ machine reloop_terminal_machine_mode(
             dblk: u16
         )
             requires sr < 256
-            terminates?
         {
             transition dblk >= 1 && (dblk as u64) < 256 {
                 true -> chk_back(plan, sr, dblk as u64),
@@ -757,7 +727,6 @@ machine reloop_terminal_machine_mode(
             dblk: u64
         )
             requires sr < 256, dblk < 256
-            terminates?
         {
             let dr1: u16 = plan.rpo_pos[dblk];
             let sr1: u16 = (sr + 1) as u16;
@@ -792,7 +761,8 @@ machine reloop_terminal_machine_mode(
         plan: @WasmCfgPlan,
         a: u32
     ) -> bool
-        terminates?
+        requires a <= 256
+        terminates by 256 - a
     {
         transition a < plan.rpo_count && a < 256 {
             true -> chk_a(plan, a),
@@ -803,7 +773,6 @@ machine reloop_terminal_machine_mode(
             a: u32
         ) -> bool
             requires a < 256
-            terminates?
         {
             let b1: u16 = plan.loop_end[a];
             transition b1 > 0 {
@@ -817,7 +786,6 @@ machine reloop_terminal_machine_mode(
             b: u32
         ) -> bool
             requires a < 256
-            terminates?
         {
             transition chk_c(plan, a, b, a + 1) {
                 true -> true,
@@ -830,7 +798,8 @@ machine reloop_terminal_machine_mode(
             b: u32,
             c: u32
         ) -> bool
-            terminates?
+            requires c <= 256
+            terminates by 256 - c
         {
             transition c <= b && c < plan.rpo_count && c < 256 {
                 true -> chk_pair(plan, a, b, c),
@@ -844,7 +813,6 @@ machine reloop_terminal_machine_mode(
             c: u32
         ) -> bool
             requires c < 256
-            terminates?
         {
             let d1: u16 = plan.loop_end[c];
             transition d1 > 0 && ((d1 - 1) as u32) > b {
@@ -856,9 +824,7 @@ machine reloop_terminal_machine_mode(
 
     machine emit_stackified_or_fallback(
         plan: @mutable WasmCfgPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition loops_cross(plan, 0) {
             true -> emit_dispatch_fallback(plan),
             _ -> emit_stackified(plan)
@@ -869,9 +835,7 @@ machine reloop_terminal_machine_mode(
     // Label stack tracks open Wasm labels (`kind: 1=block(end_rpo), 2=loop(hdr_rpo)`).
     machine emit_stackified(
         plan: @mutable WasmCfgPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable lbl_kind: [u8; 256];
         mutable lbl_rpo: [u16; 256];
         mutable lbl_depth: u32 = 0;
@@ -890,9 +854,7 @@ machine reloop_terminal_machine_mode(
         machine scope_end_for(
             plan: @WasmCfgPlan,
             scope_start: u32
-        ) -> u32
-            terminates?
-        {
+        ) -> u32 {
             transition scope_start < 256 && plan.loop_end[scope_start] > 0 {
                 true -> (plan.loop_end[scope_start] - 1) as u32,
                 _ ->
@@ -913,7 +875,7 @@ machine reloop_terminal_machine_mode(
             lr: @mutable [u16],
             ld: @mutable u32
         ) -> bool
-            terminates?
+            requires s_start <= 256
         {
             step_desc(plan, s_start, s_end, s_end, lk, lr, ld)
             machine step_desc(
@@ -925,7 +887,8 @@ machine reloop_terminal_machine_mode(
                 lr: @mutable [u16],
                 ld: @mutable u32
             ) -> bool
-                terminates?
+                requires s_start <= 256
+                terminates by t
             {
                 transition t > s_start && t < 256 {
                     true -> do_sd(plan, s_start, s_end, t, lk, lr, ld),
@@ -941,8 +904,7 @@ machine reloop_terminal_machine_mode(
                 lr: @mutable [u16],
                 ld: @mutable u32
             ) -> bool
-                requires t > s_start, t < 256
-                terminates?
+                requires s_start <= 256, t > s_start, t < 256
             {
                 let need: bool = target_needs_block(plan, s_start, t, lk, lr, $ld);
                 let ok: bool = match need {
@@ -963,7 +925,8 @@ machine reloop_terminal_machine_mode(
             depth: u32,
             i: u32
         ) -> bool
-            terminates?
+            requires i <= depth
+            terminates by depth - i
         {
             transition i < depth && (i as u64) < lk.length && (i as u64) < lr.length {
                 true ->
@@ -983,7 +946,7 @@ machine reloop_terminal_machine_mode(
             lr: @[u16],
             depth: u32
         ) -> bool
-            terminates?
+            requires s_start <= 256
         {
             transition t_rpo < 256 && !label_has_block(t_rpo as u16, lk, lr, depth, 0) {
                 true -> check_pred_in_range(plan, s_start, t_rpo, plan.rpo_order[t_rpo], s_start),
@@ -996,7 +959,8 @@ machine reloop_terminal_machine_mode(
                 tblk: u16,
                 p: u32
             ) -> bool
-                terminates?
+                requires p <= 256
+                terminates by 256 - p
             {
                 transition p < t_rpo && p < 256 {
                     true -> {
@@ -1021,9 +985,7 @@ machine reloop_terminal_machine_mode(
             lk: @mutable [u8],
             lr: @mutable [u16],
             ld: @mutable u32
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let d: u32 = $ld;
             transition d < 255 && (d as u64) < lk.length && (d as u64) < lr.length {
                 true -> {
@@ -1045,9 +1007,7 @@ machine reloop_terminal_machine_mode(
             lk: @mutable [u8],
             lr: @mutable [u16],
             ld: @mutable u32
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let d: u32 = $ld;
             transition d < 255 && (d as u64) < lk.length && (d as u64) < lr.length {
                 true -> {
@@ -1069,9 +1029,7 @@ machine reloop_terminal_machine_mode(
             lk: @[u8],
             lr: @[u16],
             depth: u32
-        ) -> u32
-            terminates?
-        {
+        ) -> u32 {
             walk_d(kind, rpo_idx, lk, lr, depth, 0)
             machine walk_d(
                 kind: u8,
@@ -1081,7 +1039,8 @@ machine reloop_terminal_machine_mode(
                 depth: u32,
                 off: u32
             ) -> u32
-                terminates?
+                requires off <= depth
+                terminates by depth - off
             {
                 transition off < depth {
                     true -> {
@@ -1102,13 +1061,23 @@ machine reloop_terminal_machine_mode(
             lk: @[u8],
             lr: @[u16],
             ld: @mutable u32
-        ) -> bool
-            terminates?
-        {
-            let d: u32 = $ld;
-            transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length && lk[d - 1] == 1 && lr[d - 1] == rpo {
-                true -> do_cb(plan, rpo, lk, lr, ld, d),
-                _ -> true
+        ) -> bool {
+            let d0: u32 = $ld;
+            loop_cb(plan, rpo, lk, lr, ld, d0)
+            machine loop_cb(
+                plan: @mutable WasmCfgPlan,
+                rpo: u16,
+                lk: @[u8],
+                lr: @[u16],
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                terminates by d
+            {
+                transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length && lk[d - 1] == 1 && lr[d - 1] == rpo {
+                    true -> do_cb(plan, rpo, lk, lr, ld, d),
+                    _ -> true
+                }
             }
             machine do_cb(
                 plan: @mutable WasmCfgPlan,
@@ -1119,11 +1088,10 @@ machine reloop_terminal_machine_mode(
                 d: u32
             ) -> bool
                 requires d >= 1
-                terminates?
             {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
-                    true -> close_blocks_at(plan, rpo, lk, lr, ld),
+                    true -> loop_cb(plan, rpo, lk, lr, ld, d - 1),
                     _ -> false
                 }
             }
@@ -1137,12 +1105,24 @@ machine reloop_terminal_machine_mode(
             ld: @mutable u32
         ) -> bool
             requires rpo < 256
-            terminates?
         {
-            let d: u32 = $ld;
-            transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length {
-                true -> chk_cl(plan, rpo, lk, lr, ld, d),
-                _ -> true
+            let d0: u32 = $ld;
+            loop_cl(plan, rpo, lk, lr, ld, d0)
+            machine loop_cl(
+                plan: @mutable WasmCfgPlan,
+                rpo: u32,
+                lk: @[u8],
+                lr: @[u16],
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                requires rpo < 256
+                terminates by d
+            {
+                transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length {
+                    true -> chk_cl(plan, rpo, lk, lr, ld, d),
+                    _ -> true
+                }
             }
             machine chk_cl(
                 plan: @mutable WasmCfgPlan,
@@ -1153,7 +1133,6 @@ machine reloop_terminal_machine_mode(
                 d: u32
             ) -> bool
                 requires rpo < 256, d >= 1, ((d - 1) as u64) < lk.length, ((d - 1) as u64) < lr.length
-                terminates?
             {
                 let l_idx: u64 = (lr[d - 1] as u64);
                 transition lk[d - 1] == 2 && l_idx < 256 && plan.loop_end[l_idx] == ((rpo + 1) as u16) {
@@ -1170,11 +1149,10 @@ machine reloop_terminal_machine_mode(
                 d: u32
             ) -> bool
                 requires rpo < 256, d >= 1
-                terminates?
             {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
-                    true -> close_loops_after(plan, rpo, lk, lr, ld),
+                    true -> loop_cl(plan, rpo, lk, lr, ld, d - 1),
                     _ -> false
                 }
             }
@@ -1183,13 +1161,20 @@ machine reloop_terminal_machine_mode(
         machine close_remaining(
             plan: @mutable WasmCfgPlan,
             ld: @mutable u32
-        ) -> bool
-            terminates?
-        {
-            let d: u32 = $ld;
-            transition d > 0 {
-                true -> do_cr(plan, ld, d),
-                _ -> true
+        ) -> bool {
+            let d0: u32 = $ld;
+            loop_cr(plan, ld, d0)
+            machine loop_cr(
+                plan: @mutable WasmCfgPlan,
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                terminates by d
+            {
+                transition d > 0 {
+                    true -> do_cr(plan, ld, d),
+                    _ -> true
+                }
             }
             machine do_cr(
                 plan: @mutable WasmCfgPlan,
@@ -1197,11 +1182,10 @@ machine reloop_terminal_machine_mode(
                 d: u32
             ) -> bool
                 requires d >= 1
-                terminates?
             {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
-                    true -> close_remaining(plan, ld),
+                    true -> loop_cr(plan, ld, d - 1),
                     _ -> false
                 }
             }
@@ -1214,7 +1198,8 @@ machine reloop_terminal_machine_mode(
             lr: @mutable [u16],
             ld: @mutable u32
         ) -> bool
-            terminates?
+            requires r <= 256
+            terminates by 256 - r
         {
             transition r < plan.rpo_count && r < 256 {
                 true -> step_r(plan, r, lk, lr, ld),
@@ -1230,7 +1215,6 @@ machine reloop_terminal_machine_mode(
             ld: @mutable u32
         ) -> bool
             requires r < 256
-            terminates?
         {
             // 1. Close forward blocks targeting `r`.
             let ok0: bool = close_blocks_at(plan, r as u16, lk, lr, ld);
@@ -1260,9 +1244,7 @@ machine reloop_terminal_machine_mode(
             lk: @[u8],
             lr: @[u16],
             depth: u32
-        ) -> u32
-            terminates?
-        {
+        ) -> u32 {
             let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
                 true -> plan.rpo_pos[dst_blk],
                 _ -> 0u16
@@ -1289,7 +1271,6 @@ machine reloop_terminal_machine_mode(
             ld: @mutable u32
         ) -> bool
             requires src_rpo < 256
-            terminates?
         {
             let bi: u64 = blk as u64;
             transition bi < 256 {
@@ -1315,7 +1296,6 @@ machine reloop_terminal_machine_mode(
             dst_blk: u16
         ) -> bool
             requires src_rpo < 256
-            terminates?
         {
             let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
                 true -> plan.rpo_pos[dst_blk],
@@ -1333,7 +1313,6 @@ machine reloop_terminal_machine_mode(
             ld: @mutable u32
         ) -> bool
             requires src_rpo < 256
-            terminates?
         {
             transition is_fallthrough(plan, src_rpo, dst_blk) {
                 true -> true,
@@ -1361,7 +1340,6 @@ machine reloop_terminal_machine_mode(
             ld: @mutable u32
         ) -> bool
             requires src_rpo < 256
-            terminates?
         {
             let ft_fall: bool = is_fallthrough(plan, src_rpo, f_blk);
             let tt_fall: bool = is_fallthrough(plan, src_rpo, t_blk);
@@ -1404,9 +1382,7 @@ machine reloop_terminal_machine_mode(
     // Irreducible CFG fallback: `$dispatch` loop + `br_table` cascade.
     machine emit_dispatch_fallback(
         plan: @mutable WasmCfgPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         plan.uses_dispatch = true;
         plan.op_count = 0;
         plan.ok = true;
@@ -1426,7 +1402,8 @@ machine reloop_terminal_machine_mode(
             n: u32,
             i: u32
         ) -> bool
-            terminates?
+            requires i <= 256
+            terminates by 256 - i
         {
             transition i < n && i < 256 {
                 true -> do_onb(plan, n, i),
@@ -1438,7 +1415,6 @@ machine reloop_terminal_machine_mode(
                 i: u32
             ) -> bool
                 requires i < 256
-                terminates?
             {
                 transition push_op(plan, RL_BLOCK_OPEN, i, 0, 0, 0) {
                     true -> open_n_blocks(plan, n, i + 1),
@@ -1451,7 +1427,8 @@ machine reloop_terminal_machine_mode(
             n: u32,
             i: u32
         ) -> bool
-            terminates?
+            requires i <= 256
+            terminates by 256 - i
         {
             transition i < n && i < 256 && n <= 256 {
                 true -> step_case(plan, n, i),
@@ -1466,7 +1443,6 @@ machine reloop_terminal_machine_mode(
             i: u32
         ) -> bool
             requires i < n, n <= 256, i < 256
-            terminates?
         {
             let blk: u16 = plan.rpo_order[i];
             let loop_depth: u32 = (n - 1) - i;
@@ -1479,9 +1455,7 @@ machine reloop_terminal_machine_mode(
         machine blk_case_idx(
             plan: @WasmCfgPlan,
             dst_blk: u16
-        ) -> u32
-            terminates?
-        {
+        ) -> u32 {
             let p1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
                 true -> plan.rpo_pos[dst_blk],
                 _ -> 0u16
@@ -1495,9 +1469,7 @@ machine reloop_terminal_machine_mode(
             plan: @mutable WasmCfgPlan,
             blk: u16,
             loop_depth: u32
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let bi: u64 = blk as u64;
             transition bi < 256 {
                 true -> {
