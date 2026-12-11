@@ -389,7 +389,10 @@ machine test_check_u16_shifts_and_logic(
     let neg: [u8; 34] = "machine bad(x: u8) -> u8 { x << 8}";
     let ok_n: bool = !compile_and_check(@neg[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SHIFT_RANGE;
 
-    ok_p1 && ok_p2 && ok_n
+    let overflow: @[u8] = "machine sh(x: u8) -> u8 { x << 1 }";
+    let bad_result: bool = !compile_and_check(overflow, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE;
+
+    ok_p1 && ok_p2 && ok_n && bad_result
 }
 
 machine test_dag_loan_merge(

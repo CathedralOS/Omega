@@ -6,6 +6,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
+use cli/diagnostics.omg as diag;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
@@ -1265,18 +1266,20 @@ machine run_p34(
         }
     };
     transition !chk0 {
-        true -> record_p3_fail(did, cs, retry),
+        true -> record_p3_fail(did, cs, |diag|::check_error_carrier(prog, ir, cs), retry),
         _ -> blocks? finish_p3_pass(pool, src, sidx, fidx, pkg_id, fhash, did, target, do_emit, prog, ir, cs, out, stats, link, retry, fk, fp, ft)
     }
     machine record_p3_fail(
         did: u64,
         cs: @|cst|::CheckState,
+        carrier: u16,
         retry: @mutable |lr_hlp|::PolBatchRetryState
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
         retry.err_kind[did] = cs.err_kind;
+        retry.err_carrier[did] = carrier;
         retry.err_pos[did] = cs.err_pos;
         match retry.pending[did] == 0 {
             true -> {

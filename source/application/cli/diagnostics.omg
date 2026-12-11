@@ -34,6 +34,8 @@ Part of MARK III Tier 4 Milestone M22
 use {omega}/language/core/authority/process_authority.omg;
 use {system}/console.omg;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
 
 public data LineSpan [copy] {
     line: u32;
@@ -331,6 +333,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         236 -> "natural descending ranking requires an unsigned integer subject",
         237 -> "selected termination ranking view does not resolve to a measure",
         238 -> "cannot prove that this write preserves invariant",
+        241 -> "exact left shift may overflow its integer carrier",
         233 -> "cannot prove progress for the private atomic retry",
         234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
         191 -> "lock acquired while already held (self-loop)",
@@ -449,6 +452,35 @@ machine diag_push_repeat(buf: @mutable DiagBuffer, b: u8, count: u64) -> bool te
             true -> walk(buf, b, left - 1),
             _ -> false
         }
+    }
+}
+
+// The instruction is still present here. Streaming callers retain the base
+// carrier with the deferred refusal before the next machine reuses its IR.
+public machine check_error_carrier(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> u16 terminates? {
+    let inst: u64 = cs.err_inst;
+    transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE && inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
+        true -> |psi|::strip_domains(prog, ir.insts[inst].type_id),
+        _ -> |psi|::TY_NONE
+    }
+}
+
+public machine format_check_message(code: u8, carrier: u16, out: @mutable DiagBuffer) -> bool terminates? {
+    out.len = 0;
+    let width: u64 = |psi|::int_bit_width(carrier);
+    transition code == |cst|::CHK_SHIFT_RESULT_RANGE && width > 0 {
+        true -> {
+            let prefix: u8 = match |psi|::is_signed_type(carrier) { true -> 105u8, _ -> 117u8 };
+            diag_push_slice(out, "exact left shift may overflow `")
+            && diag_push_u8(out, prefix)
+            && diag_push_u64(out, width)
+            && diag_push_slice(out, "`: the shifted value is not provably in range")
+        },
+        _ -> diag_push_slice(out, chk_message(code))
     }
 }
 

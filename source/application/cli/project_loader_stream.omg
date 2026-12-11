@@ -12,6 +12,7 @@ use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
+use cli/diagnostics.omg as diag;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
@@ -3743,7 +3744,10 @@ public machine stream_project_passes(
         {
             let d: |ptab|::Decl = prog.decls[did];
             let _f: bool = match retry.pending[did] != 0 {
-                true -> fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |pl_pool|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
+                true -> {
+                    |pl_pool|::retain_first_check_carrier(stats, fidx, retry.err_carrier[did]);
+                    fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |pl_pool|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did])
+                },
                 _ -> true
             };
             transition {
@@ -4068,6 +4072,7 @@ public machine stream_project_passes(
         transition !chk_ok {
             true -> {
                 retry.err_kind[did] = cs.err_kind;
+                retry.err_carrier[did] = |diag|::check_error_carrier(prog, ir, cs);
                 retry.err_pos[did] = cs.err_pos;
                 match retry.pending[did] == 0 {
                     true -> {

@@ -3194,10 +3194,12 @@ public data StreamPassStats {
     fail_file_idx: u64;
     fail_stage: u8;
     fail_err_kind: u8;
+    fail_carrier: u16;
     fail_pos: u64;
     ok: bool;
     file_fail_stage: [u8; 256];
     file_fail_err: [u8; 256];
+    file_fail_carrier: [u16; 256];
     file_fail_pos: [u64; 256];
     file_fail_cnt: [u16; 256];
     file_pass_cnt: [u16; 256];
@@ -3215,9 +3217,21 @@ public data StreamPassStats {
 public data BatchRetryState {
     pending: [u8; 4096];
     err_kind: [u8; 4096];
+    err_carrier: [u16; 4096];
     err_pos: [u64; 4096];
     pending_count: u64;
     round_passed: u64;
+}
+
+public machine retain_first_check_carrier(stats: @mutable StreamPassStats, file: u64, carrier: u16) terminates? {
+    match stats.fail_stage == 0 {
+        true -> { stats.fail_carrier = carrier; },
+        _ -> {}
+    };
+    match file < 256 && stats.file_fail_stage[file] == 0 {
+        true -> { stats.file_fail_carrier[file] = carrier; },
+        _ -> {}
+    }
 }
 
 public machine reset_stream_pass_stats(
@@ -3237,6 +3251,7 @@ public machine reset_stream_pass_stats(
     stats.fail_file_idx = 0;
     stats.fail_stage = STREAM_FAIL_NONE;
     stats.fail_err_kind = 0;
+    stats.fail_carrier = 0;
     stats.fail_pos = 0;
     stats.fail_log_count = 0;
     stats.ok = true;

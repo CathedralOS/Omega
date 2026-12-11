@@ -24,6 +24,7 @@ public const CHK_INDEX_OOB: u8 = 8;
 public const CHK_BORROW_CONFLICT: u8 = 9;
 public const CHK_DIV_ZERO: u8 = 10;
 public const CHK_SHIFT_RANGE: u8 = 11;
+public const CHK_SHIFT_RESULT_RANGE: u8 = 241;
 public const CHK_WRONG_TAG: u8 = 12;
 public const CHK_NON_EXHAUSTIVE: u8 = 13;
 public const CHK_POSTCOND: u8 = 14;

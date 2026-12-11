@@ -420,7 +420,7 @@ public machine report_compiler_fail(
     |console|::Console::write(" pos=");
     write_u64(pos);
     |console|::Console::write(" msg=");
-    write_msg(code, fallback_stage);
+    write_msg(code, |diag|::check_error_carrier(prog, ir, cs), fallback_stage);
 
     machine write_stage(
         ts: @|lex|::TokenStream,
@@ -443,13 +443,21 @@ public machine report_compiler_fail(
 
     machine write_msg(
         code: u8,
+        carrier: u16,
         fallback_stage: @[u8]
     )
         reaches |process_authority|::StandardOutput
         terminates?
     {
         transition code != 0 {
-            true -> |console|::Console::write_line(|diag|::chk_message(code)),
+            true -> {
+                mutable message: |diag|::DiagBuffer;
+                let ok: bool = |diag|::format_check_message(code, carrier, @mutable message);
+                match ok && message.len <= 1024 {
+                    true -> |console|::Console::write_line(@message.bytes[0..message.len]),
+                    _ -> |console|::Console::write_line(|diag|::chk_message(code))
+                }
+            },
             _ -> |console|::Console::write_line(fallback_stage)
         }
     }
@@ -470,16 +478,30 @@ public machine stream_failure_stage(
     }
 }
 
+machine write_check_message(code: u8, carrier: u16)
+    reaches |process_authority|::StandardError terminates? {
+    mutable message: |diag|::DiagBuffer;
+    let ok: bool = |diag|::format_check_message(code, carrier, @mutable message);
+    transition ok && message.len <= 1024 {
+        true -> |stderr_svc|::ErrorConsole::write(@message.bytes[0..message.len]),
+        _ -> |stderr_svc|::ErrorConsole::write(|diag|::chk_message(code))
+    }
+}
+
 machine write_stream_failure_message(
     stage: u8,
-    code: u8
+    code: u8,
+    carrier: u16
 )
     reaches |process_authority|::StandardError
     terminates?
 {
     transition {
         stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> |stderr_svc|::ErrorConsole::write_line(lowering_detail(code)),
-        code != 0 -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(code)),
+        code != 0 -> {
+            write_check_message(code, carrier);
+            |stderr_svc|::ErrorConsole::write_line("")
+        },
         _ -> |stderr_svc|::ErrorConsole::write_line("failed")
     }
     machine lowering_detail(
@@ -722,7 +744,7 @@ public machine report_err_compiler_fail(
         true -> ir.insts[cs.err_inst].op as u64,
         _ -> 0
     };
-    write_msg(code, ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
+    write_msg(code, |diag|::check_error_carrier(prog, ir, cs), ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
 
     machine write_stage(
         is_chk: bool,
@@ -745,6 +767,7 @@ public machine report_err_compiler_fail(
 
     machine write_msg(
         code: u8,
+        carrier: u16,
         ir_diag: u64,
         chk_inst: u64,
         chk_op: u64,
@@ -754,7 +777,7 @@ public machine report_err_compiler_fail(
         terminates?
     {
         match code != 0 {
-            true -> |stderr_svc|::ErrorConsole::write(|diag|::chk_message(code)),
+            true -> write_check_message(code, carrier),
             _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
         };
         transition {
@@ -2761,6 +2784,7 @@ public machine check_stream_sidx_lookalikes(
 public data PolBatchRetryState {
     pending: [u8; 4096];
     err_kind: [u8; 4096];
+    err_carrier: [u16; 4096];
     err_pos: [u64; 4096];
     pending_count: u64;
     round_passed: u64;
@@ -3540,7 +3564,7 @@ public machine report_stream_pass_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.fail_pos);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(st.fail_stage, st.fail_err_kind)
+        write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_carrier)
     }
 }
 
@@ -3569,7 +3593,7 @@ public machine report_stream_fail_error(
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(st.fail_pos);
     |stderr_svc|::ErrorConsole::write("): ");
-    write_stream_failure_message(st.fail_stage, st.fail_err_kind);
+    write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_carrier);
 }
 
 public machine report_scan_stats(
@@ -3751,7 +3775,7 @@ public machine report_scan_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.file_fail_pos[fi]);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(fst, ek)
+        write_stream_failure_message(fst, ek, st.file_fail_carrier[fi])
     }
 }
 

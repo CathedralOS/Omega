@@ -3593,7 +3593,10 @@ public machine flush_pending(
     {
         let d: |ptab|::Decl = prog.decls[did];
         let _f: bool = match retry.pending[did] != 0 {
-            true -> fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |loader|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
+            true -> {
+                |pl_pool|::retain_first_check_carrier(stats, fidx, retry.err_carrier[did]);
+                fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |loader|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did])
+            },
             _ -> true
         };
         transition {
