@@ -20,14 +20,13 @@ pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
                 Cow::Borrowed(text)
             }
         }
-        Cow::Owned(text) => {
-            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-                Cow::Owned(format!(r"\\{unc}"))
-            } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
-                Cow::Owned(stripped.to_owned())
-            } else {
-                Cow::Owned(text)
+        Cow::Owned(mut text) => {
+            if text.starts_with(r"\\?\UNC\") {
+                text.drain(2..8);
+            } else if text.starts_with(r"\\?\") {
+                text.drain(..4);
             }
+            Cow::Owned(text)
         }
     }
 }
@@ -255,5 +254,23 @@ mod tests {
             display_diagnostic_path(Path::new("/home/user/main.omg")),
             "/home/user/main.omg"
         );
+    }
+
+    #[test]
+    fn bounded_diagnostic_escapes_control_bytes_and_truncates_over_limit() {
+        let escaped = Diagnostic::warning("line1\nline2\t\"\\");
+        let mut rendered = String::new();
+        write_one_diagnostic(&mut rendered, &escaped).unwrap();
+        assert_eq!(rendered, "\n  warning: line1\\nline2\\t\\\"\\\\");
+
+        let long_message = "a".repeat(MAXIMUM_MESSAGE_BYTES + 7);
+        let long_diagnostic = Diagnostic::error(long_message);
+        let mut bounded = String::new();
+        write_one_diagnostic(&mut bounded, &long_diagnostic).unwrap();
+        assert!(bounded.ends_with(" [truncated; 7 message bytes omitted]"));
+
+        let mut full = String::new();
+        write_full_diagnostic(&mut full, &long_diagnostic).unwrap();
+        assert_eq!(full.len(), "\n  error: ".len() + MAXIMUM_MESSAGE_BYTES + 7);
     }
 }

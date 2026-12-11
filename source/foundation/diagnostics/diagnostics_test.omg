@@ -16,15 +16,13 @@ public trait DiagnosticsTests {
     machine run(
         bufs: @mutable DiagTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data DiagTestFn = machine(bufs: @mutable DiagTestBufs) crashes? Trap terminates?;
+public data DiagTestFn = machine(bufs: @mutable DiagTestBufs) crashes? Trap;
 
 public machine with_diag_test_bufs<const Test: DiagTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: DiagTestBufs;
     Test(@mutable bufs);
@@ -49,29 +47,27 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    a_len: u64,
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    match a_len <= a.length && a_len == b.length {
-        true -> cmp(a, b, a_len, 0),
+    left: @[u8],
+    left_len: u64,
+    right: @[u8]
+) -> bool {
+    match left_len <= left.length && left_len == right.length {
+        true -> cmp(left, right, left_len, 0),
         _ -> false
     }
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        len: u64,
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        compare_len: u64,
+        byte_index: u64
     ) -> bool
-        requires len <= a.length && len <= b.length && i <= len
-        terminates?
+        requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
+        terminates by compare_len - byte_index
     {
-        transition i < len {
+        transition byte_index < compare_len {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, len, i + 1),
+                match left[byte_index] == right[byte_index] {
+                    true -> cmp(left, right, compare_len, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -84,7 +80,6 @@ machine test_provision_limits_codes_and_retained_validation(
 )
     satisfies DiagnosticsTests::run
     crashes? Trap
-    terminates?
 {
     let full: |prov|::ExceededProvision = |prov|::provision_exceeded(|prov|::COV_PROOF_GOAL_STEPS, 9);
     require_true(full.limit == 100000u64 && full.requested == 100001u64 && full.coordinate == 9);
@@ -116,7 +111,6 @@ machine test_refusal_kind_identities_across_families(
 )
     satisfies DiagnosticsTests::run
     crashes? Trap
-    terminates?
 {
     let k_none: |rk|::RefusalKind = |rk|::refusal_kind_none();
     require_true(!|rk|::refusal_kind_is_some(k_none));
@@ -137,7 +131,6 @@ machine test_diagnostic_rendering_locations_and_join_messages(
 )
     satisfies DiagnosticsTests::run
     crashes? Trap
-    terminates?
 {
     // Pool holds: "resolved problem" (0..16), "packaged problem" (16..32),
     // "unresolved problem" (32..50), "unlocated problem" (50..67),
@@ -188,7 +181,6 @@ machine test_windows_verbatim_path_prefix_stripping(
 )
     satisfies DiagnosticsTests::run
     crashes? Trap
-    terminates?
 {
     let p_win: [u8; 33] = "\\\\?\\C:\\Development\\Omega\\main.omg";
     let exp_win: [u8; 29] = "C:\\Development\\Omega\\main.omg";
@@ -203,4 +195,56 @@ machine test_windows_verbatim_path_prefix_stripping(
     let p_unix: [u8; 19] = "/home/user/main.omg";
     let r3: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unix[..], |st|::span_new(0, 19), @mutable bufs.out[..], 0);
     require_true(r3.ok && bytes_eq(@bufs.out[..], r3.next_pos, @p_unix[..]));
+}
+
+machine test_bounded_escaped_diagnostics_and_bracketed_names(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    // Escaped warning message with control characters and quotes.
+    let message_pool: [u8; 15] = [
+        108u8,
+        105u8,
+        110u8,
+        101u8,
+        49u8,
+        10u8,
+        108u8,
+        105u8,
+        110u8,
+        101u8,
+        50u8,
+        9u8,
+        34u8,
+        92u8,
+        31u8
+    ];
+    let warning_diag: |diag|::Diagnostic = |diag|::diagnostic_warning(|st|::span_new(0u64, 15u64));
+    let escaped_out: |txt|::FormatOut = |txt|::write_one_diagnostic(@message_pool[..], @warning_diag, @mutable bufs.out[..], 0u64);
+    let expected_escaped: [u8; 34] = "\n  warning: line1\\nline2\\t\\\"\\\\\\x1f";
+    require_true(escaped_out.ok && bytes_eq(@bufs.out[..], escaped_out.next_pos, @expected_escaped[..]));
+
+    // Bounded truncation emits exact omitted-bytes trailer; full render omits truncation.
+    let long_pool: [u8; 10] = "abcdefghij";
+    let error_diag: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0u64, 10u64));
+    let bounded_out: |txt|::FormatOut = |txt|::write_bounded_diagnostic_with_limit(@long_pool[..], @error_diag, 4u64, @mutable bufs.out[..], 0u64);
+    let expected_bounded: [u8; 51] = "\n  error: abcd [truncated; 6 message bytes omitted]";
+    require_true(bounded_out.ok && bytes_eq(@bufs.out[..], bounded_out.next_pos, @expected_bounded[..]));
+
+    let full_out: |txt|::FormatOut = |txt|::write_full_diagnostic(@long_pool[..], @error_diag, @mutable bufs.out[..], 0u64);
+    let expected_full: [u8; 20] = "\n  error: abcdefghij";
+    require_true(full_out.ok && bytes_eq(@bufs.out[..], full_out.next_pos, @expected_full[..]));
+
+    // `write_bracketed_names` formats non-empty and empty lists.
+    let name_pool: [u8; 9] = "alphabeta";
+    let two_spans: [|st|::Span; 2] = [|st|::span_new(0u64, 5u64), |st|::span_new(5u64, 9u64)];
+    let bracketed_two: |txt|::FormatOut = |txt|::write_bracketed_names(@name_pool[..], @two_spans[..], @mutable bufs.out[..], 0u64);
+    let expected_two: [u8; 13] = "[alpha, beta]";
+    require_true(bracketed_two.ok && bytes_eq(@bufs.out[..], bracketed_two.next_pos, @expected_two[..]));
+
+    let bracketed_empty: |txt|::FormatOut = |txt|::write_bracketed_names(@name_pool[..], @two_spans[0u64..0u64], @mutable bufs.out[..], 0u64);
+    let expected_empty: [u8; 2] = "[]";
+    require_true(bracketed_empty.ok && bytes_eq(@bufs.out[..], bracketed_empty.next_pos, @expected_empty[..]));
 }

@@ -27,28 +27,26 @@ public data TextWriteResult [copy] {
 }
 
 machine bytes_eq_slice(
-    a: @[u8],
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    match a.length == b.length {
-        true -> cmp(a, b, 0),
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        true -> cmp(left, right, 0),
         _ -> false
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length && i <= a.length
-        terminates?
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, i + 1),
+                match left[byte_index] == right[byte_index] {
+                    true -> cmp(left, right, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -57,42 +55,38 @@ machine bytes_eq_slice(
 }
 
 machine copy_bytes(
-    src: @[u8],
-    out: @mutable [u8],
-    pos: u64
-) -> TextWriteResult
-    terminates?
-{
-    loop_copy(src, 0, out, pos)
+    source_bytes: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> TextWriteResult {
+    loop_copy(source_bytes, 0, output, write_offset)
 
     machine loop_copy(
-        src: @[u8],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
+        source_bytes: @[u8],
+        byte_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> TextWriteResult
-        requires i <= src.length
-        terminates?
+        requires byte_index <= source_bytes.length
+        terminates by source_bytes.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < source_bytes.length {
             true ->
-                match pos < out.length {
+                match write_offset < output.length {
                     true -> {
-                        out[pos] = src[i];
-                        loop_copy(src, i + 1, out, pos + 1)
+                        output[write_offset] = source_bytes[byte_index];
+                        loop_copy(source_bytes, byte_index + 1, output, write_offset + 1)
                     },
-                    _ -> TextWriteResult { ok: false, next_pos: pos }
+                    _ -> TextWriteResult { ok: false, next_pos: write_offset }
                 },
-            _ -> TextWriteResult { ok: true, next_pos: pos }
+            _ -> TextWriteResult { ok: true, next_pos: write_offset }
         }
     }
 }
 
 public machine coverage_form_from_resource(
     resource: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let r1: [u8; 24] = "coverage_machine_headers";
     let r2: [u8; 25] = "coverage_entry_signatures";
     let r3: [u8; 25] = "coverage_state_signatures";
@@ -148,11 +142,9 @@ public machine coverage_form_from_resource(
 
 public machine coverage_form_write_resource(
     form: u8,
-    out: @mutable [u8],
-    pos: u64
-) -> TextWriteResult
-    terminates?
-{
+    output: @mutable [u8],
+    write_offset: u64
+) -> TextWriteResult {
     let r1: [u8; 24] = "coverage_machine_headers";
     let r2: [u8; 25] = "coverage_entry_signatures";
     let r3: [u8; 25] = "coverage_state_signatures";
@@ -165,17 +157,17 @@ public machine coverage_form_write_resource(
     let r10: [u8; 27] = "proof_index_expansion_terms";
 
     match form {
-        1u8 -> copy_bytes(@r1[..], out, pos),
-        2u8 -> copy_bytes(@r2[..], out, pos),
-        3u8 -> copy_bytes(@r3[..], out, pos),
-        4u8 -> copy_bytes(@r4[..], out, pos),
-        5u8 -> copy_bytes(@r5[..], out, pos),
-        6u8 -> copy_bytes(@r6[..], out, pos),
-        7u8 -> copy_bytes(@r7[..], out, pos),
-        8u8 -> copy_bytes(@r8[..], out, pos),
-        9u8 -> copy_bytes(@r9[..], out, pos),
-        10u8 -> copy_bytes(@r10[..], out, pos),
-        _ -> TextWriteResult { ok: false, next_pos: pos }
+        1u8 -> copy_bytes(@r1[..], output, write_offset),
+        2u8 -> copy_bytes(@r2[..], output, write_offset),
+        3u8 -> copy_bytes(@r3[..], output, write_offset),
+        4u8 -> copy_bytes(@r4[..], output, write_offset),
+        5u8 -> copy_bytes(@r5[..], output, write_offset),
+        6u8 -> copy_bytes(@r6[..], output, write_offset),
+        7u8 -> copy_bytes(@r7[..], output, write_offset),
+        8u8 -> copy_bytes(@r8[..], output, write_offset),
+        9u8 -> copy_bytes(@r9[..], output, write_offset),
+        10u8 -> copy_bytes(@r10[..], output, write_offset),
+        _ -> TextWriteResult { ok: false, next_pos: write_offset }
     }
 }
 

@@ -13,120 +13,112 @@ public data FormatOut [copy] {
 }
 
 machine write_raw(
-    src: @[u8],
+    source_bytes: @[u8],
     start: u64,
     end: u64,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    match start <= end && end <= src.length {
-        true -> loop_w(src, start, end, out, pos),
-        _ -> FormatOut { ok: false, next_pos: pos }
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    match start <= end && end <= source_bytes.length {
+        true -> loop_write(source_bytes, start, end, output, write_offset),
+        _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 
-    machine loop_w(
-        src: @[u8],
-        i: u64,
+    machine loop_write(
+        source_bytes: @[u8],
+        byte_index: u64,
         end: u64,
-        out: @mutable [u8],
-        pos: u64
+        output: @mutable [u8],
+        write_offset: u64
     ) -> FormatOut
-        requires i <= end && end <= src.length
-        terminates?
+        requires byte_index <= end && end <= source_bytes.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true ->
-                match pos < out.length {
+                match write_offset < output.length {
                     true -> {
-                        out[pos] = src[i];
-                        loop_w(src, i + 1, end, out, pos + 1)
+                        output[write_offset] = source_bytes[byte_index];
+                        loop_write(source_bytes, byte_index + 1, end, output, write_offset + 1)
                     },
-                    _ -> FormatOut { ok: false, next_pos: pos }
+                    _ -> FormatOut { ok: false, next_pos: write_offset }
                 },
-            _ -> FormatOut { ok: true, next_pos: pos }
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
 }
 
 machine write_slice(
-    src: @[u8],
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    write_raw(src, 0, src.length, out, pos)
+    source_bytes: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    write_raw(source_bytes, 0, source_bytes.length, output, write_offset)
 }
 
 machine write_u64_dec(
     value: u64,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
     mutable digits: [u8; 20];
     let count: u64 = extract(value, @mutable digits, 0);
     let safe_count: u64 = match count <= 20 {
         true -> count,
         _ -> 20
     };
-    emit_rev(@digits, safe_count, out, pos)
+    emit_reversed(@digits, safe_count, output, write_offset)
 
     machine extract(
-        v: u64,
-        buf: @mutable [u8; 20],
-        idx: u64
+        remaining_value: u64,
+        digit_buffer: @mutable [u8; 20],
+        digit_index: u64
     ) -> u64
-        requires idx <= 20
-        terminates?
+        requires digit_index <= 20
+        terminates by 20u64 - digit_index
     {
-        match idx < 20 {
+        transition digit_index < 20 {
             true -> {
-                let d: u8 = ((v % 10u64) as u8) + 48u8;
-                buf[idx] = d;
-                let q: u64 = v / 10u64;
-                match q > 0 {
-                    true -> extract(q, buf, idx + 1),
-                    _ -> idx + 1
+                let digit_ascii: u8 = ((remaining_value % 10u64) as u8) + 48u8;
+                digit_buffer[digit_index] = digit_ascii;
+                let quotient: u64 = remaining_value / 10u64;
+                match quotient > 0 {
+                    true -> extract(quotient, digit_buffer, digit_index + 1),
+                    _ -> digit_index + 1
                 }
             },
-            _ -> idx
+            _ -> digit_index
         }
     }
 
-    machine emit_rev(
-        buf: @[u8; 20],
-        rem: u64,
-        out: @mutable [u8],
-        pos: u64
+    machine emit_reversed(
+        digit_buffer: @[u8; 20],
+        remaining_digits: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> FormatOut
-        requires rem <= 20
-        terminates?
+        requires remaining_digits <= 20
+        terminates by remaining_digits
     {
-        transition rem > 0 {
+        transition remaining_digits > 0 {
             true ->
-                match pos < out.length {
+                match write_offset < output.length {
                     true -> {
-                        out[pos] = buf[rem - 1];
-                        emit_rev(buf, rem - 1, out, pos + 1)
+                        output[write_offset] = digit_buffer[remaining_digits - 1];
+                        emit_reversed(digit_buffer, remaining_digits - 1, output, write_offset + 1)
                     },
-                    _ -> FormatOut { ok: false, next_pos: pos }
+                    _ -> FormatOut { ok: false, next_pos: write_offset }
                 },
-            _ -> FormatOut { ok: true, next_pos: pos }
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
 }
 
 machine write_stage_label(
     stage: u8,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
     let s1: [u8; 6] = "lexing";
     let s2: [u8; 7] = "parsing";
     let s3: [u8; 15] = "name resolution";
@@ -135,32 +127,30 @@ machine write_stage_label(
     let s6: [u8; 8] = "lowering";
     let s7: [u8; 21] = "lowered-form checking";
     match stage {
-        1u8 -> write_slice(@s1[..], out, pos),
-        2u8 -> write_slice(@s2[..], out, pos),
-        3u8 -> write_slice(@s3[..], out, pos),
-        4u8 -> write_slice(@s4[..], out, pos),
-        5u8 -> write_slice(@s5[..], out, pos),
-        6u8 -> write_slice(@s6[..], out, pos),
-        7u8 -> write_slice(@s7[..], out, pos),
-        _ -> FormatOut { ok: false, next_pos: pos }
+        1u8 -> write_slice(@s1[..], output, write_offset),
+        2u8 -> write_slice(@s2[..], output, write_offset),
+        3u8 -> write_slice(@s3[..], output, write_offset),
+        4u8 -> write_slice(@s4[..], output, write_offset),
+        5u8 -> write_slice(@s5[..], output, write_offset),
+        6u8 -> write_slice(@s6[..], output, write_offset),
+        7u8 -> write_slice(@s7[..], output, write_offset),
+        _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
 
 machine write_build_ctx_label(
-    ctx: u8,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
+    build_context: u8,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
     let c1: [u8; 24] = "preparing the dependency";
     let c2: [u8; 47] = "resuming the Build after dependency preparation";
     let c3: [u8; 24] = "running registered tests";
-    match ctx {
-        1u8 -> write_slice(@c1[..], out, pos),
-        2u8 -> write_slice(@c2[..], out, pos),
-        3u8 -> write_slice(@c3[..], out, pos),
-        _ -> FormatOut { ok: false, next_pos: pos }
+    match build_context {
+        1u8 -> write_slice(@c1[..], output, write_offset),
+        2u8 -> write_slice(@c2[..], output, write_offset),
+        3u8 -> write_slice(@c3[..], output, write_offset),
+        _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
 
@@ -169,9 +159,7 @@ machine starts_with_bytes(
     start: u64,
     end: u64,
     prefix: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match start <= end && end <= text.length && prefix.length <= end - start {
         true -> cmp(text, start, end, prefix, 0),
         _ -> false
@@ -179,21 +167,23 @@ machine starts_with_bytes(
 
     machine cmp(
         text: @[u8],
-        pos: u64,
+        text_index: u64,
         end: u64,
         prefix: @[u8],
-        i: u64
+        prefix_index: u64
     ) -> bool
-        requires pos <= end && end <= text.length && i <= prefix.length
-        terminates?
+        requires text_index <= end && end <= text.length && prefix_index <= prefix.length
+        terminates by prefix.length - prefix_index
     {
-        match i < prefix.length && pos < end {
+        transition prefix_index < prefix.length && text_index < end {
             true ->
-                match text[pos] == prefix[i] {
-                    true -> cmp(text, pos + 1, end, prefix, i + 1),
+                match text[text_index] == prefix[prefix_index] {
+                    true -> cmp(text, text_index + 1, end, prefix, prefix_index + 1),
                     _ -> false
                 },
-            _ -> i == prefix.length
+            _ -> {
+                prefix_index == prefix.length
+            }
         }
     }
 }
@@ -202,351 +192,552 @@ machine starts_with_bytes(
 public machine write_display_diagnostic_path(
     pool: @[u8],
     path_span: |st|::Span,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
     let unc_prefix: [u8; 8] = [92u8, 92u8, 63u8, 92u8, 85u8, 78u8, 67u8, 92u8]; // \\?\UNC\
-    let verb_prefix: [u8; 4] = [92u8, 92u8, 63u8, 92u8]; // \\?\
+    let verbatim_prefix: [u8; 4] = [92u8, 92u8, 63u8, 92u8]; // \\?\
     let unc_lead: [u8; 2] = [92u8, 92u8]; // \\
 
     match path_span.start <= path_span.end && path_span.end <= pool.length {
         true ->
             match starts_with_bytes(pool, path_span.start, path_span.end, @unc_prefix[..]) && path_span.end - path_span.start >= 8 {
                 true -> {
-                    let r1: FormatOut = write_slice(@unc_lead[..], out, pos);
-                    match r1.ok {
-                        true -> write_raw(pool, path_span.start + 8, path_span.end, out, r1.next_pos),
-                        _ -> r1
+                    let after_lead: FormatOut = write_slice(@unc_lead[..], output, write_offset);
+                    match after_lead.ok {
+                        true -> write_raw(pool, path_span.start + 8, path_span.end, output, after_lead.next_pos),
+                        _ -> after_lead
                     }
                 },
                 _ ->
-                    match starts_with_bytes(pool, path_span.start, path_span.end, @verb_prefix[..]) && path_span.end - path_span.start >= 4 {
-                        true -> write_raw(pool, path_span.start + 4, path_span.end, out, pos),
-                        _ -> write_raw(pool, path_span.start, path_span.end, out, pos)
+                    match starts_with_bytes(pool, path_span.start, path_span.end, @verbatim_prefix[..]) && path_span.end - path_span.start >= 4 {
+                        true -> write_raw(pool, path_span.start + 4, path_span.end, output, write_offset),
+                        _ -> write_raw(pool, path_span.start, path_span.end, output, write_offset)
                     }
             },
-        _ -> FormatOut { ok: false, next_pos: pos }
+        _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 }
 
 machine write_severity_prefix(
     severity: u8,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    let e_lbl: [u8; 7] = "error: ";
-    let w_lbl: [u8; 9] = "warning: ";
-    let n_lbl: [u8; 6] = "note: ";
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let error_label: [u8; 7] = "error: ";
+    let warning_label: [u8; 9] = "warning: ";
+    let note_label: [u8; 6] = "note: ";
     match severity {
-        0u8 -> write_slice(@e_lbl[..], out, pos),
-        1u8 -> write_slice(@w_lbl[..], out, pos),
-        _ -> write_slice(@n_lbl[..], out, pos)
+        0u8 -> write_slice(@error_label[..], output, write_offset),
+        1u8 -> write_slice(@warning_label[..], output, write_offset),
+        _ -> write_slice(@note_label[..], output, write_offset)
+    }
+}
+
+machine hex_lower_digit(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        _ -> 87u8 + nibble
+    }
+}
+
+machine write_escaped_byte(
+    byte: u8,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    match byte {
+        92u8 -> write_two_byte_escape(92u8, output, write_offset),
+        34u8 -> write_two_byte_escape(34u8, output, write_offset),
+        10u8 -> write_two_byte_escape(110u8, output, write_offset),
+        13u8 -> write_two_byte_escape(114u8, output, write_offset),
+        9u8 -> write_two_byte_escape(116u8, output, write_offset),
+        _ ->
+            match byte >= 32u8 && byte <= 126u8 {
+                true -> write_plain_byte(byte, output, write_offset),
+                _ -> write_hex_escape(byte, output, write_offset)
+            }
+    }
+
+    machine write_plain_byte(
+        byte: u8,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        transition write_offset < output.length {
+            true -> {
+                output[write_offset] = byte;
+                FormatOut { ok: true, next_pos: write_offset + 1u64 }
+            },
+            _ -> FormatOut { ok: false, next_pos: write_offset }
+        }
+    }
+
+    machine write_two_byte_escape(
+        escape_code: u8,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        transition output.length >= 2u64 && write_offset <= output.length - 2u64 {
+            true -> {
+                output[write_offset] = 92u8;
+                output[write_offset + 1u64] = escape_code;
+                FormatOut { ok: true, next_pos: write_offset + 2u64 }
+            },
+            _ -> FormatOut { ok: false, next_pos: write_offset }
+        }
+    }
+
+    machine write_hex_escape(
+        byte: u8,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        transition output.length >= 4u64 && write_offset <= output.length - 4u64 {
+            true -> {
+                let high_nibble: u8 = (byte >> 4) & 15u8;
+                let low_nibble: u8 = byte & 15u8;
+                output[write_offset] = 92u8;
+                output[write_offset + 1u64] = 120u8;
+                output[write_offset + 2u64] = hex_lower_digit(high_nibble);
+                output[write_offset + 3u64] = hex_lower_digit(low_nibble);
+                FormatOut { ok: true, next_pos: write_offset + 4u64 }
+            },
+            _ -> FormatOut { ok: false, next_pos: write_offset }
+        }
+    }
+}
+
+// Writes escaped diagnostic message bytes without outer quotes (`text.rs::write_escaped_literal_bytes`).
+public machine write_escaped_literal_bytes(
+    source_bytes: @[u8],
+    start: u64,
+    end: u64,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    transition start <= end && end <= source_bytes.length {
+        false -> FormatOut { ok: false, next_pos: write_offset },
+        true -> loop_escape(source_bytes, start, end, output, write_offset)
+    }
+
+    machine loop_escape(
+        source_bytes: @[u8],
+        byte_index: u64,
+        end: u64,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut
+        requires byte_index <= end && end <= source_bytes.length
+        terminates by end - byte_index
+    {
+        transition byte_index < end {
+            true -> {
+                let step: FormatOut = write_escaped_byte(source_bytes[byte_index], output, write_offset);
+                transition step.ok {
+                    true -> loop_escape(source_bytes, byte_index + 1u64, end, output, step.next_pos),
+                    _ -> step
+                }
+            },
+            _ -> FormatOut { ok: true, next_pos: write_offset }
+        }
     }
 }
 
 public machine write_location(
     pool: @[u8],
-    d: @|diag|::Diagnostic,
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    let r_ctx: FormatOut = write_ctx(d, out, pos);
-    match r_ctx.ok {
-        true -> write_loc(pool, d, out, r_ctx.next_pos),
-        _ -> r_ctx
+    diagnostic: @|diag|::Diagnostic,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let after_context: FormatOut = write_context(diagnostic, output, write_offset);
+    match after_context.ok {
+        true -> write_location_body(pool, diagnostic, output, after_context.next_pos),
+        _ -> after_context
     }
 
-    machine write_ctx(
-        d: @|diag|::Diagnostic,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        terminates?
-    {
-        match d.build_context != |diag|::BUILD_CTX_NONE {
+    machine write_context(
+        diagnostic: @|diag|::Diagnostic,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        match diagnostic.build_context != |diag|::BUILD_CTX_NONE {
             true ->
-                match d.stage != |diag|::STAGE_NONE {
+                match diagnostic.stage != |diag|::STAGE_NONE {
                     true -> {
-                        let p1: [u8; 12] = "\n    during ";
-                        let p2: [u8; 7] = " while ";
-                        let r1: FormatOut = write_slice(@p1[..], out, pos);
-                        let r2: FormatOut = match r1.ok {
-                            true -> write_stage_label(d.stage, out, r1.next_pos),
-                            _ -> r1
+                        let during_prefix: [u8; 12] = "\n    during ";
+                        let while_infix: [u8; 7] = " while ";
+                        let after_during: FormatOut = write_slice(@during_prefix[..], output, write_offset);
+                        let after_stage: FormatOut = match after_during.ok {
+                            true -> write_stage_label(diagnostic.stage, output, after_during.next_pos),
+                            _ -> after_during
                         };
-                        let r3: FormatOut = match r2.ok {
-                            true -> write_slice(@p2[..], out, r2.next_pos),
-                            _ -> r2
+                        let after_while: FormatOut = match after_stage.ok {
+                            true -> write_slice(@while_infix[..], output, after_stage.next_pos),
+                            _ -> after_stage
                         };
-                        match r3.ok {
-                            true -> write_build_ctx_label(d.build_context, out, r3.next_pos),
-                            _ -> r3
+                        match after_while.ok {
+                            true -> write_build_ctx_label(diagnostic.build_context, output, after_while.next_pos),
+                            _ -> after_while
                         }
                     },
                     _ -> {
-                        let p1: [u8; 11] = "\n    while ";
-                        let r1: FormatOut = write_slice(@p1[..], out, pos);
-                        match r1.ok {
-                            true -> write_build_ctx_label(d.build_context, out, r1.next_pos),
-                            _ -> r1
+                        let while_prefix: [u8; 11] = "\n    while ";
+                        let after_while: FormatOut = write_slice(@while_prefix[..], output, write_offset);
+                        match after_while.ok {
+                            true -> write_build_ctx_label(diagnostic.build_context, output, after_while.next_pos),
+                            _ -> after_while
                         }
                     }
                 },
-            _ -> FormatOut { ok: true, next_pos: pos }
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
 
-    machine write_loc(
+    machine write_location_body(
         pool: @[u8],
-        d: @|diag|::Diagnostic,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        terminates?
-    {
-        match d.has_resolved_location {
-            true -> write_resolved(pool, d, out, pos),
+        diagnostic: @|diag|::Diagnostic,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        match diagnostic.has_resolved_location {
+            true -> write_resolved(pool, diagnostic, output, write_offset),
             _ ->
-                match d.has_source_span {
-                    true -> write_source_span(d.source_span, out, pos),
-                    _ -> FormatOut { ok: true, next_pos: pos }
+                match diagnostic.has_source_span {
+                    true -> write_source_span(diagnostic.source_span, output, write_offset),
+                    _ -> FormatOut { ok: true, next_pos: write_offset }
                 }
         }
     }
 
     machine write_resolved(
         pool: @[u8],
-        d: @|diag|::Diagnostic,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        terminates?
-    {
-        let loc: |diag|::ResolvedLocation = d.resolved_location;
-        let r_head: FormatOut = match loc.has_package {
+        diagnostic: @|diag|::Diagnostic,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        let location: |diag|::ResolvedLocation = diagnostic.resolved_location;
+        let after_head: FormatOut = match location.has_package {
             true -> {
-                let p1: [u8; 17] = "\n    in package `";
-                let p2: [u8; 3] = "`, ";
-                let a1: FormatOut = write_slice(@p1[..], out, pos);
-                let a2: FormatOut = match a1.ok {
-                    true -> write_raw(pool, loc.package_span.start, loc.package_span.end, out, a1.next_pos),
-                    _ -> a1
+                let package_prefix: [u8; 17] = "\n    in package `";
+                let package_suffix: [u8; 3] = "`, ";
+                let after_prefix: FormatOut = write_slice(@package_prefix[..], output, write_offset);
+                let after_package: FormatOut = match after_prefix.ok {
+                    true -> write_raw(pool, location.package_span.start, location.package_span.end, output, after_prefix.next_pos),
+                    _ -> after_prefix
                 };
-                match a2.ok {
-                    true -> write_slice(@p2[..], out, a2.next_pos),
-                    _ -> a2
+                match after_package.ok {
+                    true -> write_slice(@package_suffix[..], output, after_package.next_pos),
+                    _ -> after_package
                 }
             },
             _ -> {
-                let p1: [u8; 8] = "\n    at ";
-                write_slice(@p1[..], out, pos)
+                let at_prefix: [u8; 8] = "\n    at ";
+                write_slice(@at_prefix[..], output, write_offset)
             }
         };
-        let r_path: FormatOut = match r_head.ok {
-            true -> write_display_diagnostic_path(pool, loc.path_span, out, r_head.next_pos),
-            _ -> r_head
+        let after_path: FormatOut = match after_head.ok {
+            true -> write_display_diagnostic_path(pool, location.path_span, output, after_head.next_pos),
+            _ -> after_head
         };
         let colon: [u8; 1] = ":";
-        let r_c1: FormatOut = match r_path.ok {
-            true -> write_slice(@colon[..], out, r_path.next_pos),
-            _ -> r_path
+        let after_first_colon: FormatOut = match after_path.ok {
+            true -> write_slice(@colon[..], output, after_path.next_pos),
+            _ -> after_path
         };
-        let r_line: FormatOut = match r_c1.ok {
-            true -> write_u64_dec(loc.line as u64, out, r_c1.next_pos),
-            _ -> r_c1
+        let after_line: FormatOut = match after_first_colon.ok {
+            true -> write_u64_dec(location.line as u64, output, after_first_colon.next_pos),
+            _ -> after_first_colon
         };
-        let r_c2: FormatOut = match r_line.ok {
-            true -> write_slice(@colon[..], out, r_line.next_pos),
-            _ -> r_line
+        let after_second_colon: FormatOut = match after_line.ok {
+            true -> write_slice(@colon[..], output, after_line.next_pos),
+            _ -> after_line
         };
-        let r_col: FormatOut = match r_c2.ok {
-            true -> write_u64_dec(loc.column as u64, out, r_c2.next_pos),
-            _ -> r_c2
+        let after_column: FormatOut = match after_second_colon.ok {
+            true -> write_u64_dec(location.column as u64, output, after_second_colon.next_pos),
+            _ -> after_second_colon
         };
-        match r_col.ok && d.build_context != |diag|::BUILD_CTX_NONE && d.has_source_span {
-            true -> write_bytes_range(d.source_span.span, out, r_col.next_pos),
-            _ -> r_col
+        match after_column.ok && diagnostic.build_context != |diag|::BUILD_CTX_NONE && diagnostic.has_source_span {
+            true -> write_bytes_range(diagnostic.source_span.span, output, after_column.next_pos),
+            _ -> after_column
         }
     }
 
     machine write_bytes_range(
         span: |st|::Span,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        terminates?
-    {
-        let p1: [u8; 18] = "\n    source bytes ";
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        let range_prefix: [u8; 18] = "\n    source bytes ";
         let dots: [u8; 2] = "..";
-        let r1: FormatOut = write_slice(@p1[..], out, pos);
-        let r2: FormatOut = match r1.ok {
-            true -> write_u64_dec(span.start, out, r1.next_pos),
-            _ -> r1
+        let after_prefix: FormatOut = write_slice(@range_prefix[..], output, write_offset);
+        let after_start: FormatOut = match after_prefix.ok {
+            true -> write_u64_dec(span.start, output, after_prefix.next_pos),
+            _ -> after_prefix
         };
-        let r3: FormatOut = match r2.ok {
-            true -> write_slice(@dots[..], out, r2.next_pos),
-            _ -> r2
+        let after_dots: FormatOut = match after_start.ok {
+            true -> write_slice(@dots[..], output, after_start.next_pos),
+            _ -> after_start
         };
-        match r3.ok {
-            true -> write_u64_dec(span.end, out, r3.next_pos),
-            _ -> r3
+        match after_dots.ok {
+            true -> write_u64_dec(span.end, output, after_dots.next_pos),
+            _ -> after_dots
         }
     }
 
     machine write_source_span(
-        ss: |st|::SourceSpan,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        terminates?
-    {
-        let p1: [u8; 17] = "\n    source-unit ";
-        let p2: [u8; 8] = ", bytes ";
+        source_span: |st|::SourceSpan,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        let unit_prefix: [u8; 17] = "\n    source-unit ";
+        let bytes_infix: [u8; 8] = ", bytes ";
         let dots: [u8; 2] = "..";
-        let r1: FormatOut = write_slice(@p1[..], out, pos);
-        let r2: FormatOut = match r1.ok {
-            true -> write_u64_dec(ss.source_id.index, out, r1.next_pos),
-            _ -> r1
+        let after_prefix: FormatOut = write_slice(@unit_prefix[..], output, write_offset);
+        let after_unit: FormatOut = match after_prefix.ok {
+            true -> write_u64_dec(source_span.source_id.index, output, after_prefix.next_pos),
+            _ -> after_prefix
         };
-        let r3: FormatOut = match r2.ok {
-            true -> write_slice(@p2[..], out, r2.next_pos),
-            _ -> r2
+        let after_bytes_infix: FormatOut = match after_unit.ok {
+            true -> write_slice(@bytes_infix[..], output, after_unit.next_pos),
+            _ -> after_unit
         };
-        let r4: FormatOut = match r3.ok {
-            true -> write_u64_dec(ss.span.start, out, r3.next_pos),
-            _ -> r3
+        let after_start: FormatOut = match after_bytes_infix.ok {
+            true -> write_u64_dec(source_span.span.start, output, after_bytes_infix.next_pos),
+            _ -> after_bytes_infix
         };
-        let r5: FormatOut = match r4.ok {
-            true -> write_slice(@dots[..], out, r4.next_pos),
-            _ -> r4
+        let after_dots: FormatOut = match after_start.ok {
+            true -> write_slice(@dots[..], output, after_start.next_pos),
+            _ -> after_start
         };
-        match r5.ok {
-            true -> write_u64_dec(ss.span.end, out, r5.next_pos),
-            _ -> r5
+        match after_dots.ok {
+            true -> write_u64_dec(source_span.span.end, output, after_dots.next_pos),
+            _ -> after_dots
         }
     }
+}
+
+// Escape message bytes and cap their length at `message_byte_limit` (`text.rs::write_diagnostic`).
+public machine write_bounded_diagnostic_with_limit(
+    pool: @[u8],
+    diagnostic: @|diag|::Diagnostic,
+    message_byte_limit: u64,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let message_span: |st|::Span = diagnostic.message_span;
+    transition message_span.start <= message_span.end && message_span.end <= pool.length {
+        false -> FormatOut { ok: false, next_pos: write_offset },
+        true -> {
+            let lead_indent: [u8; 3] = "\n  ";
+            let after_indent: FormatOut = write_slice(@lead_indent[..], output, write_offset);
+            let after_severity: FormatOut = match after_indent.ok {
+                true -> write_severity_prefix(diagnostic.severity, output, after_indent.next_pos),
+                _ -> after_indent
+            };
+            let message_len: u64 = message_span.end - message_span.start;
+            let displayed_count: u64 = match message_len <= message_byte_limit {
+                true -> message_len,
+                _ -> message_byte_limit
+            };
+            let after_message: FormatOut = match after_severity.ok {
+                true -> write_escaped_literal_bytes(pool, message_span.start, message_span.start + displayed_count, output, after_severity.next_pos),
+                _ -> after_severity
+            };
+            let after_truncation: FormatOut = match after_message.ok && displayed_count < message_len {
+                true -> write_truncation_trailer(message_len - displayed_count, output, after_message.next_pos),
+                _ -> after_message
+            };
+            match after_truncation.ok {
+                true -> write_location(pool, diagnostic, output, after_truncation.next_pos),
+                _ -> after_truncation
+            }
+        }
+    }
+
+    machine write_truncation_trailer(
+        omitted_bytes: u64,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> FormatOut {
+        let prefix: [u8; 13] = " [truncated; ";
+        let suffix: [u8; 23] = " message bytes omitted]";
+        let after_prefix: FormatOut = write_slice(@prefix[..], output, write_offset);
+        let after_count: FormatOut = match after_prefix.ok {
+            true -> write_u64_dec(omitted_bytes, output, after_prefix.next_pos),
+            _ -> after_prefix
+        };
+        match after_count.ok {
+            true -> write_slice(@suffix[..], output, after_count.next_pos),
+            _ -> after_count
+        }
+    }
+}
+
+// Escape message bytes and cap their length at `MAXIMUM_MESSAGE_BYTES` (`text.rs::write_one_diagnostic`).
+public machine write_one_diagnostic(
+    pool: @[u8],
+    diagnostic: @|diag|::Diagnostic,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    write_bounded_diagnostic_with_limit(pool, diagnostic, MAXIMUM_MESSAGE_BYTES, output, write_offset)
+}
+
+// Write every escaped message byte without truncation (`text.rs::write_full_diagnostic`).
+public machine write_full_diagnostic(
+    pool: @[u8],
+    diagnostic: @|diag|::Diagnostic,
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let message_len: u64 = |st|::span_len(diagnostic.message_span);
+    write_bounded_diagnostic_with_limit(pool, diagnostic, message_len, output, write_offset)
 }
 
 // Render a slice of diagnostics without a trailing newline (`write_diagnostics`).
 public machine write_diagnostics(
     pool: @[u8],
-    diags: @[|diag|::Diagnostic],
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    loop_diags(pool, diags, 0, out, pos)
+    diagnostics: @[|diag|::Diagnostic],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    loop_diagnostics(pool, diagnostics, 0, output, write_offset)
 
-    machine loop_diags(
+    machine loop_diagnostics(
         pool: @[u8],
-        diags: @[|diag|::Diagnostic],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
+        diagnostics: @[|diag|::Diagnostic],
+        diagnostic_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> FormatOut
-        requires i <= diags.length
-        terminates?
+        requires diagnostic_index <= diagnostics.length
+        terminates by diagnostics.length - diagnostic_index
     {
-        transition i < diags.length {
-            true -> emit_one(pool, diags, i, out, pos),
-            _ -> FormatOut { ok: true, next_pos: pos }
-        }
-    }
-
-    machine emit_one(
-        pool: @[u8],
-        diags: @[|diag|::Diagnostic],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> FormatOut
-        requires i < diags.length
-        terminates?
-    {
-        let nl: [u8; 1] = "\n";
-        let r_sep: FormatOut = match i > 0 {
-            true -> write_slice(@nl[..], out, pos),
-            _ -> FormatOut { ok: true, next_pos: pos }
-        };
-        let d: |diag|::Diagnostic = diags[i];
-        let r_sev: FormatOut = match r_sep.ok {
-            true -> write_severity_prefix(d.severity, out, r_sep.next_pos),
-            _ -> r_sep
-        };
-        let r_msg: FormatOut = match r_sev.ok {
-            true -> write_raw(pool, d.message_span.start, d.message_span.end, out, r_sev.next_pos),
-            _ -> r_sev
-        };
-        let r_loc: FormatOut = match r_msg.ok {
-            true -> write_location(pool, @d, out, r_msg.next_pos),
-            _ -> r_msg
-        };
-        match r_loc.ok {
-            true -> loop_diags(pool, diags, i + 1, out, r_loc.next_pos),
-            _ -> r_loc
+        transition diagnostic_index < diagnostics.length {
+            true -> {
+                let newline: [u8; 1] = "\n";
+                let after_separator: FormatOut = match diagnostic_index > 0 {
+                    true -> write_slice(@newline[..], output, write_offset),
+                    _ -> FormatOut { ok: true, next_pos: write_offset }
+                };
+                let current_diagnostic: |diag|::Diagnostic = diagnostics[diagnostic_index];
+                let after_severity: FormatOut = match after_separator.ok {
+                    true -> write_severity_prefix(current_diagnostic.severity, output, after_separator.next_pos),
+                    _ -> after_separator
+                };
+                let after_message: FormatOut = match after_severity.ok {
+                    true -> write_raw(pool, current_diagnostic.message_span.start, current_diagnostic.message_span.end, output, after_severity.next_pos),
+                    _ -> after_severity
+                };
+                let after_location: FormatOut = match after_message.ok {
+                    true -> write_location(pool, @current_diagnostic, output, after_message.next_pos),
+                    _ -> after_message
+                };
+                match after_location.ok {
+                    true -> loop_diagnostics(pool, diagnostics, diagnostic_index + 1, output, after_location.next_pos),
+                    _ -> after_location
+                }
+            },
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
 }
 
-// Join diagnostic messages with `"; "` directly into `out` (`join_messages`).
+// Join diagnostic messages with `"; "` directly into `output` (`join_messages`).
 public machine join_messages(
     pool: @[u8],
-    diags: @[|diag|::Diagnostic],
-    out: @mutable [u8],
-    pos: u64
-) -> FormatOut
-    terminates?
-{
-    let sep: [u8; 2] = "; ";
-    loop_join(pool, diags, @sep[..], 0, out, pos)
+    diagnostics: @[|diag|::Diagnostic],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let separator: [u8; 2] = "; ";
+    loop_join(pool, diagnostics, @separator[..], 0, output, write_offset)
 
     machine loop_join(
         pool: @[u8],
-        diags: @[|diag|::Diagnostic],
-        sep: @[u8],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
+        diagnostics: @[|diag|::Diagnostic],
+        separator: @[u8],
+        diagnostic_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> FormatOut
-        requires i <= diags.length
-        terminates?
+        requires diagnostic_index <= diagnostics.length
+        terminates by diagnostics.length - diagnostic_index
     {
-        transition i < diags.length {
-            true -> step(pool, diags, sep, i, out, pos),
-            _ -> FormatOut { ok: true, next_pos: pos }
+        transition diagnostic_index < diagnostics.length {
+            true -> {
+                let after_separator: FormatOut = match diagnostic_index > 0 {
+                    true -> write_slice(separator, output, write_offset),
+                    _ -> FormatOut { ok: true, next_pos: write_offset }
+                };
+                let message_span: |st|::Span = diagnostics[diagnostic_index].message_span;
+                let after_message: FormatOut = match after_separator.ok {
+                    true -> write_raw(pool, message_span.start, message_span.end, output, after_separator.next_pos),
+                    _ -> after_separator
+                };
+                match after_message.ok {
+                    true -> loop_join(pool, diagnostics, separator, diagnostic_index + 1, output, after_message.next_pos),
+                    _ -> after_message
+                }
+            },
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
+}
 
-    machine step(
+// Format ordered spans as `"[a, b, c]"` directly into `output` (`message.rs::bracketed_display_names`).
+public machine write_bracketed_names(
+    pool: @[u8],
+    name_spans: @[|st|::Span],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let open_bracket: [u8; 1] = "[";
+    let close_bracket: [u8; 1] = "]";
+    let separator: [u8; 2] = ", ";
+    let after_open: FormatOut = write_slice(@open_bracket[..], output, write_offset);
+    let after_names: FormatOut = match after_open.ok {
+        true -> loop_names(pool, name_spans, @separator[..], 0u64, output, after_open.next_pos),
+        _ -> after_open
+    };
+    match after_names.ok {
+        true -> write_slice(@close_bracket[..], output, after_names.next_pos),
+        _ -> after_names
+    }
+
+    machine loop_names(
         pool: @[u8],
-        diags: @[|diag|::Diagnostic],
-        sep: @[u8],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
+        name_spans: @[|st|::Span],
+        separator: @[u8],
+        name_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> FormatOut
-        requires i < diags.length
-        terminates?
+        requires name_index <= name_spans.length
+        terminates by name_spans.length - name_index
     {
-        let r1: FormatOut = match i > 0 {
-            true -> write_slice(sep, out, pos),
-            _ -> FormatOut { ok: true, next_pos: pos }
-        };
-        let sp: |st|::Span = diags[i].message_span;
-        let r2: FormatOut = match r1.ok {
-            true -> write_raw(pool, sp.start, sp.end, out, r1.next_pos),
-            _ -> r1
-        };
-        match r2.ok {
-            true -> loop_join(pool, diags, sep, i + 1, out, r2.next_pos),
-            _ -> r2
+        transition name_index < name_spans.length {
+            true -> {
+                let after_separator: FormatOut = match name_index > 0u64 {
+                    true -> write_slice(separator, output, write_offset),
+                    _ -> FormatOut { ok: true, next_pos: write_offset }
+                };
+                let span: |st|::Span = name_spans[name_index];
+                let after_name: FormatOut = match after_separator.ok {
+                    true -> write_raw(pool, span.start, span.end, output, after_separator.next_pos),
+                    _ -> after_separator
+                };
+                match after_name.ok {
+                    true -> loop_names(pool, name_spans, separator, name_index + 1u64, output, after_name.next_pos),
+                    _ -> after_name
+                }
+            },
+            _ -> FormatOut { ok: true, next_pos: write_offset }
         }
     }
 }
