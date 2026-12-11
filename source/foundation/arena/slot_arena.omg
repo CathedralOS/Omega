@@ -189,11 +189,27 @@ public machine slot_arena_alloc_span(
         true -> |h|::OptHandleSpan { some: true, span: |h|::span_empty() },
         _ -> {
             let span_count: u64 = count as u64;
-            match arena.len <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS - arena.len {
+            let start_len: u64 = arena.len;
+            match start_len <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS - start_len {
                 true -> {
-                    let start_index: u32 = (arena.len + 1u64) as u32;
+                    let start_index: u32 = (start_len + 1u64) as u32;
                     let start_gen: u32 = arena.fresh_generation;
-                    append_n(arena, span_count, 0u64);
+                    let end_len: u64 = start_len + span_count;
+                    match !arena.implicit_slot_metadata {
+                        true -> fill_span_meta(arena, start_len, end_len, start_gen),
+                        _ -> {
+                        }
+                    };
+                    arena.len = end_len;
+                    match arena.active_count <= ARENA_MAX_SLOTS - span_count {
+                        true -> {
+                            arena.active_count = arena.active_count + span_count;
+                        },
+                        _ -> {
+                            arena.active_count = ARENA_MAX_SLOTS;
+                        }
+                    };
+                    bump_revision(arena);
                     |h|::OptHandleSpan {
                         some: true,
                         span: |h|::span_from_parts(|h|::handle_from_parts(start_index, start_gen), count)
@@ -204,18 +220,20 @@ public machine slot_arena_alloc_span(
         }
     }
 
-    machine append_n(
+    machine fill_span_meta(
         arena: @mutable SlotArena,
-        span_count: u64,
-        step_index: u64
+        slot_index: u64,
+        end_len: u64,
+        generation: u32
     )
-        requires step_index <= span_count
-        terminates by span_count - step_index
+        requires slot_index <= end_len && end_len <= ARENA_MAX_SLOTS
+        terminates by end_len - slot_index
     {
-        transition step_index < span_count {
+        transition slot_index < end_len {
             true -> {
-                _ = slot_arena_append(arena);
-                append_n(arena, span_count, step_index + 1u64)
+                arena.generations[slot_index] = generation;
+                arena.occupied[slot_index] = true;
+                fill_span_meta(arena, slot_index + 1u64, end_len, generation)
             },
             _ -> {
             }
@@ -583,57 +601,50 @@ public machine slot_arena_validate_storage(
                 false ->
                     match generations.length != item_count || occupied.length != item_count {
                         true -> SLOT_STORAGE_ERR_LEN_MISMATCH,
-                        false ->
-                            match has_zero_gen(generations, 0u64) {
+                        false -> {
+                            let gen_scan: u8 = scan_generations(generations, fresh_generation, 0u64, true);
+                            match gen_scan == 2u8 {
                                 true -> SLOT_STORAGE_ERR_ZERO_GEN,
                                 false -> {
                                     let free_status: u8 = check_free_list(item_count, occupied, free_indices);
                                     match free_status != SLOT_STORAGE_OK {
                                         true -> free_status,
                                         false ->
-                                            match fresh && (has_false(occupied, 0u64, item_count) || has_non_fresh_gen(generations, fresh_generation, 0u64)) {
+                                            match fresh && (free_indices.length != 0u64 || gen_scan != 0u8) {
                                                 true -> SLOT_STORAGE_ERR_FRESH_DISAGREES,
                                                 false -> SLOT_STORAGE_OK
                                             }
                                     }
                                 }
                             }
+                        }
                     }
             }
     }
 
-    machine has_zero_gen(
-        generations: @[u32],
-        idx: u64
-    ) -> bool
-        requires idx <= generations.length
-        terminates by generations.length - idx
-    {
-        transition idx < generations.length {
-            true ->
-                match generations[idx] == 0u32 {
-                    true -> true,
-                    false -> has_zero_gen(generations, idx + 1u64)
-                },
-            _ -> false
-        }
-    }
-
-    machine has_non_fresh_gen(
+    // Single-pass generation scan: 0 = all equal fresh_generation, 1 = nonzero but mixed, 2 = zero found.
+    machine scan_generations(
         generations: @[u32],
         fresh_generation: u32,
-        idx: u64
-    ) -> bool
+        idx: u64,
+        all_fresh: bool
+    ) -> u8
         requires idx <= generations.length
         terminates by generations.length - idx
     {
         transition idx < generations.length {
-            true ->
-                match generations[idx] != fresh_generation {
-                    true -> true,
-                    false -> has_non_fresh_gen(generations, fresh_generation, idx + 1u64)
-                },
-            _ -> false
+            true -> {
+                let g: u32 = generations[idx];
+                match g == 0u32 {
+                    true -> 2u8,
+                    false -> scan_generations(generations, fresh_generation, idx + 1u64, all_fresh && g == fresh_generation)
+                }
+            },
+            _ ->
+                match all_fresh {
+                    true -> 0u8,
+                    false -> 1u8
+                }
         }
     }
 

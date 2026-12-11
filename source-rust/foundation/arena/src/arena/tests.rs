@@ -1396,3 +1396,91 @@ fn span_handles_supports_double_ended_nth_back_and_packed_handle_hashing() {
     assert_eq!(map.get(&Handle::from_parts(10, 5)), Some(&200));
     assert_eq!(map.get(&Handle::from_parts(11, 4)), Some(&300));
 }
+
+#[test]
+fn batched_insert_copy_append_and_single_pass_storage_validation() {
+    // Explicit metadata mode: bulk insert_many, copy_span_pair, relocated append_to_span,
+    // and try_insert_many error rollback keep metadata and active_count exact.
+    let mut arena = Arena::<u32>::new();
+    let victim = arena.append(1);
+    let mut first = arena.insert_many([10, 20, 30]);
+    assert!(arena.free(victim));
+    assert_eq!(arena.len(), 3);
+
+    let second = arena.insert_many([40, 50]);
+    assert_eq!(arena.span_or_empty(second), [40, 50]);
+    assert_eq!(arena.len(), 5);
+
+    let err = arena.try_insert_many([Ok(60), Err("boom"), Ok(70)]);
+    assert_eq!(err, Err("boom"));
+    assert_eq!(arena.len(), 5);
+    assert_eq!(arena.storage_slice().len(), 6);
+
+    let combined = arena.copy_span_pair(first, second);
+    assert_eq!(arena.span_or_empty(combined), [10, 20, 30, 40, 50]);
+    assert_eq!(arena.len(), 10);
+
+    // Relocating non-tail `first` via `append_to_span` copies once and appends cleanly.
+    let appended = arena.append_to_span(&mut first, 35);
+    assert_eq!(*arena.get(appended), 35);
+    assert_eq!(arena.span_or_empty(first), [10, 20, 30, 35]);
+    assert_eq!(arena.len(), 14);
+
+    // `for_each_mut` over explicit metadata visits only live slots.
+    let mut visited = 0usize;
+    arena.for_each_mut(|_, value| {
+        *value += 1;
+        visited += 1;
+    });
+    assert_eq!(visited, 14);
+    assert_eq!(arena.span_or_empty(first), [11, 21, 31, 36]);
+
+    // Single-pass `from_storage` validation preserves error precedence for zero gen vs fresh mismatch.
+    let zero_gen_err = Arena::from_storage(
+        0u32,
+        vec![1, 2],
+        Some(ArenaSlotStorage {
+            generations: vec![1, 0],
+            occupied: vec![true, true],
+            free_indices: Vec::new(),
+        }),
+        1,
+        true,
+    );
+    assert_eq!(
+        zero_gen_err.unwrap_err(),
+        "arena slot roster has a zero generation"
+    );
+
+    let fresh_mismatch_err = Arena::from_storage(
+        0u32,
+        vec![1, 2],
+        Some(ArenaSlotStorage {
+            generations: vec![1, 2],
+            occupied: vec![true, true],
+            free_indices: Vec::new(),
+        }),
+        1,
+        true,
+    );
+    assert_eq!(
+        fresh_mismatch_err.unwrap_err(),
+        "arena fresh storage disagrees with its slot roster"
+    );
+
+    let fresh_vacant_err = Arena::from_storage(
+        0u32,
+        vec![1, 2],
+        Some(ArenaSlotStorage {
+            generations: vec![1, 1],
+            occupied: vec![true, false],
+            free_indices: vec![2],
+        }),
+        1,
+        true,
+    );
+    assert_eq!(
+        fresh_vacant_err.unwrap_err(),
+        "arena fresh storage disagrees with its slot roster"
+    );
+}
