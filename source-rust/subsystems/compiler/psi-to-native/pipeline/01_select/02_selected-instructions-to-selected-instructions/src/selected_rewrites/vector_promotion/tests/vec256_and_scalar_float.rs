@@ -6596,3 +6596,380 @@ fn promotes_256bit_zero_splat_to_packed_materialize_zero256() {
         "expected scalar stores and PackedLoad256 to be eliminated for zero splat, got {kinds:?}"
     );
 }
+
+#[test]
+fn specializes_cross_block_local_descriptor_encoded_scalar_load_and_store() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let frame_key = keys.frame_address.unwrap();
+    let mat_key = keys.materialize_i64;
+    let store64_key = keys.store64.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let load_enc_key = keys.load_encoded_scalar.unwrap();
+    let store_enc_key = keys.store_encoded_scalar.unwrap();
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+
+    let frame_row = env.constraint(frame_key).unwrap();
+    let mat_row = env.constraint(mat_key).unwrap();
+    let store64_row = env.constraint(store64_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let load_enc_row = env.constraint(load_enc_key).unwrap();
+    let store_enc_row = env.constraint(store_enc_key).unwrap();
+    let jump_row = env.constraint(jump_key).unwrap();
+    let ret_row = env.constraint(ret_key).unwrap();
+    let gpr_class = frame_row.operands[0].class;
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: register_model::RegisterConstraintKey,
+              row: &RegisterInstructionConstraint,
+              vregs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: make_operands(row, vregs),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let target_ptr = VirtualRegisterId(0);
+    let desc_ptr = VirtualRegisterId(1);
+    let codec_const = VirtualRegisterId(2);
+    let loaded_ptr = VirtualRegisterId(3);
+    let loaded_codec = VirtualRegisterId(4);
+    let c0 = VirtualRegisterId(5);
+    let c1 = VirtualRegisterId(6);
+    let c2 = VirtualRegisterId(7);
+    let loaded_val = VirtualRegisterId(8);
+    let c3 = VirtualRegisterId(9);
+    let c4 = VirtualRegisterId(10);
+    let c5 = VirtualRegisterId(11);
+    let mut next_vreg = 12u32;
+    let mut extra_vregs = Vec::new();
+
+    let desc_slot = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+    };
+
+    let mut store_ptr_ops = vec![target_ptr];
+    if store64_row.operands.len() == 2 {
+        let s = VirtualRegisterId(next_vreg);
+        next_vreg += 1;
+        extra_vregs.push(VirtualRegister {
+            id: s,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        store_ptr_ops.push(s);
+    }
+    let mut store_codec_ops = vec![codec_const];
+    if store64_row.operands.len() == 2 {
+        let s = VirtualRegisterId(next_vreg);
+        extra_vregs.push(VirtualRegister {
+            id: s,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(3),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        store_codec_ops.push(s);
+    }
+
+    // Block 0: initialize local 16-byte scalar descriptor `(target_ptr, 0x104 [signed i32])` and jump to Block 1.
+    let block0 = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: vec![
+            mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(desc_slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[desc_ptr],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0x104),
+                },
+                mat_key,
+                mat_row,
+                &[codec_const],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(desc_slot),
+                    byte_offset: 0,
+                },
+                store64_key,
+                store64_row,
+                &store_ptr_ops,
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(desc_slot),
+                    byte_offset: 8,
+                },
+                store64_key,
+                store64_row,
+                &store_codec_ops,
+            ),
+        ],
+        terminator: SelectedTerminator::Jump {
+            instruction: mk(4, SelectedInstructionKind::Jump, jump_key, jump_row, &[]),
+            successor: selected_instructions::SelectedSuccessor {
+                block: SelectedBlockId(1),
+                role: selected_instructions::SelectedSuccessorRole::Semantic,
+                source_target: BlockId::new(2).unwrap(),
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                structural_case: None,
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                work: Vec::new(),
+            },
+        },
+    };
+
+    // Block 1: reload `(ptr, codec)` from `desc_slot` across block boundary, execute
+    // LoadEncodedScalar and StoreEncodedScalar.
+    let block1 = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: vec![
+            mk(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[desc_ptr, loaded_ptr],
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[desc_ptr, loaded_codec],
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::LoadEncodedScalar,
+                load_enc_key,
+                load_enc_row,
+                &[loaded_ptr, loaded_codec, c0, c1, c2, loaded_val],
+            ),
+            mk(
+                8,
+                SelectedInstructionKind::StoreEncodedScalar,
+                store_enc_key,
+                store_enc_row,
+                &[loaded_ptr, loaded_codec, loaded_val, c3, c4, c5],
+            ),
+        ],
+        terminator: SelectedTerminator::Return {
+            instruction: mk(
+                9,
+                SelectedInstructionKind::ReturnUnit,
+                ret_key,
+                ret_row,
+                &[],
+            ),
+            psi_return_edge: EdgeId::new(2).unwrap(),
+        },
+    };
+
+    let mut vregs = vec![
+        VirtualRegister {
+            id: target_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: desc_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: codec_const,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(1),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: loaded_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(5),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: loaded_codec,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c0,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(7),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c1,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(7),
+                operand: 3,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c2,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(7),
+                operand: 4,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: loaded_val,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(7),
+                operand: 5,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c3,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(8),
+                operand: 3,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c4,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(8),
+                operand: 4,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: c5,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(8),
+                operand: 5,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    vregs.extend(extra_vregs);
+
+    let mut func = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: desc_slot,
+            byte_size: 16,
+            alignment: 8,
+        }],
+        vregs,
+        Vec::new(),
+        SelectedInstructionId(9),
+        ret_key,
+    );
+    func.blocks = SelectedBlocks::from(vec![block0, block1]);
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let all_kinds: Vec<_> = func
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter().map(|i| i.kind))
+        .collect();
+    assert!(
+        !all_kinds.iter().any(|k| matches!(
+            k,
+            SelectedInstructionKind::LoadEncodedScalar
+                | SelectedInstructionKind::StoreEncodedScalar
+        )),
+        "expected cross-block LoadEncodedScalar/StoreEncodedScalar to specialize to direct Load32/SignExtendI32/Store(4), got {all_kinds:?}"
+    );
+    assert_eq!(
+        all_kinds,
+        vec![
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+        ],
+        "expected cross-block descriptor load/store to collapse to direct Load32 + Store(4)"
+    );
+}
