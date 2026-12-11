@@ -54,9 +54,7 @@ public data Elf64Image {
 
 public machine reset_elf64(
     img: @mutable Elf64Image
-)
-    terminates?
-{
+) {
     let lim: u64 = img.dirty_end;
     img.len = 0;
     img.ok = false;
@@ -66,9 +64,7 @@ public machine reset_elf64(
         img: @mutable Elf64Image,
         i: u64,
         lim: u64
-    )
-        terminates?
-    {
+    ) {
         transition i < lim && i <= 65760 {
             true -> step32(img, i, lim),
             _ -> {
@@ -81,7 +77,7 @@ public machine reset_elf64(
         lim: u64
     )
         requires i <= 65760
-        terminates?
+        terminates by 65760 - i
     {
         img.bytes[i] = 0;
         img.bytes[i + 1] = 0;
@@ -129,7 +125,6 @@ machine put_u8(
     v: u8
 )
     requires pos < 65792
-    terminates?
 {
     img.bytes[pos] = v;
 }
@@ -140,7 +135,6 @@ machine put_u16(
     v: u16
 )
     requires pos < 65791
-    terminates?
 {
     img.bytes[pos] = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
@@ -152,7 +146,6 @@ machine put_u32(
     v: u32
 )
     requires pos < 65789
-    terminates?
 {
     img.bytes[pos] = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
@@ -166,7 +159,6 @@ machine put_u64(
     v: u64
 )
     requires pos < 65785
-    terminates?
 {
     put_u32(img, pos, (v & 4294967295) as u32);
     put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
@@ -175,9 +167,7 @@ machine put_u64(
 machine write_elf_headers(
     img: @mutable Elf64Image,
     total_len: u64
-)
-    terminates?
-{
+) {
     // e_ident: 7F 'E' 'L' 'F', ELFCLASS64 (2), ELFDATA2LSB (1), EV_CURRENT (1)
     put_u8(img, 0, 127);
     put_u8(img, 1, 69);
@@ -211,9 +201,7 @@ machine write_start_and_code(
     img: @mutable Elf64Image,
     out: @|obuf|::OutputBuffer,
     main_off: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition out.ok && out.len <= |emit|::OUT_BUF_CAP && main_off < out.len {
         true -> do_write(img, out, main_off),
         _ -> false
@@ -224,7 +212,6 @@ machine write_start_and_code(
         main_off: u64
     ) -> bool
         requires out.len <= |emit|::OUT_BUF_CAP, main_off < out.len
-        terminates?
     {
         // 14-byte `_start` at offset 120 (0x78):
         //   0..5:   E8 <rel32>        call main (target = 14 + main_off, next_pc = 5 => rel = 9 + main_off)
@@ -247,8 +234,8 @@ machine write_start_and_code(
         out: @|obuf|::OutputBuffer,
         i: u64
     )
-        requires out.len <= |emit|::OUT_BUF_CAP
-        terminates?
+        requires out.len <= |emit|::OUT_BUF_CAP, i <= |emit|::OUT_BUF_CAP
+        terminates by |emit|::OUT_BUF_CAP - i
     {
         transition {
             i <= 65520 && i + 16 <= out.len -> step16(img, out, i),
@@ -263,7 +250,6 @@ machine write_start_and_code(
         i: u64
     )
         requires out.len <= |emit|::OUT_BUF_CAP, i <= 65520
-        terminates?
     {
         img.bytes[134 + i] = out.bytes[i];
         img.bytes[134 + i + 1] = out.bytes[i + 1];
@@ -291,7 +277,6 @@ machine write_start_and_code(
         i: u64
     )
         requires out.len <= |emit|::OUT_BUF_CAP, i < |emit|::OUT_BUF_CAP
-        terminates?
     {
         img.bytes[134 + i] = out.bytes[i];
         transition {
@@ -306,9 +291,7 @@ machine write_start_and_code(
 // fixup count).
 public machine static_code_has_no_external_relocs(
     out: @|obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition out.has_iat_fixup == 0 && out.has_dll_import == 0 && out.dll_imp_mask == 0 && out.fixup_count <= |emit|::OUT_MAX_FIXUPS {
         true -> scan(out, 0),
         _ -> false
@@ -317,8 +300,8 @@ public machine static_code_has_no_external_relocs(
         out: @|obuf|::OutputBuffer,
         i: u64
     ) -> bool
-        requires out.fixup_count <= |emit|::OUT_MAX_FIXUPS
-        terminates?
+        requires out.fixup_count <= |emit|::OUT_MAX_FIXUPS, i <= out.fixup_count
+        terminates by out.fixup_count - i
     {
         transition i < out.fixup_count {
             true -> check(out, i),
@@ -330,7 +313,6 @@ public machine static_code_has_no_external_relocs(
         i: u64
     ) -> bool
         requires out.fixup_count <= |emit|::OUT_MAX_FIXUPS, i < out.fixup_count
-        terminates?
     {
         let kind: u8 = out.fixups[i].kind;
         transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS || kind == |emit|::FIXUP_DLL_IMPORT || kind == |obuf|::FIXUP_ELF_IMPORT {
@@ -344,9 +326,7 @@ public machine emit_elf64(
     out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     img: @mutable Elf64Image
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_elf64(img);
     transition out.ok && static_code_has_no_external_relocs(out) && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
@@ -358,7 +338,6 @@ public machine emit_elf64(
         img: @mutable Elf64Image
     ) -> bool
         requires out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS
-        terminates?
     {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], img),
@@ -371,7 +350,6 @@ public machine emit_elf64(
         img: @mutable Elf64Image
     ) -> bool
         requires out.len <= |emit|::OUT_BUF_CAP
-        terminates?
     {
         let total: u64 = 134 + out.len;
         img.dirty_end = total;
@@ -384,9 +362,7 @@ public machine emit_elf64(
     machine mark_ok(
         img: @mutable Elf64Image,
         total: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         img.len = total;
         img.ok = true;
         true
@@ -399,17 +375,13 @@ public const ELF_PT_LOAD_ALIGN_64K: u64 = 65536; // 0x10000
 
 public machine validate_elf_load_align_64k(
     p_align: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     p_align >= ELF_PT_LOAD_ALIGN_64K && ((p_align & (p_align - 1)) == 0)
 }
 
 public machine validate_elf_pt_interp(
     interp: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let want_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
     transition interp.length == 27 {
         true -> walk(interp, @want_x64[..], 0),
@@ -420,8 +392,8 @@ public machine validate_elf_pt_interp(
         b: @[u8],
         i: u64
     ) -> bool
-        requires a.length == 27, b.length == 27
-        terminates?
+        requires a.length == 27, b.length == 27, i <= 27
+        terminates by 27 - i
     {
         transition i < 27 {
             true -> step(a, b, i),
@@ -434,7 +406,6 @@ public machine validate_elf_pt_interp(
         i: u64
     ) -> bool
         requires a.length == 27, b.length == 27, i < 27
-        terminates?
     {
         transition a[i] == b[i] {
             true -> walk(a, b, i + 1),
@@ -458,9 +429,7 @@ public data Elf64DynamicLayout [copy] {
 public machine compute_elf64_dynamic_layout(
     code_len: u64,
     rdata_len: u64
-) -> Elf64DynamicLayout
-    terminates?
-{
+) -> Elf64DynamicLayout {
     transition code_len > 0 && code_len <= 67108864 && rdata_len <= 67108864 {
         true -> build_e(code_len, rdata_len),
         _ -> Elf64DynamicLayout {
@@ -478,7 +447,6 @@ public machine compute_elf64_dynamic_layout(
         rdata_len: u64
     ) -> Elf64DynamicLayout
         requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864
-        terminates?
     {
         // ELF64 header (64) + 2 Phdrs (112) + _start (14) = 190 bytes before code
         let text_sz: u64 = 190 + code_len;
@@ -515,9 +483,7 @@ public machine emit_elf64_dynamic(
     rdata_len: u64,
     img: @mutable |slab|::ImageView,
     img_bytes: @mutable [u8]
-) -> Elf64DynamicLayout
-    terminates?
-{
+) -> Elf64DynamicLayout {
     let lay: Elf64DynamicLayout = compute_elf64_dynamic_layout(code_len, rdata_len);
     transition lay.ok && code_len <= 67108864 && code_len <= code.length && rdata_len <= rdata.length && main_off < code_len && lay.total_file_bytes <= img.cap
             && lay.total_file_bytes <= img_bytes.length {
@@ -526,9 +492,7 @@ public machine emit_elf64_dynamic(
     }
     machine fail_e(
         img: @mutable |slab|::ImageView
-    ) -> Elf64DynamicLayout
-        terminates?
-    {
+    ) -> Elf64DynamicLayout {
         img.ok = false;
         img.len = 0;
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
@@ -553,7 +517,6 @@ public machine emit_elf64_dynamic(
         b: @mutable [u8]
     ) -> Elf64DynamicLayout
         requires main_off <= 67108864
-        terminates?
     {
         let phnum: u16 = match lay.rdata_size > 0 {
             true -> 2,
@@ -610,9 +573,7 @@ public machine emit_elf64_dynamic(
     machine finish_e(
         lay: Elf64DynamicLayout,
         img: @mutable |slab|::ImageView
-    ) -> Elf64DynamicLayout
-        terminates?
-    {
+    ) -> Elf64DynamicLayout {
         img.len = lay.total_file_bytes;
         img.ok = true;
         lay
@@ -630,9 +591,7 @@ public machine emit_elf64_debug(
     lm: @|ud|::LineMapTable,
     src_name: @[u8],
     img: @mutable Elf64Image
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_elf64(img);
     transition out.ok && static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 57344 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
@@ -648,7 +607,6 @@ public machine emit_elf64_debug(
         img: @mutable Elf64Image
     ) -> bool
         requires out.len <= 57344, did < |arena|::MAX_DECLS
-        terminates?
     {
         transition out.decl_emitted[did] == 1 {
             true -> build_dbg(out, out.decl_offsets[did], ut, lm, src_name, img),
@@ -665,7 +623,6 @@ public machine emit_elf64_debug(
         img: @mutable Elf64Image
     ) -> bool
         requires out.len <= 57344
-        terminates?
     {
         let code_end: u64 = 134 + out.len;
         let eh_off: u64 = ((code_end + 7) / 8) * 8;
@@ -687,7 +644,6 @@ public machine emit_elf64_debug(
         eh_len: u64
     ) -> bool
         requires out.len <= 57344, eh_off <= 65000, eh_len <= 8192, eh_off + eh_len <= 65000
-        terminates?
     {
         let dl_off: u64 = eh_off + eh_len;
         let dl_len: u64 = |ud|::write_dwarf_debug_line(lm, 4194438, src_name, @mutable img.bytes[..], dl_off, 65300);
@@ -707,7 +663,6 @@ public machine emit_elf64_debug(
         dl_len: u64
     ) -> bool
         requires out.len <= 57344, eh_off <= 65000, eh_len <= 8192, dl_off <= 65000, dl_len <= 8192, dl_off + dl_len <= 65300
-        terminates?
     {
         let str_off: u64 = dl_off + dl_len;
         let sh_off: u64 = ((str_off + 39 + 7) / 8) * 8;
@@ -730,7 +685,6 @@ public machine emit_elf64_debug(
         total: u64
     ) -> bool
         requires code_len <= 57344, eh_off <= 65000, eh_len <= 8192, str_off <= 65753, sh_off <= 65472, total <= 65792
-        terminates?
     {
         img.dirty_end = total;
         let load_sz: u64 = eh_off + eh_len;
@@ -774,7 +728,6 @@ public machine emit_elf64_debug(
         sh_align: u64
     )
         requires pos <= 65728
-        terminates?
     {
         put_u32(img, pos, sh_name);
         put_u32(img, pos + 4, sh_type);
@@ -789,9 +742,7 @@ public machine emit_elf64_debug(
         img: @mutable Elf64Image,
         dst: u64,
         s: @[u8]
-    )
-        terminates?
-    {
+    ) {
         walk(img, dst, s, 0);
         machine walk(
             img: @mutable Elf64Image,
@@ -799,7 +750,8 @@ public machine emit_elf64_debug(
             s: @[u8],
             i: u64
         )
-            terminates?
+            requires i <= s.length
+            terminates by s.length - i
         {
             transition i < s.length && dst < 65792 && i < 65792 - dst {
                 true -> step(img, dst, s, i),
@@ -814,7 +766,6 @@ public machine emit_elf64_debug(
             i: u64
         )
             requires i < s.length, dst < 65792, i < 65792 - dst
-            terminates?
         {
             img.bytes[dst + i] = s[i];
             transition {
@@ -900,9 +851,7 @@ public machine elf_link_spec_init(
     is_shared: bool,
     is_arm64: bool,
     spec: @mutable ElfLinkSpec
-)
-    terminates?
-{
+) {
     spec.is_shared = is_shared;
     spec.is_arm64 = is_arm64;
     spec.needed_count = 0;
@@ -917,9 +866,7 @@ public machine elf_link_spec_init(
 machine elf_pool_append(
     spec: @mutable ElfLinkSpec,
     s: @[u8]
-) -> u16
-    terminates?
-{
+) -> u16 {
     let cur: u64 = spec.pool_len as u64;
     transition s.length > 0 && s.length <= 255 && cur <= ELF_POOL_CAP && s.length <= ELF_POOL_CAP - cur {
         true -> do_app(spec, s, cur, 0),
@@ -931,8 +878,8 @@ machine elf_pool_append(
         base: u64,
         i: u64
     ) -> u16
-        requires base <= ELF_POOL_CAP, s.length <= 255, s.length <= ELF_POOL_CAP - base
-        terminates?
+        requires base <= ELF_POOL_CAP, s.length <= 255, s.length <= ELF_POOL_CAP - base, i <= s.length
+        terminates by s.length - i
     {
         transition i < s.length {
             true -> step(spec, s, base, i),
@@ -946,7 +893,6 @@ machine elf_pool_append(
         i: u64
     ) -> u16
         requires base <= ELF_POOL_CAP, s.length <= 255, s.length <= ELF_POOL_CAP - base, i < s.length
-        terminates?
     {
         spec.pool[base + i] = s[i];
         transition {
@@ -959,7 +905,6 @@ machine elf_pool_append(
         slen: u64
     ) -> u16
         requires base <= ELF_POOL_CAP, slen <= ELF_POOL_CAP - base
-        terminates?
     {
         spec.pool_len = (base + slen) as u16;
         base as u16
@@ -969,9 +914,7 @@ machine elf_pool_append(
 public machine elf_link_set_soname(
     spec: @mutable ElfLinkSpec,
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let off: u16 = elf_pool_append(spec, name);
     transition off != 65535 && name.length <= 255 {
         true -> set_it(spec, off, name.length as u16),
@@ -981,9 +924,7 @@ public machine elf_link_set_soname(
         spec: @mutable ElfLinkSpec,
         off: u16,
         nlen: u16
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         spec.soname_off = off;
         spec.soname_len = nlen;
         true
@@ -993,9 +934,7 @@ public machine elf_link_set_soname(
 public machine elf_link_add_needed(
     spec: @mutable ElfLinkSpec,
     lib: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = spec.needed_count as u64;
     transition idx < ELF_MAX_NEEDED && lib.length > 0 && lib.length <= 255 {
         true -> do_add(spec, idx, lib),
@@ -1007,7 +946,6 @@ public machine elf_link_add_needed(
         lib: @[u8]
     ) -> bool
         requires idx < ELF_MAX_NEEDED, lib.length <= 255
-        terminates?
     {
         let off: u16 = elf_pool_append(spec, lib);
         transition off != 65535 {
@@ -1022,7 +960,6 @@ public machine elf_link_add_needed(
         llen: u16
     ) -> bool
         requires idx < ELF_MAX_NEEDED
-        terminates?
     {
         spec.needed_off[idx] = off;
         spec.needed_len[idx] = llen;
@@ -1035,9 +972,7 @@ public machine elf_link_add_import(
     spec: @mutable ElfLinkSpec,
     sym: @[u8],
     ver: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let idx: u64 = spec.import_count as u64;
     transition idx < ELF_MAX_IMPORTS && sym.length > 0 && sym.length <= 255 && ver.length <= 255 {
         true -> do_add(spec, idx, sym, ver),
@@ -1050,7 +985,6 @@ public machine elf_link_add_import(
         ver: @[u8]
     ) -> u8
         requires idx < ELF_MAX_IMPORTS, sym.length <= 255, ver.length <= 255
-        terminates?
     {
         let soff: u16 = elf_pool_append(spec, sym);
         let voff: u16 = match ver.length > 0 {
@@ -1072,7 +1006,6 @@ public machine elf_link_add_import(
         vlen: u16
     ) -> u8
         requires idx < ELF_MAX_IMPORTS
-        terminates?
     {
         spec.imp_name_off[idx] = soff;
         spec.imp_name_len[idx] = slen;
@@ -1095,9 +1028,7 @@ public machine bind_versioned_import(
     object: @[u8],
     symbol: @[u8],
     version: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let count: u64 = bindings.spec.import_count as u64;
     transition decl > 0 && decl < |arena|::MAX_DECLS && count < ELF_MAX_IMPORTS && object.length > 0 && symbol.length > 0 && version.length > 0
             && literal_bytes(object, 0) && literal_bytes(symbol, 0) && literal_bytes(version, 0) {
@@ -1108,7 +1039,8 @@ public machine bind_versioned_import(
         bytes: @[u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= bytes.length
+        terminates by bytes.length - i
     {
         transition {
             bytes.length > 255 -> false,
@@ -1126,7 +1058,6 @@ public machine bind_versioned_import(
         version: @[u8]
     ) -> bool
         requires count < ELF_MAX_IMPORTS
-        terminates?
     {
         let object_ok: bool = match count == 0 {
             true -> elf_link_add_needed(@mutable bindings.spec, object),
@@ -1154,7 +1085,8 @@ public machine bind_versioned_import(
         value: @[u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= len
+        terminates by len - i
     {
         transition {
             len != value.length || begin > pool.length || len > pool.length - begin -> false,
@@ -1176,7 +1108,8 @@ public machine collect_elf_import_patches(
     program: @|pops|::ProgramArena,
     fixup_index: u64
 ) -> ElfImportPatchResult
-    terminates?
+    requires fixup_index <= |obuf|::OUT_MAX_FIXUPS
+    terminates by |obuf|::OUT_MAX_FIXUPS - fixup_index
 {
     transition {
         out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 },
@@ -1190,7 +1123,6 @@ public machine collect_elf_import_patches(
         fixup_index: u64
     ) -> ElfImportPatchResult
         requires fixup_index < |obuf|::OUT_MAX_FIXUPS
-        terminates?
     {
         let fixup: |obuf|::Fixup = out.fixups[fixup_index];
         let offset: u64 = fixup.patch_pos as u64;
@@ -1221,9 +1153,7 @@ public machine collect_elf_import_patches(
     machine is_emitted(
         out: @|obuf|::OutputBuffer,
         decl: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         decl < |arena|::MAX_DECLS && out.decl_emitted[decl] == 1
     }
     machine find_import(
@@ -1231,7 +1161,8 @@ public machine collect_elf_import_patches(
         decl: u64,
         i: u64
     ) -> u8
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (bindings.spec.import_count as u64) && i < ELF_MAX_IMPORTS {
             true ->
@@ -1248,9 +1179,7 @@ public machine elf_link_add_export(
     spec: @mutable ElfLinkSpec,
     sym: @[u8],
     code_off: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = spec.export_count as u64;
     transition idx < ELF_MAX_EXPORTS && sym.length > 0 && sym.length <= 255 {
         true -> do_add(spec, idx, sym, code_off),
@@ -1263,7 +1192,6 @@ public machine elf_link_add_export(
         code_off: u32
     ) -> bool
         requires idx < ELF_MAX_EXPORTS, sym.length <= 255
-        terminates?
     {
         let off: u16 = elf_pool_append(spec, sym);
         transition off != 65535 {
@@ -1279,7 +1207,6 @@ public machine elf_link_add_export(
         code_off: u32
     ) -> bool
         requires idx < ELF_MAX_EXPORTS
-        terminates?
     {
         spec.exp_name_off[idx] = off;
         spec.exp_name_len[idx] = slen;
@@ -1293,9 +1220,7 @@ public machine elf_link_add_call_patch(
     spec: @mutable ElfLinkSpec,
     code_off: u32,
     imp_idx: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = spec.call_patch_count as u64;
     transition idx < ELF_MAX_PATCHES && imp_idx < spec.import_count {
         true -> store(spec, idx, code_off, imp_idx),
@@ -1308,7 +1233,6 @@ public machine elf_link_add_call_patch(
         imp_idx: u8
     ) -> bool
         requires idx < ELF_MAX_PATCHES
-        terminates?
     {
         spec.call_code_off[idx] = code_off;
         spec.call_imp_idx[idx] = imp_idx;
@@ -1322,9 +1246,7 @@ public machine elf_sysv_hash(
     buf: @[u8],
     off: u64,
     len: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition off <= buf.length && len <= buf.length - off {
         true -> walk(buf, off, len, 0, 0),
         _ -> 0
@@ -1336,8 +1258,8 @@ public machine elf_sysv_hash(
         i: u64,
         h: u32
     ) -> u32
-        requires off <= buf.length, len <= buf.length - off
-        terminates?
+        requires off <= buf.length, len <= buf.length - off, i <= len
+        terminates by len - i
     {
         transition i < len {
             true -> step(buf, off, len, i, h),
@@ -1352,7 +1274,6 @@ public machine elf_sysv_hash(
         h: u32
     ) -> u32
         requires off <= buf.length, len <= buf.length - off, i < len
-        terminates?
     {
         let c: u32 = buf[off + i] as u32;
         let hw: u32 in |numeric_policy|::Wrapping = ((h as + |numeric_policy|::Wrapping) << 4) + (c as + |numeric_policy|::Wrapping);
@@ -1374,9 +1295,7 @@ public machine elf_gnu_hash(
     buf: @[u8],
     off: u64,
     len: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition off <= buf.length && len <= buf.length - off {
         true -> walk(buf, off, len, 0, 5381),
         _ -> 5381
@@ -1388,8 +1307,8 @@ public machine elf_gnu_hash(
         i: u64,
         h: u32
     ) -> u32
-        requires off <= buf.length, len <= buf.length - off
-        terminates?
+        requires off <= buf.length, len <= buf.length - off, i <= len
+        terminates by len - i
     {
         transition i < len {
             true -> step(buf, off, len, i, h),
@@ -1404,7 +1323,6 @@ public machine elf_gnu_hash(
         h: u32
     ) -> u32
         requires off <= buf.length, len <= buf.length - off, i < len
-        terminates?
     {
         let c: u32 = buf[off + i] as u32;
         let hw: u32 in |numeric_policy|::Wrapping = ((h as + |numeric_policy|::Wrapping) << 5) + (h as + |numeric_policy|::Wrapping) + (c as + |numeric_policy|::Wrapping);
@@ -1418,7 +1336,6 @@ machine elf_align8(
     v: u64
 ) -> u64
     ensures result <= 67108872
-    terminates?
 {
     let rem: u64 = v & 7;
     match v <= 67108864 {
@@ -1435,7 +1352,6 @@ machine elf_align16(
     v: u64
 ) -> u64
     ensures result <= 67108880
-    terminates?
 {
     let rem: u64 = v & 15;
     match v <= 67108864 {
@@ -1452,7 +1368,6 @@ machine elf_align4096(
     v: u64
 ) -> u64
     ensures result <= 67112960
-    terminates?
 {
     let rem: u64 = v & 4095;
     match v <= 67108864 {
@@ -1466,9 +1381,7 @@ machine elf_align4096(
 }
 
 machine elf_fail_linked_layout(
-) -> Elf64LinkedLayout
-    terminates?
-{
+) -> Elf64LinkedLayout {
     Elf64LinkedLayout {
         base_vaddr: 0,
         entry_vaddr: 0,
@@ -1508,9 +1421,7 @@ machine elf_fail_linked_layout(
 public machine compute_elf64_linked_layout(
     spec: @ElfLinkSpec,
     code_len: u64
-) -> Elf64LinkedLayout
-    terminates?
-{
+) -> Elf64LinkedLayout {
     let nc: u64 = spec.needed_count as u64;
     let ic: u64 = spec.import_count as u64;
     let ec: u64 = spec.export_count as u64;
@@ -1526,7 +1437,6 @@ public machine compute_elf64_linked_layout(
         ec: u64
     ) -> Elf64LinkedLayout
         requires code_len <= 49152, nc <= ELF_MAX_NEEDED, ic <= ELF_MAX_IMPORTS, ec <= ELF_MAX_EXPORTS
-        terminates?
     {
         let base_v: u64 = match spec.is_shared {
             true -> 0,
@@ -1687,7 +1597,8 @@ public machine compute_elf64_linked_layout(
         spec: @ElfLinkSpec,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
             true -> chk_v(spec, i),
@@ -1699,7 +1610,6 @@ public machine compute_elf64_linked_layout(
         i: u64
     ) -> bool
         requires i < ELF_MAX_IMPORTS
-        terminates?
     {
         transition spec.imp_ver_len[i] > 0 {
             true -> true,
@@ -1709,9 +1619,7 @@ public machine compute_elf64_linked_layout(
     machine calc_dynstr_len(
         spec: @ElfLinkSpec,
         has_v: bool
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let base_s: u64 = 1 + match spec.is_shared && spec.soname_len > 0 {
             true -> (spec.soname_len as u64) + 1,
             _ -> 0
@@ -1734,7 +1642,8 @@ public machine compute_elf64_linked_layout(
         i: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires i <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - i
     {
         transition i < (spec.needed_count as u64) && i < ELF_MAX_NEEDED && acc <= 65536 {
             true -> sum_needed(spec, i + 1, acc + (spec.needed_len[i] as u64) + 1),
@@ -1746,7 +1655,8 @@ public machine compute_elf64_linked_layout(
         i: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS && acc <= 65536 {
             true -> sum_imp(spec, i + 1, acc + (spec.imp_name_len[i] as u64) + 1),
@@ -1758,7 +1668,8 @@ public machine compute_elf64_linked_layout(
         i: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires i <= ELF_MAX_EXPORTS
+        terminates by ELF_MAX_EXPORTS - i
     {
         transition i < (spec.export_count as u64) && i < ELF_MAX_EXPORTS && acc <= 65536 {
             true -> sum_exp(spec, i + 1, acc + (spec.exp_name_len[i] as u64) + 1),
@@ -1769,7 +1680,8 @@ public machine compute_elf64_linked_layout(
         spec: @ElfLinkSpec,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
             true -> step_fv(spec, i),
@@ -1781,7 +1693,6 @@ public machine compute_elf64_linked_layout(
         i: u64
     ) -> u64
         requires i < ELF_MAX_IMPORTS
-        terminates?
     {
         transition spec.imp_ver_len[i] > 0 {
             true -> spec.imp_ver_len[i] as u64,
@@ -1797,9 +1708,7 @@ machine copy_pool_to_img(
     img: @mutable |slab|::ImageView,
     b: @mutable [u8],
     dst: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let po: u64 = p_off as u64;
     let pl: u64 = p_len as u64;
     transition dst <= 67108864 && po <= ELF_POOL_CAP && pl <= ELF_POOL_CAP && po + pl <= ELF_POOL_CAP {
@@ -1815,8 +1724,8 @@ machine copy_pool_to_img(
         dst: u64,
         i: u64
     ) -> bool
-        requires dst <= 67108864, po <= ELF_POOL_CAP, pl <= ELF_POOL_CAP
-        terminates?
+        requires dst <= 67108864, po <= ELF_POOL_CAP, pl <= ELF_POOL_CAP, i <= pl
+        terminates by pl - i
     {
         transition i < pl && po + i < ELF_POOL_CAP {
             true -> step(spec, po, pl, img, b, dst, i),
@@ -1833,7 +1742,6 @@ machine copy_pool_to_img(
         i: u64
     ) -> bool
         requires dst <= 67108864, po <= ELF_POOL_CAP, pl <= ELF_POOL_CAP, i < pl, po + i < ELF_POOL_CAP
-        terminates?
     {
         let ok: bool = |slab|::img_view_put_u8(img, b, dst + i, spec.pool[po + i]);
         transition ok {
@@ -1858,9 +1766,7 @@ public machine write_elf64_linked_metadata(
     lay: Elf64LinkedLayout,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let etype: u16 = match spec.is_shared {
         true -> 3,
         _ -> 2
@@ -1906,7 +1812,6 @@ public machine write_elf64_linked_metadata(
         palign: u64
     ) -> bool
         requires pos <= 1024
-        terminates?
     {
         |slab|::img_view_put_u32_le(img, b, pos, ptype) && |slab|::img_view_put_u32_le(img, b, pos + 4, pflags) && |slab|::img_view_put_u64_le(
             img,
@@ -1927,9 +1832,7 @@ public machine write_elf64_linked_metadata(
         p_align: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let meta_sz: u64 = lay.text_file_off;
         let ip_vaddr: u64 = match lay.base_vaddr <= 16777216 && lay.interp_off <= 65536 {
             true -> lay.base_vaddr + lay.interp_off,
@@ -1992,9 +1895,7 @@ public machine write_elf64_linked_metadata(
         lay: Elf64LinkedLayout,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let s_x64: [u8; 27] = "/lib64/ld-linux-x86-64.so.2";
         let s_a64: [u8; 26] = "/lib/ld-linux-aarch64.so.1";
         transition spec.is_shared {
@@ -2012,9 +1913,7 @@ public machine write_elf64_linked_metadata(
         lay: Elf64LinkedLayout,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable dc: ElfDynCursor;
         dc.str_cur = 1; // offset 0 in .dynstr is '\0'
         dc.bloom = 0;
@@ -2045,7 +1944,8 @@ public machine write_elf64_linked_metadata(
         dc: @mutable ElfDynCursor,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - i
     {
         transition i < (spec.needed_count as u64) && i < ELF_MAX_NEEDED {
             true -> step_n(spec, lay, img, b, dc, i),
@@ -2061,7 +1961,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> bool
         requires i < ELF_MAX_NEEDED
-        terminates?
     {
         let cur: u64 = dc.str_cur;
         let ok: bool = cur <= 65536 && lay.dynstr_off <= 65536 && copy_pool_to_img(spec, spec.needed_off[i], spec.needed_len[i], img, b, lay.dynstr_off + cur);
@@ -2085,7 +1984,6 @@ public machine write_elf64_linked_metadata(
         cur: u64
     ) -> bool
         requires cur <= 65536
-        terminates?
     {
         let ok: bool = lay.dynstr_off <= 65536 && copy_pool_to_img(spec, spec.soname_off, spec.soname_len, img, b, lay.dynstr_off + cur);
         dc.soname_off = (cur & 4294967295) as u32;
@@ -2101,7 +1999,8 @@ public machine write_elf64_linked_metadata(
         dc: @mutable ElfDynCursor,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
             true -> step_i(spec, lay, img, b, dc, i),
@@ -2117,7 +2016,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> bool
         requires i < ELF_MAX_IMPORTS
-        terminates?
     {
         let cur: u64 = dc.str_cur;
         let sym_idx: u64 = 1 + i;
@@ -2177,7 +2075,8 @@ public machine write_elf64_linked_metadata(
         dc: @mutable ElfDynCursor,
         j: u64
     ) -> bool
-        terminates?
+        requires j <= ELF_MAX_EXPORTS
+        terminates by ELF_MAX_EXPORTS - j
     {
         transition j < (spec.export_count as u64) && j < ELF_MAX_EXPORTS {
             true -> step_e(spec, lay, img, b, dc, j),
@@ -2193,9 +2092,7 @@ public machine write_elf64_linked_metadata(
         str_off: u32,
         sym_vaddr: u64,
         chain_val: u32
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ok1: bool = ds_pos <= 65536 && vs_pos <= 65536 && ch_pos <= 65536 && |slab|::img_view_put_u32_le(img, b, ds_pos, str_off) && |slab|::img_view_put_u8(
             img,
             b,
@@ -2218,7 +2115,6 @@ public machine write_elf64_linked_metadata(
         j: u64
     ) -> bool
         requires j < ELF_MAX_EXPORTS
-        terminates?
     {
         let cur: u64 = dc.str_cur;
         let sym_idx: u64 = 1 + (spec.import_count as u64) + j;
@@ -2278,7 +2174,6 @@ public machine write_elf64_linked_metadata(
         j: u64
     ) -> bool
         requires j < ELF_MAX_EXPORTS
-        terminates?
     {
         transition emit_one_export(spec, lay, img, b, dc, j) {
             true -> write_exports(spec, lay, img, b, dc, j + 1),
@@ -2292,9 +2187,7 @@ public machine write_elf64_linked_metadata(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8],
         dc: @mutable ElfDynCursor
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vi: u64 = find_first_ver(spec, 0);
         transition vi < ELF_MAX_IMPORTS {
             true -> do_vn(spec, lay, img, b, dc, vi),
@@ -2305,7 +2198,8 @@ public machine write_elf64_linked_metadata(
         spec: @ElfLinkSpec,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         transition i < (spec.import_count as u64) && i < ELF_MAX_IMPORTS {
             true -> chk_fv(spec, i),
@@ -2317,7 +2211,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> u64
         requires i < ELF_MAX_IMPORTS
-        terminates?
     {
         transition spec.imp_ver_len[i] > 0 {
             true -> i,
@@ -2333,7 +2226,6 @@ public machine write_elf64_linked_metadata(
         vi: u64
     ) -> bool
         requires vi < ELF_MAX_IMPORTS
-        terminates?
     {
         let cur: u64 = dc.str_cur;
         let vh: u32 = elf_sysv_hash(@spec.pool[..], spec.imp_ver_off[vi] as u64, spec.imp_ver_len[vi] as u64);
@@ -2374,9 +2266,7 @@ public machine write_elf64_linked_metadata(
         bloom: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let nsyms: u64 = 1 + (spec.import_count as u64) + (spec.export_count as u64);
         let symoff: u32 = (1 + (spec.import_count as u64)) as u32;
         let gh_b0: u32 = match spec.export_count > 0 {
@@ -2412,7 +2302,8 @@ public machine write_elf64_linked_metadata(
         b: @mutable [u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= 66
+        terminates by 66 - i
     {
         transition i < nsyms && i <= 65 && base <= 65536 {
             true -> step_sc(base, nsyms, img, b, i),
@@ -2427,7 +2318,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> bool
         requires i <= 65, base <= 65536
-        terminates?
     {
         let nxt: u32 = match i + 1 < nsyms {
             true -> (i + 1) as u32,
@@ -2445,9 +2335,7 @@ public machine write_elf64_linked_metadata(
         dc: @mutable ElfDynCursor,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let bv: u64 = match lay.base_vaddr <= 16777216 {
             true -> lay.base_vaddr,
             _ -> 0
@@ -2519,9 +2407,7 @@ public machine write_elf64_linked_metadata(
         lay: Elf64LinkedLayout,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |slab|::img_view_put_u64_le(img, b, lay.got_plt_off, lay.dynamic_vaddr) && write_got_slots(spec, lay, img, b, 0)
     }
     machine put_dyn(
@@ -2530,9 +2416,7 @@ public machine write_elf64_linked_metadata(
         dc: @mutable ElfDynCursor,
         tag: u64,
         val: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let p: u64 = dc.dyn_pos;
         let ok: bool = p <= 65536 && |slab|::img_view_put_u64_le(img, b, p, tag) && |slab|::img_view_put_u64_le(img, b, p + 8, val);
         dc.dyn_pos = match p <= 65536 {
@@ -2548,7 +2432,8 @@ public machine write_elf64_linked_metadata(
         b: @mutable [u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_NEEDED
+        terminates by ELF_MAX_NEEDED - i
     {
         transition i < (spec.needed_count as u64) && i < ELF_MAX_NEEDED {
             true -> step_dn(spec, dc, img, b, i),
@@ -2563,7 +2448,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> bool
         requires i < ELF_MAX_NEEDED
-        terminates?
     {
         let noff: u64 = dc.needed_off[i] as u64;
         transition put_dyn(img, b, dc, 1, noff) {
@@ -2578,7 +2462,8 @@ public machine write_elf64_linked_metadata(
         b: @mutable [u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         let gp_off: u64 = lay.got_plt_off;
         let pv: u64 = lay.plt_vaddr;
@@ -2597,7 +2482,6 @@ public machine write_elf64_linked_metadata(
         i: u64
     ) -> bool
         requires i < ELF_MAX_IMPORTS, gp_off <= 65536, pv <= 16777216
-        terminates?
     {
         let tgt: u64 = match spec.is_arm64 {
             true -> pv,
@@ -2618,9 +2502,7 @@ public machine emit_elf64_linked(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> Elf64LinkedLayout
-    terminates?
-{
+) -> Elf64LinkedLayout {
     let lay: Elf64LinkedLayout = compute_elf64_linked_layout(spec, code_len);
     let main_ok: bool = spec.is_shared || main_off < code_len;
     transition !spec.is_arm64 && lay.ok && main_ok && code_len <= code.length && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= b.length {
@@ -2629,9 +2511,7 @@ public machine emit_elf64_linked(
     }
     machine fail_l(
         img: @mutable |slab|::ImageView
-    ) -> Elf64LinkedLayout
-        terminates?
-    {
+    ) -> Elf64LinkedLayout {
         img.ok = false;
         img.len = 0;
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
@@ -2645,9 +2525,7 @@ public machine emit_elf64_linked(
         main_off: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> Elf64LinkedLayout
-        terminates?
-    {
+    ) -> Elf64LinkedLayout {
         let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
         let m_ok: bool = z_ok && write_elf64_linked_metadata(spec, lay, img, b);
         let s_ok: bool = m_ok && match spec.is_shared {
@@ -2668,9 +2546,7 @@ public machine emit_elf64_linked(
     machine finish_l(
         lay: Elf64LinkedLayout,
         img: @mutable |slab|::ImageView
-    ) -> Elf64LinkedLayout
-        terminates?
-    {
+    ) -> Elf64LinkedLayout {
         img.len = lay.total_file_bytes;
         img.ok = true;
         lay
@@ -2680,9 +2556,7 @@ public machine emit_elf64_linked(
         main_off: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let t: u64 = lay.text_file_off;
         let target_off: u64 = match lay.user_code_off <= 65536 && main_off <= 65536 {
             true -> lay.user_code_off + main_off,
@@ -2705,9 +2579,7 @@ public machine emit_elf64_linked(
         lay: Elf64LinkedLayout,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let p0: u64 = lay.plt_off;
         let p0_v: u64 = match lay.plt_vaddr <= 16777216 {
             true -> lay.plt_vaddr,
@@ -2746,7 +2618,8 @@ public machine emit_elf64_linked(
         b: @mutable [u8],
         i: u64
     ) -> bool
-        terminates?
+        requires i <= ELF_MAX_IMPORTS
+        terminates by ELF_MAX_IMPORTS - i
     {
         let po: u64 = lay.plt_off;
         let pv: u64 = lay.plt_vaddr;
@@ -2767,7 +2640,6 @@ public machine emit_elf64_linked(
         i: u64
     ) -> bool
         requires i < ELF_MAX_IMPORTS, po <= 65536, pv <= 16777216, gv0 <= 16777216
-        terminates?
     {
         let ep: u64 = po + (1 + i) * 16;
         let ev: u64 = pv + (1 + i) * 16;
@@ -2804,7 +2676,8 @@ public machine emit_elf64_linked(
         b: @mutable [u8],
         k: u64
     ) -> bool
-        terminates?
+        requires k <= ELF_MAX_PATCHES
+        terminates by ELF_MAX_PATCHES - k
     {
         transition k < (spec.call_patch_count as u64) && k < ELF_MAX_PATCHES {
             true -> step_cp(spec, lay, code, code_len, img, b, k),
@@ -2821,7 +2694,6 @@ public machine emit_elf64_linked(
         k: u64
     ) -> bool
         requires k < ELF_MAX_PATCHES
-        terminates?
     {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
@@ -2871,18 +2743,14 @@ public machine write_elf64_stream_header(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition code_len > 0 && code_len <= ELF64_MAX_STREAM_CODE && main_off < code_len && img.cap >= 134 && b.length >= 134 {
         true -> do_write(code_len, main_off, img, b),
         _ -> fail_h(img)
     }
     machine fail_h(
         img: @mutable |slab|::ImageView
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         img.ok = false;
         img.len = 0;
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
@@ -2895,7 +2763,6 @@ public machine write_elf64_stream_header(
         b: @mutable [u8]
     ) -> u64
         requires code_len <= ELF64_MAX_STREAM_CODE, main_off < code_len
-        terminates?
     {
         let total: u64 = 134 + code_len;
         let ok: bool = |slab|::img_view_zero_range(img, b, 0, 134) && |slab|::img_view_put_u8(img, b, 0, 127) && |slab|::img_view_put_u8(img, b, 1, 69)
