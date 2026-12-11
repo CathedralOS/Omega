@@ -1,0 +1,104 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/expression_table_copies/`.
+
+use expression_table_copies.omg as etc;
+
+public trait ExpressionTableCopiesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_contiguous_span_insertion_and_leaf_remap_skip()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_src: [u32; 0] = [];
+    let seg_a: [u32; 3] = [10u32, 20u32, 30u32];
+    let seg_b: [u32; 2] = [40u32, 50u32];
+    mutable pool: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // Empty fast path returns zero-length span without touching pool.
+    let r_empty: |etc|::SpanAppendResult = |etc|::insert_contiguous_u32_span(@empty_src[..], @mutable pool[..], 0u64);
+    // Two back-to-back contiguous spans fill pool[0..3] and pool[3..5].
+    let r_a: |etc|::SpanAppendResult = |etc|::insert_contiguous_u32_span(@seg_a[..], @mutable pool[..], r_empty.new_pool_len);
+    let r_b: |etc|::SpanAppendResult = |etc|::insert_contiguous_u32_span(@seg_b[..], @mutable pool[..], r_a.new_pool_len);
+    // Overflow fails closed without mutating pool.
+    let r_ov: |etc|::SpanAppendResult = |etc|::insert_contiguous_u32_span(@seg_b[..], @mutable pool[..], r_b.new_pool_len);
+
+    let p0: u32 = pool[0];
+    let p2: u32 = pool[2];
+    let p3: u32 = pool[3];
+    let p4: u32 = pool[4];
+
+    // Leaf fast-return classification & pattern component merging.
+    let skip_lit: bool = |etc|::node_skips_symbol_remap(|etc|::NODE_LEAF_LITERAL);
+    let skip_type: bool = |etc|::node_skips_symbol_remap(|etc|::NODE_TYPE_EXPRESSION);
+    let keep_call: bool = !|etc|::node_skips_symbol_remap(|etc|::NODE_CALL);
+    let keep_name: bool = !|etc|::node_skips_symbol_remap(|etc|::NODE_NAME);
+    let m_ff: u8 = |etc|::merged_pattern_component(|etc|::PATTERN_FIELDS, |etc|::PATTERN_FIELDS);
+    let m_fc: u8 = |etc|::merged_pattern_component(|etc|::PATTERN_FIELDS, |etc|::PATTERN_CASE);
+    let m_cf: u8 = |etc|::merged_pattern_component(|etc|::PATTERN_CASE, |etc|::PATTERN_FIELDS);
+
+    require_true(r_empty.ok && r_empty.span.len == 0u64 && r_empty.new_pool_len == 0u64 && r_a.ok && r_a.span.start == 0u64 && r_a.span.len == 3u64
+        && r_a.new_pool_len == 3u64 && r_b.ok && r_b.span.start == 3u64 && r_b.span.len == 2u64 && r_b.new_pool_len == 5u64 && !r_ov.ok && p0 == 10u32
+        && p2 == 30u32 && p3 == 40u32 && p4 == 50u32 && skip_lit && skip_type && keep_call && keep_name && m_ff == |etc|::PATTERN_FIELDS && m_fc == |etc|::PATTERN_CASE
+        && m_cf == |etc|::PATTERN_CASE);
+}
+
+machine test_correspondence_remap_and_capture_relocation()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Reverse correspondence lookup selects latest copy when an expression appears twice,
+    // and preserves unmapped handles unchanged.
+    let corr: [|etc|::CorrespondenceEntry; 3] = [
+        |etc|::CorrespondenceEntry { original: 5u32, copied: 105u32 },
+        |etc|::CorrespondenceEntry { original: 8u32, copied: 108u32 },
+        |etc|::CorrespondenceEntry { original: 5u32, copied: 205u32 }
+    ];
+    let hit_latest: u32 = |etc|::remap_copied_expression(@corr[..], 5u32);
+    let hit_single: u32 = |etc|::remap_copied_expression(@corr[..], 8u32);
+    let miss_keep: u32 = |etc|::remap_copied_expression(@corr[..], 99u32);
+
+    // Statement capture relocation rebinds matching StatementArgument rows only.
+    mutable caps: [|etc|::CaptureRecord; 3] = [
+        |etc|::CaptureRecord {
+            owner_kind: |etc|::CAPTURE_STMT_ARG,
+            owner_handle: 12u32,
+            position: 0u32
+        },
+        |etc|::CaptureRecord {
+            owner_kind: |etc|::CAPTURE_EXPR_ARG,
+            owner_handle: 12u32,
+            position: 1u32
+        },
+        |etc|::CaptureRecord {
+            owner_kind: |etc|::CAPTURE_STMT_ARG,
+            owner_handle: 12u32,
+            position: 2u32
+        }
+    ];
+    let rebound: u64 = |etc|::rebind_statement_captures(@mutable caps[..], 12u32, 77u32);
+    let c0: u32 = caps[0].owner_handle;
+    let c1: u32 = caps[1].owner_handle;
+    let c2: u32 = caps[2].owner_handle;
+
+    require_true(hit_latest == 205u32 && hit_single == 108u32 && miss_keep == 99u32 && rebound == 2u64 && c0 == 77u32 && c1 == 12u32 && c2 == 77u32);
+}

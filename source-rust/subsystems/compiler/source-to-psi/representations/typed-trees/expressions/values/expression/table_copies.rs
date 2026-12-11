@@ -109,27 +109,29 @@ impl ExpressionTable {
         let application = self.static_machine_application_mut(handle);
         application.lexical_owner = remapped(application.lexical_owner, symbols);
         self.remap_static_application_operands(handle, symbols);
-        let subject_expressions = self
-            .static_machine_application_bindings(handle)
-            .iter()
-            .filter_map(|binding| {
-                match &binding.value {
-                crate::source_state::static_applications::StaticMachineBindingValue::RuntimeValue {
-                    expression,
-                    ..
-                } if expression.is_valid() => Some(*expression),
-                _ => None,
+        if !self.static_machine_application_bindings(handle).is_empty() {
+            let subject_expressions = self
+                .static_machine_application_bindings(handle)
+                .iter()
+                .filter_map(|binding| {
+                    match &binding.value {
+                    crate::source_state::static_applications::StaticMachineBindingValue::RuntimeValue {
+                        expression,
+                        ..
+                    } if expression.is_valid() => Some(*expression),
+                    _ => None,
+                }
+                })
+                .collect::<Vec<_>>();
+            let mut bindings = self.static_machine_application_bindings(handle).to_vec();
+            for binding in &mut bindings {
+                self.remap_static_binding_symbols(binding, symbols.authored());
             }
-            })
-            .collect::<Vec<_>>();
-        let mut bindings = self.static_machine_application_bindings(handle).to_vec();
-        for binding in &mut bindings {
-            self.remap_static_binding_symbols(binding, symbols.authored());
-        }
-        self.static_machine_application_bindings_mut(handle)
-            .clone_from_slice(&bindings);
-        for expression in subject_expressions {
-            self.remap_symbols_in(expression, symbols);
+            self.static_machine_application_bindings_mut(handle)
+                .clone_from_slice(&bindings);
+            for expression in subject_expressions {
+                self.remap_symbols_in(expression, symbols);
+            }
         }
     }
 
@@ -144,33 +146,58 @@ impl ExpressionTable {
         }
         let origin = source.table(self);
         let declaration = origin.static_machine_application(application).clone();
-        let arguments = origin
+        let mut arguments = if origin
             .static_machine_application_arguments(application)
-            .to_vec();
-        let bindings = origin
+            .is_empty()
+        {
+            Vec::new()
+        } else {
+            origin
+                .static_machine_application_arguments(application)
+                .to_vec()
+        };
+        let mut bindings = if origin
             .static_machine_application_bindings(application)
-            .to_vec();
-        let selected = origin
+            .is_empty()
+        {
+            Vec::new()
+        } else {
+            origin
+                .static_machine_application_bindings(application)
+                .to_vec()
+        };
+        let mut selected = if origin
             .static_machine_application_selected_machines(application)
-            .to_vec();
-        let lifetimes = origin
+            .is_empty()
+        {
+            Vec::new()
+        } else {
+            origin
+                .static_machine_application_selected_machines(application)
+                .to_vec()
+        };
+        let lifetimes = if origin
             .static_machine_application_lifetimes(application)
-            .to_vec();
-        let arguments = arguments
-            .iter()
-            .map(|argument| match source {
+            .is_empty()
+        {
+            Vec::new()
+        } else {
+            origin
+                .static_machine_application_lifetimes(application)
+                .to_vec()
+        };
+        for argument in &mut arguments {
+            *argument = match source {
                 CopySource::Own => self.copy_static_argument_from_self(argument),
                 CopySource::Table(table) => self.copy_static_argument_from(table, argument),
-            })
-            .collect::<Vec<_>>();
-        let selected = selected
-            .iter()
-            .map(|argument| match source {
+            };
+        }
+        for argument in &mut selected {
+            *argument = match source {
                 CopySource::Own => self.copy_static_argument_from_self(argument),
                 CopySource::Table(table) => self.copy_static_argument_from(table, argument),
-            })
-            .collect::<Vec<_>>();
-        let mut bindings = bindings;
+            };
+        }
         for binding in &mut bindings {
             if let crate::source_state::static_applications::StaticMachineBindingValue::RuntimeValue {
                 expression,
@@ -208,23 +235,30 @@ impl ExpressionTable {
             declaration.target,
             &arguments,
         );
-        self.static_machine_application_mut(copy).lexical_owner = declaration.lexical_owner;
-        self.static_machine_application_mut(copy)
-            .source_record_receiver = declaration.source_record_receiver;
-        self.static_machine_application_mut(copy)
-            .binding_declaration = declaration.binding_declaration;
-        self.static_machine_application_mut(copy)
-            .conformance_selection = declaration.conformance_selection.map(|mut selection| {
-            selection.application = None;
-            selection
-        });
-        self.set_static_machine_application_bindings(copy, &bindings);
-        self.set_static_machine_application_selected_machines(copy, &selected);
-        self.set_static_machine_application_lifetimes(
-            copy,
-            declaration.lifetime_binding_declaration,
-            &lifetimes,
-        );
+        {
+            let copied_app = self.static_machine_application_mut(copy);
+            copied_app.lexical_owner = declaration.lexical_owner;
+            copied_app.source_record_receiver = declaration.source_record_receiver;
+            copied_app.binding_declaration = declaration.binding_declaration;
+            copied_app.conformance_selection =
+                declaration.conformance_selection.map(|mut selection| {
+                    selection.application = None;
+                    selection
+                });
+        }
+        if !bindings.is_empty() {
+            self.set_static_machine_application_bindings(copy, &bindings);
+        }
+        if !selected.is_empty() {
+            self.set_static_machine_application_selected_machines(copy, &selected);
+        }
+        if !lifetimes.is_empty() || declaration.lifetime_binding_declaration.is_valid() {
+            self.set_static_machine_application_lifetimes(
+                copy,
+                declaration.lifetime_binding_declaration,
+                &lifetimes,
+            );
+        }
         copy
     }
 
@@ -328,15 +362,23 @@ impl ExpressionTable {
             }
         }
 
-        let mut tests = self.executable_domain_tests(root).to_vec();
-        for test in &mut tests {
-            self.remap_symbols_in_inner(test.subject, symbols, visited);
-            test.domain = remapped(test.domain, symbols);
-        }
-        if !tests.is_empty() {
+        if !self.executable_domain_tests(root).is_empty() {
+            let mut tests = self.executable_domain_tests(root).to_vec();
+            for test in &mut tests {
+                self.remap_symbols_in_inner(test.subject, symbols, visited);
+                test.domain = remapped(test.domain, symbols);
+            }
             self.replace_executable_domain_tests(root, tests);
         }
 
+        if matches!(
+            self.expression(root),
+            ExpressionNode::SavedSubject(_)
+                | ExpressionNode::TypeExpression(_)
+                | crate::source_state::spelled_literal_expression_pattern!()
+        ) {
+            return;
+        }
         let node = self.expression(root).clone();
         match node {
             // `remap_statement_symbols` remaps the block's statements.
@@ -347,28 +389,34 @@ impl ExpressionTable {
                 for subject in self.match_subject_values(dispatch).collect::<Vec<_>>() {
                     self.remap_symbols_in_inner(subject, symbols, visited);
                 }
-                let arms = self.match_arms(dispatch.arms).to_vec();
-                for arm in arms {
-                    for pattern in self.match_row_dependencies(&arm).collect::<Vec<_>>() {
-                        self.remap_symbols_in_inner(pattern, symbols, visited);
-                    }
-                    for component in self.match_patterns(arm.patterns).to_vec() {
-                        if let MatchPattern::Destructure(pattern) = component {
-                            for position in 0..pattern.fields.count() {
-                                let field =
-                                    self.match_field_mut(pattern.fields.handle_at(position));
-                                field.field_symbol = remapped(field.field_symbol, symbols);
+                if !dispatch.arms.is_empty() {
+                    let arms = self.match_arms(dispatch.arms).to_vec();
+                    for arm in arms {
+                        for pattern in self.match_row_dependencies(&arm).collect::<Vec<_>>() {
+                            self.remap_symbols_in_inner(pattern, symbols, visited);
+                        }
+                        if !arm.patterns.is_empty() {
+                            for component in self.match_patterns(arm.patterns).to_vec() {
+                                if let MatchPattern::Destructure(pattern) = component {
+                                    for position in 0..pattern.fields.count() {
+                                        let field = self
+                                            .match_field_mut(pattern.fields.handle_at(position));
+                                        field.field_symbol = remapped(field.field_symbol, symbols);
+                                    }
+                                }
                             }
                         }
+                        self.remap_symbols_in_inner(arm.value, symbols, visited);
                     }
-                    self.remap_symbols_in_inner(arm.value, symbols, visited);
                 }
             }
             ExpressionNode::SavedSubject(_) => {}
             ExpressionNode::ArrayLiteral(values) => {
-                let children = self.expression_handles(values).to_vec();
-                for child in children {
-                    self.remap_symbols_in_inner(child, symbols, visited);
+                if !values.is_empty() {
+                    let children = self.expression_handles(values).to_vec();
+                    for child in children {
+                        self.remap_symbols_in_inner(child, symbols, visited);
+                    }
                 }
             }
             ExpressionNode::Atomic(atomic) => {
@@ -404,9 +452,11 @@ impl ExpressionTable {
                 }
                 self.remap_symbols_in_inner(call.receiver, symbols, visited);
                 self.remap_static_application(call.authored_machine_application, symbols);
-                let arguments = self.expression_handles(call.arguments).to_vec();
-                for argument in arguments {
-                    self.remap_symbols_in_inner(argument, symbols, visited);
+                if !call.arguments.is_empty() {
+                    let arguments = self.expression_handles(call.arguments).to_vec();
+                    for argument in arguments {
+                        self.remap_symbols_in_inner(argument, symbols, visited);
+                    }
                 }
                 let mut call = call;
                 call.target_symbol = remapped(call.target_symbol, symbols);
@@ -472,13 +522,15 @@ impl ExpressionTable {
                 self.remap_symbols_in_inner(range.end, symbols, visited);
             }
             ExpressionNode::StructLiteral(literal) => {
-                let children: Vec<_> = self
-                    .struct_fields(literal.fields)
-                    .iter()
-                    .map(|field| field.value)
-                    .collect();
-                for child in children {
-                    self.remap_symbols_in_inner(child, symbols, visited);
+                if !literal.fields.is_empty() {
+                    let children: Vec<_> = self
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .map(|field| field.value)
+                        .collect();
+                    for child in children {
+                        self.remap_symbols_in_inner(child, symbols, visited);
+                    }
                 }
             }
             ExpressionNode::Unary(unary) => {
@@ -601,12 +653,24 @@ impl ExpressionTable {
             .direct_pattern_component(expression)
             .expect("copied expression retains its component row");
         let materialization_source = origin.materialization_source(expression);
-        let domain_tests = origin.executable_domain_tests(expression).to_vec();
+        let domain_tests = if origin.executable_domain_tests(expression).is_empty() {
+            Vec::new()
+        } else {
+            origin.executable_domain_tests(expression).to_vec()
+        };
         let carrier = origin.constructed_value_type_reference(expression);
         let required = origin.construction_required_type_reference(expression);
-        let occurrences = origin
-            .authored_selection_occurrences(expression)
-            .collect::<Vec<_>>();
+        let occurrences = if origin
+            .metadata(expression)
+            .authored_selection_occurrences
+            .is_empty()
+        {
+            Vec::new()
+        } else {
+            origin
+                .authored_selection_occurrences(expression)
+                .collect::<Vec<_>>()
+        };
         let build_inputs = origin
             .build_selection_inputs(expression)
             .expect("copied expression keeps its exact Build input association")
@@ -910,7 +974,9 @@ impl ExpressionTable {
         if required.is_valid() {
             self.set_construction_required_type_reference(copied, required);
         }
-        self.attach_authored_selection_occurrences(copied, occurrences);
+        if !occurrences.is_empty() {
+            self.attach_authored_selection_occurrences(copied, occurrences);
+        }
         if let Some(mut inputs) = build_inputs {
             let ExpressionNode::Call(call) = self.expression(copied) else {
                 unreachable!("Build inputs were copied with their call");
@@ -1069,6 +1135,9 @@ impl ExpressionTable {
         source: &ExpressionTable,
         fields: HandleSpan<super::TableMatchField>,
     ) -> HandleSpan<super::TableMatchField> {
+        if fields.is_empty() {
+            return HandleSpan::empty();
+        }
         let fields = source.match_fields(fields).to_vec();
         self.insert_match_fields(fields)
     }
@@ -1084,21 +1153,29 @@ impl ExpressionTable {
         RetainField: Fn(&TableStructLiteral, &TableStructLiteralField) -> bool,
     {
         let head = self.copy_subtree_with_occurrences(source, pattern.head, retain, copies);
-        let mut fields = source.table(self).match_fields(pattern.fields).to_vec();
-        for field in &mut fields {
-            if let super::MatchFieldAction::Equal(value) = &mut field.action {
-                *value = self.copy_subtree_with_occurrences(source, *value, retain, copies);
+        let fields = if pattern.fields.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let mut fields = source.table(self).match_fields(pattern.fields).to_vec();
+            for field in &mut fields {
+                if let super::MatchFieldAction::Equal(value) = &mut field.action {
+                    *value = self.copy_subtree_with_occurrences(source, *value, retain, copies);
+                }
             }
-        }
-        let fields = self.insert_match_fields(fields);
+            self.insert_match_fields(fields)
+        };
         let guard = self.copy_subtree_with_occurrences(source, pattern.guard, retain, copies);
         let condition =
             self.copy_subtree_with_occurrences(source, pattern.condition, retain, copies);
-        let selectors = source
-            .table(self)
-            .match_proof_selectors(pattern.proof_selectors)
-            .to_vec();
-        let proof_selectors = self.insert_match_proof_selectors(selectors);
+        let proof_selectors = if pattern.proof_selectors.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let selectors = source
+                .table(self)
+                .match_proof_selectors(pattern.proof_selectors)
+                .to_vec();
+            self.insert_match_proof_selectors(selectors)
+        };
         super::TableDestructurePattern {
             application_type: pattern.application_type,
             head,
@@ -1137,6 +1214,9 @@ impl ExpressionTable {
     where
         RetainField: Fn(&TableStructLiteral, &TableStructLiteralField) -> bool,
     {
+        if expressions.is_empty() {
+            return HandleSpan::empty();
+        }
         let expressions = source.table(self).expression_handles(expressions).to_vec();
         self.copy_expression_list_with_occurrences(source, &expressions, retain, copies)
     }
@@ -1151,6 +1231,9 @@ impl ExpressionTable {
     where
         RetainField: Fn(&TableStructLiteral, &TableStructLiteralField) -> bool,
     {
+        if expressions.is_empty() {
+            return HandleSpan::empty();
+        }
         let copied = self.reserve_expression_handles(
             expressions
                 .len()
@@ -1178,14 +1261,18 @@ impl ExpressionTable {
         source: CopySource<'_>,
         members: HandleSpan<Identifier>,
     ) -> HandleSpan<Identifier> {
-        let members = source.table(self).name_path_members(members).to_vec();
-        let mut copied = HandleSpan::empty();
-
-        for member in members {
-            self.name_path_members.append_to_span(&mut copied, member);
+        if members.is_empty() {
+            return HandleSpan::empty();
         }
-
-        copied
+        match source {
+            CopySource::Table(table) => self
+                .name_path_members
+                .insert_many(table.name_path_members(members).iter().cloned()),
+            CopySource::Own => {
+                let members = self.name_path_members(members).to_vec();
+                self.name_path_members.insert_many(members)
+            }
+        }
     }
 
     fn copy_name_path_member_symbols(
@@ -1193,18 +1280,21 @@ impl ExpressionTable {
         source: CopySource<'_>,
         member_symbols: HandleSpan<SymbolHandle>,
     ) -> HandleSpan<SymbolHandle> {
-        let member_symbols = source
-            .table(self)
-            .name_path_member_symbols(member_symbols)
-            .to_vec();
-        let mut copied = HandleSpan::empty();
-
-        for member_symbol in member_symbols {
-            self.name_path_member_symbols
-                .append_to_span(&mut copied, member_symbol);
+        if member_symbols.is_empty() {
+            return HandleSpan::empty();
         }
-
-        copied
+        match source {
+            CopySource::Table(table) => self.name_path_member_symbols.insert_many(
+                table
+                    .name_path_member_symbols(member_symbols)
+                    .iter()
+                    .copied(),
+            ),
+            CopySource::Own => {
+                let member_symbols = self.name_path_member_symbols(member_symbols).to_vec();
+                self.name_path_member_symbols.insert_many(member_symbols)
+            }
+        }
     }
 
     fn copy_struct_literal_fields<RetainField>(
@@ -1217,6 +1307,9 @@ impl ExpressionTable {
     where
         RetainField: Fn(&TableStructLiteral, &TableStructLiteralField) -> bool,
     {
+        if literal.fields.is_empty() {
+            return HandleSpan::empty();
+        }
         let retained = source
             .table(self)
             .struct_fields(literal.fields)
@@ -1224,6 +1317,9 @@ impl ExpressionTable {
             .filter(|field| retain(literal, field))
             .cloned()
             .collect::<Vec<_>>();
+        if retained.is_empty() {
+            return HandleSpan::empty();
+        }
         let copied = self.reserve_struct_fields(
             retained
                 .len()
