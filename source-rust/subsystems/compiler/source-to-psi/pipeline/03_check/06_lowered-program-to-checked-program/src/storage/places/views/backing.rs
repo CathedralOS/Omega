@@ -614,22 +614,47 @@ impl Backing {
                 return Ok(false);
             }
             let prefix_len = region.place.segments.len();
-            let mut covered = vec![false; count];
-            for parent in &self.regions {
-                if parent.place_is_exact
-                    && parent.native_storage == region.native_storage
-                    && parent.place.root == region.place.root
-                    && parent.place.segments.len() == prefix_len + 1
-                    && parent.place.segments[..prefix_len] == region.place.segments[..]
-                    && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
-                    && let Ok(slot) = usize::try_from(index)
-                    && let Some(seen) = covered.get_mut(slot)
-                {
-                    *seen = true;
+            if count <= 64 {
+                let mut covered_mask = 0u64;
+                for parent in &self.regions {
+                    if parent.place_is_exact
+                        && parent.native_storage == region.native_storage
+                        && parent.place.root == region.place.root
+                        && parent.place.segments.len() == prefix_len + 1
+                        && parent.place.segments[..prefix_len] == region.place.segments[..]
+                        && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                        && let Ok(slot) = usize::try_from(index)
+                        && slot < count
+                    {
+                        covered_mask |= 1u64 << slot;
+                    }
                 }
-            }
-            if !covered.into_iter().all(|seen| seen) {
-                return Ok(false);
+                let full_mask = if count == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << count) - 1
+                };
+                if covered_mask != full_mask {
+                    return Ok(false);
+                }
+            } else {
+                let mut covered = vec![false; count];
+                for parent in &self.regions {
+                    if parent.place_is_exact
+                        && parent.native_storage == region.native_storage
+                        && parent.place.root == region.place.root
+                        && parent.place.segments.len() == prefix_len + 1
+                        && parent.place.segments[..prefix_len] == region.place.segments[..]
+                        && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                        && let Ok(slot) = usize::try_from(index)
+                        && let Some(seen) = covered.get_mut(slot)
+                    {
+                        *seen = true;
+                    }
+                }
+                if !covered.into_iter().all(|seen| seen) {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)

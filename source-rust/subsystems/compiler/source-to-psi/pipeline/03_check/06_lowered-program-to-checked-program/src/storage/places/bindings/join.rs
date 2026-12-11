@@ -117,6 +117,8 @@ impl<'a> AtJoin<'_, 'a> {
         path: &[Segment],
     ) -> Result<Lineage, crate::Unbound> {
         let mut leaf = self.inputs.readable_actual(formal)?.clone();
+        leaf.segments.reserve(path.len());
+        let last_referent = path.iter().rposition(|step| *step == Segment::Referent);
         for (offset, &step) in path.iter().enumerate() {
             let segment = if let Segment::RuntimeIndex { selector } = step {
                 let actual = self
@@ -130,7 +132,7 @@ impl<'a> AtJoin<'_, 'a> {
                     .values
                     .checked(actual, self.inputs.storage.machine, self.inputs.concerns)
                     .map_err(crate::Unbound::Refused)?;
-                let crosses_referent = path[offset + 1..].contains(&Segment::Referent);
+                let crosses_referent = last_referent.is_some_and(|last| last > offset);
                 index_segment(
                     self.inputs.storage,
                     self.inputs.tables,

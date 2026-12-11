@@ -672,7 +672,7 @@ impl<'a> Storage<'a> {
             });
         }
         rebased.extend_from_slice(path);
-        let mut runtime_extents = Vec::new();
+        let mut min_runtime_extent = usize::MAX;
         let mut exclusive_crossing = false;
         let mut frozen_from = usize::MAX;
         let ty = terminal_semantics::structural_read_type_with_crossings(
@@ -681,7 +681,7 @@ impl<'a> Storage<'a> {
             &rebased,
             |position, extent| {
                 if extent.is_none() {
-                    runtime_extents.push(position);
+                    min_runtime_extent = min_runtime_extent.min(position);
                 }
             },
             |position, access| {
@@ -704,9 +704,8 @@ impl<'a> Storage<'a> {
             path: rebased,
             ty,
             frozen: shared_input
-                || runtime_extents
-                    .iter()
-                    .all(|position| *position > frozen_from),
+                || min_runtime_extent == usize::MAX
+                || min_runtime_extent > frozen_from,
         })
     }
 

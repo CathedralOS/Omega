@@ -1750,9 +1750,20 @@ impl<'a> Storage<'a> {
             for address in 0..row.backing.address_count() {
                 let root = row.backing.address(address).root;
                 if previous.replace(root) != Some(root) {
-                    match block_roots.binary_search_by_key(&root, |(id, _)| *id) {
-                        Ok(pos) => block_roots[pos].1.push(log_index),
-                        Err(pos) => block_roots.insert(pos, (root, vec![log_index])),
+                    if let Some((last_id, indices)) = block_roots.last_mut()
+                        && *last_id == root
+                    {
+                        indices.push(log_index);
+                    } else if block_roots
+                        .last()
+                        .is_none_or(|(last_id, _)| *last_id < root)
+                    {
+                        block_roots.push((root, vec![log_index]));
+                    } else {
+                        match block_roots.binary_search_by_key(&root, |(id, _)| *id) {
+                            Ok(pos) => block_roots[pos].1.push(log_index),
+                            Err(pos) => block_roots.insert(pos, (root, vec![log_index])),
+                        }
                     }
                 }
             }
