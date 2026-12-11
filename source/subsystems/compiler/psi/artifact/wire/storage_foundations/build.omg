@@ -1,0 +1,8 @@
+use storage_foundations_test.omg as sftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_storage_foundations" };
+    _ = builder.tests.group::<|sftest|::StorageFoundationsTests::run>();
+}

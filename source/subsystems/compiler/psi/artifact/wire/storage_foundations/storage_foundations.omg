@@ -1,0 +1,429 @@
+// Pure Omega port of PSI wire storage-foundation validators:
+// unsigned result validation, access-reference establishment, native borrow /
+// mutability upgrade, reference establishment & release, hardware array loan
+// geometry, global descriptor table, fx-state, and descriptor operations.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/storage_foundations.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_UNSIGNED_RESULT: u32 = 1u32;
+public const ERR_ACCESS_REF_RESULT: u32 = 2u32;
+public const ERR_ACCESS_REF_SOURCE: u32 = 3u32;
+public const ERR_ACCESS_REF_OBLIGATIONS: u32 = 4u32;
+public const ERR_ACCESS_REF_CORRESPONDENCE: u32 = 5u32;
+public const ERR_NATIVE_BORROW_RESULT: u32 = 6u32;
+public const ERR_NATIVE_BORROW_UNDECLARED: u32 = 7u32;
+public const ERR_NATIVE_BORROW_QUAL: u32 = 8u32;
+public const ERR_NATIVE_BORROW_AT: u32 = 9u32;
+public const ERR_NATIVE_UPGRADE: u32 = 10u32;
+public const ERR_EST_REF_RESULT: u32 = 11u32;
+public const ERR_EST_REF_CARRIER: u32 = 12u32;
+public const ERR_EST_REF_SOURCE: u32 = 13u32;
+public const ERR_EST_REF_ZERO_OFFSET: u32 = 14u32;
+public const ERR_EST_REF_ANCESTORS: u32 = 15u32;
+public const ERR_EST_REF_COMPAT: u32 = 16u32;
+public const ERR_EST_REF_OWNERSHIP: u32 = 17u32;
+public const ERR_RELEASE_NO_SOURCE: u32 = 18u32;
+public const ERR_RELEASE_OWNED_UNIT: u32 = 19u32;
+public const ERR_RELEASE_NOT_BORROWED: u32 = 20u32;
+public const ERR_GDT_HEADER: u32 = 21u32;
+public const ERR_FX_HEADER: u32 = 22u32;
+public const ERR_HW_LOAN_NO_STORAGE: u32 = 23u32;
+public const ERR_HW_LOAN_PREDICATE: u32 = 24u32;
+public const ERR_HW_LOAN_CONTENT: u32 = 25u32;
+public const ERR_HW_LOAN_ACCESS: u32 = 26u32;
+public const ERR_HW_LOAN_BYTE_PRED: u32 = 27u32;
+public const ERR_HW_LOAN_SHAPE: u32 = 28u32;
+public const ERR_DESC_RELOAD_ARGS: u32 = 29u32;
+public const ERR_DESC_ACTIVATE_ARGS: u32 = 30u32;
+public const ERR_DESC_SERVICE_RESULT: u32 = 31u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const STEP_CASE: u32 = 0u32;
+public const STEP_FIELD: u32 = 1u32;
+public const STEP_FIXED_INDEX: u32 = 2u32;
+public const STEP_OTHER: u32 = 3u32;
+
+public const SHAPE_OTHER: u32 = 0u32;
+public const SHAPE_BYTE_BOUNDED: u32 = 1u32;
+public const SHAPE_FIXED_ARRAY: u32 = 2u32;
+
+public const DESC_READ_TASK_REG: u32 = 0u32;
+public const DESC_READ_SEG_SEL: u32 = 1u32;
+public const DESC_RELOAD_SEG: u32 = 2u32;
+public const DESC_ACTIVATE_TASK: u32 = 3u32;
+
+public data StructuralResultSummary [copy] {
+    is_structural: bool;
+    multiplicity: u32;
+    has_quals: bool;
+    has_projected_quals: bool;
+    has_additional_quals: bool;
+    has_qual_establishments: bool;
+    has_claims: bool;
+}
+
+public data HardwareArrayLoanSpec [copy] {
+    has_storage: bool;
+    has_producer: bool;
+    is_parameter: bool;
+    has_quals: bool;
+    has_claims: bool;
+    disjoint_from_write: bool;
+    has_content_claims: bool;
+    content_preserved: bool;
+    projection_accessible: bool;
+    has_byte_predicates: bool;
+    decl_is_plain: bool;
+    shape_kind: u32;
+    capacity_or_len: u64;
+    elem_is_plain: bool;
+    elem_is_non_addr_unsigned: bool;
+    elem_bits: u16;
+}
+
+public machine validate_unsigned_result(
+    has_scalar_result: bool,
+    is_unsigned_int: bool,
+    actual_bits: u16,
+    expected_bits: u16
+) -> u32 {
+    match has_scalar_result && is_unsigned_int && actual_bits == expected_bits {
+        true -> ERR_OK,
+        false -> ERR_UNSIGNED_RESULT
+    }
+}
+
+public machine validate_establish_access_reference(
+    res: StructuralResultSummary,
+    has_source_type: bool,
+    correspondence_ok: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_ACCESS_REF_RESULT,
+        false ->
+            match !has_source_type {
+                true -> ERR_ACCESS_REF_SOURCE,
+                false ->
+                    match res.multiplicity != MULT_AFFINE || res.has_quals || res.has_projected_quals || res.has_claims {
+                        true -> ERR_ACCESS_REF_OBLIGATIONS,
+                        false ->
+                            match correspondence_ok {
+                                true -> ERR_OK,
+                                false -> ERR_ACCESS_REF_CORRESPONDENCE
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_native_borrow(
+    res: StructuralResultSummary,
+    dest_declared: bool,
+    is_borrow_at: bool,
+    dest_is_readable_ref: bool,
+    address_is_addr_int: bool,
+    upgrade_source_ok: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_NATIVE_BORROW_RESULT,
+        false ->
+            match !dest_declared {
+                true -> ERR_NATIVE_BORROW_UNDECLARED,
+                false ->
+                    match res.multiplicity != MULT_AFFINE || res.has_quals || res.has_projected_quals || res.has_additional_quals || res.has_qual_establishments
+                            || res.has_claims {
+                        true -> ERR_NATIVE_BORROW_QUAL,
+                        false ->
+                            match is_borrow_at {
+                                true ->
+                                    match dest_is_readable_ref && address_is_addr_int {
+                                        true -> ERR_OK,
+                                        false -> ERR_NATIVE_BORROW_AT
+                                    },
+                                false ->
+                                    match upgrade_source_ok {
+                                        true -> ERR_OK,
+                                        false -> ERR_NATIVE_UPGRADE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_establish_reference(
+    res: StructuralResultSummary,
+    dest_is_reference: bool,
+    dest_access: u32,
+    source_access: u32,
+    has_source_type: bool,
+    has_storage: bool,
+    has_window_end: bool,
+    offset_is_zero: bool,
+    has_declared_memberships: bool,
+    source_quals_empty: bool,
+    ancestor_quals_ok: bool,
+    content_claims_empty: bool,
+    content_ok: bool,
+    compatible: bool,
+    carrier_copyable: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_EST_REF_RESULT,
+        false ->
+            match !dest_is_reference {
+                true -> ERR_EST_REF_CARRIER,
+                false ->
+                    match !has_source_type {
+                        true -> ERR_EST_REF_SOURCE,
+                        false ->
+                            match has_storage && !has_window_end && !offset_is_zero {
+                                true -> ERR_EST_REF_ZERO_OFFSET,
+                                false -> {
+                                    let ancestors_preserved: bool = match dest_access == ACCESS_SHARED_BORROW {
+                                        true -> true,
+                                        false ->
+                                            match !has_declared_memberships {
+                                                true -> false,
+                                                false -> {
+                                                    let q_ok: bool = source_quals_empty || ancestor_quals_ok;
+                                                    let c_ok: bool = content_claims_empty || content_ok;
+                                                    q_ok && c_ok
+                                                }
+                                            }
+                                    };
+                                    match !ancestors_preserved {
+                                        true -> ERR_EST_REF_ANCESTORS,
+                                        false ->
+                                            match !compatible {
+                                                true -> ERR_EST_REF_COMPAT,
+                                                false -> {
+                                                    let valid_mult: bool = res.multiplicity == MULT_AFFINE || (res.multiplicity == MULT_UNRESTRICTED
+                                                        && dest_access == ACCESS_SHARED_BORROW && carrier_copyable);
+                                                    match !valid_mult || res.has_quals || res.has_claims || dest_access != source_access || source_access == ACCESS_OWNED {
+                                                        true -> ERR_EST_REF_OWNERSHIP,
+                                                        false -> ERR_OK
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_release_reference(
+    has_source_type: bool,
+    is_unit_result: bool,
+    owner_is_owned: bool,
+    step_kinds: @[u32],
+    has_inline_descriptor: bool
+) -> u32 {
+    match !has_source_type {
+        true -> ERR_RELEASE_NO_SOURCE,
+        false ->
+            match !is_unit_result || !owner_is_owned || !all_static_steps(step_kinds, 0u64) {
+                true -> ERR_RELEASE_OWNED_UNIT,
+                false ->
+                    match has_inline_descriptor {
+                        true -> ERR_OK,
+                        false -> ERR_RELEASE_NOT_BORROWED
+                    }
+            }
+    }
+
+    machine all_static_steps(
+        kinds: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= kinds.length
+        terminates by kinds.length - idx
+    {
+        match idx >= kinds.length {
+            true -> true,
+            false -> {
+                let k: u32 = kinds[idx];
+                match k == STEP_CASE || k == STEP_FIELD || k == STEP_FIXED_INDEX {
+                    false -> false,
+                    true -> all_static_steps(kinds, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_hardware_array_loan(
+    loan: HardwareArrayLoanSpec,
+    writes: bool,
+    bits: u16,
+    extent: u64
+) -> u32 {
+    match !loan.has_storage {
+        true -> ERR_HW_LOAN_NO_STORAGE,
+        false ->
+            match !loan.is_parameter && !loan.has_producer {
+                true -> ERR_HW_LOAN_NO_STORAGE,
+                false -> {
+                    let quals_preserved: bool = !writes || !loan.has_quals || loan.disjoint_from_write;
+                    let claims_ok: bool = loan.is_parameter || !writes || !loan.has_claims;
+                    match !quals_preserved || !claims_ok {
+                        true -> ERR_HW_LOAN_PREDICATE,
+                        false ->
+                            match writes && loan.has_content_claims && !loan.content_preserved {
+                                true -> ERR_HW_LOAN_CONTENT,
+                                false ->
+                                    match !loan.projection_accessible {
+                                        true -> ERR_HW_LOAN_ACCESS,
+                                        false ->
+                                            match writes && loan.has_byte_predicates {
+                                                true -> ERR_HW_LOAN_BYTE_PRED,
+                                                false -> {
+                                                    let exact_shape: bool = match !loan.decl_is_plain {
+                                                        true -> false,
+                                                        false ->
+                                                            match loan.shape_kind == SHAPE_BYTE_BOUNDED {
+                                                                true -> bits == 8u16 && loan.capacity_or_len == extent,
+                                                                false ->
+                                                                    match loan.shape_kind == SHAPE_FIXED_ARRAY {
+                                                                        true ->
+                                                                            loan.capacity_or_len == extent && loan.elem_is_plain && loan.elem_is_non_addr_unsigned
+                                                                                && loan.elem_bits == bits,
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                    };
+                                                    match exact_shape {
+                                                        true -> ERR_OK,
+                                                        false -> ERR_HW_LOAN_SHAPE
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine access_matches_direction(
+    writes: bool,
+    access: u32
+) -> bool {
+    match writes {
+        true -> access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW,
+        false -> access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
+    }
+}
+
+public machine validate_global_descriptor_table(
+    is_unit_result: bool,
+    has_service: bool,
+    writes: bool,
+    source_access: u32,
+    loan: HardwareArrayLoanSpec
+) -> u32 {
+    match !is_unit_result || !has_service || !access_matches_direction(writes, source_access) {
+        true -> ERR_GDT_HEADER,
+        false -> validate_hardware_array_loan(loan, writes, 8u16, 10u64)
+    }
+}
+
+public machine validate_fx_state(
+    is_unit_result: bool,
+    writes: bool,
+    source_access: u32,
+    loan: HardwareArrayLoanSpec
+) -> u32 {
+    match !is_unit_result || !access_matches_direction(writes, source_access) {
+        true -> ERR_FX_HEADER,
+        false -> validate_hardware_array_loan(loan, writes, 8u16, 512u64)
+    }
+}
+
+public machine validate_descriptor_operation(
+    kind: u32,
+    has_service: bool,
+    result_is_unsigned: bool,
+    result_bits: u16,
+    entries: u16,
+    gdt_access: u32,
+    scratch_access: u32,
+    task_state_access: u32,
+    selector_is_u16: bool,
+    gdt_loan: HardwareArrayLoanSpec,
+    task_loan: HardwareArrayLoanSpec,
+    scratch_loan: HardwareArrayLoanSpec
+) -> u32 {
+    match kind == DESC_READ_TASK_REG || kind == DESC_READ_SEG_SEL {
+        true ->
+            match has_service && result_is_unsigned && result_bits == 16u16 {
+                true -> ERR_OK,
+                false -> ERR_DESC_SERVICE_RESULT
+            },
+        false ->
+            match kind == DESC_RELOAD_SEG {
+                true ->
+                    match entries < 1u16 || entries > 8192u16 || gdt_access != ACCESS_MUTABLE_BORROW || scratch_access != ACCESS_MUTABLE_BORROW
+                            || !selector_is_u16 {
+                        true -> ERR_DESC_RELOAD_ARGS,
+                        false -> {
+                            let g_res: u32 = validate_hardware_array_loan(gdt_loan, true, 64u16, entries as u64);
+                            match g_res != ERR_OK {
+                                true -> g_res,
+                                false -> {
+                                    let s_res: u32 = validate_hardware_array_loan(scratch_loan, true, 8u16, 10u64);
+                                    match s_res != ERR_OK {
+                                        true -> s_res,
+                                        false ->
+                                            match has_service && result_is_unsigned && result_bits == 8u16 {
+                                                true -> ERR_OK,
+                                                false -> ERR_DESC_SERVICE_RESULT
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match entries < 2u16 || entries > 8192u16 || gdt_access != ACCESS_MUTABLE_BORROW || scratch_access != ACCESS_MUTABLE_BORROW
+                            || (task_state_access != ACCESS_SHARED_BORROW && task_state_access != ACCESS_MUTABLE_BORROW) || !selector_is_u16 {
+                        true -> ERR_DESC_ACTIVATE_ARGS,
+                        false -> {
+                            let g_res: u32 = validate_hardware_array_loan(gdt_loan, true, 64u16, entries as u64);
+                            match g_res != ERR_OK {
+                                true -> g_res,
+                                false -> {
+                                    let t_res: u32 = validate_hardware_array_loan(task_loan, false, 8u16, 104u64);
+                                    match t_res != ERR_OK {
+                                        true -> t_res,
+                                        false -> {
+                                            let s_res: u32 = validate_hardware_array_loan(scratch_loan, true, 8u16, 10u64);
+                                            match s_res != ERR_OK {
+                                                true -> s_res,
+                                                false ->
+                                                    match has_service && result_is_unsigned && result_bits == 8u16 {
+                                                        true -> ERR_OK,
+                                                        false -> ERR_DESC_SERVICE_RESULT
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
