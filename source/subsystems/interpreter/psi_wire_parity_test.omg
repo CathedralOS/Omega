@@ -1103,23 +1103,17 @@ machine build_source_rows(
     prog.decls[6].file_id = 2;
 }
 
-// A checked boundary in an untaken block can never produce a host event. This
-// fixture starts at checked IR so the same operation is present in both runs.
-machine checked_build_request_dispatch(
+machine checked_validation_branch(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     m: @mutable |pw_cod|::PsiModule,
-    st: @mutable |pw_cod|::PsiExecState
+    capture: @mutable |source_custody|::SourceFile
 )
-    satisfies PsiParityTests::run
-    crashes? Trap
     terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
-    mutable capture: |source_custody|::SourceFile;
-    build_source_rows(prog, @mutable capture);
-    let source: @[u8] = test_build_source();
+    build_source_rows(prog, capture);
     let gate: u64 = add_c(ir, |psi|::TY_BOOL, 1);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: gate, arg1: 2, imm: 3, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
@@ -1134,7 +1128,24 @@ machine checked_build_request_dispatch(
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 2, term_inst: 4 }, 0);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+}
 
+// A checked boundary in an untaken block can never produce a host event. This
+// fixture starts at checked IR so the same operation is present in both runs.
+machine checked_build_request_dispatch(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable capture: |source_custody|::SourceFile;
+    checked_validation_branch(prog, ir, cs, m, @mutable capture);
+    let source: @[u8] = test_build_source();
     prog.ok = false;
     require_true(!|build_sites|::publish_checked_build_machine(source, prog, @capture, ir, cs, m) && m.op_count == 0);
     prog.ok = true;
@@ -1171,7 +1182,24 @@ machine checked_build_request_dispatch(
     _ = |psi_wire|::psi_exec_step_for_build(m, st);
     let inactive: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
     require_true(inactive.status == |pw_cod|::PSI_OUTCOME_RETURNED);
+}
 
+machine portable_module_clears_build_bindings(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable capture: |source_custody|::SourceFile;
+    checked_validation_branch(prog, ir, cs, m, @mutable capture);
+    let source: @[u8] = test_build_source();
+    require_true(|build_sites|::publish_checked_build_machine(source, prog, @capture, ir, cs, m));
+    m.entry_machine_id = 1;
     mutable wire: |pw_cod|::PsiBuffer;
     require_true(!|psi_wire|::encode_psi_module(prog, m, @mutable wire) && wire.err_code == |pw_cod|::PSI_ERR_INVOCATION_ONLY && wire.len == 0);
     |pw_cod|::reset_psi_module(m);
