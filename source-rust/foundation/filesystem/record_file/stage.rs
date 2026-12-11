@@ -11,7 +11,7 @@
 use super::{
     CapabilityDirectory, CapabilityFile, CapabilityOpenOptions, FollowSymlinks, OsStr, OsString,
     Path, PathBuf, RecordFileError, RecordFileLimits, RecordFileRoot, enforce_byte_limit, io_at,
-    io_error, replay_exact, synchronize_directory, unconfirmed_at,
+    io_error, synchronize_directory, unconfirmed_at, verify_exact_file_bytes,
 };
 use crate::capability::fs::Permissions;
 use std::io::Write;
@@ -66,7 +66,7 @@ pub(super) fn prepare(
         )?;
     }
     io_at(staged_record.file.sync_all(), &staged_record.display_path)?;
-    replay_exact(
+    verify_exact_file_bytes(
         &mut staged_record.file,
         &staged_record.display_path,
         bytes,
@@ -104,7 +104,7 @@ pub(super) fn replace(
                 .parent()
                 .expect("stage has a parent directory"),
         )?;
-        replay_exact(&mut staged_record.file, display_path, bytes, limits)?;
+        verify_exact_file_bytes(&mut staged_record.file, display_path, bytes, limits)?;
         root.verify_regular(destination_file_name, &staged_record.file)
     })();
 
