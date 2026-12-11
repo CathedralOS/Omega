@@ -329,22 +329,6 @@ impl<'artifact> TerminalProgram<'artifact> {
         {
             return Err(TerminalInterpretError::TargetContextIdentityMismatch);
         }
-        let mut installation = request
-            .installation
-            .map(TerminalRuntimeSupplies::from)
-            .unwrap_or_else(|| TerminalRuntimeSupplies {
-                provider_selections: None,
-                x86_flags: None,
-                memory_ordering: None,
-                processor_state: None,
-                code_identity: self.program.identity.clone(),
-                entry: None,
-                supplies: crate::SortedIdMap::new(),
-                folded_constant_target: None,
-                target_machines: None,
-                target_layouts: None,
-                native_code_layouts: None,
-            });
         if request.x86_flags.is_some()
             && request.target_machines.is_none_or(|selected| {
                 !terminal_psi::RegisterTargetApplicability::X86_64
@@ -380,6 +364,24 @@ impl<'artifact> TerminalProgram<'artifact> {
                     "native layout inspection names another program, target or machine",
                 ));
             }
+        }
+        let mut installation = request
+            .installation
+            .map(TerminalRuntimeSupplies::from)
+            .unwrap_or_else(|| TerminalRuntimeSupplies {
+                provider_selections: None,
+                x86_flags: None,
+                memory_ordering: None,
+                processor_state: None,
+                code_identity: self.program.identity.clone(),
+                entry: None,
+                supplies: crate::SortedIdMap::new(),
+                folded_constant_target: None,
+                target_machines: None,
+                target_layouts: None,
+                native_code_layouts: None,
+            });
+        if let Some(layouts) = request.native_code_layouts {
             installation.native_code_layouts = Some(std::sync::Arc::new(layouts.clone()));
         }
         installation.memory_ordering = request.memory_ordering;
@@ -595,6 +597,7 @@ impl<'artifact> TerminalProgram<'artifact> {
             {
                 return Err(refusal());
             }
+            let module = self.module();
             let entry = self.entry_installed(installation).map_err(|_| refusal())?;
             let mut arguments = Vec::with_capacity(indices.len());
             for &position in indices {
@@ -607,16 +610,12 @@ impl<'artifact> TerminalProgram<'artifact> {
                     .arguments
                     .get(position)
                     .ok_or_else(refusal)?;
-                let declaration = self
-                    .module()
+                let declaration = module
                     .structural_type(parameter.structural_type)
                     .ok_or_else(refusal)?;
                 if parameter.access != terminal_psi::StructuralAccess::Owned
                     || declaration.shape != terminal_psi::StructuralTypeShape::Opaque
-                    || self
-                        .module()
-                        .identities
-                        .text(declaration.declaration_identity)
+                    || module.identities.text(declaration.declaration_identity)
                         != Some("toolchain::LayoutTarget")
                     || input.structural_type != parameter.structural_type
                     || arguments.contains(input)
@@ -668,13 +667,13 @@ impl<'artifact> TerminalProgram<'artifact> {
                 operation: site.operation,
                 cause: terminal_semantics::synchronization::ProgressFailure::UnprovedContinuation,
             };
+            let module = self.module();
             if site.program != *self.execution_identity()
                 || site.machine != execution.current_machine
                 || site.block != execution.current
                 || execution.boundary_supplies.get(&site.boundary)
                     != Some(&crate::boundary::effects::AdmittedBoundarySupply::HostImport)
-                || self
-                    .module()
+                || module
                     .machine(site.machine)
                     .and_then(|m| m.block(&site.block))
                     .and_then(|b| b.operations.get(execution.next_operation))
@@ -683,9 +682,11 @@ impl<'artifact> TerminalProgram<'artifact> {
             {
                 return Ok(Some(unknown()));
             }
-            for caller in execution.call_stack.callers() {
+            let callers = execution.call_stack.callers();
+            calls.reserve(callers.size_hint().0);
+            for caller in callers {
                 let call = caller.next_operation.checked_sub(1).and_then(|index| {
-                    self.module()
+                    module
                         .machine(caller.current_machine)?
                         .block(&caller.current)?
                         .operations
@@ -1016,15 +1017,14 @@ impl TerminalProgram<'_> {
         {
             return Err(reject());
         }
-        let expected = TerminalRuntimeSupplies::from(primary.providers());
         if self.program.identity != *admission.execution_identity()
             || installation.target_machines.as_ref() != primary.targets()
             || installation.provider_selections.as_ref() != Some(primary.providers())
             || installation.target_layouts.as_deref() != primary.layouts()
-            || expected
-                .supplies
-                .iter()
-                .any(|(boundary, supply)| installation.supplies.get(boundary) != Some(supply))
+            || primary.providers().providers().any(|(boundary, machine)| {
+                installation.supplies.get(&boundary)
+                    != Some(&AdmittedBoundarySupply::CheckedProvider(machine))
+            })
         {
             return Err(reject());
         }
@@ -1044,12 +1044,11 @@ impl TerminalProgram<'_> {
         let observations = request.admission.observations();
         let application = request.admission.application();
         let installation = installation.ok_or_else(reject)?;
-        let expected_providers = TerminalRuntimeSupplies::from(observations.providers());
         if self.program.identity != observations.artifact().custody_identity()
             || installation.target_machines.as_ref() != observations.targets()
             || installation.provider_selections.as_ref() != Some(observations.providers())
-            || installation.supplies != expected_providers.supplies
             || installation.target_layouts.as_deref() != observations.layouts()
+            || !supplies_equal_checked_providers(&installation.supplies, observations.providers())
             || observations
                 .entry(application)
                 .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?
@@ -1063,4 +1062,22 @@ impl TerminalProgram<'_> {
         }
         Ok(observations.values())
     }
+}
+
+fn supplies_equal_checked_providers(
+    supplies: &crate::SortedIdMap<BoundaryMachineId, AdmittedBoundarySupply>,
+    providers: &psi_provider_selections::AdmittedProviderSelections,
+) -> bool {
+    let mut expected = providers.providers();
+    for (&boundary, supply) in supplies.iter() {
+        let Some((expected_boundary, expected_machine)) = expected.next() else {
+            return false;
+        };
+        if boundary != expected_boundary
+            || *supply != AdmittedBoundarySupply::CheckedProvider(expected_machine)
+        {
+            return false;
+        }
+    }
+    expected.next().is_none()
 }
