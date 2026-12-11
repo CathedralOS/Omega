@@ -6858,6 +6858,288 @@ machine main() -> u8 {
     )
 
 
+def transitive_floor_diff_index_lower_order_sum_diff_and_shift_snapshot_cases():
+    pos_src = rb"""
+machine step_floor(a: u64, b: u64) -> u64 requires a >= 1u64 {
+    match b > a { true -> b - 2u64, false -> 0u64 }
+}
+
+machine pick_diff_a(s: @[u8], cur: u64, k: u64) -> u8 requires cur < s.length {
+    match k <= cur { true -> s[cur - k], false -> 0u8 }
+}
+
+machine pick_diff_b(s: @[u8], cur: u64) -> u8 requires cur <= s.length {
+    match cur > 0u64 { true -> s[cur - 1u64], false -> 0u8 }
+}
+
+machine lower_p1(s: @[u8], pos: u64, cur: u64) -> u8 {
+    match pos > cur {
+        true -> 0u8,
+        false -> match cur < s.length { true -> s[pos], false -> 0u8 }
+    }
+}
+
+machine lower_p2(s: @[u8], pos: u64, cur: u64) -> u8 {
+    match cur < s.length {
+        false -> 0u8,
+        true -> match pos <= cur { true -> s[pos], false -> 0u8 }
+    }
+}
+
+machine lower_p3(s: @[u8], pos: u64, cur: u64) -> u8 requires pos <= cur {
+    match cur < s.length { true -> s[pos], false -> 0u8 }
+}
+
+machine lower_p4(s: @[u8], pos: u64, cur: u64) -> u8 requires pos < cur {
+    match cur <= s.length { true -> s[pos], false -> 0u8 }
+}
+
+machine sum_diff_p1(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires split <= total
+{
+    match idx < total - split { true -> s[split + idx], false -> 0u8 }
+}
+
+machine sum_diff_p2(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total < s.length
+    requires split <= total
+{
+    match idx <= total - split { true -> s[split + idx], false -> 0u8 }
+}
+
+machine main() -> u8 terminates? {
+    mutable arr: [u8; 4];
+    arr[0] = 10u8;
+    arr[1] = 20u8;
+    arr[2] = 22u8;
+    arr[3] = 30u8;
+    let ok_floor: bool = step_floor(2u64, 44u64) == 42u64;
+    let ok_diff: bool = (pick_diff_a(@arr[0..4], 2u64, 1u64) == 20u8) &&
+        (pick_diff_b(@arr[0..4], 3u64) == 22u8);
+    let ok_lower: bool = (lower_p1(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p2(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p3(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p4(@arr[0..4], 2u64, 4u64) == 22u8);
+    let ok_sum_diff: bool = (sum_diff_p1(@arr[0..4], 1u64, 4u64, 1u64) == 22u8) &&
+        (sum_diff_p2(@arr[0..4], 1u64, 3u64, 2u64) == 30u8);
+    match ok_floor && ok_diff && ok_lower && ok_sum_diff {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_shifted_sub_snapshot = rb"""
+machine need_le(x: u64, y: u64) -> u8 requires x <= y { 0u8 }
+machine main() -> u8 {
+    mutable a: u64;
+    a = 10u64;
+    match a >= 1u64 {
+        false -> 1u8,
+        true -> {
+            let d: u64 = a - 1u64;
+            a = 0u64;
+            let b: u64 = 5u64;
+            match a <= b {
+                true -> need_le(d, b),
+                false -> 1u8
+            }
+        }
+    }
+}
+"""
+    neg_order_base_add_snapshot = rb"""
+machine need_le(x: u64, y: u64) -> u8 requires x <= y { 0u8 }
+machine main() -> u8 {
+    mutable a: u64;
+    a = 10u64;
+    match a < 100u64 {
+        false -> 1u8,
+        true -> {
+            let s: u64 = a + 1u64;
+            a = 0u64;
+            let b: u64 = 5u64;
+            match a < b {
+                true -> need_le(s, b),
+                false -> 1u8
+            }
+        }
+    }
+}
+"""
+    neg_floor_nonstrict = rb"""
+machine step(a: u64, b: u64) -> u64 requires a >= 1u64 {
+    match b >= a { true -> b - 2u64, false -> 0u64 }
+}
+machine main() -> u8 { let _x: u64 = step(1u64, 1u64); 0u8 }
+"""
+    neg_floor_mut = rb"""
+machine main() -> u8 {
+    mutable a: u64;
+    a = 2u64;
+    let b: u64 = 1u64;
+    match a >= 1u64 {
+        true -> {
+            a = 0u64;
+            match b > a {
+                true -> { let _z: u64 = b - 2u64; 0u8 },
+                false -> 1u8
+            }
+        },
+        false -> 2u8
+    }
+}
+"""
+    neg_diff_index_weak = rb"""
+machine pick(s: @[u8], cur: u64, k: u64) -> u8 requires cur <= s.length {
+    match k <= cur { true -> s[cur - k], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; pick(@arr[0..2], 2u64, 0u64) }
+"""
+    neg_diff_index_mut = rb"""
+machine pick(s: @[u8]) -> u8 {
+    mutable cur: u64;
+    cur = 5u64;
+    match cur >= 1u64 {
+        false -> 0u8,
+        true -> {
+            let d: u64 = cur - 1u64;
+            cur = 0u64;
+            match cur < s.length { true -> s[d], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; pick(@arr[0..2]) }
+"""
+    neg_lower_both_weak = rb"""
+machine bad(s: @[u8], pos: u64, cur: u64) -> u8 {
+    match pos <= cur {
+        false -> 0u8,
+        true -> match cur <= s.length { true -> s[pos], false -> 0u8 }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 2u64, 2u64) }
+"""
+    neg_lower_mut_pos = rb"""
+machine bad(s: @[u8], cur: u64) -> u8 {
+    mutable pos: u64;
+    pos = 0u64;
+    match pos <= cur {
+        false -> 0u8,
+        true -> {
+            pos = 99u64;
+            match cur < s.length { true -> s[pos], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 1u64) }
+"""
+    neg_lower_mut_cur = rb"""
+machine bad(s: @[u8], pos: u64) -> u8 {
+    mutable cur: u64;
+    cur = 99u64;
+    match pos <= cur {
+        false -> 0u8,
+        true -> {
+            cur = 0u64;
+            match cur < s.length { true -> s[pos], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 5u64) }
+"""
+    neg_sum_diff_both_weak = rb"""
+machine bad(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires split <= total
+{
+    match idx <= total - split { true -> s[split + idx], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 4]; bad(@arr[0..4], 1u64, 4u64, 3u64) }
+"""
+    neg_sum_diff_missing_upper = rb"""
+machine bad(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires split <= total
+{
+    match idx < total - split { true -> s[split + idx], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 1u64, 10u64, 5u64) }
+"""
+    neg_sum_diff_mut_sum = rb"""
+machine bad(s: @[u8], total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires idx < 100u64
+{
+    mutable split: u64;
+    split = 10u64;
+    match split < 100u64 {
+        false -> 0u8,
+        true -> {
+            let sum: u64 = split + idx;
+            split = 0u64;
+            match split <= total {
+                false -> 0u8,
+                true -> match idx < total - split { true -> s[sum], false -> 0u8 }
+            }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 4]; bad(@arr[0..4], 4u64, 1u64) }
+"""
+    neg_sum_diff_mut_diff = rb"""
+machine bad(s: @[u8], split: u64, idx: u64) -> u8 {
+    mutable total: u64;
+    total = 10u64;
+    match split <= total {
+        false -> 0u8,
+        true -> {
+            let d: u64 = total - split;
+            total = 0u64;
+            match total <= s.length {
+                false -> 0u8,
+                true -> match idx < d { true -> s[split + idx], false -> 0u8 }
+            }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 1u64, 5u64) }
+"""
+    return (
+        [
+            ("transitive-floor-diff-index-lower-order-and-sum-diff",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("shifted-order-sub-mut-minuend-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_shifted_sub_snapshot)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("order-base-add-mut-addend-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_order_base_add_snapshot)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-guard-floor-nonstrict-refused",
+             encode([("app", 0)], [], [(0, neg_floor_nonstrict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("transitive-guard-floor-mut-subject-refused",
+             encode([("app", 0)], [], [(0, neg_floor_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-index-at-length-weak-minuend-refused",
+             encode([("app", 0)], [], [(0, neg_diff_index_weak)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-index-at-length-mut-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_diff_index_mut)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("lower-order-slice-both-weak-refused",
+             encode([("app", 0)], [], [(0, neg_lower_both_weak)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("lower-order-slice-mut-index-refused",
+             encode([("app", 0)], [], [(0, neg_lower_mut_pos)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("lower-order-slice-mut-mid-refused",
+             encode([("app", 0)], [], [(0, neg_lower_mut_cur)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-at-bounded-diff-both-weak-refused",
+             encode([("app", 0)], [], [(0, neg_sum_diff_both_weak)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-at-bounded-diff-missing-upper-refused",
+             encode([("app", 0)], [], [(0, neg_sum_diff_missing_upper)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-at-bounded-diff-mut-sum-refused",
+             encode([("app", 0)], [], [(0, neg_sum_diff_mut_sum)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("sum-at-bounded-diff-mut-diff-refused",
+             encode([("app", 0)], [], [(0, neg_sum_diff_mut_diff)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -7017,4 +7299,7 @@ if __name__ == "__main__":
     wc_pos, wc_neg = word_ceiling_lit_add_ne_max_derived_lower_and_diff_order_cases()
     programs.extend(wc_pos)
     refusals.extend(wc_neg)
+    tf_pos, tf_neg = transitive_floor_diff_index_lower_order_sum_diff_and_shift_snapshot_cases()
+    programs.extend(tf_pos)
+    refusals.extend(tf_neg)
     run_cases(__doc__, programs, refusals)

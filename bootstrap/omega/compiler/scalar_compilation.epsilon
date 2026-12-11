@@ -10056,8 +10056,18 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine carrier_floor() {
         // In a strict comparison against an unsigned operand, the greater
         // value is positive even when the smaller value has no known bound.
-        transition omega_unsigned_width(self.cell_types[49152 + subject]) > 0 {
-            true -> floor_literal(0)
+        // Otherwise, transitively check whether `subject` itself has a lower
+        // bound >= minimum - strict in the enclosing guard scope or entry bounds.
+        transition (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) &&
+            (maximum < 0) && (0 >= minimum - strict) {
+            true -> return 1
+            _ -> floor_transitive()
+        }
+    }
+    machine floor_transitive() {
+        transition (depth > 0) && (maximum < 0) && (minimum > strict) &&
+            (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) {
+            true -> return self.transitive_guard_floor(subject, minimum, strict, scope, scope_truth, use_active, stable_only)
             _ -> return 0
         }
     }
