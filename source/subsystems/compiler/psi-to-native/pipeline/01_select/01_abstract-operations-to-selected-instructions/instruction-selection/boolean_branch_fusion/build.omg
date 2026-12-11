@@ -1,0 +1,8 @@
+use boolean_branch_fusion_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "boolean_branch_fusion" };
+    _ = builder.tests.group::<|tests|::BooleanBranchFusionTests::run>();
+}
