@@ -82,6 +82,13 @@ pub(crate) fn encode_atomic_access(
     event: AtomicAccessEvent,
     resident_obligation: Option<semantic_vocabulary::ObligationId>,
 ) -> Result<(), CodecError> {
+    // Reject non-canonical CompareExchangeOnce custody before emitting the
+    // opcode, place, or path bytes.
+    if let AtomicAccessEvent::CompareExchangeOnce { custody, .. } = event
+        && !custody.is_canonical()
+    {
+        return crate::codec_error::malformed("atomic attempt has inconsistent result custody");
+    }
     writer.u8(if resident_obligation.is_some() {
         131
     } else {
