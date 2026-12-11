@@ -1,0 +1,331 @@
+use carriers.omg as car;
+use record_transport.omg as rt;
+
+public data Trap {}
+
+public trait Stage05TypingCarriersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_carrier_facts_implications_and_contradictions()
+    satisfies Stage05TypingCarriersTests::run
+    crashes? Trap
+{
+    let f0: |car|::CarrierFacts = |car|::carrier_facts_unknown();
+    let step1: |car|::AssumeOutcome = |car|::carrier_assume(f0, |car|::FACET_SIGNED, true);
+    assert_true(step1.ok);
+    // signed == true implies integer == true.
+    assert_eq_u64(|car|::carrier_facet(step1.facts, |car|::FACET_INTEGER), |car|::TRISTATE_TRUE);
+    // Contradicting implied integer == true must fail.
+    let bad: |car|::AssumeOutcome = |car|::carrier_assume(step1.facts, |car|::FACET_INTEGER, false);
+    assert_true(!bad.ok);
+
+    // integer == false implies signed == false and fixed_width == false.
+    let not_int: |car|::AssumeOutcome = |car|::carrier_assume(f0, |car|::FACET_INTEGER, false);
+    assert_true(not_int.ok);
+    assert_eq_u64(|car|::carrier_facet(not_int.facts, |car|::FACET_SIGNED), |car|::TRISTATE_FALSE);
+    assert_eq_u64(|car|::carrier_facet(not_int.facts, |car|::FACET_FIXED_WIDTH), |car|::TRISTATE_FALSE);
+    assert_true(!|car|::carrier_assume(not_int.facts, |car|::FACET_FIXED_WIDTH, true).ok);
+
+    // CarrierFamily facts.
+    let unb_u: |car|::CarrierFacts = |car|::carrier_facts_for_family(|car|::FAMILY_UNBOUNDED_UNSIGNED);
+    assert_eq_u64(|car|::carrier_facet(unb_u, |car|::FACET_INTEGER), |car|::TRISTATE_TRUE);
+    assert_eq_u64(|car|::carrier_facet(unb_u, |car|::FACET_SIGNED), |car|::TRISTATE_FALSE);
+    assert_eq_u64(|car|::carrier_facet(unb_u, |car|::FACET_FIXED_WIDTH), |car|::TRISTATE_FALSE);
+}
+
+public machine test_carrier_and_bounds_query_recognition()
+    satisfies Stage05TypingCarriersTests::run
+    crashes? Trap
+{
+    let q_signed: |car|::QueryExprRow = |car|::QueryExprRow {
+        is_member: true,
+        member_field_tag: |car|::FIELD_SIGNED,
+        has_case_variant: false,
+        receiver_is_call: true,
+        is_carrier_query: true,
+        is_bounds_query: false,
+        has_call_receiver: false,
+        call_arg_count: 0u64,
+        static_binding_count: 1u64,
+        first_static_arg: 42u64
+    };
+    let m1: |car|::QueryMatchOutcome = |car|::match_carrier_read(q_signed);
+    assert_true(m1.matched);
+    assert_eq_u64(m1.tag, |car|::FIELD_SIGNED);
+    assert_eq_u64(m1.arg_id, 42u64);
+
+    let q_width: |car|::QueryExprRow = |car|::QueryExprRow {
+        is_member: true,
+        member_field_tag: |car|::FIELD_WIDTH_BITS,
+        has_case_variant: false,
+        receiver_is_call: true,
+        is_carrier_query: true,
+        is_bounds_query: false,
+        has_call_receiver: false,
+        call_arg_count: 0u64,
+        static_binding_count: 1u64,
+        first_static_arg: 77u64
+    };
+    assert_true(!|car|::match_carrier_read(q_width).matched);
+    let m2: |car|::QueryMatchOutcome = |car|::match_carrier_width_read(q_width);
+    assert_true(m2.matched);
+    assert_eq_u64(m2.arg_id, 77u64);
+
+    let q_max: |car|::QueryExprRow = |car|::QueryExprRow {
+        is_member: true,
+        member_field_tag: |car|::FIELD_MAXIMUM,
+        has_case_variant: false,
+        receiver_is_call: true,
+        is_carrier_query: false,
+        is_bounds_query: true,
+        has_call_receiver: false,
+        call_arg_count: 0u64,
+        static_binding_count: 1u64,
+        first_static_arg: 88u64
+    };
+    let m3: |car|::QueryMatchOutcome = |car|::match_bounds_endpoint_read(q_max);
+    assert_true(m3.matched);
+    assert_eq_u64(m3.tag, |car|::ENDPOINT_MAXIMUM);
+    assert_eq_u64(m3.arg_id, 88u64);
+
+    // Extra static binding refuses.
+    let bad_arity: |car|::QueryExprRow = |car|::QueryExprRow {
+        is_member: true,
+        member_field_tag: |car|::FIELD_MAXIMUM,
+        has_case_variant: false,
+        receiver_is_call: true,
+        is_carrier_query: false,
+        is_bounds_query: true,
+        has_call_receiver: false,
+        call_arg_count: 0u64,
+        static_binding_count: 2u64,
+        first_static_arg: 88u64
+    };
+    assert_true(!|car|::match_bounds_endpoint_read(bad_arity).matched);
+}
+
+public machine test_record_transport_fast_reject_and_lazy_region_snapshot()
+    satisfies Stage05TypingCarriersTests::run
+    crashes? Trap
+{
+    let src_subs: [|rt|::SubArgRow; 2] = [
+        |rt|::SubArgRow {
+            binder_symbol: 1u64,
+            is_const_or_value: false,
+            has_index_identity: true,
+            index_identity: 10u64,
+            can_lower_term: false,
+            lowered_term_id: 0u64
+        },
+        |rt|::SubArgRow {
+            binder_symbol: 2u64,
+            is_const_or_value: true,
+            has_index_identity: true,
+            index_identity: 100u64,
+            can_lower_term: true,
+            lowered_term_id: 500u64
+        }
+    ];
+    let dst_subs: [|rt|::SubArgRow; 2] = [
+        |rt|::SubArgRow {
+            binder_symbol: 1u64,
+            is_const_or_value: false,
+            has_index_identity: true,
+            index_identity: 10u64,
+            can_lower_term: false,
+            lowered_term_id: 0u64
+        },
+        |rt|::SubArgRow {
+            binder_symbol: 2u64,
+            is_const_or_value: true,
+            has_index_identity: true,
+            index_identity: 200u64,
+            can_lower_term: true,
+            lowered_term_id: 600u64
+        }
+    ];
+    mutable obs: [|rt|::IndexObligationOut; 4] = [
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 },
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 },
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 },
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 }
+    ];
+
+    // Mismatched declaration rejects WITHOUT cloning regions even when region_id differs.
+    let r_a: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 1u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 1u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let r_other_decl: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 2u64,
+        declaration_id: 20u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 2u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let rej: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(r_a, r_other_decl, true, @src_subs[..], @dst_subs[..], @mutable obs[..]);
+    assert_eq_u64(rej.status, |rt|::TRANSPORT_REJECTED);
+    assert_true(!rej.cloned_regions);
+
+    // Equal-region same-family transport emits obligation WITHOUT cloning regions.
+    let r_same_reg: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 2u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 1u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let ok_no_clone: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(
+        r_a,
+        r_same_reg,
+        true,
+        @src_subs[..],
+        @dst_subs[..],
+        @mutable obs[..]
+    );
+    assert_eq_u64(ok_no_clone.status, |rt|::TRANSPORT_ADMITTED_WITH_OBLIGATIONS);
+    assert_eq_u64(ok_no_clone.obligation_count, 1u64);
+    assert_true(!ok_no_clone.cloned_regions);
+    assert_eq_u64(obs[0u64].left_term_id, 500u64);
+    assert_eq_u64(obs[0u64].right_term_id, 600u64);
+
+    // Differing-region same-family transport takes region snapshot and succeeds when unifiable.
+    let r_diff_reg: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 2u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 2u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let ok_clone: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(r_a, r_diff_reg, true, @src_subs[..], @dst_subs[..], @mutable obs[..]);
+    assert_eq_u64(ok_clone.status, |rt|::TRANSPORT_ADMITTED_WITH_OBLIGATIONS);
+    assert_true(ok_clone.cloned_regions);
+}
+
+public machine test_record_transport_rejects_differing_non_index_arg_and_identical_indices()
+    satisfies Stage05TypingCarriersTests::run
+    crashes? Trap
+{
+    let src_subs: [|rt|::SubArgRow; 2] = [
+        |rt|::SubArgRow {
+            binder_symbol: 1u64,
+            is_const_or_value: false,
+            has_index_identity: true,
+            index_identity: 10u64,
+            can_lower_term: false,
+            lowered_term_id: 0u64
+        },
+        |rt|::SubArgRow {
+            binder_symbol: 2u64,
+            is_const_or_value: true,
+            has_index_identity: true,
+            index_identity: 100u64,
+            can_lower_term: true,
+            lowered_term_id: 500u64
+        }
+    ];
+    let bad_type_dst: [|rt|::SubArgRow; 2] = [
+        |rt|::SubArgRow {
+            binder_symbol: 1u64,
+            is_const_or_value: false,
+            has_index_identity: true,
+            index_identity: 11u64,
+            can_lower_term: false,
+            lowered_term_id: 0u64
+        },
+        |rt|::SubArgRow {
+            binder_symbol: 2u64,
+            is_const_or_value: true,
+            has_index_identity: true,
+            index_identity: 100u64,
+            can_lower_term: true,
+            lowered_term_id: 500u64
+        }
+    ];
+    mutable obs: [|rt|::IndexObligationOut; 2] = [
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 },
+        |rt|::IndexObligationOut { left_term_id: 0u64, right_term_id: 0u64 }
+    ];
+    let r_a: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 1u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 1u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+    let r_b: |rt|::RecordTransportMeta = |rt|::RecordTransportMeta {
+        record_id: 2u64,
+        declaration_id: 10u64,
+        has_application: true,
+        sub_start: 0u64,
+        sub_len: 2u64,
+        shape_fingerprint: 99u64,
+        region_id: 1u64,
+        policy_id: 0u64,
+        domain_mask: 0u64
+    };
+
+    // Differing non-index type argument must refuse.
+    let bad: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(r_a, r_b, true, @src_subs[..], @bad_type_dst[..], @mutable obs[..]);
+    assert_eq_u64(bad.status, |rt|::TRANSPORT_REJECTED);
+
+    // Identical index identities admit with 0 obligations.
+    let ident: |rt|::RecordTransportOutcome = |rt|::admit_same_family_record_transport(r_a, r_b, true, @src_subs[..], @src_subs[..], @mutable obs[..]);
+    assert_eq_u64(ident.status, |rt|::TRANSPORT_ADMITTED_IDENTICAL);
+    assert_eq_u64(ident.obligation_count, 0u64);
+}
