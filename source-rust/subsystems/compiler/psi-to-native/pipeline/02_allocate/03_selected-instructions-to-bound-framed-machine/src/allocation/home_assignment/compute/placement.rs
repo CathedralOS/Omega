@@ -2789,12 +2789,8 @@ mod tests {
         homes[0] = Some(target_a);
         homes[1] = Some(target_b);
         let mut assigned_partner_mask = vec![0u128; count];
-        for p in 11..15 {
-            assigned_partner_mask[p] |= 1u128 << target_a.0;
-        }
-        for p in 15..count {
-            assigned_partner_mask[p] |= 1u128 << target_b.0;
-        }
+        assigned_partner_mask[11..15].fill(1u128 << target_a.0);
+        assigned_partner_mask[15..].fill(1u128 << target_b.0);
         let viable: Vec<Vec<RegisterViewId>> = domains
             .iter()
             .map(AllocationDomain::materialize_candidates)

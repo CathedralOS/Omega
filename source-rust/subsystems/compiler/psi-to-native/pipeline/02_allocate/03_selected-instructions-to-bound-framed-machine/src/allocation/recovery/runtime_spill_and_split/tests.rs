@@ -2761,6 +2761,141 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
 }
 
 #[test]
+fn frame_address_spill_retains_the_initializing_byte_copy_destination() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let operation = OperationId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let destination_slot = LocalStorageSlotId::Structural { operation, place };
+    let source_slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let victim = VirtualRegisterId(0);
+    for destination in [true, false] {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let address = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(destination_slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[victim.0],
+        );
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(source_slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(64),
+            },
+            keys.materialize_i64,
+            &[2],
+        );
+        let mut copy_registers = [1, victim.0, 2, 3, 4];
+        if !destination {
+            copy_registers.swap(0, 1);
+        }
+        let copy = body.push(
+            SelectedInstructionKind::CopyBytes,
+            keys.copy_bytes.unwrap(),
+            &copy_registers,
+        );
+        let late_store = body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[victim.0, 2],
+        );
+        let mut registers = (0..5)
+            .map(|register| scratch(register, class, unsigned(64)))
+            .collect::<Vec<_>>();
+        registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: address,
+            place,
+            byte_offset: 0,
+        };
+        registers[4].origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: copy,
+            operand: 4,
+        };
+        registers[3].origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: copy,
+            operand: 3,
+        };
+        let slots = [destination_slot, source_slot]
+            .into_iter()
+            .map(|id| SelectedLocalStorageSlot {
+                id,
+                byte_size: 64,
+                alignment: 8,
+            })
+            .collect();
+        let write = SelectedMemoryAccess {
+            instruction: copy,
+            role: SelectedMemoryAccessRole::WritePlace,
+            origin: SelectedMemoryAccessOrigin::Operation(operation),
+            place,
+            byte_offset: 0,
+            byte_count: 64,
+        };
+        let evidence = vec![
+            SelectedMemoryAccess {
+                instruction: address,
+                role: SelectedMemoryAccessRole::AddressLocal {
+                    slot: destination_slot,
+                },
+                ..write
+            },
+            write,
+        ];
+        let selected = program(&environment, slots, registers, body, evidence);
+        let result = spill_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        );
+        if !destination {
+            assert!(matches!(result, Err(RuntimeSpillError::UnsupportedUse)));
+            continue;
+        }
+        let rewrite = result.unwrap();
+        let function = &rewrite.transformed().functions[0];
+        assert_eq!(
+            function.memory_accesses,
+            selected.plan.functions[0].memory_accesses
+        );
+        let instructions = &function.blocks[0].instructions;
+        let rewritten_copy = instructions
+            .iter()
+            .find(|instruction| instruction.id == copy)
+            .unwrap();
+        let rewritten_store = instructions
+            .iter()
+            .find(|instruction| instruction.id == late_store)
+            .unwrap();
+        assert_eq!(rewritten_copy.operands[1].virtual_register, victim);
+        assert_ne!(rewritten_store.operands[0].virtual_register, victim);
+        assign(&environment, &rewrite).unwrap();
+    }
+}
+
+#[test]
 fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evidence() {
     let environment = environment();
     let keys = environment.selected_keys();

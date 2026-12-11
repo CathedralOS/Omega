@@ -645,20 +645,23 @@ pub(super) fn collect_victim_uses<'source>(
                                 if !established_stores.is_empty()
                                     && established_stores.binary_search(&instruction.id).is_ok()
                                 {
-                                    if operand.operand != 0
-                                        || !matches!(
-                                            instruction.kind,
-                                            SelectedInstructionKind::Store { .. }
-                                                | SelectedInstructionKind::ZeroBytes
-                                                | SelectedInstructionKind::PackedStore256 { .. }
-                                                | SelectedInstructionKind::PackedStore128 { .. }
-                                                | SelectedInstructionKind::PackedStore128Pair { .. }
-                                                | SelectedInstructionKind::PackedStore64 { .. }
-                                                | SelectedInstructionKind::PackedStore32 { .. }
-                                                | SelectedInstructionKind::PackedStore32Indexed
-                                                | SelectedInstructionKind::PackedStore128Indexed { .. }
-                                        )
-                                    {
+                                    // Keep the operand that establishes the place.
+                                    let destination = match instruction.kind {
+                                        SelectedInstructionKind::CopyBytes => 1,
+                                        SelectedInstructionKind::Store { .. }
+                                        | SelectedInstructionKind::ZeroBytes
+                                        | SelectedInstructionKind::PackedStore256 { .. }
+                                        | SelectedInstructionKind::PackedStore128 { .. }
+                                        | SelectedInstructionKind::PackedStore128Pair { .. }
+                                        | SelectedInstructionKind::PackedStore64 { .. }
+                                        | SelectedInstructionKind::PackedStore32 { .. }
+                                        | SelectedInstructionKind::PackedStore32Indexed
+                                        | SelectedInstructionKind::PackedStore128Indexed {
+                                            ..
+                                        } => 0,
+                                        _ => return Err(RuntimeSpillError::UnsupportedUse),
+                                    };
+                                    if operand.operand != destination {
                                         return Err(RuntimeSpillError::UnsupportedUse);
                                     }
                                     retained_uses.push((instruction.id, operand.operand));
