@@ -22,9 +22,11 @@ pub(crate) struct Graph {
     dominance: Vec<DominanceInterval>,
     /// Block and index of each operation, indexed by `OperationId - 1`.
     operations: Vec<Option<(BlockId, usize)>>,
-    /// Every incoming edge is counted, including repeated sources.
-    predecessors: Vec<Vec<BlockId>>,
+    /// CSR offsets for both `predecessor_blocks` and `incoming_edges` (length `block_count + 1`).
     incoming_offsets: Vec<usize>,
+    /// Every incoming source block in table order, including repeated sources.
+    predecessor_blocks: Vec<BlockId>,
+    /// Every incoming edge in table order, aligned 1:1 with `predecessor_blocks`.
     incoming_edges: Vec<EdgeId>,
     ordered: Vec<BlockId>,
     entry: BlockId,
@@ -72,36 +74,45 @@ impl Graph {
                 }
             }
         }
-        let mut predecessors = vec![Vec::new(); count];
-        let mut successors = vec![Vec::new(); count];
+        // Pass 1: validate edge endpoints and count CSR degrees for both incoming and outgoing block edges.
+        let mut incoming_offsets = vec![0usize; count + 1];
+        let mut succ_offsets = vec![0usize; count + 1];
         let mut tables_edges = Vec::with_capacity(tables.edges.len());
         for (_, edge) in tables.edges.iter() {
-            let outgoing = successors
-                .get_mut(index(edge.source.get()))
-                .ok_or_else(|| refuse("edge leaves a block past the end"))?;
+            let src_slot = index(edge.source.get());
+            if src_slot >= count {
+                return Err(refuse("edge leaves a block past the end"));
+            }
             if let Destination::Block(target) = edge.destination {
-                predecessors
-                    .get_mut(index(target.get()))
-                    .ok_or_else(|| refuse("edge enters a block past the end"))?
-                    .push(edge.source);
-                outgoing.push(target);
+                let dst_slot = index(target.get());
+                if dst_slot >= count {
+                    return Err(refuse("edge enters a block past the end"));
+                }
+                incoming_offsets[dst_slot + 1] += 1;
+                succ_offsets[src_slot + 1] += 1;
             }
             tables_edges.push((edge.source, edge.destination));
         }
-        // Retain every incoming edge in table order, including parallel edges.
-        // Join inference walks only the arrivals at its own destination.
-        let mut incoming_offsets = Vec::with_capacity(count + 1);
-        incoming_offsets.push(0);
-        for block in &predecessors {
-            incoming_offsets.push(incoming_offsets.last().copied().unwrap() + block.len());
+        // Prefix sum both CSR offset arrays and scatter aligned predecessor/edge and successor slices in pass 2.
+        for slot in 0..count {
+            incoming_offsets[slot + 1] += incoming_offsets[slot];
+            succ_offsets[slot + 1] += succ_offsets[slot];
         }
-        let mut cursor = incoming_offsets[..count].to_vec();
-        let mut incoming_edges = vec![EdgeId::new(1).unwrap(); incoming_offsets[count]];
+        let total_block_edges = incoming_offsets[count];
+        let mut pred_cursor = incoming_offsets[..count].to_vec();
+        let mut succ_cursor = succ_offsets[..count].to_vec();
+        let mut predecessor_blocks = vec![lowered.entry; total_block_edges];
+        let mut incoming_edges = vec![EdgeId::new(1).unwrap(); total_block_edges];
+        let mut succ_targets = vec![lowered.entry; total_block_edges];
         for (id, edge) in tables.edges.iter() {
             if let Destination::Block(target) = edge.destination {
-                let slot = &mut cursor[index(target.get())];
-                incoming_edges[*slot] = id;
-                *slot += 1;
+                let p_slot = &mut pred_cursor[index(target.get())];
+                predecessor_blocks[*p_slot] = edge.source;
+                incoming_edges[*p_slot] = id;
+                *p_slot += 1;
+                let s_slot = &mut succ_cursor[index(edge.source.get())];
+                succ_targets[*s_slot] = target;
+                *s_slot += 1;
             }
         }
         let mut cleanup_counts = vec![0; tables_edges.len()];
@@ -128,9 +139,17 @@ impl Graph {
             std::iter::once(lowered.entry).chain(
                 (1..=count).map(|raw| BlockId::new(raw as u64).expect("dense block identity")),
             ),
-            &successors,
+            &succ_offsets,
+            &succ_targets,
         );
-        let roots = roots::virtual_entries(lowered.entry, &predecessors, &successors, &ordered);
+        let roots = roots::virtual_entries(
+            lowered.entry,
+            &incoming_offsets,
+            &predecessor_blocks,
+            &succ_offsets,
+            &succ_targets,
+            &ordered,
+        );
         // The legacy traversal may start inside a disconnected downstream
         // component before visiting its source. Keep that consumer order, but
         // dominance needs the actual reverse postorder of the virtual entries.
@@ -141,13 +160,18 @@ impl Graph {
                     .enumerate()
                     .filter(|(_, root)| **root)
                     .map(|(slot, _)| BlockId::new(slot as u64 + 1).expect("dense block identity")),
-                &successors,
+                &succ_offsets,
+                &succ_targets,
             )
         });
         let dominance_order = disconnected_order.as_deref().unwrap_or(&ordered);
-        let incoming_positions: Vec<Vec<usize>> = predecessors
-            .iter()
-            .map(|incoming| incoming.iter().map(|block| index(block.get())).collect())
+        let incoming_positions: Vec<Vec<usize>> = (0..count)
+            .map(|slot| {
+                predecessor_blocks[incoming_offsets[slot]..incoming_offsets[slot + 1]]
+                    .iter()
+                    .map(|block| index(block.get()))
+                    .collect()
+            })
             .collect();
         let ordered_positions: Vec<_> = dominance_order
             .iter()
@@ -155,13 +179,19 @@ impl Graph {
             .collect();
         let dominance = dominance_forest(&incoming_positions, &ordered_positions, &roots)
             .ok_or_else(|| refuse("control graph has no complete dominance forest"))?;
-        let cyclic_blocks = cyclic_blocks(&predecessors, &successors, &ordered);
+        let cyclic_blocks = cyclic_blocks(
+            &incoming_offsets,
+            &predecessor_blocks,
+            &succ_offsets,
+            &succ_targets,
+            &ordered,
+        );
         Ok(Self {
             machine,
             dominance,
             operations,
-            predecessors,
             incoming_offsets,
+            predecessor_blocks,
             incoming_edges,
             ordered,
             entry: lowered.entry,
@@ -186,7 +216,7 @@ impl Graph {
         self.entry
     }
     pub(crate) fn block_count(&self) -> usize {
-        self.predecessors.len()
+        self.incoming_offsets.len().saturating_sub(1)
     }
     /// Whether `block` belongs to a control-flow cycle in the table-edge graph.
     pub(crate) fn in_cycle(&self, block: BlockId) -> Checked<bool> {
@@ -201,10 +231,12 @@ impl Graph {
     }
     /// The source block of every edge that enters `block`.
     pub(crate) fn predecessors(&self, block: BlockId) -> Checked<&[BlockId]> {
-        self.predecessors
-            .get(index(block.get()))
-            .map(Vec::as_slice)
-            .ok_or_else(|| self.refuse(Construct::Block(block)))
+        let slot = index(block.get());
+        let end = self
+            .incoming_offsets
+            .get(slot.saturating_add(1))
+            .ok_or_else(|| self.refuse(Construct::Block(block)))?;
+        Ok(&self.predecessor_blocks[self.incoming_offsets[slot]..*end])
     }
     pub(crate) fn incoming_edges(&self, block: BlockId) -> Checked<&[EdgeId]> {
         let slot = index(block.get());
@@ -277,6 +309,11 @@ impl Graph {
         Ok((block, position, dominance))
     }
 
+    fn predecessor_count(&self, target: BlockId) -> usize {
+        let slot = index(target.get());
+        self.incoming_offsets[slot + 1] - self.incoming_offsets[slot]
+    }
+
     /// Whether every path to `used` passes `available` first.
     pub(crate) fn dominates(&self, available: ProgramPoint, used: ProgramPoint) -> Checked<bool> {
         let (used_block, used_position, used_dominance) = self.locate_with_dominance(used)?;
@@ -313,7 +350,7 @@ impl Graph {
             let Destination::Block(target) = destination else {
                 return Ok(false);
             };
-            return Ok(self.predecessors[index(target.get())].len() == 1
+            return Ok(self.predecessor_count(target) == 1
                 && self.dominance[index(target.get())].depth() != 1
                 && self.dominance[index(target.get())].dominates(used_dominance));
         }
@@ -333,7 +370,7 @@ impl Graph {
             // A real edge supplies a premise only if it is the sole way in.
             // Virtual entries also count: a backedge cannot establish a fact
             // on the first visit to the machine or a disconnected source SCC.
-            if self.predecessors[index(target.get())].len() != 1
+            if self.predecessor_count(*target) != 1
                 || self.dominance[index(target.get())].depth() == 1
             {
                 return Ok(false);
@@ -377,8 +414,7 @@ impl Graph {
         let Destination::Block(target) = destination else {
             return Ok(None);
         };
-        if self.predecessors[index(target.get())].len() != 1
-            || self.dominance[index(target.get())].depth() == 1
+        if self.predecessor_count(*target) != 1 || self.dominance[index(target.get())].depth() == 1
         {
             return Ok(None);
         }
@@ -388,10 +424,12 @@ impl Graph {
 
 fn ordered_blocks(
     roots: impl Iterator<Item = BlockId>,
-    successors: &[Vec<BlockId>],
+    succ_offsets: &[usize],
+    succ_targets: &[BlockId],
 ) -> Vec<BlockId> {
-    let mut visited = vec![false; successors.len()];
-    let mut postorder = Vec::with_capacity(successors.len());
+    let count = succ_offsets.len().saturating_sub(1);
+    let mut visited = vec![false; count];
+    let mut postorder = Vec::with_capacity(count);
     let mut pending = Vec::new();
     for root in roots {
         if std::mem::replace(&mut visited[index(root.get())], true) {
@@ -399,7 +437,9 @@ fn ordered_blocks(
         }
         pending.push((root, 0));
         while let Some((block, next)) = pending.last_mut() {
-            if let Some(&successor) = successors[index(block.get())].get(*next) {
+            let slot = index(block.get());
+            let succs = &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]];
+            if let Some(&successor) = succs.get(*next) {
                 *next += 1;
                 if !std::mem::replace(&mut visited[index(successor.get())], true) {
                     pending.push((successor, 0));
@@ -415,11 +455,13 @@ fn ordered_blocks(
 }
 
 fn cyclic_blocks(
-    predecessors: &[Vec<BlockId>],
-    successors: &[Vec<BlockId>],
+    pred_offsets: &[usize],
+    pred_blocks: &[BlockId],
+    succ_offsets: &[usize],
+    succ_targets: &[BlockId],
     reverse_postorder: &[BlockId],
 ) -> Vec<bool> {
-    let count = successors.len();
+    let count = succ_offsets.len().saturating_sub(1);
     let mut assigned = vec![false; count];
     let mut cyclic = vec![false; count];
     let mut component = Vec::new();
@@ -433,15 +475,18 @@ fn cyclic_blocks(
         component.push(root_slot);
         pending.push(root);
         while let Some(block) = pending.pop() {
-            for &predecessor in &predecessors[index(block.get())] {
-                let slot = index(predecessor.get());
-                if !std::mem::replace(&mut assigned[slot], true) {
-                    component.push(slot);
+            let slot = index(block.get());
+            for &predecessor in &pred_blocks[pred_offsets[slot]..pred_offsets[slot + 1]] {
+                let pred_slot = index(predecessor.get());
+                if !std::mem::replace(&mut assigned[pred_slot], true) {
+                    component.push(pred_slot);
                     pending.push(predecessor);
                 }
             }
         }
-        if component.len() > 1 || successors[root_slot].contains(&root) {
+        if component.len() > 1
+            || succ_targets[succ_offsets[root_slot]..succ_offsets[root_slot + 1]].contains(&root)
+        {
             for &slot in &component {
                 cyclic[slot] = true;
             }
