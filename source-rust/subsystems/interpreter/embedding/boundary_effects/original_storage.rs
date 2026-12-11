@@ -148,7 +148,8 @@ impl TerminalOriginalStorageLoan {
                 .ok()?;
             Some(projection[position].1.clone())
         } else {
-            let mut path = self.referent.clone();
+            let mut path = Vec::with_capacity(self.referent.len() + view_path.len());
+            path.extend_from_slice(&self.referent);
             path.extend_from_slice(view_path);
             Some(path)
         }

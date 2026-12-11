@@ -1,4 +1,5 @@
 use declarations_and_instance.omg as dai;
+use call_observations_and_adapters.omg as coa;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -155,4 +156,83 @@ public machine test_component_return_and_import_binding_contracts()
         program_is_contained: true
     };
     require_true(|dai|::validate_instance_import_binding(uncontained_binding) == |dai|::BIND_IMPORT_UNCONTAINED_ADAPTER);
+}
+
+public machine test_call_observations_adapters_and_case_preservation()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Parameter carrier index counting.
+    let order: [u8; 5] = [
+        |coa|::PARAMETER_KIND_SCALAR,
+        |coa|::PARAMETER_KIND_STRUCTURAL,
+        |coa|::PARAMETER_KIND_SCALAR,
+        |coa|::PARAMETER_KIND_STRUCTURAL,
+        |coa|::PARAMETER_KIND_SCALAR
+    ];
+    require_true(|coa|::count_prior_parameters_of_kind(@order[..], 3u64, |coa|::PARAMETER_KIND_STRUCTURAL) == 1u64);
+    require_true(|coa|::count_prior_parameters_of_kind(@order[..], 4u64, |coa|::PARAMETER_KIND_SCALAR) == 2u64);
+
+    // 2. Sorted selector uniqueness & O(log S + K) direct-call observation range lookup.
+    let selectors: [|coa|::CallObservationKey; 4] = [
+        |coa|::CallObservationKey {
+            caller_machine_id: 1u32,
+            operation_id: 2u32,
+            callee_machine_id: 10u32,
+            argument_position: 0u32
+        },
+        |coa|::CallObservationKey {
+            caller_machine_id: 1u32,
+            operation_id: 5u32,
+            callee_machine_id: 20u32,
+            argument_position: 0u32
+        },
+        |coa|::CallObservationKey {
+            caller_machine_id: 1u32,
+            operation_id: 5u32,
+            callee_machine_id: 20u32,
+            argument_position: 2u32
+        },
+        |coa|::CallObservationKey {
+            caller_machine_id: 2u32,
+            operation_id: 1u32,
+            callee_machine_id: 30u32,
+            argument_position: 1u32
+        }
+    ];
+    require_true(|coa|::validate_sorted_observation_selectors(false, @selectors[..]) == |coa|::OBSERVE_OK);
+    require_true(|coa|::validate_sorted_observation_selectors(true, @selectors[..]) == |coa|::OBSERVE_ERR_ALREADY_INSTALLED);
+
+    let duplicate_selectors: [|coa|::CallObservationKey; 2] = [selectors[1u64], selectors[1u64]];
+    require_true(|coa|::validate_sorted_observation_selectors(false, @duplicate_selectors[..]) == |coa|::OBSERVE_ERR_UNORDERED_OR_DUPLICATE);
+
+    let hit_range: |coa|::CallObservationRange = |coa|::find_call_observation_range(@selectors[..], 1u32, 5u32, 20u32);
+    require_true(hit_range.start_index == 1u64 && hit_range.match_count == 2u64);
+    let miss_range: |coa|::CallObservationRange = |coa|::find_call_observation_range(@selectors[..], 1u32, 4u32, 20u32);
+    require_true(miss_range.match_count == 0u64);
+
+    // 3. Observation storage charge accounting.
+    let charge_ok: |coa|::ObservationChargeResult = |coa|::compute_observation_storage_charge(5u64, 64u64, 48u64, 80u64);
+    require_true(charge_ok.status == |coa|::OBSERVE_OK && charge_ok.cells == 7u64 && charge_ok.bytes == 512u64);
+    require_true(|coa|::compute_observation_storage_charge(18446744073709551614u64, 64u64, 48u64, 80u64).status == |coa|::OBSERVE_ERR_CHARGE_OVERFLOW);
+
+    // 4. Plain import adapter admission & argument type matching.
+    require_true(|coa|::admit_plain_import_adapter(true, 0u64, true, true, false) == |coa|::ADAPTER_OK);
+    require_true(|coa|::admit_plain_import_adapter(false, 0u64, true, true, false) == |coa|::ADAPTER_ERR_EXTERNAL_COMPLETION);
+    require_true(|coa|::admit_plain_import_adapter(true, 1u64, true, true, false) == |coa|::ADAPTER_ERR_STRUCTURAL_PARAMETERS);
+    require_true(|coa|::admit_plain_import_adapter(true, 0u64, false, true, false) == |coa|::ADAPTER_ERR_RESULT_KIND);
+
+    let expected_types: [u32; 2] = [10u32, 20u32];
+    let actual_ok: [u32; 2] = [10u32, 20u32];
+    let actual_bad: [u32; 2] = [10u32, 21u32];
+    require_true(|coa|::check_adapter_scalar_arguments(@expected_types[..], @actual_ok[..]));
+    require_true(!|coa|::check_adapter_scalar_arguments(@expected_types[..], @actual_bad[..]));
+
+    // 5. Normal inactive case-preservation guard.
+    let unsafe_transition: [|coa|::InactiveQualificationStep; 1] = [|coa|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 2u32 }];
+    require_true(|coa|::validate_inactive_case_preservation_path(@unsafe_transition[..]) == |coa|::CASE_PRESERVE_ERR_ESTABLISHES_UNCAPTURED);
+
+    let safe_unchanged: [|coa|::InactiveQualificationStep; 1] = [|coa|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 1u32 }];
+    require_true(|coa|::validate_inactive_case_preservation_path(@safe_unchanged[..]) == |coa|::CASE_PRESERVE_OK);
 }

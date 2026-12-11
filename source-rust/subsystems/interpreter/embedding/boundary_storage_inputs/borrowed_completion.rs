@@ -113,13 +113,13 @@ pub(crate) fn stage(
     let changed_case = visible.iter().any(|leaf| matches!(leaf.kind, StorageLeafKind::Case { case, .. }
     if binding.original.binary_search_by(|value| value.path.cmp(&leaf.path)).ok()
         .is_none_or(|position| binding.original[position].contents != TerminalStorageContents::Case(case))));
-    if changed_case {
+    if changed_case && !binding.normal_qualifications.is_empty() {
         let changed = visible
             .iter()
             .filter_map(|leaf| match &leaf.kind {
                 StorageLeafKind::Case {
                     destination, case, ..
-                } => Some((destination.clone(), *case)),
+                } => Some((destination, *case)),
                 _ => None,
             })
             .collect::<Vec<_>>();
