@@ -114,7 +114,7 @@ machine write_span_str(
 {
     match span.start <= span.end && span.end <= arena.length {
         true -> {
-            let sr: |lim|::RecordStatus = |rw|::rw_write_str(w, out, @arena[span.start..span.end]);
+            let sr: |lim|::RecordStatus = |rw|::rw_write_fixed_u64_str(w, out, @arena[span.start..span.end]);
             match sr.code == |lim|::REC_OK {
                 true -> review_ok(w.pos),
                 _ -> review_err(REVIEW_ERR_RECORD, sr.code)
@@ -476,10 +476,10 @@ public machine read_assumption(
         let dd: |lim|::RecordStatus = read_digest(r, bytes, @mutable desc);
         match dd.code == |lim|::REC_OK {
             true -> {
-                let src: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                let src: |rr|::TakeResult = |rr|::rr_read_fixed_u64_str(r, bytes);
                 match src.status.code == |lim|::REC_OK {
                     true -> {
-                        let caller: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                        let caller: |rr|::TakeResult = |rr|::rr_read_fixed_u64_str(r, bytes);
                         match caller.status.code == |lim|::REC_OK {
                             true -> {
                                 out_row.interval = 0u8;
@@ -520,7 +520,7 @@ public machine encode_installation_assumptions(
             let sh: |lim|::RecordStatus = |rw|::rw_extend(w, out, @REVIEW_SCHEMA[..]);
             match sh.code == |lim|::REC_OK {
                 true -> {
-                    let sq: |lim|::RecordStatus = |rw|::rw_sequence(w, out, count);
+                    let sq: |lim|::RecordStatus = |rw|::rw_fixed_u64_sequence(w, out, count);
                     match sq.code == |lim|::REC_OK {
                         true -> write_all(rows, count, arena, w, out, 0u64),
                         _ -> review_err(REVIEW_ERR_RECORD, sq.code)
@@ -652,7 +652,7 @@ public machine decode_installation_assumptions(
         terminates?
     {
         // Charge sequence budget (104 bytes per row slot).
-        let seq: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 104u64);
+        let seq: |rr|::ReadU64Res = |rr|::rr_fixed_u64_sequence(r, bytes, 104u64);
         match seq.status.code == |lim|::REC_OK {
             true ->
                 match seq.value <= out_rows.length {

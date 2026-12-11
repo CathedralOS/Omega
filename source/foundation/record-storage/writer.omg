@@ -5,6 +5,8 @@
 
 use {wire}/codec_bytes.omg as cb;
 use limits.omg as lim;
+use {omega}/language/core/wire/compact_binary.omg as compact;
+use {omega}/language/core/wire/wire.omg as framing;
 
 public const RW_MAX_SHARED: u64 = 64u64;
 public const RW_MAX_RENUMBER: u64 = 256u64;
@@ -196,6 +198,26 @@ public machine rw_extend(
     }
 }
 
+// Ordinary Record sequences encode their count with unsigned LEB128.
+public machine rw_write_var_u64(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    value: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    mutable scratch: [u8; 10];
+    let encoded: |framing|::EncodeResult = |compact|::write_unsigned(@mutable scratch[..], 0, value);
+    match encoded {
+        |framing|::EncodeResult::Encoded { next } ->
+            match next <= scratch.length {
+                true -> rw_extend(w, out, @scratch[0..next]),
+                _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+            },
+        _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+    }
+}
+
 public machine rw_sequence(
     w: @mutable RecordWriter,
     out: @mutable [u8],
@@ -203,11 +225,35 @@ public machine rw_sequence(
 ) -> |lim|::RecordStatus
     terminates?
 {
-    match length <= w.remaining_elements {
+    write_sequence_length(w, out, length, false)
+}
+
+// External schemas such as OMGINST1 specify fixed little-endian u64 lengths.
+public machine rw_fixed_u64_sequence(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    length: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    write_sequence_length(w, out, length, true)
+}
+
+machine write_sequence_length(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    length: u64,
+    fixed: bool
+) -> |lim|::RecordStatus
+    terminates?
+{
+    transition length <= w.remaining_elements {
         true -> {
             w.remaining_elements = w.remaining_elements - length;
-            let enc: [u8; 8] = |cb|::u64_to_le_bytes(length);
-            rw_extend(w, out, @enc[..])
+            match fixed {
+                true -> rw_write_u64(w, out, length),
+                _ -> rw_write_var_u64(w, out, length)
+            }
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos)
     }
@@ -290,6 +336,20 @@ public machine rw_write_str(
     terminates?
 {
     let sr: |lim|::RecordStatus = rw_sequence(w, out, text.length);
+    match sr.code == |lim|::REC_OK {
+        true -> rw_extend(w, out, text),
+        _ -> sr
+    }
+}
+
+public machine rw_write_fixed_u64_str(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    text: @[u8]
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let sr: |lim|::RecordStatus = rw_fixed_u64_sequence(w, out, text.length);
     match sr.code == |lim|::REC_OK {
         true -> rw_extend(w, out, text),
         _ -> sr

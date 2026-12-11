@@ -70,15 +70,15 @@ machine test_primitives_utf8_and_limits_roundtrip(
     require_true(|wr|::rw_write_nonzero_u64(@mutable bufs.writer, @mutable bufs.buf[..], 42u64).code == |lim|::REC_OK);
 
     let written: u64 = bufs.writer.pos;
-    require_true(written == 50);
+    require_true(written == 43);
 
     require_true(|rd|::rr_init(@mutable bufs.reader, written, limits).code == |lim|::REC_OK);
-    let r16: |rd|::ReadU16Res = |rd|::rr_read_u16(@mutable bufs.reader, @bufs.buf[0..50]);
-    let ri64: |rd|::ReadI64Res = |rd|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..50]);
-    let rb: |rd|::ReadBoolRes = |rd|::rr_read_bool(@mutable bufs.reader, @bufs.buf[0..50]);
-    let rs: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..50]);
-    let rdur: |rd|::ReadDurationRes = |rd|::rr_read_duration(@mutable bufs.reader, @bufs.buf[0..50]);
-    let rnz: |rd|::ReadU64Res = |rd|::rr_read_nonzero_u64(@mutable bufs.reader, @bufs.buf[0..50]);
+    let r16: |rd|::ReadU16Res = |rd|::rr_read_u16(@mutable bufs.reader, @bufs.buf[0..43]);
+    let ri64: |rd|::ReadI64Res = |rd|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rb: |rd|::ReadBoolRes = |rd|::rr_read_bool(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rs: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rdur: |rd|::ReadDurationRes = |rd|::rr_read_duration(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rnz: |rd|::ReadU64Res = |rd|::rr_read_nonzero_u64(@mutable bufs.reader, @bufs.buf[0..43]);
 
     require_true(r16.status.code == |lim|::REC_OK && r16.value == 65535u16);
     require_true(ri64.status.code == |lim|::REC_OK && ri64.value == -1234567i64);
@@ -86,11 +86,11 @@ machine test_primitives_utf8_and_limits_roundtrip(
     require_true(rs.status.code == |lim|::REC_OK && rs.end >= rs.start && rs.end - rs.start == 11);
     require_true(rdur.status.code == |lim|::REC_OK && rdur.secs == 9u64 && rdur.nanos == 500000000u32);
     require_true(rnz.status.code == |lim|::REC_OK && rnz.value == 42u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..50]).code == |lim|::REC_OK);
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..43]).code == |lim|::REC_OK);
 
     // Trailing byte must be rejected.
-    bufs.buf[50] = 0u8;
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..51]).code == |lim|::REC_ERR_TRAILING);
+    bufs.buf[43] = 0u8;
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..44]).code == |lim|::REC_ERR_TRAILING);
 
     // Shared layout calculation for `[usize; 2]` + u64 (8B, align 8) = 24B.
     let lay: |lim|::OptSize = |lim|::shared_allocation_bytes(8u64, 8u64);
@@ -154,8 +154,19 @@ machine test_malformed_inputs_and_budgets_rejected(
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
 
     // Allocation abuse: u64::MAX sequence length rejected.
-    let huge_seq: [u8; 8] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 8, limits).code == |lim|::REC_OK);
+    let huge_seq: [u8; 10] = [
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        1u8
+    ];
+    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
     require_true(|rd|::rr_sequence(@mutable bufs.reader, @huge_seq[..], 8u64).status.code == |lim|::REC_ERR_ELEM_LIMIT);
 
     // Invalid boolean byte 2 rejected.
@@ -164,8 +175,8 @@ machine test_malformed_inputs_and_budgets_rejected(
     require_true(|rd|::rr_read_bool(@mutable bufs.reader, @bad_bool[..]).status.code == |lim|::REC_ERR_INVALID_BOOL);
 
     // Invalid UTF-8 (surrogate 0xED 0xA0 0x80 and lone continuation 0x80) rejected.
-    let bad_utf8: [u8; 11] = [3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 237u8, 160u8, 128u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 11, limits).code == |lim|::REC_OK);
+    let bad_utf8: [u8; 4] = [3u8, 237u8, 160u8, 128u8];
+    require_true(|rd|::rr_init(@mutable bufs.reader, 4, limits).code == |lim|::REC_OK);
     require_true(|rd|::rr_read_str(@mutable bufs.reader, @bad_utf8[..]).status.code == |lim|::REC_ERR_INVALID_UTF8);
 
     // Invalid duration nanos (1_000_000_000) and zero nonzero_u64 rejected.
@@ -254,8 +265,8 @@ machine test_renumbering_generations_and_shared_budget(
         elements: 10u64,
         depth: 8u64
     };
-    let frame: [u8; 8] = [4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 8, shared_budget).code == |lim|::REC_OK);
+    let frame: [u8; 1] = [4u8];
+    require_true(|rd|::rr_init(@mutable bufs.reader, frame.length, shared_budget).code == |lim|::REC_OK);
     let seq1: |rd|::ReadU64Res = |rd|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64);
     require_true(seq1.status.code == |lim|::REC_OK && seq1.value == 4);
     require_true(|rd|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |lim|::REC_OK);
@@ -290,17 +301,17 @@ machine test_values_codecs_and_canonical_order(
     require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_OK);
 
     let written: u64 = bufs.writer.pos;
-    require_true(written == 70u64);
+    require_true(written == 56u64);
     require_true(|rd|::rr_init(@mutable bufs.reader, written, limits).code == |lim|::REC_OK);
 
-    let c_res: |rd|::ReadU32Res = |val|::rr_read_char(@mutable bufs.reader, @bufs.buf[0..70]);
-    let o_none: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..70]);
-    let o_some: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..70]);
-    let r_ok: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..70]);
-    let r_err: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..70]);
-    let rng: |val|::ReadRangeU64Res = |val|::rr_read_range_u64(@mutable bufs.reader, @bufs.buf[0..70]);
-    let fx: |rd|::TakeResult = |val|::rr_read_fixed_bytes(@mutable bufs.reader, @bufs.buf[0..70], 4u64);
-    let os: |rd|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..70]);
+    let c_res: |rd|::ReadU32Res = |val|::rr_read_char(@mutable bufs.reader, @bufs.buf[0..56]);
+    let o_none: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..56]);
+    let o_some: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..56]);
+    let r_ok: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
+    let r_err: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
+    let rng: |val|::ReadRangeU64Res = |val|::rr_read_range_u64(@mutable bufs.reader, @bufs.buf[0..56]);
+    let fx: |rd|::TakeResult = |val|::rr_read_fixed_bytes(@mutable bufs.reader, @bufs.buf[0..56], 4u64);
+    let os: |rd|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..56]);
 
     require_true(c_res.status.code == |lim|::REC_OK && c_res.value == 0x03A9u32);
     require_true(o_none.status.code == |lim|::REC_OK && !o_none.some);
@@ -310,7 +321,7 @@ machine test_values_codecs_and_canonical_order(
     require_true(rng.status.code == |lim|::REC_OK && rng.start == 10u64 && rng.end == 25u64);
     require_true(fx.status.code == |lim|::REC_OK && fx.end >= fx.start && fx.end - fx.start == 4u64);
     require_true(os.status.code == |lim|::REC_OK && os.end >= os.start && os.end - os.start == 5u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..70]).code == |lim|::REC_OK);
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..56]).code == |lim|::REC_OK);
 
     // Reject foreign OsString tag (`1u8`) and mismatched fixed-array length.
     let foreign_os: [u8; 2] = [1u8, 0u8];
@@ -338,4 +349,27 @@ machine test_values_codecs_and_canonical_order(
     mutable dup_order: [u64; 2];
     require_true(|val|::canonical_key_order(@blob[..], @dup_spans[..], 2u64, @mutable dup_order[..]));
     require_true(!|val|::sorted_keys_are_distinct(@blob[..], @dup_spans[..], @dup_order[..], 2u64));
+}
+
+machine test_varint_wire_limits(
+    bufs: @mutable RecordTestBufs
+)
+    satisfies RecordStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
+    |wr|::rw_init(@mutable bufs.writer, limits);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 128).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 18446744073709551615u64).code == |lim|::REC_OK);
+    require_true(bufs.writer.pos == 13 && bufs.buf[0] == 127 && bufs.buf[1] == 128 && bufs.buf[2] == 1 && bufs.buf[12] == 1);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
+    let max: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..13]);
+    require_true(max.status.code == |lim|::REC_OK && max.value == 18446744073709551615u64);
+    bufs.buf[12] = 2;
+    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
+    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..13]).status.code == |lim|::REC_ERR_OVERFLOW);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 9, limits).code == |lim|::REC_OK);
+    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..12]).status.code == |lim|::REC_ERR_TRUNCATED);
 }
