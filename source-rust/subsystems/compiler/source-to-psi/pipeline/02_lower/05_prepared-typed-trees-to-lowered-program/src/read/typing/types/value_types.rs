@@ -71,10 +71,12 @@ impl Program<'_> {
                             "formal named type has an invalid symbol handle",
                         ));
                     }
-                    let key = (symbol.arena_index(), symbol.generation());
-                    if let Ok(position) = scope.binary_search_by_key(&key, |(symbol, _)| {
-                        (symbol.arena_index(), symbol.generation())
-                    }) {
+                    if !scope.is_empty()
+                        && let Ok(position) = scope.binary_search_by_key(
+                            &(symbol.arena_index(), symbol.generation()),
+                            |(symbol, _)| (symbol.arena_index(), symbol.generation()),
+                        )
+                    {
                         let value = scope[position].1;
                         return Ok(value.declared().is_some()
                             && (self.reading_schema || !matches!(value, ValueType::Rigid(_))));
@@ -368,20 +370,32 @@ impl Program<'_> {
         if self.type_purpose == crate::read::storage_metadata::TypePurpose::Value {
             return Ok(handle);
         }
-        let mut visiting = Vec::new();
+        let table = &self.typed.type_reference_table;
+        if !table.contains_type_reference(handle) {
+            return Err(foreign_at(id, "invalid constrained storage carrier"));
+        }
+        let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(handle) else {
+            return Ok(handle);
+        };
+        let mut inline_visited = [TypeReferenceHandle::invalid(); 16];
+        inline_visited[0] = handle;
+        let mut inline_len = 1usize;
+        let mut overflow = Vec::new();
+        handle = *base_type;
         loop {
-            if !self
-                .typed
-                .type_reference_table
-                .contains_type_reference(handle)
-                || visiting.contains(&handle)
+            if !table.contains_type_reference(handle)
+                || inline_visited[..inline_len].contains(&handle)
+                || overflow.contains(&handle)
             {
                 return Err(foreign_at(id, "invalid constrained storage carrier"));
             }
-            visiting.push(handle);
-            if let TypeReferenceNode::Constrained { base_type, .. } =
-                self.typed.type_reference_table.type_reference(handle)
-            {
+            if inline_len < inline_visited.len() {
+                inline_visited[inline_len] = handle;
+                inline_len += 1;
+            } else {
+                overflow.push(handle);
+            }
+            if let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(handle) {
                 handle = *base_type;
             } else {
                 return Ok(handle);
@@ -464,7 +478,8 @@ impl Program<'_> {
         }
         // A type parameter in scope is what the scope says it stands for,
         // found by the binder's symbol.
-        if handle.is_valid()
+        if !self.scope.is_empty()
+            && handle.is_valid()
             && let TypeReferenceNode::Named { symbol, .. } =
                 self.typed.type_reference_table.type_reference(handle)
             && symbol.is_valid()
@@ -510,100 +525,102 @@ impl Program<'_> {
         {
             return Ok(reference);
         }
-        if handle.is_valid()
-            && let TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-            } = self.typed.type_reference_table.type_reference(handle)
-        {
-            return self.array_type(id, handle, *element_type, length);
-        }
-        if handle.is_valid()
-            && let TypeReferenceNode::Named { symbol, .. } =
-                self.typed.type_reference_table.type_reference(handle)
-            && symbol.is_valid()
-            && self.typed.symbols.builtin_type_atom(*symbol).is_none()
-            && self.data_declaration(*symbol).is_some()
-        {
-            return self.record_at(id, handle);
-        }
-        if handle.is_valid()
-            && let TypeReferenceNode::Generic {
-                arguments,
-                lifetime_arguments,
-                ..
-            } = self.typed.type_reference_table.type_reference(handle)
-            && !arguments.is_empty()
-            && lifetime_arguments.is_empty()
-            && (self.typed.data_application_definition(handle).is_some()
-                || self.typed.closed_data_definition(handle).is_some()
-                || self.typed.layout_storage_arguments(handle).is_some())
-        {
-            return self.record_at(id, handle);
-        }
-        if handle.is_valid()
-            && let TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } = self.typed.type_reference_table.type_reference(handle)
-        {
-            return self.qualified_type(id, *base_type, *constraints);
-        }
-        // An explicit lifetime belongs to this occurrence, even if other
-        // arguments select a shared record layout. Check those lifetimes
-        // against the template before using the applied record's storage.
-        if handle.is_valid()
-            && let TypeReferenceNode::Generic {
-                base_symbol,
-                lifetime_arguments,
-                arguments,
-                ..
-            } = self.typed.type_reference_table.type_reference(handle)
-            && base_symbol.is_valid()
-            && self.typed.symbols.builtin_type_atom(*base_symbol).is_none()
-            && let Some(data) = self.data_declaration(*base_symbol)
-            && ((arguments.is_empty() && data.type_parameters.is_empty())
-                || (!lifetime_arguments.is_empty()
-                    && !arguments.is_empty()
-                    && (self.typed.data_application_definition(handle).is_some()
-                        || self.typed.closed_data_definition(handle).is_some())))
-        {
-            use crate::read::places::RetainedLifetime;
-            use crate::source_state::type_identity::{
-                lifetime_parameter_identity, lifetime_parameter_name,
-            };
-            let typed = self.typed;
-            let table = &typed.type_reference_table;
-            let retained: Vec<RetainedLifetime<'_>> = table
-                .operand_lifetimes(handle)
-                .iter()
-                .map(|region| {
-                    if region.declaration.is_valid() {
-                        RetainedLifetime::Resolved(
-                            lifetime_parameter_name(typed, *region).map(|name| name.as_str()),
-                        )
-                    } else {
-                        RetainedLifetime::Open
+        if handle.is_valid() {
+            match self.typed.type_reference_table.type_reference(handle) {
+                TypeReferenceNode::FixedArray {
+                    element_type,
+                    length,
+                } => {
+                    return self.array_type(id, handle, *element_type, length);
+                }
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if symbol.is_valid()
+                        && self.typed.symbols.builtin_type_atom(*symbol).is_none()
+                        && self.data_declaration(*symbol).is_some()
+                    {
+                        return self.record_at(id, handle);
                     }
-                })
-                .collect();
-            let retained_owner = table.operand_lifetime_owner(handle);
-            let owner = if retained_owner.is_valid() {
-                retained_owner
-            } else {
-                self.lifetime_owner
-            };
-            crate::read::places::lifetime_application(
-                id,
-                data.lifetime_parameters.len(),
-                lifetime_arguments,
-                &retained,
-                |tag| owner.is_valid() && lifetime_parameter_identity(typed, owner, tag).is_some(),
-            )?;
-            // The occurrence is kept as the record's source application,
-            // as a bare `Inner` is: the product's correspondence needs one
-            // for every nominal record, however its type was written.
-            return self.record_at(id, handle);
+                }
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    return self.qualified_type(id, *base_type, *constraints);
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } => {
+                    if !arguments.is_empty()
+                        && lifetime_arguments.is_empty()
+                        && (self.typed.data_application_definition(handle).is_some()
+                            || self.typed.closed_data_definition(handle).is_some()
+                            || self.typed.layout_storage_arguments(handle).is_some())
+                    {
+                        return self.record_at(id, handle);
+                    }
+                    // An explicit lifetime belongs to this occurrence, even if other
+                    // arguments select a shared record layout. Check those lifetimes
+                    // against the template before using the applied record's storage.
+                    if base_symbol.is_valid()
+                        && self.typed.symbols.builtin_type_atom(*base_symbol).is_none()
+                        && let Some(data) = self.data_declaration(*base_symbol)
+                        && ((arguments.is_empty() && data.type_parameters.is_empty())
+                            || (!lifetime_arguments.is_empty()
+                                && !arguments.is_empty()
+                                && (self.typed.data_application_definition(handle).is_some()
+                                    || self.typed.closed_data_definition(handle).is_some())))
+                    {
+                        use crate::read::places::RetainedLifetime;
+                        use crate::source_state::type_identity::{
+                            lifetime_parameter_identity, lifetime_parameter_name,
+                        };
+                        let typed = self.typed;
+                        let table = &typed.type_reference_table;
+                        let retained: Vec<RetainedLifetime<'_>> = table
+                            .operand_lifetimes(handle)
+                            .iter()
+                            .map(|region| {
+                                if region.declaration.is_valid() {
+                                    RetainedLifetime::Resolved(
+                                        lifetime_parameter_name(typed, *region)
+                                            .map(|name| name.as_str()),
+                                    )
+                                } else {
+                                    RetainedLifetime::Open
+                                }
+                            })
+                            .collect();
+                        let retained_owner = table.operand_lifetime_owner(handle);
+                        let owner = if retained_owner.is_valid() {
+                            retained_owner
+                        } else {
+                            self.lifetime_owner
+                        };
+                        crate::read::places::lifetime_application(
+                            id,
+                            data.lifetime_parameters.len(),
+                            lifetime_arguments,
+                            &retained,
+                            |tag| {
+                                owner.is_valid()
+                                    && lifetime_parameter_identity(typed, owner, tag).is_some()
+                            },
+                        )?;
+                        // The occurrence is kept as the record's source application,
+                        // as a bare `Inner` is: the product's correspondence needs one
+                        // for every nominal record, however its type was written.
+                        return self.record_at(id, handle);
+                    }
+                }
+                TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Unit => {}
+            }
         }
         self.scalar_type(id, handle).map(ValueType::plain)
     }
