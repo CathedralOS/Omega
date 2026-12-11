@@ -7,6 +7,11 @@
           "id": "apple-m4-pro-14c-48g",
           "label": "Apple M4 Pro (14c · 48 GiB)",
           "file": "macos_arm64--apple-m4-pro-14c-48g.json"
+        },
+        {
+          "id": "apple-m4-10c-16g",
+          "label": "Apple M4 (10c · 16 GiB)",
+          "file": "macos_arm64--apple-m4-10c-16g.json"
         }
       ]
     },
