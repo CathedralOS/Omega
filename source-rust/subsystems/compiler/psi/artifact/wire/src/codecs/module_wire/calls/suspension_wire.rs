@@ -169,12 +169,16 @@ pub(crate) fn decode_suspension_call_plan(
 }
 
 fn encode_loans(writer: &mut Writer, loans: &TerminalSuspensionLoans) -> Result<(), CodecError> {
-    let paths: Vec<_> = loans
-        .paths
-        .iter()
-        .map(|(_, segment)| segment.clone())
-        .collect();
-    encode_structural_path(writer, "suspension loan paths", &paths)?;
+    if loans.paths.is_empty() {
+        encode_structural_path(writer, "suspension loan paths", &[])?;
+    } else {
+        let paths: Vec<_> = loans
+            .paths
+            .iter()
+            .map(|(_, segment)| segment.clone())
+            .collect();
+        encode_structural_path(writer, "suspension loan paths", &paths)?;
+    }
     writer.len("suspension loan links", loans.value_links.len())?;
     for (_, link) in loans.value_links.iter() {
         HandleKind::write(writer, link)?;
@@ -194,23 +198,30 @@ fn encode_loans(writer: &mut Writer, loans: &TerminalSuspensionLoans) -> Result<
     Ok(())
 }
 
+fn decode_arena_stream<T: Default, F: Field<T>>(
+    reader: &mut Reader<'_>,
+    min_item_bytes: usize,
+    arena: &mut arena::Arena<T>,
+) -> Result<(), CodecError> {
+    let count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+    if min_item_bytes > 0 && count > reader.remaining() / min_item_bytes {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    for _ in 0..count {
+        arena.insert(F::read(reader)?);
+    }
+    Ok(())
+}
+
 fn decode_loans(reader: &mut Reader<'_>) -> Result<TerminalSuspensionLoans, CodecError> {
     let mut loans = TerminalSuspensionLoans::default();
     for segment in decode_structural_path(reader)? {
         loans.paths.insert(segment);
     }
-    for link in List::<HandleKind>::read(reader)? {
-        loans.value_links.insert(link);
-    }
-    for supplier in List::<HandleKind>::read(reader)? {
-        loans.supplier_links.insert(supplier);
-    }
-    for input in List::<HandleKind>::read(reader)? {
-        loans.input_links.insert(input);
-    }
-    for loan in List::<Loan>::read(reader)? {
-        loans.occurrences.insert(loan);
-    }
+    decode_arena_stream::<_, HandleKind>(reader, 8, &mut loans.value_links)?;
+    decode_arena_stream::<_, HandleKind>(reader, 8, &mut loans.supplier_links)?;
+    decode_arena_stream::<_, HandleKind>(reader, 8, &mut loans.input_links)?;
+    decode_arena_stream::<_, Loan>(reader, 1, &mut loans.occurrences)?;
     Ok(loans)
 }
 
@@ -218,6 +229,18 @@ fn validate_loan_coordinates(
     loans: &TerminalSuspensionLoans,
     live_values: &[TerminalSuspensionLiveValue],
 ) -> Result<(), CodecError> {
+    if loans.occurrences.is_empty()
+        && loans.value_links.is_empty()
+        && loans.supplier_links.is_empty()
+        && loans.input_links.is_empty()
+    {
+        for live in live_values {
+            if matches!(live.loans, TerminalSuspensionValueLoans::Retained { .. }) {
+                return Err(CodecError::NonCanonicalEncoding);
+            }
+        }
+        return Ok(());
+    }
     for (_, link) in loans.value_links.iter() {
         if !physical_loan(loans, *link) {
             return Err(CodecError::NonCanonicalEncoding);

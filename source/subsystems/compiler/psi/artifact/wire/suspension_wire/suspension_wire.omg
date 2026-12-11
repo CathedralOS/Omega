@@ -1,0 +1,438 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/calls/suspension_wire.rs
+//
+// Wire tags, canonical Handle/HandleSpan encoding rules, and full suspension loan-graph
+// coordinate, role, capture, backing, and live-value validation.
+
+public const OK: u32 = 0u32;
+public const ERR_INVALID_TAG: u32 = 1u32;
+public const ERR_NONCANONICAL: u32 = 2u32;
+
+public const PLACE_SCALAR: u8 = 1u8;
+public const PLACE_STRUCTURAL: u8 = 2u8;
+
+public const STORAGE_PARAMETER: u8 = 2u8;
+public const STORAGE_LOCAL: u8 = 3u8;
+public const STORAGE_CALL_ARGUMENT: u8 = 4u8;
+
+public const VALUE_LOANS_UNRESOLVED: u8 = 0u8;
+public const VALUE_LOANS_VIEW_FREE: u8 = 1u8;
+public const VALUE_LOANS_RETAINED: u8 = 2u8;
+
+public const TARGET_MACHINE: u8 = 1u8;
+public const TARGET_BOUNDARY: u8 = 2u8;
+public const TARGET_DYNAMIC: u8 = 5u8;
+public const TARGET_CALLABLE: u8 = 6u8;
+
+public const CAP_UNRESOLVED: u8 = 0u8;
+public const CAP_REFERENCE: u8 = 1u8;
+public const CAP_RETAINED_VALUE: u8 = 2u8;
+public const CAP_COMPLETED_OUTPUT: u8 = 3u8;
+public const CAP_CALL_INPUT: u8 = 4u8;
+public const CAP_INPUT_DEPS: u8 = 5u8;
+public const CAP_DESCRIPTOR_TRANSFER: u8 = 6u8;
+
+public const BACK_UNRESOLVED: u8 = 0u8;
+public const BACK_RETAINED_OWNER: u8 = 1u8;
+public const BACK_INCOMING_REFERENT: u8 = 2u8;
+public const BACK_COMPLETED_OUTPUT: u8 = 3u8;
+public const BACK_INPUT_DEPS: u8 = 4u8;
+public const BACK_CAPTURED_INPUT: u8 = 5u8;
+
+public const RES_UNRESOLVED: u8 = 0u8;
+public const RES_DIRECT_ROOT: u8 = 1u8;
+public const RES_REBORROW: u8 = 2u8;
+public const RES_INCOMING_REFERENCE: u8 = 3u8;
+public const RES_COMPLETED_OUTPUT: u8 = 4u8;
+public const RES_LIFETIME_DEP: u8 = 5u8;
+public const RES_OUTPUT_INPUT: u8 = 6u8;
+public const RES_DESCRIPTOR_TRANSFER: u8 = 7u8;
+
+public data WireHandle [copy] {
+    slot: u32;
+    generation: u32;
+}
+
+public data WireSpan [copy] {
+    start: WireHandle;
+    count: u32;
+}
+
+public data SuspensionLiveValueRec [copy] {
+    place_kind: u8;
+    storage: u8;
+    loans_kind: u8;
+    loans_span: WireSpan;
+}
+
+public data SuspensionLoanRec [copy] {
+    capture_kind: u8;
+    capture_live_value: u32;
+    capture_route_span: WireSpan;
+    backing_kind: u8;
+    backing_live_value: u32;
+    backing_output_loan: WireHandle;
+    resource: u8;
+    parent: WireHandle;
+    suppliers: WireSpan;
+    inputs: WireSpan;
+    active_at_call: bool;
+}
+
+// --- Wire tag & canonical handle/span checks ---
+
+public machine validate_call_target_tag(
+    tag: u8
+) -> u32 {
+    match tag == TARGET_MACHINE || tag == TARGET_BOUNDARY || tag == TARGET_DYNAMIC || tag == TARGET_CALLABLE {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+public machine validate_storage_tag(
+    tag: u8
+) -> u32 {
+    match tag >= STORAGE_PARAMETER && tag <= STORAGE_CALL_ARGUMENT {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+public machine handle_is_canonical(
+    h: WireHandle
+) -> bool {
+    match h.slot == 0u32 {
+        true -> h.generation == 0u32,
+        false -> h.generation == 1u32
+    }
+}
+
+public machine handle_is_valid(
+    h: WireHandle
+) -> bool {
+    h.slot != 0u32 && h.generation == 1u32
+}
+
+public machine span_is_canonical(
+    s: WireSpan
+) -> bool {
+    handle_is_canonical(s.start) && ((s.count == 0u32) != handle_is_valid(s.start))
+}
+
+machine arena_has_handle(
+    h: WireHandle,
+    arena_len: u64
+) -> bool {
+    handle_is_valid(h) && ((h.slot as u64) <= arena_len)
+}
+
+machine arena_has_span(
+    s: WireSpan,
+    arena_len: u64
+) -> bool {
+    match span_is_canonical(s) {
+        false -> false,
+        true ->
+            match s.count == 0u32 {
+                true -> true,
+                false ->
+                    match s.start.slot == 0u32 {
+                        true -> false,
+                        false -> {
+                            let start_idx: u64 = (s.start.slot as u64) - 1u64;
+                            let end_idx: u64 = start_idx +% (s.count as u64);
+                            end_idx >= start_idx && end_idx <= arena_len
+                        }
+                    }
+            }
+    }
+}
+
+machine is_physical_loan(
+    occurrences: @[SuspensionLoanRec],
+    h: WireHandle
+) -> bool {
+    match h.slot == 0u32 || h.generation != 1u32 {
+        true -> false,
+        false -> {
+            let idx: u64 = (h.slot as u64) - 1u64;
+            match idx >= occurrences.length {
+                true -> false,
+                false -> {
+                    let res: u8 = occurrences[idx].resource;
+                    res != RES_LIFETIME_DEP && res != RES_OUTPUT_INPUT
+                }
+            }
+        }
+    }
+}
+
+// --- Coordinate & invariant validation ---
+
+machine check_value_links(
+    occurrences: @[SuspensionLoanRec],
+    value_links: @[WireHandle],
+    idx: u64
+) -> u32
+    requires idx <= value_links.length
+    terminates by value_links.length - idx
+{
+    match idx >= value_links.length {
+        true -> OK,
+        false ->
+            match is_physical_loan(occurrences, value_links[idx]) {
+                false -> ERR_NONCANONICAL,
+                true -> check_value_links(occurrences, value_links, idx + 1u64)
+            }
+    }
+}
+
+machine check_supplier_links(
+    occurrences: @[SuspensionLoanRec],
+    supplier_links: @[WireHandle],
+    idx: u64
+) -> u32
+    requires idx <= supplier_links.length
+    terminates by supplier_links.length - idx
+{
+    match idx >= supplier_links.length {
+        true -> OK,
+        false ->
+            match arena_has_handle(supplier_links[idx], occurrences.length) {
+                false -> ERR_NONCANONICAL,
+                true -> check_supplier_links(occurrences, supplier_links, idx + 1u64)
+            }
+    }
+}
+
+machine check_input_links(
+    occurrences: @[SuspensionLoanRec],
+    input_links: @[WireHandle],
+    idx: u64
+) -> u32
+    requires idx <= input_links.length
+    terminates by input_links.length - idx
+{
+    match idx >= input_links.length {
+        true -> OK,
+        false -> {
+            let h: WireHandle = input_links[idx];
+            match h.slot == 0u32 || h.generation != 1u32 {
+                true -> ERR_NONCANONICAL,
+                false -> {
+                    let slot_idx: u64 = (h.slot as u64) - 1u64;
+                    match slot_idx >= occurrences.length {
+                        true -> ERR_NONCANONICAL,
+                        false ->
+                            match occurrences[slot_idx].resource == RES_OUTPUT_INPUT {
+                                false -> ERR_NONCANONICAL,
+                                true -> check_input_links(occurrences, input_links, idx + 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_single_loan(
+    loan: SuspensionLoanRec,
+    occurrences: @[SuspensionLoanRec],
+    route_seg_count: u64,
+    supplier_link_count: u64,
+    input_link_count: u64,
+    live_values: @[SuspensionLiveValueRec]
+) -> u32 {
+    let parent_ok: bool = !handle_is_valid(loan.parent) || is_physical_loan(occurrences, loan.parent);
+    match parent_ok && handle_is_canonical(loan.parent) && arena_has_span(loan.suppliers, supplier_link_count) && arena_has_span(loan.inputs, input_link_count) {
+        false -> ERR_NONCANONICAL,
+        true -> {
+            let capture_ok: bool = match loan.capture_kind == CAP_COMPLETED_OUTPUT || loan.capture_kind == CAP_CALL_INPUT || loan.capture_kind == CAP_REFERENCE {
+                true -> arena_has_span(loan.capture_route_span, route_seg_count),
+                false ->
+                    match loan.capture_kind == CAP_RETAINED_VALUE {
+                        true ->
+                            match arena_has_span(loan.capture_route_span, route_seg_count) {
+                                false -> false,
+                                true -> {
+                                    let lv_idx: u64 = loan.capture_live_value as u64;
+                                    match lv_idx >= live_values.length {
+                                        true -> false,
+                                        false -> {
+                                            let lv: SuspensionLiveValueRec = live_values[lv_idx];
+                                            let expected_storage: u8 = match loan.resource == RES_INCOMING_REFERENCE {
+                                                true -> STORAGE_PARAMETER,
+                                                false -> STORAGE_CALL_ARGUMENT
+                                            };
+                                            lv.storage == expected_storage && lv.place_kind == PLACE_STRUCTURAL
+                                        }
+                                    }
+                                }
+                            },
+                        false -> true
+                    }
+            };
+            match capture_ok {
+                false -> ERR_NONCANONICAL,
+                true -> {
+                    let incoming_ok: bool = match loan.resource == RES_INCOMING_REFERENCE {
+                        false -> true,
+                        true ->
+                            loan.capture_kind == CAP_RETAINED_VALUE && loan.backing_kind == BACK_INCOMING_REFERENT && !handle_is_valid(loan.parent)
+                                && loan.suppliers.count == 0u32 && loan.active_at_call
+                    };
+                    match incoming_ok {
+                        false -> ERR_NONCANONICAL,
+                        true -> {
+                            let role_ok: bool = match loan.resource == RES_COMPLETED_OUTPUT {
+                                true -> loan.capture_kind == CAP_COMPLETED_OUTPUT && loan.backing_kind == BACK_COMPLETED_OUTPUT && !handle_is_valid(loan.parent),
+                                false ->
+                                    match loan.resource == RES_LIFETIME_DEP {
+                                        true -> loan.capture_kind == CAP_INPUT_DEPS && loan.backing_kind == BACK_INPUT_DEPS && !handle_is_valid(loan.parent),
+                                        false ->
+                                            match loan.resource == RES_OUTPUT_INPUT {
+                                                true ->
+                                                    loan.capture_kind == CAP_CALL_INPUT && !handle_is_valid(loan.parent) && loan.inputs.count == 0u32
+                                                        && !loan.active_at_call,
+                                                false ->
+                                                    match loan.resource == RES_DESCRIPTOR_TRANSFER {
+                                                        true ->
+                                                            (loan.capture_kind == CAP_DESCRIPTOR_TRANSFER || loan.capture_kind == CAP_RETAINED_VALUE
+                                                                || loan.capture_kind == CAP_CALL_INPUT) && !handle_is_valid(loan.parent) && loan.suppliers.count > 0u32
+                                                                && loan.inputs.count == 0u32,
+                                                        false -> loan.inputs.count == 0u32
+                                                    }
+                                            }
+                                    }
+                            };
+                            match role_ok {
+                                false -> ERR_NONCANONICAL,
+                                true -> {
+                                    let dep_back_ok: bool = match loan.backing_kind == BACK_INPUT_DEPS {
+                                        true -> loan.resource == RES_LIFETIME_DEP,
+                                        false -> true
+                                    };
+                                    let cap_in_ok: bool = match loan.backing_kind == BACK_CAPTURED_INPUT {
+                                        false -> true,
+                                        true ->
+                                            !loan.active_at_call && loan.capture_kind == CAP_CALL_INPUT && (loan.resource == RES_OUTPUT_INPUT
+                                                || loan.resource == RES_DIRECT_ROOT || loan.resource == RES_REBORROW || loan.resource == RES_DESCRIPTOR_TRANSFER)
+                                    };
+                                    let comp_out_ok: bool = match loan.backing_kind == BACK_COMPLETED_OUTPUT {
+                                        false -> true,
+                                        true ->
+                                            match loan.backing_output_loan.slot == 0u32 || loan.backing_output_loan.generation != 1u32 {
+                                                true -> false,
+                                                false -> {
+                                                    let out_idx: u64 = (loan.backing_output_loan.slot as u64) - 1u64;
+                                                    match out_idx >= occurrences.length {
+                                                        true -> false,
+                                                        false -> occurrences[out_idx].resource == RES_COMPLETED_OUTPUT
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    let ret_owner_ok: bool = match loan.backing_kind == BACK_RETAINED_OWNER {
+                                        false -> true,
+                                        true -> (loan.backing_live_value as u64) < live_values.length
+                                    };
+                                    match dep_back_ok && cap_in_ok && comp_out_ok && ret_owner_ok {
+                                        false -> ERR_NONCANONICAL,
+                                        true -> OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_loans_loop(
+    occurrences: @[SuspensionLoanRec],
+    route_seg_count: u64,
+    supplier_link_count: u64,
+    input_link_count: u64,
+    live_values: @[SuspensionLiveValueRec],
+    idx: u64
+) -> u32
+    requires idx <= occurrences.length
+    terminates by occurrences.length - idx
+{
+    match idx >= occurrences.length {
+        true -> OK,
+        false -> {
+            let code: u32 = validate_single_loan(occurrences[idx], occurrences, route_seg_count, supplier_link_count, input_link_count, live_values);
+            match code == OK {
+                false -> code,
+                true -> check_loans_loop(occurrences, route_seg_count, supplier_link_count, input_link_count, live_values, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_live_values_loans(
+    live_values: @[SuspensionLiveValueRec],
+    value_link_count: u64,
+    idx: u64
+) -> u32
+    requires idx <= live_values.length
+    terminates by live_values.length - idx
+{
+    match idx >= live_values.length {
+        true -> OK,
+        false -> {
+            let lv: SuspensionLiveValueRec = live_values[idx];
+            match lv.loans_kind == VALUE_LOANS_RETAINED {
+                false -> check_live_values_loans(live_values, value_link_count, idx + 1u64),
+                true ->
+                    match lv.loans_span.count > 0u32 && arena_has_span(lv.loans_span, value_link_count) {
+                        false -> ERR_NONCANONICAL,
+                        true -> check_live_values_loans(live_values, value_link_count, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_loan_coordinates(
+    route_seg_count: u64,
+    value_links: @[WireHandle],
+    supplier_links: @[WireHandle],
+    input_links: @[WireHandle],
+    occurrences: @[SuspensionLoanRec],
+    live_values: @[SuspensionLiveValueRec]
+) -> u32 {
+    // Fast path: view-free plan with empty loan tables.
+    match occurrences.length == 0u64 && value_links.length == 0u64 && supplier_links.length == 0u64 && input_links.length == 0u64 {
+        true -> check_live_values_loans(live_values, 0u64, 0u64),
+        false -> {
+            let c0: u32 = check_value_links(occurrences, value_links, 0u64);
+            match c0 == OK {
+                false -> c0,
+                true -> {
+                    let c1: u32 = check_supplier_links(occurrences, supplier_links, 0u64);
+                    match c1 == OK {
+                        false -> c1,
+                        true -> {
+                            let c2: u32 = check_input_links(occurrences, input_links, 0u64);
+                            match c2 == OK {
+                                false -> c2,
+                                true -> {
+                                    let c3: u32 = check_loans_loop(occurrences, route_seg_count, supplier_links.length, input_links.length, live_values, 0u64);
+                                    match c3 == OK {
+                                        false -> c3,
+                                        true -> check_live_values_loans(live_values, value_links.length, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

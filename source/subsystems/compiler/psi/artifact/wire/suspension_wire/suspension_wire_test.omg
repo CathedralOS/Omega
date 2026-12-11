@@ -1,0 +1,132 @@
+use suspension_wire.omg as sw;
+
+public trait SuspensionWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_tags_handles_spans_and_empty_fast_path()
+    satisfies SuspensionWireTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|sw|::validate_call_target_tag(|sw|::TARGET_MACHINE), |sw|::OK);
+    assert_eq_u32(|sw|::validate_call_target_tag(|sw|::TARGET_DYNAMIC), |sw|::OK);
+    assert_eq_u32(|sw|::validate_call_target_tag(|sw|::TARGET_CALLABLE), |sw|::OK);
+    // Retired tags 3 and 4 reject.
+    assert_eq_u32(|sw|::validate_call_target_tag(3u8), |sw|::ERR_INVALID_TAG);
+    assert_eq_u32(|sw|::validate_call_target_tag(4u8), |sw|::ERR_INVALID_TAG);
+
+    assert_eq_u32(|sw|::validate_storage_tag(|sw|::STORAGE_PARAMETER), |sw|::OK);
+    assert_eq_u32(|sw|::validate_storage_tag(1u8), |sw|::ERR_INVALID_TAG);
+
+    let empty_h: |sw|::WireHandle = |sw|::WireHandle { slot: 0u32, generation: 0u32 };
+    let valid_h: |sw|::WireHandle = |sw|::WireHandle { slot: 1u32, generation: 1u32 };
+    let bad_h: |sw|::WireHandle = |sw|::WireHandle { slot: 1u32, generation: 2u32 };
+    assert_eq_bool(|sw|::handle_is_canonical(empty_h), true);
+    assert_eq_bool(|sw|::handle_is_canonical(valid_h), true);
+    assert_eq_bool(|sw|::handle_is_canonical(bad_h), false);
+
+    let empty_span: |sw|::WireSpan = |sw|::WireSpan { start: empty_h, count: 0u32 };
+    let valid_span: |sw|::WireSpan = |sw|::WireSpan { start: valid_h, count: 1u32 };
+    let bad_span: |sw|::WireSpan = |sw|::WireSpan { start: valid_h, count: 0u32 };
+    assert_eq_bool(|sw|::span_is_canonical(empty_span), true);
+    assert_eq_bool(|sw|::span_is_canonical(valid_span), true);
+    assert_eq_bool(|sw|::span_is_canonical(bad_span), false);
+
+    // View-free plan fast path.
+    let no_handles: [|sw|::WireHandle; 0] = [];
+    let no_loans: [|sw|::SuspensionLoanRec; 0] = [];
+    let live_view_free: [|sw|::SuspensionLiveValueRec; 1] = [|sw|::SuspensionLiveValueRec { place_kind: |sw|::PLACE_SCALAR, storage: |sw|::STORAGE_LOCAL, loans_kind: |sw|::VALUE_LOANS_VIEW_FREE, loans_span: empty_span }];
+    assert_eq_u32(|sw|::validate_loan_coordinates(0u64, @no_handles[..], @no_handles[..], @no_handles[..], @no_loans[..], @live_view_free[..]), |sw|::OK);
+}
+
+public machine test_loan_graph_coordinates_and_rejections()
+    satisfies SuspensionWireTests::run
+    crashes? Trap
+{
+    let empty_h: |sw|::WireHandle = |sw|::WireHandle { slot: 0u32, generation: 0u32 };
+    let h1: |sw|::WireHandle = |sw|::WireHandle { slot: 1u32, generation: 1u32 };
+    let h2: |sw|::WireHandle = |sw|::WireHandle { slot: 2u32, generation: 1u32 };
+    let empty_span: |sw|::WireSpan = |sw|::WireSpan { start: empty_h, count: 0u32 };
+    let one_span: |sw|::WireSpan = |sw|::WireSpan { start: h1, count: 1u32 };
+
+    // Valid graph: loan 1 is IncomingReference on live_value 0 (Parameter, Structural);
+    // loan 2 is OutputInput (non-physical, inactive_at_call, CallInput).
+    let live_vals: [|sw|::SuspensionLiveValueRec; 1] = [|sw|::SuspensionLiveValueRec { place_kind: |sw|::PLACE_STRUCTURAL, storage: |sw|::STORAGE_PARAMETER, loans_kind: |sw|::VALUE_LOANS_RETAINED, loans_span: one_span }];
+    let value_links_ok: [|sw|::WireHandle; 1] = [h1];
+    let supplier_links: [|sw|::WireHandle; 0] = [];
+    let input_links_ok: [|sw|::WireHandle; 1] = [h2];
+    let loans_ok: [|sw|::SuspensionLoanRec; 2] = [
+        |sw|::SuspensionLoanRec {
+            capture_kind: |sw|::CAP_RETAINED_VALUE,
+            capture_live_value: 0u32,
+            capture_route_span: empty_span,
+            backing_kind: |sw|::BACK_INCOMING_REFERENT,
+            backing_live_value: 0u32,
+            backing_output_loan: empty_h,
+            resource: |sw|::RES_INCOMING_REFERENCE,
+            parent: empty_h,
+            suppliers: empty_span,
+            inputs: empty_span,
+            active_at_call: true
+        },
+        |sw|::SuspensionLoanRec {
+            capture_kind: |sw|::CAP_CALL_INPUT,
+            capture_live_value: 0u32,
+            capture_route_span: empty_span,
+            backing_kind: |sw|::BACK_CAPTURED_INPUT,
+            backing_live_value: 0u32,
+            backing_output_loan: empty_h,
+            resource: |sw|::RES_OUTPUT_INPUT,
+            parent: empty_h,
+            suppliers: empty_span,
+            inputs: empty_span,
+            active_at_call: false
+        }
+    ];
+    assert_eq_u32(|sw|::validate_loan_coordinates(0u64, @value_links_ok[..], @supplier_links[..], @input_links_ok[..], @loans_ok[..], @live_vals[..]), |sw|::OK);
+
+    // Non-physical loan (OutputInput h2) in value_links rejects.
+    let value_links_bad: [|sw|::WireHandle; 1] = [h2];
+    assert_eq_u32(
+        |sw|::validate_loan_coordinates(0u64, @value_links_bad[..], @supplier_links[..], @input_links_ok[..], @loans_ok[..], @live_vals[..]),
+        |sw|::ERR_NONCANONICAL
+    );
+
+    // Non-OutputInput loan (h1) in input_links rejects.
+    let input_links_bad: [|sw|::WireHandle; 1] = [h1];
+    assert_eq_u32(
+        |sw|::validate_loan_coordinates(0u64, @value_links_ok[..], @supplier_links[..], @input_links_bad[..], @loans_ok[..], @live_vals[..]),
+        |sw|::ERR_NONCANONICAL
+    );
+}
