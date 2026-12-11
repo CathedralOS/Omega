@@ -1,5 +1,6 @@
 use boundary_access_rules.omg as bar;
 use operation_permission_checks.omg as opc;
+use isolated_exposure_and_tables.omg as iet;
 
 public trait BoundaryAccessPermissionsTests {
     machine run()
@@ -181,4 +182,56 @@ public machine test_policy_requirement_matching_and_entry_routing()
     // Library module (no entry): non-private body with uncalled routed boundary is NOT a direct entry; without one it IS.
     assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], b_found));
     assert_true(|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
+}
+
+public machine test_isolated_exposure_visit_table_and_private_helpers()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Flow graph: 1 -> 2 -> 4 (cycle 4 -> 2), disjoint node 3.
+    mutable edges: [|iet|::FlowEdge; 3];
+    edges[0u64] = |iet|::FlowEdge { from: 1u64, target: 2u64 };
+    edges[1u64] = |iet|::FlowEdge { from: 2u64, target: 4u64 };
+    edges[2u64] = |iet|::FlowEdge { from: 4u64, target: 2u64 };
+
+    mutable seeds: [u64; 1];
+    seeds[0u64] = 1u64;
+
+    mutable candidates: [|iet|::CandidateRow; 3];
+    candidates[0u64] = |iet|::CandidateRow { position: 2u64, payload: 20u64 };
+    candidates[1u64] = |iet|::CandidateRow { position: 3u64, payload: 30u64 };
+    candidates[2u64] = |iet|::CandidateRow { position: 4u64, payload: 40u64 };
+
+    // Positive + negative twins: exposed positions 2 and 4 are pruned; isolated position 3 survives.
+    let kept: u64 = |iet|::propagate_exposure_and_filter_candidates(@seeds[..], @edges[..], @mutable candidates[..], 3u64);
+    assert_true(kept == 1u64 && candidates[0u64].position == 3u64 && candidates[0u64].payload == 30u64);
+
+    // SubjectVisitTable: active entry detects cycle (VISIT_CYCLE); completed entry returns VISIT_DONE.
+    mutable visits: |iet|::SubjectVisitTable;
+    |iet|::visit_table_reset(@mutable visits);
+    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_NEW);
+    assert_true(|iet|::visit_enter(@mutable visits, 10u64, true) == |iet|::VISIT_NEW);
+    assert_true(visits.len == 2u64 && visits.rows[0u64].subject_id == 10u64 && visits.rows[1u64].subject_id == 50u64);
+
+    // Negative twin: re-entering active (uncompleted) subject 50 reports VISIT_CYCLE.
+    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_CYCLE);
+    // Completing subject 50 transitions it to VISIT_DONE on subsequent visits.
+    assert_true(|iet|::visit_complete(@mutable visits, 50u64));
+    assert_true(|iet|::visit_enter(@mutable visits, 50u64, false) == |iet|::VISIT_DONE);
+    assert_true(|iet|::visit_enter(@mutable visits, 10u64, false) == |iet|::VISIT_DONE);
+    // Negative twin: completing an unknown subject returns false.
+    assert_true(!|iet|::visit_complete(@mutable visits, 999u64));
+
+    // filter_private_helpers strips separately callable IDs using sorted binary search.
+    mutable helpers: [u64; 4];
+    helpers[0u64] = 2u64;
+    helpers[1u64] = 5u64;
+    helpers[2u64] = 8u64;
+    helpers[3u64] = 12u64;
+    mutable callable: [u64; 2];
+    callable[0u64] = 5u64;
+    callable[1u64] = 12u64;
+    let rem: u64 = |iet|::filter_private_helpers(@mutable helpers[..], 4u64, @callable[..]);
+    assert_true(rem == 2u64 && helpers[0u64] == 2u64 && helpers[1u64] == 8u64);
 }

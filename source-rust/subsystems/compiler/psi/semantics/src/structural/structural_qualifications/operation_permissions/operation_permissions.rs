@@ -78,12 +78,38 @@ enum PolicyRequirement {
     Scalar(semantic_vocabulary::ScalarDomainId),
 }
 
+struct SortedTable<K, V>(Vec<(K, V)>);
+
+impl<K: Ord, V> SortedTable<K, V> {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.0
+            .binary_search_by(|(k, _)| k.cmp(key))
+            .ok()
+            .map(|position| &self.0[position].1)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
+            Ok(position) => self.0[position].1 = value,
+            Err(position) => self.0.insert(position, (key, value)),
+        }
+    }
+}
+
 struct RuleJudgment<'a> {
     target: &'a Subject,
     allowed: &'a [Caller],
     original: &'a Subject,
     denial: &'static str,
-    answers: std::collections::BTreeMap<(Subject, bool, bool), Option<Judged<bool>>>,
+    answers: SortedTable<(Subject, bool, bool), Option<Judged<bool>>>,
 }
 
 enum IncomingAccess<'a> {
@@ -123,7 +149,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    subject_callers: std::collections::BTreeMap<Subject, SubjectCallers>,
+    subject_callers: SortedTable<Subject, SubjectCallers>,
 }
 
 impl<'a> std::ops::Deref for Permissions<'_, 'a> {
@@ -139,7 +165,7 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
         Self {
             ctx,
             analysis,
-            subject_callers: std::collections::BTreeMap::new(),
+            subject_callers: SortedTable::new(),
         }
     }
 }
@@ -1098,7 +1124,7 @@ impl<'a> Permissions<'_, 'a> {
                     allowed,
                     original,
                     denial: denied,
-                    answers: std::collections::BTreeMap::new(),
+                    answers: SortedTable::new(),
                 };
                 if self.route(original.clone(), false, false, &mut judgment)? {
                     Ok(())
@@ -1157,7 +1183,7 @@ impl<'a> Permissions<'_, 'a> {
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
         let mut pending = vec![(original.clone(), false)];
-        let mut visited = std::collections::BTreeMap::new();
+        let mut visited = SortedTable::new();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -1663,7 +1689,7 @@ impl<'a> Permissions<'_, 'a> {
             public_input: None,
         };
         let mut pending = vec![(original, false)];
-        let mut visited = std::collections::BTreeMap::new();
+        let mut visited = SortedTable::new();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -2412,7 +2438,7 @@ fn validate_collecting(
     use language_core::sealed_intrinsics::ActivationOperation::{
         Prepare, StepFixed, StepFixedProgress, StepSplit, StepSplitProgress,
     };
-    let activation_boundaries: std::collections::BTreeSet<_> = module
+    let mut activation_boundaries: Vec<_> = module
         .interfaces
         .boundary_machines
         .iter()
@@ -2427,11 +2453,13 @@ fn validate_collecting(
         })
         .collect();
     if !activation_boundaries.is_empty() {
+        activation_boundaries.sort_unstable();
+        activation_boundaries.dedup();
         roots.extend(module.machines.iter().filter_map(|body| {
             body.operations()
                 .any(|operation| {
                     matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
-                        if activation_boundaries.contains(boundary))
+                        if activation_boundaries.binary_search(boundary).is_ok())
                 })
                 .then_some(body.id)
         }));
@@ -2444,15 +2472,16 @@ fn validate_collecting(
     }
     let routed_providers = boundary_accesses::routed_provider_bodies(module);
     if !routed_providers.is_empty() {
-        let bodies: std::collections::BTreeSet<_> =
-            routed_providers.iter().map(|(_, body)| *body).collect();
+        let mut bodies: Vec<_> = routed_providers.iter().map(|(_, body)| *body).collect();
+        bodies.sort_unstable();
+        bodies.dedup();
         roots.extend(bodies.iter().copied());
         // Include public dispatches and direct callers even when the caller's
         // own places have no qualification. Only the former carry authority.
         roots.extend(module.machines.iter().filter_map(|machine| {
             (machine.operations().any(|operation| matches!(&operation.kind,
                 OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some()))
-                || machine.module_invocations().any(|call| bodies.contains(&call.inputs.callee)))
+                || machine.module_invocations().any(|call| bodies.binary_search(&call.inputs.callee).is_ok()))
                 .then_some(machine.id)
         }));
     }
@@ -2508,7 +2537,7 @@ fn validate_collecting(
     }
     let mut private_helpers = private_helpers.to_vec();
     if !private_helpers.is_empty() {
-        let mut separately_callable: std::collections::BTreeSet<_> = module
+        let mut separately_callable: Vec<_> = module
             .execution
             .callables
             .descriptors
@@ -2523,7 +2552,9 @@ fn validate_collecting(
                 }
             }));
         }
-        private_helpers.retain(|id| !separately_callable.contains(id));
+        separately_callable.sort_unstable();
+        separately_callable.dedup();
+        private_helpers.retain(|id| separately_callable.binary_search(id).is_err());
         private_helpers.sort_unstable();
         private_helpers.dedup();
     }
@@ -2723,11 +2754,12 @@ fn validate_collecting(
                         .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
                 })
         };
-    let mut checked = std::collections::BTreeSet::new();
+    let mut checked: Vec<MachineId> = Vec::new();
     let mut work = Vec::new();
     while let Some(identity) = roots.pop() {
-        if !checked.insert(identity) {
-            continue;
+        match checked.binary_search(&identity) {
+            Ok(_) => continue,
+            Err(position) => checked.insert(position, identity),
         }
         match ctx.machine(identity) {
             Ok(body) if body.blocks.is_empty() => continue,

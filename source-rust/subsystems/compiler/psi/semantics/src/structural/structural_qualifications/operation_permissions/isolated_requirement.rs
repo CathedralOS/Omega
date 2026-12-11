@@ -321,12 +321,10 @@ pub(super) fn sites(
     if candidates.is_empty() {
         return None;
     }
-    let mut exposed =
-        std::collections::HashSet::<DescriptorPosition, arena::BuildIndexHasher>::with_hasher(
-            arena::BuildIndexHasher,
-        );
+    let mut exposed: Vec<DescriptorPosition> = Vec::new();
     while let Some(position) = pending.pop() {
-        if exposed.insert(position) {
+        if let Err(insert_at) = exposed.binary_search(&position) {
+            exposed.insert(insert_at, position);
             pending.extend(
                 graph
                     .flow
@@ -337,7 +335,7 @@ pub(super) fn sites(
             );
         }
     }
-    candidates.retain(|(position, _)| !exposed.contains(position));
+    candidates.retain(|(position, _)| exposed.binary_search(position).is_err());
     if candidates.len() > 1 {
         candidates.sort_unstable();
     }

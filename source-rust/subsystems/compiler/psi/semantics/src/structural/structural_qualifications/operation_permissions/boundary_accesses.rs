@@ -650,7 +650,7 @@ impl Permissions<'_, '_> {
 pub(super) fn routed_provider_bodies(
     module: &TerminalModule,
 ) -> Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)> {
-    let authorized: std::collections::BTreeSet<_> = module
+    let mut authorized: Vec<_> = module
         .types
         .structural_domains
         .iter()
@@ -683,6 +683,8 @@ pub(super) fn routed_provider_bodies(
     if authorized.is_empty() {
         return Vec::new();
     }
+    authorized.sort_unstable();
+    authorized.dedup();
     // A descriptor or native address makes the body independently callable.
     // Decline delegated permission until every such call is represented.
     let mut separately_callable = arena::IdSet::<MachineId>::new();
@@ -701,7 +703,10 @@ pub(super) fn routed_provider_bodies(
         let Some(declaration) = &header.declaration else {
             continue;
         };
-        if !authorized.contains(&(&declaration.source.state, header.identity)) {
+        if authorized
+            .binary_search(&(&declaration.source.state, header.identity))
+            .is_err()
+        {
             continue;
         }
         let Some(bodies) =
