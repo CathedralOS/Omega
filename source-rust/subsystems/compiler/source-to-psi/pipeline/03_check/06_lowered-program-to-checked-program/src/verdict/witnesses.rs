@@ -261,6 +261,9 @@ pub(super) fn carried<'a>(
     witnesses: &'a [Witnessed<'a>],
     specializations: &arena::IdTable<MachineId, Option<symbols::SymbolHandle>>,
 ) -> Vec<crate::Carried<'a>> {
+    if forms.is_empty() {
+        return Vec::new();
+    }
     // Build the record-binding lookup once per check form; only instance IDs are copied.
     let forms: Vec<_> = forms
         .iter()
@@ -274,28 +277,51 @@ pub(super) fn carried<'a>(
                 .iter()
                 .flat_map(|schema| &schema.bindings)
                 .collect();
-            bindings.sort_unstable_by_key(|binding| {
-                (
-                    binding.parameter.arena_index(),
-                    binding.parameter.generation(),
-                )
-            });
+            if bindings.len() > 1 {
+                bindings.sort_unstable_by_key(|binding| {
+                    (
+                        binding.parameter.arena_index(),
+                        binding.parameter.generation(),
+                    )
+                });
+            }
             let mut record_instances: Vec<_> = bindings
                 .iter()
                 .flat_map(|binding| &binding.members)
                 .flat_map(|member| &member.instances)
                 .map(|instance| instance.machine)
                 .collect();
-            record_instances.sort_unstable();
-            record_instances.dedup();
+            if record_instances.len() > 1 {
+                record_instances.sort_unstable();
+                record_instances.dedup();
+            }
             Some((template, examined, bindings, record_instances))
         })
         .collect();
+    if forms.is_empty() {
+        return Vec::new();
+    }
+    // Group witnessed selections by caller (stable sort preserves per-caller selection order)
+    // so each `(specialization, form)` visits only that specialization's witnessed selections.
+    let mut witnesses_by_caller: Vec<_> = witnesses
+        .iter()
+        .filter_map(|witnessed| {
+            closure
+                .selections
+                .get(witnessed.selection)
+                .map(|selected| (selected.caller, selected, witnessed))
+        })
+        .collect();
+    if witnesses_by_caller.len() > 1 {
+        witnesses_by_caller.sort_by_key(|(caller, _, _)| *caller);
+    }
     let mut carried = Vec::new();
     for (specialization, _) in closure.machines.iter() {
         let Some(Some(template)) = specializations.get(specialization) else {
             continue;
         };
+        let witness_start =
+            witnesses_by_caller.partition_point(|(caller, _, _)| *caller < specialization);
         let mut candidates = Vec::new();
         for (declared, examined, bindings, record_instances) in &forms {
             if *declared != template {
@@ -303,13 +329,10 @@ pub(super) fn carried<'a>(
             }
             let generic = &examined.elaboration;
             let mut selections = Vec::new();
-            for witnessed in witnesses {
-                let Some(selected) = closure.selections.get(witnessed.selection) else {
-                    continue;
-                };
-                if selected.caller != specialization {
-                    continue;
-                }
+            for &(_, selected, witnessed) in witnesses_by_caller[witness_start..]
+                .iter()
+                .take_while(|(caller, _, _)| *caller == specialization)
+            {
                 let record = selected
                     .source_operand
                     .as_ref()
@@ -325,20 +348,22 @@ pub(super) fn carried<'a>(
                             binding.parameter.generation(),
                         ) < parameter
                     });
-                    let end = bindings.partition_point(|binding| {
-                        (
-                            binding.parameter.arena_index(),
-                            binding.parameter.generation(),
-                        ) <= parameter
-                    });
-                    let mut instances = bindings[start..end].iter().filter_map(|binding| {
-                        binding.instance(
-                            record,
-                            selected.declaring_trait,
-                            selected.requirement,
-                            &selected.value_arguments,
-                        )
-                    });
+                    let mut instances = bindings[start..]
+                        .iter()
+                        .take_while(|binding| {
+                            (
+                                binding.parameter.arena_index(),
+                                binding.parameter.generation(),
+                            ) == parameter
+                        })
+                        .filter_map(|binding| {
+                            binding.instance(
+                                record,
+                                selected.declaring_trait,
+                                selected.requirement,
+                                &selected.value_arguments,
+                            )
+                        });
                     match (instances.next(), instances.next()) {
                         (Some(instance), None) => Some(instance),
                         _ => None,
