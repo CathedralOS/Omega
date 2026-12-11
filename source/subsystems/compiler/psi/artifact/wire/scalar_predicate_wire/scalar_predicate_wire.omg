@@ -1,0 +1,569 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/scalars/scalar_predicate_wire.rs
+//
+// Wire codec and DAG validation for scalar predicate graphs: operator tags (1..=8),
+// node tags (1..=6), strictly preceding child coordinate enforcement, root validation,
+// and operand-kind type checking (including short-circuited branches).
+
+public const OK: u32 = 0u32;
+public const ERR_UNEXPECTED_END: u32 = 1u32;
+public const ERR_BUFFER_FULL: u32 = 2u32;
+public const ERR_INVALID_BOOL: u32 = 3u32;
+public const ERR_INVALID_OP_TAG: u32 = 4u32;
+public const ERR_INVALID_NODE_TAG: u32 = 5u32;
+public const ERR_ABSENT_VALUE: u32 = 6u32;
+public const ERR_LOST_PRECEDING_CHILD: u32 = 7u32;
+public const ERR_INCOMPATIBLE_OPERAND_KIND: u32 = 8u32;
+public const ERR_ROOT_NOT_BOOL: u32 = 9u32;
+
+public const OP_AND: u8 = 1u8;
+public const OP_OR: u8 = 2u8;
+public const OP_EQUAL: u8 = 3u8;
+public const OP_NOT_EQUAL: u8 = 4u8;
+public const OP_LESS: u8 = 5u8;
+public const OP_LESS_OR_EQUAL: u8 = 6u8;
+public const OP_GREATER: u8 = 7u8;
+public const OP_GREATER_OR_EQUAL: u8 = 8u8;
+
+public const NODE_MISSING: u8 = 0u8;
+public const NODE_INTEGER: u8 = 1u8;
+public const NODE_BOOLEAN: u8 = 2u8;
+public const NODE_LEAF: u8 = 3u8;
+public const NODE_FORWARD: u8 = 4u8;
+public const NODE_NOT: u8 = 5u8;
+public const NODE_BINARY: u8 = 6u8;
+
+public const KIND_INTEGER: u8 = 1u8;
+public const KIND_BOOLEAN: u8 = 2u8;
+
+public data PredicateNodeRec [copy] {
+    tag: u8;
+    op: u8;
+    value_i64: u64;
+    value_bool: bool;
+    left_idx: u32;
+    right_idx: u32;
+}
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data DecodeU32 [copy] {
+    code: u32;
+    value: u32;
+    offset: u64;
+}
+
+public data DecodeU64 [copy] {
+    code: u32;
+    value: u64;
+    offset: u64;
+}
+
+public data DecodeGraphResult [copy] {
+    code: u32;
+    node_count: u64;
+    root_idx: u32;
+    offset: u64;
+}
+
+// --- Low-level LE helpers ---
+
+machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset >= buf.length {
+        true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
+        false -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let c1: WireCursor = write_u32_le(buf, offset, lo);
+    match c1.code == OK {
+        false -> c1,
+        true -> write_u32_le(buf, c1.offset, hi)
+    }
+}
+
+machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> DecodeU32 {
+    match buf.length < 4u64 {
+        true -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    DecodeU32 { code: OK, value: b0 | b1 | b2 | b3, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> DecodeU64 {
+    let r0: DecodeU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeU64 { code: r0.code, value: 0u64, offset: offset },
+        true -> {
+            let r1: DecodeU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> DecodeU64 { code: r1.code, value: 0u64, offset: offset },
+                true -> DecodeU64 {
+                        code: OK,
+                        value: (r0.value as u64) | ((r1.value as u64) << 32u64),
+                        offset: r1.offset
+                    }
+            }
+        }
+    }
+}
+
+// --- Operator & coordinate checks ---
+
+public machine validate_operator_tag(
+    tag: u8
+) -> u32 {
+    match tag >= OP_AND && tag <= OP_GREATER_OR_EQUAL {
+        true -> OK,
+        false -> ERR_INVALID_OP_TAG
+    }
+}
+
+public machine check_preceding_ref(
+    child_idx: u32,
+    emitted_count: u64
+) -> u32 {
+    match (child_idx as u64) < emitted_count {
+        true -> OK,
+        false -> ERR_LOST_PRECEDING_CHILD
+    }
+}
+
+// --- Encode predicate DAG ---
+
+machine encode_node(
+    buf: @mutable [u8],
+    offset: u64,
+    node: PredicateNodeRec,
+    emitted: u64
+) -> WireCursor {
+    match node.tag == NODE_MISSING {
+        true -> WireCursor { code: ERR_ABSENT_VALUE, offset: offset },
+        false ->
+            match node.tag == NODE_INTEGER {
+                true -> {
+                    let c0: WireCursor = write_u8(buf, offset, NODE_INTEGER);
+                    match c0.code == OK {
+                        false -> c0,
+                        true -> write_u64_le(buf, c0.offset, node.value_i64)
+                    }
+                },
+                false ->
+                    match node.tag == NODE_BOOLEAN {
+                        true -> {
+                            let c0: WireCursor = write_u8(buf, offset, NODE_BOOLEAN);
+                            match c0.code == OK {
+                                false -> c0,
+                                true -> {
+                                    let b: u8 = match node.value_bool {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    };
+                                    write_u8(buf, c0.offset, b)
+                                }
+                            }
+                        },
+                        false ->
+                            match node.tag == NODE_LEAF {
+                                true -> {
+                                    let c0: WireCursor = write_u8(buf, offset, NODE_LEAF);
+                                    match c0.code == OK {
+                                        false -> c0,
+                                        true -> write_u64_le(buf, c0.offset, node.value_i64)
+                                    }
+                                },
+                                false ->
+                                    match node.tag == NODE_FORWARD || node.tag == NODE_NOT {
+                                        true ->
+                                            match check_preceding_ref(node.left_idx, emitted) == OK {
+                                                false -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: offset },
+                                                true -> {
+                                                    let c0: WireCursor = write_u8(buf, offset, node.tag);
+                                                    match c0.code == OK {
+                                                        false -> c0,
+                                                        true -> write_u32_le(buf, c0.offset, node.left_idx)
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match node.tag == NODE_BINARY {
+                                                false -> WireCursor { code: ERR_INVALID_NODE_TAG, offset: offset },
+                                                true ->
+                                                    match validate_operator_tag(node.op) == OK {
+                                                        false -> WireCursor { code: ERR_INVALID_OP_TAG, offset: offset },
+                                                        true ->
+                                                            match check_preceding_ref(node.left_idx, emitted) == OK {
+                                                                false -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: offset },
+                                                                true ->
+                                                                    match check_preceding_ref(node.right_idx, emitted) == OK {
+                                                                        false -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: offset },
+                                                                        true -> {
+                                                                            let c0: WireCursor = write_u8(buf, offset, NODE_BINARY);
+                                                                            match c0.code == OK {
+                                                                                false -> c0,
+                                                                                true -> {
+                                                                                    let c1: WireCursor = write_u8(buf, c0.offset, node.op);
+                                                                                    match c1.code == OK {
+                                                                                        false -> c1,
+                                                                                        true -> {
+                                                                                            let c2: WireCursor = write_u32_le(buf, c1.offset, node.left_idx);
+                                                                                            match c2.code == OK {
+                                                                                                false -> c2,
+                                                                                                true -> write_u32_le(buf, c2.offset, node.right_idx)
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine encode_nodes_loop(
+    buf: @mutable [u8],
+    offset: u64,
+    nodes: @[PredicateNodeRec],
+    idx: u64
+) -> WireCursor
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx >= nodes.length {
+        true -> WireCursor { code: OK, offset: offset },
+        false -> {
+            let c: WireCursor = encode_node(buf, offset, nodes[idx], idx);
+            match c.code == OK {
+                false -> c,
+                true -> encode_nodes_loop(buf, c.offset, nodes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine encode_predicate_graph(
+    buf: @mutable [u8],
+    offset: u64,
+    nodes: @[PredicateNodeRec],
+    root_idx: u32
+) -> WireCursor {
+    match nodes.length > 4294967295u64 {
+        true -> WireCursor { code: ERR_BUFFER_FULL, offset: offset },
+        false -> {
+            let c0: WireCursor = write_u32_le(buf, offset, nodes.length as u32);
+            match c0.code == OK {
+                false -> c0,
+                true -> {
+                    let c1: WireCursor = encode_nodes_loop(buf, c0.offset, nodes, 0u64);
+                    match c1.code == OK {
+                        false -> c1,
+                        true ->
+                            match check_preceding_ref(root_idx, nodes.length) == OK {
+                                false -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: c1.offset },
+                                true -> write_u32_le(buf, c1.offset, root_idx)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Decode & type-check predicate DAG ---
+
+machine decode_and_check_nodes_loop(
+    buf: @[u8],
+    offset: u64,
+    kinds: @mutable [u8],
+    idx: u64,
+    count: u64
+) -> WireCursor
+    requires idx <= count
+    requires count <= kinds.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> WireCursor { code: OK, offset: offset },
+        false ->
+            match offset >= buf.length {
+                true -> WireCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                false -> {
+                    let tag: u8 = buf[offset];
+                    let next: u64 = offset + 1u64;
+                    match tag == NODE_INTEGER || tag == NODE_LEAF {
+                        true -> {
+                            let r: DecodeU64 = read_u64_le(buf, next);
+                            match r.code == OK {
+                                false -> WireCursor { code: r.code, offset: offset },
+                                true -> {
+                                    kinds[idx] = KIND_INTEGER;
+                                    decode_and_check_nodes_loop(buf, r.offset, kinds, idx + 1u64, count)
+                                }
+                            }
+                        },
+                        false ->
+                            match tag == NODE_BOOLEAN {
+                                true ->
+                                    match next >= buf.length {
+                                        true -> WireCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                                        false ->
+                                            match buf[next] > 1u8 {
+                                                true -> WireCursor { code: ERR_INVALID_BOOL, offset: offset },
+                                                false -> {
+                                                    kinds[idx] = KIND_BOOLEAN;
+                                                    decode_and_check_nodes_loop(buf, next + 1u64, kinds, idx + 1u64, count)
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match tag == NODE_FORWARD || tag == NODE_NOT {
+                                        true -> {
+                                            let r: DecodeU32 = read_u32_le(buf, next);
+                                            match r.code == OK {
+                                                false -> WireCursor { code: r.code, offset: offset },
+                                                true -> {
+                                                    let child_u64: u64 = r.value as u64;
+                                                    match child_u64 >= idx {
+                                                        true -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: offset },
+                                                        false -> {
+                                                            let child_kind: u8 = kinds[child_u64];
+                                                            match tag == NODE_NOT && child_kind != KIND_BOOLEAN {
+                                                                true -> WireCursor { code: ERR_INCOMPATIBLE_OPERAND_KIND, offset: offset },
+                                                                false -> {
+                                                                    kinds[idx] = child_kind;
+                                                                    decode_and_check_nodes_loop(buf, r.offset, kinds, idx + 1u64, count)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match tag == NODE_BINARY {
+                                                false -> WireCursor { code: ERR_INVALID_NODE_TAG, offset: offset },
+                                                true ->
+                                                    match next >= buf.length {
+                                                        true -> WireCursor { code: ERR_UNEXPECTED_END, offset: offset },
+                                                        false -> {
+                                                            let op: u8 = buf[next];
+                                                            match validate_operator_tag(op) == OK {
+                                                                false -> WireCursor { code: ERR_INVALID_OP_TAG, offset: offset },
+                                                                true -> {
+                                                                    let rl: DecodeU32 = read_u32_le(buf, next + 1u64);
+                                                                    match rl.code == OK {
+                                                                        false -> WireCursor { code: rl.code, offset: offset },
+                                                                        true -> {
+                                                                            let rr: DecodeU32 = read_u32_le(buf, rl.offset);
+                                                                            match rr.code == OK {
+                                                                                false -> WireCursor { code: rr.code, offset: offset },
+                                                                                true -> {
+                                                                                    let l_u64: u64 = rl.value as u64;
+                                                                                    let r_u64: u64 = rr.value as u64;
+                                                                                    match l_u64 >= idx {
+                                                                                        true -> WireCursor { code: ERR_LOST_PRECEDING_CHILD, offset: offset },
+                                                                                        false ->
+                                                                                            match r_u64 >= idx {
+                                                                                                true ->
+                                                                                                    WireCursor {
+                                                                                                        code: ERR_LOST_PRECEDING_CHILD,
+                                                                                                        offset: offset
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    let lk: u8 = kinds[l_u64];
+                                                                                                    let rk: u8 = kinds[r_u64];
+                                                                                                    let operands_ok: bool = match op == OP_AND
+                                                                                                            || op == OP_OR {
+                                                                                                        true -> lk == KIND_BOOLEAN && rk == KIND_BOOLEAN,
+                                                                                                        false ->
+                                                                                                            match op == OP_EQUAL || op == OP_NOT_EQUAL {
+                                                                                                                true -> lk == rk,
+                                                                                                                false ->
+                                                                                                                    lk == KIND_INTEGER && rk == KIND_INTEGER
+                                                                                                            }
+                                                                                                    };
+                                                                                                    match operands_ok {
+                                                                                                        false ->
+                                                                                                            WireCursor {
+                                                                                                                code: ERR_INCOMPATIBLE_OPERAND_KIND,
+                                                                                                                offset: offset
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            kinds[idx] = KIND_BOOLEAN;
+                                                                                                            decode_and_check_nodes_loop(
+                                                                                                                buf,
+                                                                                                                rr.offset,
+                                                                                                                kinds,
+                                                                                                                idx + 1u64,
+                                                                                                                count
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine decode_predicate_graph(
+    buf: @[u8],
+    offset: u64,
+    kinds_scratch: @mutable [u8]
+) -> DecodeGraphResult {
+    let cnt: DecodeU32 = read_u32_le(buf, offset);
+    match cnt.code == OK {
+        false -> DecodeGraphResult {
+                code: cnt.code,
+                node_count: 0u64,
+                root_idx: 0u32,
+                offset: offset
+            },
+        true -> {
+            let n: u64 = cnt.value as u64;
+            let rem_bytes: u64 = match cnt.offset <= buf.length {
+                true -> buf.length - cnt.offset,
+                false -> 0u64
+            };
+            match n > rem_bytes {
+                true -> DecodeGraphResult {
+                        code: ERR_UNEXPECTED_END,
+                        node_count: 0u64,
+                        root_idx: 0u32,
+                        offset: offset
+                    },
+                false ->
+                    match n > kinds_scratch.length {
+                        true -> DecodeGraphResult {
+                                code: ERR_BUFFER_FULL,
+                                node_count: 0u64,
+                                root_idx: 0u32,
+                                offset: offset
+                            },
+                        false -> {
+                            let c: WireCursor = decode_and_check_nodes_loop(buf, cnt.offset, kinds_scratch, 0u64, n);
+                            match c.code == OK {
+                                false -> DecodeGraphResult {
+                                        code: c.code,
+                                        node_count: 0u64,
+                                        root_idx: 0u32,
+                                        offset: offset
+                                    },
+                                true -> {
+                                    let root_r: DecodeU32 = read_u32_le(buf, c.offset);
+                                    match root_r.code == OK {
+                                        false -> DecodeGraphResult {
+                                                code: root_r.code,
+                                                node_count: 0u64,
+                                                root_idx: 0u32,
+                                                offset: offset
+                                            },
+                                        true -> {
+                                            let root_u64: u64 = root_r.value as u64;
+                                            match root_u64 >= n {
+                                                true -> DecodeGraphResult {
+                                                        code: ERR_LOST_PRECEDING_CHILD,
+                                                        node_count: n,
+                                                        root_idx: 0u32,
+                                                        offset: offset
+                                                    },
+                                                false ->
+                                                    match kinds_scratch[root_u64] == KIND_BOOLEAN {
+                                                        false ->
+                                                            DecodeGraphResult {
+                                                                code: ERR_ROOT_NOT_BOOL,
+                                                                node_count: n,
+                                                                root_idx: root_r.value,
+                                                                offset: offset
+                                                            },
+                                                        true -> DecodeGraphResult {
+                                                                code: OK,
+                                                                node_count: n,
+                                                                root_idx: root_r.value,
+                                                                offset: root_r.offset
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

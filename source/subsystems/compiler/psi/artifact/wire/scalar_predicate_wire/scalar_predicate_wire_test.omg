@@ -1,0 +1,147 @@
+use scalar_predicate_wire.omg as spw;
+
+public trait ScalarPredicateWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_round_trip_valid_predicate_graph()
+    satisfies ScalarPredicateWireTests::run
+    crashes? Trap
+{
+    // Build: (true || (leaf(19) == 24))
+    let nodes: [|spw|::PredicateNodeRec; 5] = [
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_BOOLEAN,
+            op: 0u8,
+            value_i64: 0u64,
+            value_bool: true,
+            left_idx: 0u32,
+            right_idx: 0u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_LEAF,
+            op: 0u8,
+            value_i64: 19u64,
+            value_bool: false,
+            left_idx: 0u32,
+            right_idx: 0u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_INTEGER,
+            op: 0u8,
+            value_i64: 24u64,
+            value_bool: false,
+            left_idx: 0u32,
+            right_idx: 0u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_BINARY,
+            op: |spw|::OP_EQUAL,
+            value_i64: 0u64,
+            value_bool: false,
+            left_idx: 1u32,
+            right_idx: 2u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_BINARY,
+            op: |spw|::OP_OR,
+            value_i64: 0u64,
+            value_bool: false,
+            left_idx: 0u32,
+            right_idx: 3u32
+        }
+    ];
+    mutable buf: [u8; 128];
+    let enc: |spw|::WireCursor = |spw|::encode_predicate_graph(@mutable buf[..], 0u64, @nodes[..], 4u32);
+    assert_eq_u32(enc.code, |spw|::OK);
+
+    mutable kinds: [u8; 16];
+    let dec: |spw|::DecodeGraphResult = |spw|::decode_predicate_graph(@buf[..], 0u64, @mutable kinds[..]);
+    assert_eq_u32(dec.code, |spw|::OK);
+    assert_eq_u64(dec.node_count, 5u64);
+    assert_eq_u32(dec.root_idx, 4u32);
+    assert_eq_u64(dec.offset, enc.offset);
+}
+
+public machine test_reject_forward_edges_missing_roots_and_ill_typed_operands()
+    satisfies ScalarPredicateWireTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|spw|::validate_operator_tag(|spw|::OP_AND), |spw|::OK);
+    assert_eq_u32(|spw|::validate_operator_tag(9u8), |spw|::ERR_INVALID_OP_TAG);
+
+    // Forward self-edge on node 0 rejects at decode.
+    mutable buf: [u8; 64];
+    mutable kinds: [u8; 16];
+    // count = 1, NODE_FORWARD(0)
+    buf[0u64] = 1u8;
+    buf[4u64] = |spw|::NODE_FORWARD;
+    assert_eq_u32(|spw|::decode_predicate_graph(@buf[..], 0u64, @mutable kinds[..]).code, |spw|::ERR_LOST_PRECEDING_CHILD);
+
+    // Missing root (count = 1 bool true, root = 1) rejects.
+    let single_bool: [|spw|::PredicateNodeRec; 1] = [|spw|::PredicateNodeRec { tag: |spw|::NODE_BOOLEAN, op: 0u8, value_i64: 0u64, value_bool: true, left_idx: 0u32, right_idx: 0u32 }];
+    let enc_bad_root: |spw|::WireCursor = |spw|::encode_predicate_graph(@mutable buf[..], 0u64, @single_bool[..], 1u32);
+    assert_eq_u32(enc_bad_root.code, |spw|::ERR_LOST_PRECEDING_CHILD);
+
+    // Ill-typed skipped operand: (true || 7) rejects at decode with ERR_INCOMPATIBLE_OPERAND_KIND.
+    let ill_typed: [|spw|::PredicateNodeRec; 3] = [
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_BOOLEAN,
+            op: 0u8,
+            value_i64: 0u64,
+            value_bool: true,
+            left_idx: 0u32,
+            right_idx: 0u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_INTEGER,
+            op: 0u8,
+            value_i64: 7u64,
+            value_bool: false,
+            left_idx: 0u32,
+            right_idx: 0u32
+        },
+        |spw|::PredicateNodeRec {
+            tag: |spw|::NODE_BINARY,
+            op: |spw|::OP_OR,
+            value_i64: 0u64,
+            value_bool: false,
+            left_idx: 0u32,
+            right_idx: 1u32
+        }
+    ];
+    let enc_ill: |spw|::WireCursor = |spw|::encode_predicate_graph(@mutable buf[..], 0u64, @ill_typed[..], 2u32);
+    assert_eq_u32(enc_ill.code, |spw|::OK);
+    assert_eq_u32(|spw|::decode_predicate_graph(@buf[..], 0u64, @mutable kinds[..]).code, |spw|::ERR_INCOMPATIBLE_OPERAND_KIND);
+}

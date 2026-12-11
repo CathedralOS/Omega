@@ -23,6 +23,12 @@ fn coordinate(
     references: &[Handle<ScalarPredicateNode>],
     reference: Handle<ScalarPredicateNode>,
 ) -> Result<u32, CodecError> {
+    let hint = reference.arena_index().saturating_sub(1) as usize;
+    if references.get(hint) == Some(&reference) {
+        return u32::try_from(hint).map_err(|_| {
+            CodecError::MalformedStructuralFoundation("scalar predicate lost a preceding child")
+        });
+    }
     references
         .iter()
         .position(|candidate| *candidate == reference)
@@ -48,7 +54,7 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
         Role::write(writer, &condition.role)?;
         writer.string("scalar predicate description", &condition.description)?;
         writer.len("scalar predicate nodes", condition.nodes().len())?;
-        let mut references = Vec::new();
+        let mut references = Vec::with_capacity(condition.nodes().len());
         for (handle, node) in condition.nodes().iter() {
             match &node.0 {
                 PredicateNode::Missing | PredicateNode::Value(ScalarValue::Unknown) => {
@@ -98,13 +104,22 @@ pub(crate) fn decode(
     reader: &mut Reader<'_>,
     conditions: &mut ScalarConditions,
 ) -> Result<(), CodecError> {
-    for _ in 0..reader.count()? {
+    let predicate_count =
+        usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+    if predicate_count > reader.remaining() {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    for _ in 0..predicate_count {
         let subject = Subject::read(reader)?;
         let role = Role::read(reader)?;
         let description = reader.string("scalar predicate description")?;
+        let node_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+        if node_count > reader.remaining() {
+            return Err(CodecError::UnexpectedEnd);
+        }
         let mut nodes = Arena::new();
-        let mut references = Vec::new();
-        for _ in 0..reader.count()? {
+        let mut references = Vec::with_capacity(node_count);
+        for _ in 0..node_count {
             let node = match reader.u8()? {
                 1 => PredicateNode::Value(ScalarValue::Integer(BigIntField::read(reader)?)),
                 2 => PredicateNode::Value(ScalarValue::Boolean(reader.boolean()?)),
