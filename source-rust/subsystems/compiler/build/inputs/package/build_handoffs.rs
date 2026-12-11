@@ -255,17 +255,15 @@ impl PackageCompilationInputs {
     }
 
     fn dependency_source_instances(&self) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
-        let mut instances: Vec<(PackageKeyIdentity, DependencyPurpose)> =
-            Vec::with_capacity(self.source.packages.len());
+        let mut instances: BTreeSet<(PackageKeyIdentity, DependencyPurpose)> = BTreeSet::new();
         let mut pending = vec![(self.source.root, DependencyPurpose::Product)];
         pending.extend(
             self.build_dependencies()
                 .map(|(_, _, package)| (package, DependencyPurpose::Build)),
         );
         while let Some((package, scope)) = pending.pop() {
-            match instances.binary_search(&(package, scope)) {
-                Ok(_) => continue,
-                Err(insert_index) => instances.insert(insert_index, (package, scope)),
+            if !instances.insert((package, scope)) {
+                continue;
             }
             if let Some(record) = self.source.packages.get(&package) {
                 pending.extend(
@@ -276,12 +274,8 @@ impl PackageCompilationInputs {
                 );
             }
         }
-        if let Ok(root_index) =
-            instances.binary_search(&(self.source.root, DependencyPurpose::Product))
-        {
-            instances.remove(root_index);
-        }
-        instances
+        instances.remove(&(self.source.root, DependencyPurpose::Product));
+        instances.into_iter().collect()
     }
 
     pub fn execution_reach_policy(
@@ -306,7 +300,9 @@ impl PackageCompilationInputs {
                     .map(|handoff| (handoff.package(), handoff.deferred_services()))
                     .collect();
             if deferred_by_requester.len() > 1 {
-                deferred_by_requester.sort_unstable_by_key(|(package, _)| *package);
+                if !deferred_by_requester.is_sorted_by_key(|(package, _)| *package) {
+                    deferred_by_requester.sort_unstable_by_key(|(package, _)| *package);
+                }
                 deferred_by_requester.dedup_by_key(|(package, _)| *package);
             }
             if !deferred_by_requester.is_empty() {

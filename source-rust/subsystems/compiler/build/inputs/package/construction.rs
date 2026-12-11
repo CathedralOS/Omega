@@ -31,7 +31,7 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::InvalidRootRole { role: root_role });
         }
         let mut canonical_packages = BTreeMap::new();
-        let mut roots: Vec<(PathBuf, PackageKeyIdentity)> = Vec::with_capacity(packages.len());
+        let mut roots: BTreeMap<PathBuf, PackageKeyIdentity> = BTreeMap::new();
 
         for package in packages {
             if package.identity != root && package.canonical_source_metadata.is_some() {
@@ -112,42 +112,27 @@ impl PackageCompilationInputs {
                 });
             }
             let normalized_root = normalize_root_for_comparison(&canonical_root);
-            match roots.binary_search_by(|(existing_root, _)| existing_root.cmp(&normalized_root)) {
-                Ok(existing_index) => {
-                    let first = std::mem::replace(&mut roots[existing_index].1, package.identity);
-                    errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                        first,
-                        duplicate: package.identity,
-                        path: canonical_root,
-                    });
-                }
-                Err(insert_index) => {
-                    roots.insert(insert_index, (normalized_root, package.identity));
-                }
+            if let Some(first) = roots.insert(normalized_root, package.identity) {
+                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                    first,
+                    duplicate: package.identity,
+                    path: canonical_root,
+                });
             }
         }
 
         // Directory handoffs retain their logical package paths for imports and
         // diagnostics. Compare the original acquisitions for physical overlap.
-        let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
-            Vec::with_capacity(roots.len());
-        for (_, identity) in &roots {
+        let mut acquired_roots: BTreeMap<PathBuf, PackageKeyIdentity> = BTreeMap::new();
+        for identity in roots.values() {
             let acquired = canonical_packages[identity].acquired_root();
             let normalized_acquired = normalize_root_for_comparison(acquired);
-            match acquired_roots
-                .binary_search_by(|(existing_root, _)| existing_root.cmp(&normalized_acquired))
-            {
-                Ok(existing_index) => {
-                    let first = std::mem::replace(&mut acquired_roots[existing_index].1, *identity);
-                    errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                        first,
-                        duplicate: *identity,
-                        path: acquired.to_owned(),
-                    });
-                }
-                Err(insert_index) => {
-                    acquired_roots.insert(insert_index, (normalized_acquired, *identity));
-                }
+            if let Some(first) = acquired_roots.insert(normalized_acquired, *identity) {
+                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                    first,
+                    duplicate: *identity,
+                    path: acquired.to_owned(),
+                });
             }
         }
         append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
@@ -228,13 +213,17 @@ impl PackageCompilationInputs {
                     continue;
                 };
                 for edge in record.dependencies.values() {
-                    if let Ok(target_index) = package_identities.binary_search(&edge.target) {
+                    if let Ok(target_index) = package_identities.binary_search(&edge.target)
+                        && !reachable[target_index]
+                    {
                         pending_indices.push(target_index);
                     }
                 }
                 if identity == root {
                     for edge in record.build_dependencies.values() {
-                        if let Ok(target_index) = package_identities.binary_search(&edge.target) {
+                        if let Ok(target_index) = package_identities.binary_search(&edge.target)
+                            && !reachable[target_index]
+                        {
                             pending_indices.push(target_index);
                         }
                     }
@@ -407,19 +396,16 @@ fn normalize_root_for_comparison(path: &Path) -> PathBuf {
 }
 
 pub(super) fn append_overlapping_source_roots(
-    roots: &[(PathBuf, PackageKeyIdentity)],
+    roots: &BTreeMap<PathBuf, PackageKeyIdentity>,
     packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     let mut overlaps = Vec::new();
     for (root, identity) in roots {
         for ancestor in root.ancestors().skip(1) {
-            let Ok(ancestor_index) =
-                roots.binary_search_by(|(existing_root, _)| existing_root.as_path().cmp(ancestor))
-            else {
+            let Some((ancestor_root, ancestor_identity)) = roots.get_key_value(ancestor) else {
                 continue;
             };
-            let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
             if let (Some(parent), Some(child)) = (
                 acquired_tree(&packages[ancestor_identity]),
                 acquired_tree(&packages[identity]),
@@ -434,7 +420,9 @@ pub(super) fn append_overlapping_source_roots(
             overlaps.push((ancestor_root, root, ancestor_identity, identity));
         }
     }
-    overlaps.sort_unstable_by_key(|(first, second, _, _)| (*first, *second));
+    if overlaps.len() > 1 && !overlaps.is_sorted_by_key(|(first, second, _, _)| (*first, *second)) {
+        overlaps.sort_unstable_by_key(|(first, second, _, _)| (*first, *second));
+    }
     errors.extend(
         overlaps
             .into_iter()
