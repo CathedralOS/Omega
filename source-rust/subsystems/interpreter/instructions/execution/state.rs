@@ -91,7 +91,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) element_view_values:
         RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
     pub(crate) live_affine_frontier: BTreeSet<StructuralAffineDiscard>,
-    pub(crate) access_view_occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>,
+    pub(crate) access_view_occurrences:
+        crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) live_claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) current_machine: MachineId,
     pub(crate) current: BlockId,
@@ -128,7 +129,8 @@ pub(crate) struct SuspendedCall {
         TerminalStructuralValue,
         Option<Box<ReferenceReferent>>,
     )>,
-    pub(crate) access_view_occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>,
+    pub(crate) access_view_occurrences:
+        crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
     pub(crate) loan_completions: Vec<terminal_psi::LoanCompletion>,
     pub(crate) values: crate::storage::scalar_slots::ScalarSlots,
     pub(crate) structural_values: RuntimeRows<PlaceId, TerminalStructuralValue>,

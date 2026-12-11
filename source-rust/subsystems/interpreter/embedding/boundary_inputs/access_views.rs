@@ -2,7 +2,6 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::{MachineId, StructuralDomainId, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::{StructuralAccess, TerminalAccessViewInput, TerminalModule};
 
 pub use terminal_semantics::entry_values::TerminalAccessViewEstablishment;
@@ -50,7 +49,8 @@ pub(crate) fn establish_access_view_inputs(
     entry: MachineId,
     establishments: &[TerminalAccessViewEstablishment],
     structural_arguments: &[TerminalStructuralValue],
-) -> Result<BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError> {
+) -> Result<crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError>
+{
     let entry_rows = module
         .access
         .access_view_inputs
@@ -58,14 +58,17 @@ pub(crate) fn establish_access_view_inputs(
         .filter(|row| row.machine == entry)
         .map(|row| input_parameter(module, row).map(|parameter| (row, parameter)))
         .collect::<Result<Vec<_>, _>>()?;
-    let expected_inputs: std::collections::BTreeSet<&TerminalAccessViewInput> =
+    if entry_rows.is_empty() && establishments.is_empty() {
+        return Ok(crate::SortedIdMap::new());
+    }
+    let expected_inputs: crate::SortedIdSet<&TerminalAccessViewInput> =
         entry_rows.iter().map(|(row, _)| *row).collect();
-    let mut establishment_by_input: BTreeMap<
+    let mut establishment_by_input: crate::SortedIdMap<
         &TerminalAccessViewInput,
         &TerminalAccessViewEstablishment,
-    > = BTreeMap::new();
+    > = crate::SortedIdMap::new();
     for establishment in establishments {
-        if !expected_inputs.contains(&establishment.input) {
+        if !expected_inputs.contains(&&establishment.input) {
             return Err(
                 TerminalInterpretError::AccessViewInputEstablishmentUnexpected {
                     machine: establishment.input.machine,
@@ -103,9 +106,10 @@ pub(crate) fn establish_access_view_inputs(
     } else {
         Some(module.machine(entry).ok_or(malformed())?)
     };
-    let mut occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence> = BTreeMap::new();
+    let mut occurrences: crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence> =
+        crate::SortedIdMap::new();
     for (row, parameter) in entry_rows {
-        let Some(&establishment) = establishment_by_input.get(row) else {
+        let Some(&establishment) = establishment_by_input.get(&row) else {
             return Err(TerminalInterpretError::AccessViewInputsRequireCustody);
         };
         let referent = StructuralRuntimePlace::from(&establishment.referent);
@@ -186,11 +190,17 @@ impl crate::engine::execution::TerminalExecution<'_> {
         callee: MachineId,
         arguments: &[terminal_psi::StructuralArgument],
         values: &RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
-    ) -> Result<BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError>
-    {
+    ) -> Result<
+        crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>,
+        TerminalInterpretError,
+    > {
         let module = &self.program.catalogs;
+        if module.access.access_view_inputs.is_empty() {
+            return Ok(crate::SortedIdMap::new());
+        }
         let callee_machine = module.machine(callee);
-        let mut bound: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence> = BTreeMap::new();
+        let mut bound: crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence> =
+            crate::SortedIdMap::new();
         for row in module
             .access
             .access_view_inputs
