@@ -1,0 +1,1202 @@
+// Native Stage 03: Physical stack demand projection.
+//
+// 1:1 Omega port of `frame_planning/stack_demand/physical.rs`:
+// projects per-function local stack peaks, direct/callable call edges, sibling
+// tail-call zero-live-caller edges, and foreign call stack extents before
+// body/frame bytes are encoded.
+// Target architecture tags.
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_AARCH64: u8 = 2u8;
+public const ARCH_WASM32: u8 = 3u8;
+
+// Selected call instruction kinds.
+public const INST_CALL_NONE: u8 = 0u8;
+public const INST_CALL_DIRECT: u8 = 1u8;
+public const INST_CALL_CALLABLE: u8 = 2u8;
+public const INST_TAIL_CALL_DIRECT: u8 = 3u8;
+public const INST_TAIL_CALL_CALLABLE: u8 = 4u8;
+
+// Retained call contract target kinds.
+public const CONTRACT_TARGET_MACHINE: u8 = 1u8;
+public const CONTRACT_TARGET_CALLABLE: u8 = 2u8;
+
+// Call site owner kinds.
+public const OWNER_OPERATION: u8 = 1u8;
+public const OWNER_INVOKE_NO_NORMAL: u8 = 2u8;
+public const OWNER_EXTERNAL_COMPLETION: u8 = 3u8;
+public const OWNER_CLEANUP_ACTION: u8 = 4u8;
+public const OWNER_INSTALLATION: u8 = 5u8;
+
+// Physical stack demand error codes.
+public const STACK_OK: u8 = 0u8;
+public const STACK_ERR_MISSING_INVOCATION_CTX: u8 = 1u8;
+public const STACK_ERR_ROSTER_MISMATCH: u8 = 2u8;
+public const STACK_ERR_OVERFLOW: u8 = 3u8;
+public const STACK_ERR_MISSING_CALL_CONTRACT: u8 = 4u8;
+public const STACK_ERR_TARGET_MISMATCH: u8 = 5u8;
+public const STACK_ERR_INSTALLED_CALLABLE: u8 = 6u8;
+public const STACK_ERR_LOST_REACHED_CALLABLE: u8 = 7u8;
+public const STACK_ERR_CHANGED_CALLABLE_TARGET: u8 = 8u8;
+public const STACK_ERR_UNRESOLVED_CALLABLE: u8 = 9u8;
+public const STACK_ERR_MISSING_TARGET_FUNCTION: u8 = 10u8;
+public const STACK_ERR_MISSING_FOREIGN_INST: u8 = 11u8;
+public const STACK_ERR_BUFFER_OVERFLOW: u8 = 12u8;
+
+public const STACK_MAX_U32: u64 = 4294967295u64;
+
+// Per-function input row (aligned across selected, allocated, and frame layout rosters).
+public data StackFunctionIn [copy] {
+    machine_id: u32;
+    layout_machine_id: u32;
+    allocated_machine_id: u32;
+    frame_size_bytes: u64;
+    red_zone_resident_bytes: u64;
+    max_temporary_bytes: u32;
+    insts_start: u64;
+    insts_count: u64;
+    contracts_start: u64;
+    contracts_count: u64;
+    foreign_start: u64;
+    foreign_count: u64;
+}
+
+// Selected instruction row (with optional call kind and expected contract/target id).
+public data SelectedInstRow [copy] {
+    inst_id: u32;
+    call_kind: u8;
+    selected_target_or_contract: u32;
+}
+
+// Retained call contract row, sorted ascending by `inst_id` per function.
+public data CallContractRow [copy] {
+    inst_id: u32;
+    target_kind: u8;
+    target_machine_or_callee: u32;
+    contract_id: u32;
+    owner_kind: u8;
+    owner_id: u32;
+    owner_action_ordinal: u32;
+}
+
+// Prepared callable invocation entry (resolved targets stored in `callable_targets`).
+public data CallableInvocationRow [copy] {
+    caller_machine_id: u32;
+    owner_kind: u8;
+    owner_id: u32;
+    owner_action_ordinal: u32;
+    callee_id: u32;
+    contract_id: u32;
+    resolved: bool;
+    targets_start: u64;
+    targets_count: u64;
+}
+
+// Normalized foreign call row.
+public data ForeignCallRow [copy] {
+    inst_id: u32;
+    invocation_site_id: u32;
+    is_syscall: bool;
+    declared_extent_bytes: u32;
+    callbacks_start: u64;
+    callbacks_count: u64;
+}
+
+// Foreign call callback descriptor.
+public data ForeignCallbackRow [copy] {
+    callback_function: u32;
+    registrar_invokes_callback: bool;
+}
+
+// Output direct/resolved physical stack call edge.
+public data PhysicalStackCallOut [copy] {
+    target_machine: u32;
+    owner_kind: u8;
+    owner_id: u32;
+    caller_live_bytes: u32;
+}
+
+// Output foreign physical stack call edge.
+public data PhysicalForeignCallOut [copy] {
+    owner_id: u32;
+    caller_live_bytes: u32;
+    declared_extent_bytes: u32;
+    invoked_callbacks_start: u64;
+    invoked_callbacks_count: u64;
+}
+
+// Per-function projected physical stack summary.
+public data PhysicalStackFunctionOut [copy] {
+    machine_id: u32;
+    local_peak_bytes: u64;
+    calls_start: u64;
+    calls_count: u64;
+    foreign_calls_start: u64;
+    foreign_calls_count: u64;
+}
+
+// Top-level projection result.
+public data PhysicalStackPlanResult [copy] {
+    status: u8;
+    function_count: u64;
+    total_calls: u64;
+    total_foreign_calls: u64;
+    total_callbacks: u64;
+}
+
+data FindU64 [copy] {
+    found: bool;
+    index: u64;
+}
+
+data InstScanResult [copy] {
+    status: u8;
+    local_peak: u32;
+    calls_cursor: u64;
+}
+
+data ForeignScanResult [copy] {
+    status: u8;
+    foreign_cursor: u64;
+    callbacks_cursor: u64;
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine architecture_linkage_bytes(
+    arch: u8
+) -> u32 {
+    match arch == ARCH_X86_64 {
+        true -> 8u32,
+        false -> 0u32
+    }
+}
+
+// Binary search for a `u32` in a sorted slice using `(lo, hi, budget)` for zero-warning termination.
+machine binary_search_u32(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    needle: u32,
+    sorted: @[u32]
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let v: u32 = sorted[mid];
+                    match v == needle {
+                        true -> true,
+                        false ->
+                            match v < needle {
+                                true -> binary_search_u32(mid + 1u64, hi, budget - 1u64, needle, sorted),
+                                false -> binary_search_u32(lo, mid, budget - 1u64, needle, sorted)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// Lower-bound binary search for the first call contract with `inst_id >= needle`.
+machine lower_bound_contract(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    needle: u32,
+    contracts: @[CallContractRow]
+) -> u64
+    requires lo <= hi
+    requires hi <= contracts.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let c: CallContractRow = contracts[mid];
+                    match c.inst_id < needle {
+                        true -> lower_bound_contract(mid + 1u64, hi, budget - 1u64, needle, contracts),
+                        false -> lower_bound_contract(lo, mid, budget - 1u64, needle, contracts)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine find_contract_for_inst(
+    start: u64,
+    count: u64,
+    inst_id: u32,
+    contracts: @[CallContractRow]
+) -> FindU64
+    requires start <= contracts.length
+    requires count <= contracts.length - start
+{
+    let end: u64 = start + count;
+    let pos: u64 = lower_bound_contract(start, end, count, inst_id, contracts);
+    match pos < end && pos < contracts.length {
+        true -> {
+            let c: CallContractRow = contracts[pos];
+            match c.inst_id == inst_id {
+                true -> FindU64 { found: true, index: pos },
+                false -> FindU64 { found: false, index: 0u64 }
+            }
+        },
+        false -> FindU64 { found: false, index: 0u64 }
+    }
+}
+
+machine has_function_machine(
+    i: u64,
+    count: u64,
+    machine_id: u32,
+    functions: @[StackFunctionIn]
+) -> bool
+    requires i <= count
+    requires count <= functions.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let f: StackFunctionIn = functions[i];
+            match f.machine_id == machine_id {
+                true -> true,
+                false -> has_function_machine(i + 1u64, count, machine_id, functions)
+            }
+        }
+    }
+}
+
+machine roster_contains_inst(
+    i: u64,
+    count: u64,
+    insts_start: u64,
+    inst_id: u32,
+    all_insts: @[SelectedInstRow]
+) -> bool
+    requires i <= count
+    requires insts_start <= all_insts.length
+    requires count <= all_insts.length - insts_start
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let row: SelectedInstRow = all_insts[insts_start + i];
+            match row.inst_id == inst_id {
+                true -> true,
+                false -> roster_contains_inst(i + 1u64, count, insts_start, inst_id, all_insts)
+            }
+        }
+    }
+}
+
+machine find_callable_invocation(
+    i: u64,
+    count: u64,
+    caller_machine: u32,
+    owner_kind: u8,
+    owner_id: u32,
+    action_ordinal: u32,
+    invocations: @[CallableInvocationRow]
+) -> FindU64
+    requires i <= count
+    requires count <= invocations.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> FindU64 { found: false, index: 0u64 },
+        false -> {
+            let inv: CallableInvocationRow = invocations[i];
+            let same: bool = inv.caller_machine_id == caller_machine && inv.owner_kind == owner_kind && inv.owner_id == owner_id && inv.owner_action_ordinal == action_ordinal;
+            match same {
+                true -> FindU64 { found: true, index: i },
+                false -> find_callable_invocation(i + 1u64, count, caller_machine, owner_kind, owner_id, action_ordinal, invocations)
+            }
+        }
+    }
+}
+
+machine emit_callable_targets(
+    t_idx: u64,
+    t_count: u64,
+    targets_start: u64,
+    owner_kind: u8,
+    owner_id: u32,
+    edge_live: u32,
+    local_peak: u32,
+    calls_cursor: u64,
+    fn_count: u64,
+    functions: @[StackFunctionIn],
+    callable_targets: @[u32],
+    out_calls: @mutable [PhysicalStackCallOut]
+) -> InstScanResult
+    requires t_idx <= t_count
+    requires targets_start <= callable_targets.length
+    requires t_count <= callable_targets.length - targets_start
+    requires calls_cursor <= out_calls.length
+    requires fn_count <= functions.length
+    terminates by t_count - t_idx
+{
+    match t_idx >= t_count {
+        true -> InstScanResult {
+                status: STACK_OK,
+                local_peak: local_peak,
+                calls_cursor: calls_cursor
+            },
+        false -> {
+            let target_m: u32 = callable_targets[targets_start + t_idx];
+            match !has_function_machine(0u64, fn_count, target_m, functions) {
+                true -> InstScanResult {
+                        status: STACK_ERR_MISSING_TARGET_FUNCTION,
+                        local_peak: local_peak,
+                        calls_cursor: calls_cursor
+                    },
+                false ->
+                    match calls_cursor >= out_calls.length {
+                        true -> InstScanResult {
+                                status: STACK_ERR_BUFFER_OVERFLOW,
+                                local_peak: local_peak,
+                                calls_cursor: calls_cursor
+                            },
+                        false -> {
+                            out_calls[calls_cursor] = PhysicalStackCallOut {
+                                target_machine: target_m,
+                                owner_kind: owner_kind,
+                                owner_id: owner_id,
+                                caller_live_bytes: edge_live
+                            };
+                            emit_callable_targets(
+                                t_idx + 1u64,
+                                t_count,
+                                targets_start,
+                                owner_kind,
+                                owner_id,
+                                edge_live,
+                                max_u32(local_peak, edge_live),
+                                calls_cursor + 1u64,
+                                fn_count,
+                                functions,
+                                callable_targets,
+                                out_calls
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_function_insts(
+    i: u64,
+    count: u64,
+    insts_start: u64,
+    contracts_start: u64,
+    contracts_count: u64,
+    machine_id: u32,
+    caller_live: u32,
+    local_peak: u32,
+    calls_cursor: u64,
+    fn_count: u64,
+    functions: @[StackFunctionIn],
+    all_insts: @[SelectedInstRow],
+    all_contracts: @[CallContractRow],
+    reached_machines: @[u32],
+    reached_count: u64,
+    invocations: @[CallableInvocationRow],
+    inv_count: u64,
+    callable_targets: @[u32],
+    out_calls: @mutable [PhysicalStackCallOut]
+) -> InstScanResult
+    requires i <= count
+    requires insts_start <= all_insts.length
+    requires count <= all_insts.length - insts_start
+    requires contracts_start <= all_contracts.length
+    requires contracts_count <= all_contracts.length - contracts_start
+    requires calls_cursor <= out_calls.length
+    requires fn_count <= functions.length
+    requires reached_count <= reached_machines.length
+    requires inv_count <= invocations.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> InstScanResult {
+                status: STACK_OK,
+                local_peak: local_peak,
+                calls_cursor: calls_cursor
+            },
+        false -> {
+            let inst: SelectedInstRow = all_insts[insts_start + i];
+            match inst.call_kind == INST_CALL_NONE {
+                true ->
+                    scan_function_insts(
+                        i + 1u64,
+                        count,
+                        insts_start,
+                        contracts_start,
+                        contracts_count,
+                        machine_id,
+                        caller_live,
+                        local_peak,
+                        calls_cursor,
+                        fn_count,
+                        functions,
+                        all_insts,
+                        all_contracts,
+                        reached_machines,
+                        reached_count,
+                        invocations,
+                        inv_count,
+                        callable_targets,
+                        out_calls
+                    ),
+                false -> {
+                    let is_tail: bool = inst.call_kind == INST_TAIL_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_CALLABLE;
+                    let is_direct: bool = inst.call_kind == INST_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_DIRECT;
+                    let edge_live: u32 = match is_tail {
+                        true -> 0u32,
+                        false -> caller_live
+                    };
+                    let found_c: FindU64 = find_contract_for_inst(contracts_start, contracts_count, inst.inst_id, all_contracts);
+                    match !found_c.found {
+                        true -> InstScanResult {
+                                status: STACK_ERR_MISSING_CALL_CONTRACT,
+                                local_peak: local_peak,
+                                calls_cursor: calls_cursor
+                            },
+                        false -> {
+                            match found_c.index < all_contracts.length {
+                                true -> {
+                                    let c: CallContractRow = all_contracts[found_c.index];
+                                    match is_direct {
+                                        true -> {
+                                            let matches_direct: bool = c.target_kind == CONTRACT_TARGET_MACHINE && c.target_machine_or_callee == inst.selected_target_or_contract;
+                                            match !matches_direct {
+                                                true -> InstScanResult {
+                                                        status: STACK_ERR_TARGET_MISMATCH,
+                                                        local_peak: local_peak,
+                                                        calls_cursor: calls_cursor
+                                                    },
+                                                false ->
+                                                    match !has_function_machine(0u64, fn_count, c.target_machine_or_callee, functions) {
+                                                        true ->
+                                                            InstScanResult {
+                                                                status: STACK_ERR_MISSING_TARGET_FUNCTION,
+                                                                local_peak: local_peak,
+                                                                calls_cursor: calls_cursor
+                                                            },
+                                                        false ->
+                                                            match calls_cursor >= out_calls.length {
+                                                                true ->
+                                                                    InstScanResult {
+                                                                        status: STACK_ERR_BUFFER_OVERFLOW,
+                                                                        local_peak: local_peak,
+                                                                        calls_cursor: calls_cursor
+                                                                    },
+                                                                false -> {
+                                                                    out_calls[calls_cursor] = PhysicalStackCallOut {
+                                                                        target_machine: c.target_machine_or_callee,
+                                                                        owner_kind: c.owner_kind,
+                                                                        owner_id: c.owner_id,
+                                                                        caller_live_bytes: edge_live
+                                                                    };
+                                                                    scan_function_insts(
+                                                                        i + 1u64,
+                                                                        count,
+                                                                        insts_start,
+                                                                        contracts_start,
+                                                                        contracts_count,
+                                                                        machine_id,
+                                                                        caller_live,
+                                                                        max_u32(local_peak, edge_live),
+                                                                        calls_cursor + 1u64,
+                                                                        fn_count,
+                                                                        functions,
+                                                                        all_insts,
+                                                                        all_contracts,
+                                                                        reached_machines,
+                                                                        reached_count,
+                                                                        invocations,
+                                                                        inv_count,
+                                                                        callable_targets,
+                                                                        out_calls
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            handle_callable_call_inst(
+                                                i,
+                                                count,
+                                                insts_start,
+                                                contracts_start,
+                                                contracts_count,
+                                                machine_id,
+                                                caller_live,
+                                                edge_live,
+                                                local_peak,
+                                                calls_cursor,
+                                                inst.selected_target_or_contract,
+                                                c,
+                                                fn_count,
+                                                functions,
+                                                all_insts,
+                                                all_contracts,
+                                                reached_machines,
+                                                reached_count,
+                                                invocations,
+                                                inv_count,
+                                                callable_targets,
+                                                out_calls
+                                            )
+                                    }
+                                },
+                                false -> InstScanResult {
+                                        status: STACK_ERR_MISSING_CALL_CONTRACT,
+                                        local_peak: local_peak,
+                                        calls_cursor: calls_cursor
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine handle_callable_call_inst(
+    i: u64,
+    count: u64,
+    insts_start: u64,
+    contracts_start: u64,
+    contracts_count: u64,
+    machine_id: u32,
+    caller_live: u32,
+    edge_live: u32,
+    local_peak: u32,
+    calls_cursor: u64,
+    selected_contract: u32,
+    c: CallContractRow,
+    fn_count: u64,
+    functions: @[StackFunctionIn],
+    all_insts: @[SelectedInstRow],
+    all_contracts: @[CallContractRow],
+    reached_machines: @[u32],
+    reached_count: u64,
+    invocations: @[CallableInvocationRow],
+    inv_count: u64,
+    callable_targets: @[u32],
+    out_calls: @mutable [PhysicalStackCallOut]
+) -> InstScanResult
+    requires i < count
+    requires insts_start <= all_insts.length
+    requires count <= all_insts.length - insts_start
+    requires contracts_start <= all_contracts.length
+    requires contracts_count <= all_contracts.length - contracts_start
+    requires calls_cursor <= out_calls.length
+    requires fn_count <= functions.length
+    requires reached_count <= reached_machines.length
+    requires inv_count <= invocations.length
+    terminates by count - i
+{
+    let matches_callable: bool = c.target_kind == CONTRACT_TARGET_CALLABLE && c.contract_id == selected_contract;
+    match !matches_callable {
+        true -> InstScanResult {
+                status: STACK_ERR_TARGET_MISMATCH,
+                local_peak: local_peak,
+                calls_cursor: calls_cursor
+            },
+        false ->
+            match c.owner_kind == OWNER_INSTALLATION {
+                true -> InstScanResult {
+                        status: STACK_ERR_INSTALLED_CALLABLE,
+                        local_peak: local_peak,
+                        calls_cursor: calls_cursor
+                    },
+                false -> {
+                    let inv_res: FindU64 = find_callable_invocation(0u64, inv_count, machine_id, c.owner_kind, c.owner_id, c.owner_action_ordinal, invocations);
+                    match !inv_res.found {
+                        true -> {
+                            let reached: bool = binary_search_u32(0u64, reached_count, reached_count, machine_id, reached_machines);
+                            match reached {
+                                true -> InstScanResult {
+                                        status: STACK_ERR_LOST_REACHED_CALLABLE,
+                                        local_peak: local_peak,
+                                        calls_cursor: calls_cursor
+                                    },
+                                false ->
+                                    scan_function_insts(
+                                        i + 1u64,
+                                        count,
+                                        insts_start,
+                                        contracts_start,
+                                        contracts_count,
+                                        machine_id,
+                                        caller_live,
+                                        local_peak,
+                                        calls_cursor,
+                                        fn_count,
+                                        functions,
+                                        all_insts,
+                                        all_contracts,
+                                        reached_machines,
+                                        reached_count,
+                                        invocations,
+                                        inv_count,
+                                        callable_targets,
+                                        out_calls
+                                    )
+                            }
+                        },
+                        false ->
+                            match inv_res.index < invocations.length {
+                                true -> {
+                                    let inv: CallableInvocationRow = invocations[inv_res.index];
+                                    let same_target: bool = inv.callee_id == c.target_machine_or_callee && inv.contract_id == c.contract_id;
+                                    match !same_target {
+                                        true -> InstScanResult {
+                                                status: STACK_ERR_CHANGED_CALLABLE_TARGET,
+                                                local_peak: local_peak,
+                                                calls_cursor: calls_cursor
+                                            },
+                                        false ->
+                                            match !inv.resolved {
+                                                true ->
+                                                    InstScanResult {
+                                                        status: STACK_ERR_UNRESOLVED_CALLABLE,
+                                                        local_peak: local_peak,
+                                                        calls_cursor: calls_cursor
+                                                    },
+                                                false -> {
+                                                    let t_start: u64 = inv.targets_start;
+                                                    let t_count: u64 = inv.targets_count;
+                                                    let t_ok: bool = match t_start <= callable_targets.length {
+                                                        true -> t_count <= callable_targets.length - t_start,
+                                                        false -> false
+                                                    };
+                                                    match !t_ok {
+                                                        true ->
+                                                            InstScanResult {
+                                                                status: STACK_ERR_BUFFER_OVERFLOW,
+                                                                local_peak: local_peak,
+                                                                calls_cursor: calls_cursor
+                                                            },
+                                                        false -> {
+                                                            let emitted: InstScanResult = emit_callable_targets(
+                                                                0u64,
+                                                                t_count,
+                                                                t_start,
+                                                                c.owner_kind,
+                                                                c.owner_id,
+                                                                edge_live,
+                                                                local_peak,
+                                                                calls_cursor,
+                                                                fn_count,
+                                                                functions,
+                                                                callable_targets,
+                                                                out_calls
+                                                            );
+                                                            match emitted.status != STACK_OK {
+                                                                true -> emitted,
+                                                                false ->
+                                                                    match emitted.calls_cursor <= out_calls.length {
+                                                                        true ->
+                                                                            scan_function_insts(
+                                                                                i + 1u64,
+                                                                                count,
+                                                                                insts_start,
+                                                                                contracts_start,
+                                                                                contracts_count,
+                                                                                machine_id,
+                                                                                caller_live,
+                                                                                emitted.local_peak,
+                                                                                emitted.calls_cursor,
+                                                                                fn_count,
+                                                                                functions,
+                                                                                all_insts,
+                                                                                all_contracts,
+                                                                                reached_machines,
+                                                                                reached_count,
+                                                                                invocations,
+                                                                                inv_count,
+                                                                                callable_targets,
+                                                                                out_calls
+                                                                            ),
+                                                                        false ->
+                                                                            InstScanResult {
+                                                                                status: STACK_ERR_BUFFER_OVERFLOW,
+                                                                                local_peak: emitted.local_peak,
+                                                                                calls_cursor: calls_cursor
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false -> InstScanResult {
+                                        status: STACK_ERR_LOST_REACHED_CALLABLE,
+                                        local_peak: local_peak,
+                                        calls_cursor: calls_cursor
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine filter_foreign_callbacks(
+    i: u64,
+    count: u64,
+    cb_start: u64,
+    out_cursor: u64,
+    all_callbacks: @[ForeignCallbackRow],
+    out_callbacks: @mutable [u32]
+) -> FindU64
+    requires i <= count
+    requires cb_start <= all_callbacks.length
+    requires count <= all_callbacks.length - cb_start
+    requires out_cursor <= out_callbacks.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> FindU64 { found: true, index: out_cursor },
+        false -> {
+            let cb: ForeignCallbackRow = all_callbacks[cb_start + i];
+            match cb.registrar_invokes_callback {
+                false -> filter_foreign_callbacks(i + 1u64, count, cb_start, out_cursor, all_callbacks, out_callbacks),
+                true ->
+                    match out_cursor >= out_callbacks.length {
+                        true -> FindU64 { found: false, index: out_cursor },
+                        false -> {
+                            out_callbacks[out_cursor] = cb.callback_function;
+                            filter_foreign_callbacks(i + 1u64, count, cb_start, out_cursor + 1u64, all_callbacks, out_callbacks)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_foreign_calls(
+    i: u64,
+    count: u64,
+    foreign_start: u64,
+    insts_start: u64,
+    insts_count: u64,
+    frame_size: u64,
+    red_zone_resident: u64,
+    linkage: u32,
+    foreign_cursor: u64,
+    cb_cursor: u64,
+    all_insts: @[SelectedInstRow],
+    all_foreign: @[ForeignCallRow],
+    all_callbacks: @[ForeignCallbackRow],
+    out_foreign: @mutable [PhysicalForeignCallOut],
+    out_callbacks: @mutable [u32]
+) -> ForeignScanResult
+    requires i <= count
+    requires foreign_start <= all_foreign.length
+    requires count <= all_foreign.length - foreign_start
+    requires insts_start <= all_insts.length
+    requires insts_count <= all_insts.length - insts_start
+    requires foreign_cursor <= out_foreign.length
+    requires cb_cursor <= out_callbacks.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> ForeignScanResult {
+                status: STACK_OK,
+                foreign_cursor: foreign_cursor,
+                callbacks_cursor: cb_cursor
+            },
+        false -> {
+            let fc: ForeignCallRow = all_foreign[foreign_start + i];
+            match !roster_contains_inst(0u64, insts_count, insts_start, fc.inst_id, all_insts) {
+                true -> ForeignScanResult {
+                        status: STACK_ERR_MISSING_FOREIGN_INST,
+                        foreign_cursor: foreign_cursor,
+                        callbacks_cursor: cb_cursor
+                    },
+                false ->
+                    match frame_size < red_zone_resident {
+                        true -> ForeignScanResult {
+                                status: STACK_ERR_OVERFLOW,
+                                foreign_cursor: foreign_cursor,
+                                callbacks_cursor: cb_cursor
+                            },
+                        false -> {
+                            let base_committed: u64 = frame_size - red_zone_resident;
+                            let extra_link: u64 = match fc.is_syscall {
+                                true -> 0u64,
+                                false -> linkage as u64
+                            };
+                            match base_committed > STACK_MAX_U32 || extra_link > STACK_MAX_U32 - base_committed {
+                                true -> ForeignScanResult {
+                                        status: STACK_ERR_OVERFLOW,
+                                        foreign_cursor: foreign_cursor,
+                                        callbacks_cursor: cb_cursor
+                                    },
+                                false -> {
+                                    let committed_total: u64 = base_committed + extra_link;
+                                    let cb_s: u64 = fc.callbacks_start;
+                                    let cb_n: u64 = fc.callbacks_count;
+                                    let cb_ok: bool = match cb_s <= all_callbacks.length {
+                                        true -> cb_n <= all_callbacks.length - cb_s,
+                                        false -> false
+                                    };
+                                    match !cb_ok || foreign_cursor >= out_foreign.length {
+                                        true ->
+                                            ForeignScanResult {
+                                                status: STACK_ERR_BUFFER_OVERFLOW,
+                                                foreign_cursor: foreign_cursor,
+                                                callbacks_cursor: cb_cursor
+                                            },
+                                        false -> {
+                                            let cb_res: FindU64 = filter_foreign_callbacks(0u64, cb_n, cb_s, cb_cursor, all_callbacks, out_callbacks);
+                                            match !cb_res.found || cb_res.index < cb_cursor || cb_res.index > out_callbacks.length {
+                                                true ->
+                                                    ForeignScanResult {
+                                                        status: STACK_ERR_BUFFER_OVERFLOW,
+                                                        foreign_cursor: foreign_cursor,
+                                                        callbacks_cursor: cb_cursor
+                                                    },
+                                                false -> {
+                                                    let written: u64 = cb_res.index - cb_cursor;
+                                                    out_foreign[foreign_cursor] = PhysicalForeignCallOut {
+                                                        owner_id: fc.invocation_site_id,
+                                                        caller_live_bytes: committed_total as u32,
+                                                        declared_extent_bytes: fc.declared_extent_bytes,
+                                                        invoked_callbacks_start: cb_cursor,
+                                                        invoked_callbacks_count: written
+                                                    };
+                                                    scan_foreign_calls(
+                                                        i + 1u64,
+                                                        count,
+                                                        foreign_start,
+                                                        insts_start,
+                                                        insts_count,
+                                                        frame_size,
+                                                        red_zone_resident,
+                                                        linkage,
+                                                        foreign_cursor + 1u64,
+                                                        cb_res.index,
+                                                        all_insts,
+                                                        all_foreign,
+                                                        all_callbacks,
+                                                        out_foreign,
+                                                        out_callbacks
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine project_functions_loop(
+    fn_idx: u64,
+    fn_count: u64,
+    linkage: u32,
+    calls_cursor: u64,
+    foreign_cursor: u64,
+    cb_cursor: u64,
+    functions: @[StackFunctionIn],
+    all_insts: @[SelectedInstRow],
+    all_contracts: @[CallContractRow],
+    reached_machines: @[u32],
+    reached_count: u64,
+    invocations: @[CallableInvocationRow],
+    inv_count: u64,
+    callable_targets: @[u32],
+    all_foreign: @[ForeignCallRow],
+    all_callbacks: @[ForeignCallbackRow],
+    out_functions: @mutable [PhysicalStackFunctionOut],
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_foreign: @mutable [PhysicalForeignCallOut],
+    out_callbacks: @mutable [u32]
+) -> PhysicalStackPlanResult
+    requires fn_idx <= fn_count
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires calls_cursor <= out_calls.length
+    requires foreign_cursor <= out_foreign.length
+    requires cb_cursor <= out_callbacks.length
+    requires reached_count <= reached_machines.length
+    requires inv_count <= invocations.length
+    terminates by fn_count - fn_idx
+{
+    match fn_idx >= fn_count {
+        true ->
+            PhysicalStackPlanResult {
+                status: STACK_OK,
+                function_count: fn_count,
+                total_calls: calls_cursor,
+                total_foreign_calls: foreign_cursor,
+                total_callbacks: cb_cursor
+            },
+        false -> {
+            let f: StackFunctionIn = functions[fn_idx];
+            let roster_bad: bool = f.layout_machine_id != f.machine_id || f.allocated_machine_id != f.machine_id;
+            match roster_bad {
+                true ->
+                    PhysicalStackPlanResult {
+                        status: STACK_ERR_ROSTER_MISMATCH,
+                        function_count: fn_idx,
+                        total_calls: calls_cursor,
+                        total_foreign_calls: foreign_cursor,
+                        total_callbacks: cb_cursor
+                    },
+                false ->
+                    match f.frame_size_bytes > STACK_MAX_U32 {
+                        true ->
+                            PhysicalStackPlanResult {
+                                status: STACK_ERR_OVERFLOW,
+                                function_count: fn_idx,
+                                total_calls: calls_cursor,
+                                total_foreign_calls: foreign_cursor,
+                                total_callbacks: cb_cursor
+                            },
+                        false -> {
+                            let frame_u32: u32 = f.frame_size_bytes as u32;
+                            let temp_u32: u32 = f.max_temporary_bytes;
+                            let peak_overflow: bool = frame_u32 > 4294967295u32 - temp_u32;
+                            let link_overflow: bool = frame_u32 > 4294967295u32 - linkage;
+                            match peak_overflow || link_overflow {
+                                true ->
+                                    PhysicalStackPlanResult {
+                                        status: STACK_ERR_OVERFLOW,
+                                        function_count: fn_idx,
+                                        total_calls: calls_cursor,
+                                        total_foreign_calls: foreign_cursor,
+                                        total_callbacks: cb_cursor
+                                    },
+                                false -> {
+                                    let init_local: u32 = frame_u32 + temp_u32;
+                                    let caller_live: u32 = frame_u32 + linkage;
+                                    let i_ok: bool = match f.insts_start <= all_insts.length {
+                                        true -> f.insts_count <= all_insts.length - f.insts_start,
+                                        false -> false
+                                    };
+                                    let c_ok: bool = match f.contracts_start <= all_contracts.length {
+                                        true -> f.contracts_count <= all_contracts.length - f.contracts_start,
+                                        false -> false
+                                    };
+                                    let fc_ok: bool = match f.foreign_start <= all_foreign.length {
+                                        true -> f.foreign_count <= all_foreign.length - f.foreign_start,
+                                        false -> false
+                                    };
+                                    match !i_ok || !c_ok || !fc_ok {
+                                        true ->
+                                            PhysicalStackPlanResult {
+                                                status: STACK_ERR_BUFFER_OVERFLOW,
+                                                function_count: fn_idx,
+                                                total_calls: calls_cursor,
+                                                total_foreign_calls: foreign_cursor,
+                                                total_callbacks: cb_cursor
+                                            },
+                                        false -> {
+                                            let inst_res: InstScanResult = scan_function_insts(
+                                                0u64,
+                                                f.insts_count,
+                                                f.insts_start,
+                                                f.contracts_start,
+                                                f.contracts_count,
+                                                f.machine_id,
+                                                caller_live,
+                                                init_local,
+                                                calls_cursor,
+                                                fn_count,
+                                                functions,
+                                                all_insts,
+                                                all_contracts,
+                                                reached_machines,
+                                                reached_count,
+                                                invocations,
+                                                inv_count,
+                                                callable_targets,
+                                                out_calls
+                                            );
+                                            match inst_res.status != STACK_OK || inst_res.calls_cursor < calls_cursor || inst_res.calls_cursor > out_calls.length {
+                                                true ->
+                                                    PhysicalStackPlanResult {
+                                                        status: match inst_res.status == STACK_OK {
+                                                            true -> STACK_ERR_BUFFER_OVERFLOW,
+                                                            false -> inst_res.status
+                                                        },
+                                                        function_count: fn_idx,
+                                                        total_calls: calls_cursor,
+                                                        total_foreign_calls: foreign_cursor,
+                                                        total_callbacks: cb_cursor
+                                                    },
+                                                false -> {
+                                                    let fc_res: ForeignScanResult = scan_foreign_calls(
+                                                        0u64,
+                                                        f.foreign_count,
+                                                        f.foreign_start,
+                                                        f.insts_start,
+                                                        f.insts_count,
+                                                        f.frame_size_bytes,
+                                                        f.red_zone_resident_bytes,
+                                                        linkage,
+                                                        foreign_cursor,
+                                                        cb_cursor,
+                                                        all_insts,
+                                                        all_foreign,
+                                                        all_callbacks,
+                                                        out_foreign,
+                                                        out_callbacks
+                                                    );
+                                                    let fc_bounds_ok: bool = fc_res.status == STACK_OK && fc_res.foreign_cursor >= foreign_cursor
+                                                        && fc_res.foreign_cursor <= out_foreign.length && fc_res.callbacks_cursor <= out_callbacks.length;
+                                                    match !fc_bounds_ok {
+                                                        true ->
+                                                            PhysicalStackPlanResult {
+                                                                status: match fc_res.status == STACK_OK {
+                                                                    true -> STACK_ERR_BUFFER_OVERFLOW,
+                                                                    false -> fc_res.status
+                                                                },
+                                                                function_count: fn_idx,
+                                                                total_calls: calls_cursor,
+                                                                total_foreign_calls: foreign_cursor,
+                                                                total_callbacks: cb_cursor
+                                                            },
+                                                        false -> {
+                                                            out_functions[fn_idx] = PhysicalStackFunctionOut {
+                                                                machine_id: f.machine_id,
+                                                                local_peak_bytes: inst_res.local_peak as u64,
+                                                                calls_start: calls_cursor,
+                                                                calls_count: inst_res.calls_cursor - calls_cursor,
+                                                                foreign_calls_start: foreign_cursor,
+                                                                foreign_calls_count: fc_res.foreign_cursor - foreign_cursor
+                                                            };
+                                                            project_functions_loop(
+                                                                fn_idx + 1u64,
+                                                                fn_count,
+                                                                linkage,
+                                                                inst_res.calls_cursor,
+                                                                fc_res.foreign_cursor,
+                                                                fc_res.callbacks_cursor,
+                                                                functions,
+                                                                all_insts,
+                                                                all_contracts,
+                                                                reached_machines,
+                                                                reached_count,
+                                                                invocations,
+                                                                inv_count,
+                                                                callable_targets,
+                                                                all_foreign,
+                                                                all_callbacks,
+                                                                out_functions,
+                                                                out_calls,
+                                                                out_foreign,
+                                                                out_callbacks
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_physical_stack_program_for_entry(
+    has_invocation_ctx: bool,
+    arch: u8,
+    fn_count: u64,
+    functions: @[StackFunctionIn],
+    all_insts: @[SelectedInstRow],
+    all_contracts: @[CallContractRow],
+    reached_machines: @[u32],
+    reached_count: u64,
+    invocations: @[CallableInvocationRow],
+    inv_count: u64,
+    callable_targets: @[u32],
+    all_foreign: @[ForeignCallRow],
+    all_callbacks: @[ForeignCallbackRow],
+    out_functions: @mutable [PhysicalStackFunctionOut],
+    out_calls: @mutable [PhysicalStackCallOut],
+    out_foreign: @mutable [PhysicalForeignCallOut],
+    out_callbacks: @mutable [u32]
+) -> PhysicalStackPlanResult
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires reached_count <= reached_machines.length
+    requires inv_count <= invocations.length
+{
+    match !has_invocation_ctx {
+        true ->
+            PhysicalStackPlanResult {
+                status: STACK_ERR_MISSING_INVOCATION_CTX,
+                function_count: 0u64,
+                total_calls: 0u64,
+                total_foreign_calls: 0u64,
+                total_callbacks: 0u64
+            },
+        false -> {
+            let linkage: u32 = architecture_linkage_bytes(arch);
+            project_functions_loop(
+                0u64,
+                fn_count,
+                linkage,
+                0u64,
+                0u64,
+                0u64,
+                functions,
+                all_insts,
+                all_contracts,
+                reached_machines,
+                reached_count,
+                invocations,
+                inv_count,
+                callable_targets,
+                all_foreign,
+                all_callbacks,
+                out_functions,
+                out_calls,
+                out_foreign,
+                out_callbacks
+            )
+        }
+    }
+}

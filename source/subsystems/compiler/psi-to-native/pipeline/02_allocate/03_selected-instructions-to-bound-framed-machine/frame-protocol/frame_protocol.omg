@@ -1,0 +1,994 @@
+// Native Stage 03: Frame protocol planning (x86_64 and AArch64 recipes + state effects).
+//
+// 1:1 Omega port of:
+// - `frame_planning/frame_protocol/frame_protocol.rs`
+// - `frame-admission/src/frame_protocol.rs`
+// - `target-x86_64/src/abi/frame_protocol.rs`
+// - `target-aarch64/src/abi/frame_protocol.rs`
+// Frame protocol encoding policies.
+public const POLICY_CANONICAL_FIXED_FRAME_V1: u8 = 1u8;
+
+// Frame ABI preservation conventions (matching `frame_layout.omg`).
+public const ABI_SYSV_AMD64: u8 = 1u8;
+public const ABI_MICROSOFT_X64: u8 = 2u8;
+public const ABI_AAPCS64: u8 = 3u8;
+public const ABI_DARWIN_AAPCS64: u8 = 4u8;
+public const ABI_WASM: u8 = 5u8;
+
+// Frame protocol codecs.
+public const CODEC_NONE: u8 = 0u8;
+public const CODEC_X86_64: u8 = 1u8;
+public const CODEC_AARCH64: u8 = 2u8;
+
+// Return-address custody kinds.
+public const CUSTODY_CALLER_STACK_SLOT: u8 = 0u8;
+public const CUSTODY_LIVE_LINK_REGISTER: u8 = 1u8;
+public const CUSTODY_SAVED_LINK_SLOT: u8 = 2u8;
+
+// Register kinds for frame-protocol register classification.
+public const REG_KIND_NONE: u8 = 0u8;
+public const REG_KIND_X86_GPR: u8 = 1u8;
+public const REG_KIND_X86_XMM: u8 = 2u8;
+public const REG_KIND_AARCH64_X: u8 = 3u8;
+public const REG_KIND_AARCH64_D: u8 = 4u8;
+public const REG_KIND_AARCH64_Q: u8 = 5u8;
+
+// Target frame protocol error codes.
+public const PROTO_OK: u8 = 0u8;
+public const PROTO_ERR_ROOT_MISMATCH: u8 = 1u8;
+public const PROTO_ERR_UNSUPPORTED_POLICY: u8 = 2u8;
+public const PROTO_ERR_UNSUPPORTED_TARGET: u8 = 3u8;
+public const PROTO_ERR_UNSUPPORTED_CUSTODY: u8 = 4u8;
+public const PROTO_ERR_MODEL_MISMATCH: u8 = 5u8;
+public const PROTO_ERR_INVALID_FRAME_SIZE: u8 = 6u8;
+public const PROTO_ERR_NON_CANONICAL_SLOTS: u8 = 7u8;
+public const PROTO_ERR_NON_CANONICAL_PROBE: u8 = 8u8;
+public const PROTO_ERR_UNKNOWN_VIEW: u8 = 9u8;
+public const PROTO_ERR_OFFSET_OUT_OF_RANGE: u8 = 10u8;
+public const PROTO_ERR_NON_CANONICAL_ENCODING: u8 = 11u8;
+public const PROTO_ERR_BUFFER_OVERFLOW: u8 = 12u8;
+
+// Target constants matching `target-x86_64` and `target-aarch64`.
+public const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
+public const AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES: u64 = 65536u64;
+public const AARCH64_MAX_DIRECT_SAVE_OFFSET_BYTES: u64 = 504u64;
+public const MAX_I32_U64: u64 = 2147483647u64;
+public const MAX_U32_U64: u64 = 4294967295u64;
+public const SCRATCH_NONE: u8 = 255u8;
+
+// Metadata for a physical register view in the register model.
+public data RegisterViewInfo [copy] {
+    view_id: u32;
+    reg_kind: u8;
+    reg_number: u8;
+}
+
+// One unwind restore row from the admitted function frame layout.
+public data UnwindRestoreRow [copy] {
+    view_id: u32;
+    frame_offset_bytes: u64;
+    size_bytes: u64;
+}
+
+// Output planned frame slot in save order (reverse of unwind restore order).
+public data PlannedFrameSlot [copy] {
+    view_id: u32;
+    offset_bytes: u64;
+    size_bytes: u64;
+}
+
+// Per-function input layout slice descriptor (CSR range into `all_restores`).
+public data FunctionLayoutIn [copy] {
+    machine_id: u32;
+    frame_size_bytes: u64;
+    red_zone_resident_bytes: u64;
+    return_custody_kind: u8;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+    restores_start: u64;
+    restores_count: u64;
+}
+
+// Module-level identity header for root/environment validation.
+public data FrameProtocolHeader [copy] {
+    policy: u8;
+    frame_abi: u8;
+    env_abi: u8;
+    frame_env_id: u64;
+    env_id: u64;
+    frame_model_id: u64;
+    env_model_id: u64;
+    canonical_model_id: u64;
+}
+
+// Summary of state effects produced by prologue/epilogue frame operations.
+public data FrameProtocolEffects [copy] {
+    committed_bytes: u32;
+    probe_touches: u32;
+    saved_gpr_mask: u64;
+    saved_fp_mask: u64;
+    memory_access_count: u32;
+    uses_address_scratch: bool;
+    address_scratch_reg: u8;
+}
+
+// Per-function planned frame protocol result.
+public data PlannedFrameFunction [copy] {
+    machine_id: u32;
+    codec: u8;
+    committed_bytes: u64;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+    slots_start: u64;
+    slots_count: u64;
+    split_lower_bytes: u64;
+    address_scratch_reg: u8;
+    effects: FrameProtocolEffects;
+}
+
+// Top-level planning outcome.
+public data FrameProtocolPlanResult [copy] {
+    status: u8;
+    codec: u8;
+    planned_count: u64;
+    total_slots_written: u64;
+}
+
+data RegLookup [copy] {
+    found: bool;
+    reg_kind: u8;
+    reg_number: u8;
+}
+
+data ScratchResult [copy] {
+    status: u8;
+    reg: u8;
+}
+
+data EffectsResult [copy] {
+    status: u8;
+    effects: FrameProtocolEffects;
+}
+
+public machine frame_protocol_codec(
+    abi: u8
+) -> u8 {
+    match abi == ABI_SYSV_AMD64 || abi == ABI_MICROSOFT_X64 {
+        true -> CODEC_X86_64,
+        false ->
+            match abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 {
+                true -> CODEC_AARCH64,
+                false -> CODEC_NONE
+            }
+    }
+}
+
+public machine continuation_admits_custody(
+    codec: u8,
+    custody: u8
+) -> bool {
+    match codec == CODEC_X86_64 {
+        true -> custody == CUSTODY_CALLER_STACK_SLOT,
+        false ->
+            match codec == CODEC_AARCH64 {
+                true -> custody == CUSTODY_LIVE_LINK_REGISTER || custody == CUSTODY_SAVED_LINK_SLOT,
+                false -> false
+            }
+    }
+}
+
+machine is_power_of_two_u64(
+    v: u64
+) -> bool {
+    match v == 0u64 {
+        true -> false,
+        false -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+machine div_ceil_capped_u64(
+    a: u64,
+    b: u64
+) -> u64
+    requires b > 0u64
+{
+    let q: u64 = a / b;
+    let r: u64 = a % b;
+    match r == 0u64 {
+        true -> q,
+        false -> inc_capped_u64(q)
+    }
+}
+
+machine inc_capped_u64(
+    v: u64
+) -> u64 {
+    match v < 18446744073709551615u64 {
+        true -> v + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine lookup_register_view(
+    idx: u64,
+    count: u64,
+    view_id: u32,
+    views: @[RegisterViewInfo]
+) -> RegLookup
+    requires idx <= count
+    requires count <= views.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> RegLookup { found: false, reg_kind: REG_KIND_NONE, reg_number: 0u8 },
+        false -> {
+            let row: RegisterViewInfo = views[idx];
+            match row.view_id == view_id {
+                true -> RegLookup {
+                        found: true,
+                        reg_kind: row.reg_kind,
+                        reg_number: row.reg_number
+                    },
+                false -> lookup_register_view(idx + 1u64, count, view_id, views)
+            }
+        }
+    }
+}
+
+machine write_reversed_slots(
+    i: u64,
+    count: u64,
+    src_start: u64,
+    dst_start: u64,
+    all_restores: @[UnwindRestoreRow],
+    out_slots: @mutable [PlannedFrameSlot]
+)
+    requires i <= count
+    requires src_start <= all_restores.length
+    requires count <= all_restores.length - src_start
+    requires dst_start <= out_slots.length
+    requires count <= out_slots.length - dst_start
+    terminates by count - i
+{
+    match i >= count {
+        true -> {
+        },
+        false -> {
+            let rev_offset: u64 = (count - 1u64) - i;
+            let src_idx: u64 = src_start + rev_offset;
+            let dst_idx: u64 = dst_start + i;
+            match src_idx < all_restores.length && dst_idx < out_slots.length {
+                true -> {
+                    let r: UnwindRestoreRow = all_restores[src_idx];
+                    out_slots[dst_idx] = PlannedFrameSlot {
+                        view_id: r.view_id,
+                        offset_bytes: r.frame_offset_bytes,
+                        size_bytes: r.size_bytes
+                    };
+                    write_reversed_slots(i + 1u64, count, src_start, dst_start, all_restores, out_slots)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine validate_x86_probe(
+    frame_size_bytes: u64,
+    interval_bytes: u64,
+    touches: u32
+) -> bool {
+    let expected: u64 = match frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
+        true -> div_ceil_capped_u64(frame_size_bytes, X86_64_STACK_PROBE_INTERVAL_BYTES),
+        false -> 0u64
+    };
+    interval_bytes == X86_64_STACK_PROBE_INTERVAL_BYTES && (touches as u64) == expected
+}
+
+machine validate_x86_slots(
+    i: u64,
+    count: u64,
+    slots_start: u64,
+    frame_size_bytes: u64,
+    prev_end: u64,
+    slots: @[PlannedFrameSlot]
+) -> u8
+    requires i <= count
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    requires frame_size_bytes <= MAX_I32_U64
+    terminates by count - i
+{
+    match i >= count {
+        true -> PROTO_OK,
+        false -> {
+            let s: PlannedFrameSlot = slots[slots_start + i];
+            let off: u64 = s.offset_bytes;
+            let sz: u64 = s.size_bytes;
+            match off > 18446744073709551615u64 - sz {
+                true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
+                false -> {
+                    let end: u64 = off + sz;
+                    let valid_size_align: bool = (sz == 8u64 && (off % 8u64) == 0u64) || (sz == 16u64 && (off % 16u64) == 0u64);
+                    let overlap_prev: bool = i != 0u64 && off < prev_end;
+                    match !valid_size_align || end > frame_size_bytes || overlap_prev {
+                        true -> PROTO_ERR_NON_CANONICAL_SLOTS,
+                        false -> validate_x86_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_aarch64_probe(
+    frame_size_bytes: u64,
+    interval_bytes: u64,
+    touches: u32
+) -> bool {
+    match interval_bytes == 0u64 || !is_power_of_two_u64(interval_bytes) || interval_bytes > AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES {
+        true -> false,
+        false -> {
+            let expected: u64 = match frame_size_bytes > interval_bytes {
+                true -> div_ceil_capped_u64(frame_size_bytes, interval_bytes),
+                false -> 0u64
+            };
+            (touches as u64) == expected
+        }
+    }
+}
+
+machine validate_aarch64_slots(
+    i: u64,
+    count: u64,
+    slots_start: u64,
+    frame_size_bytes: u64,
+    prev_end: u64,
+    slots: @[PlannedFrameSlot]
+) -> u8
+    requires i <= count
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    requires frame_size_bytes <= MAX_U32_U64
+    terminates by count - i
+{
+    match i >= count {
+        true -> PROTO_OK,
+        false -> {
+            let s: PlannedFrameSlot = slots[slots_start + i];
+            let off: u64 = s.offset_bytes;
+            let sz: u64 = s.size_bytes;
+            match off > 18446744073709551615u64 - sz {
+                true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
+                false -> {
+                    let end: u64 = off + sz;
+                    let bad_align: bool = sz != 8u64 || (off % 8u64) != 0u64;
+                    let overlap_prev: bool = i != 0u64 && off < prev_end;
+                    match bad_align || end > frame_size_bytes || overlap_prev {
+                        true -> PROTO_ERR_NON_CANONICAL_SLOTS,
+                        false -> validate_aarch64_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compute Windows ARM64 `.xdata` split lower allocation when all saved registers
+// sit past 504 bytes but span at most 504 bytes from the 16-byte boundary below the first slot.
+public machine compute_aarch64_split_lower_bytes(
+    slots_start: u64,
+    count: u64,
+    slots: @[PlannedFrameSlot]
+) -> u64
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = slots_start + (count - 1u64);
+            match slots_start < slots.length && last_idx < slots.length {
+                true -> {
+                    let first: PlannedFrameSlot = slots[slots_start];
+                    let last: PlannedFrameSlot = slots[last_idx];
+                    let first_off: u64 = first.offset_bytes;
+                    let last_off: u64 = last.offset_bytes;
+                    match last_off <= AARCH64_MAX_DIRECT_SAVE_OFFSET_BYTES {
+                        true -> 0u64,
+                        false -> {
+                            let lower: u64 = first_off & 18446744073709551600u64;
+                            match lower > 0u64 && last_off >= lower {
+                                true ->
+                                    match last_off - lower <= AARCH64_MAX_DIRECT_SAVE_OFFSET_BYTES {
+                                        true -> lower,
+                                        false -> 0u64
+                                    },
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine aarch64_all_slots_direct(
+    i: u64,
+    count: u64,
+    slots_start: u64,
+    lower_bytes: u64,
+    slots: @[PlannedFrameSlot]
+) -> bool
+    requires i <= count
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false -> {
+            let s: PlannedFrameSlot = slots[slots_start + i];
+            let off: u64 = s.offset_bytes;
+            match off < lower_bytes {
+                true -> false,
+                false ->
+                    match ((off - lower_bytes) / 8u64) > 4095u64 {
+                        true -> false,
+                        false -> aarch64_all_slots_direct(i + 1u64, count, slots_start, lower_bytes, slots)
+                    }
+            }
+        }
+    }
+}
+
+machine aarch64_scan_scratch(
+    i: u64,
+    count: u64,
+    slots_start: u64,
+    avail_x16: bool,
+    avail_x17: bool,
+    slots: @[PlannedFrameSlot],
+    views: @[RegisterViewInfo],
+    view_count: u64
+) -> ScratchResult
+    requires i <= count
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    requires view_count <= views.length
+    terminates by count - i
+{
+    match i >= count {
+        true ->
+            match avail_x16 {
+                true -> ScratchResult { status: PROTO_OK, reg: 16u8 },
+                false ->
+                    match avail_x17 {
+                        true -> ScratchResult { status: PROTO_OK, reg: 17u8 },
+                        false -> ScratchResult { status: PROTO_ERR_NON_CANONICAL_SLOTS, reg: SCRATCH_NONE }
+                    }
+            },
+        false -> {
+            let s: PlannedFrameSlot = slots[slots_start + i];
+            let reg: RegLookup = lookup_register_view(0u64, view_count, s.view_id, views);
+            let valid_aarch64: bool = reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number <= 30u8) || (reg.reg_kind == REG_KIND_AARCH64_D
+                && reg.reg_number <= 31u8) || (reg.reg_kind == REG_KIND_AARCH64_Q && reg.reg_number <= 31u8));
+            match !valid_aarch64 {
+                true -> ScratchResult { status: PROTO_ERR_UNKNOWN_VIEW, reg: SCRATCH_NONE },
+                false -> {
+                    let next_x16: bool = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 16u8 {
+                        true -> false,
+                        false -> avail_x16
+                    };
+                    let next_x17: bool = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 17u8 {
+                        true -> false,
+                        false -> avail_x17
+                    };
+                    aarch64_scan_scratch(i + 1u64, count, slots_start, next_x16, next_x17, slots, views, view_count)
+                }
+            }
+        }
+    }
+}
+
+machine select_aarch64_scratch(
+    slots_start: u64,
+    count: u64,
+    lower_bytes: u64,
+    slots: @[PlannedFrameSlot],
+    views: @[RegisterViewInfo],
+    view_count: u64
+) -> ScratchResult
+    requires slots_start <= slots.length
+    requires count <= slots.length - slots_start
+    requires view_count <= views.length
+{
+    match aarch64_all_slots_direct(0u64, count, slots_start, lower_bytes, slots) {
+        true -> ScratchResult { status: PROTO_OK, reg: SCRATCH_NONE },
+        false -> aarch64_scan_scratch(0u64, count, slots_start, true, true, slots, views, view_count)
+    }
+}
+
+machine bit_for_reg(
+    reg_number: u8
+) -> u64 {
+    match reg_number < 64u8 {
+        true -> 1u64 << (reg_number as u64),
+        false -> 0u64
+    }
+}
+
+machine accumulate_protocol_effects(
+    i: u64,
+    count: u64,
+    restores_start: u64,
+    codec: u8,
+    gpr_mask: u64,
+    fp_mask: u64,
+    mem_ops: u32,
+    committed_u32: u32,
+    probe_touches: u32,
+    scratch_reg: u8,
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64
+) -> EffectsResult
+    requires i <= count
+    requires restores_start <= all_restores.length
+    requires count <= all_restores.length - restores_start
+    requires view_count <= views.length
+    terminates by count - i
+{
+    match i >= count {
+        true ->
+            EffectsResult {
+                status: PROTO_OK,
+                effects: FrameProtocolEffects {
+                    committed_bytes: committed_u32,
+                    probe_touches: probe_touches,
+                    saved_gpr_mask: gpr_mask,
+                    saved_fp_mask: fp_mask,
+                    memory_access_count: mem_ops,
+                    uses_address_scratch: scratch_reg != SCRATCH_NONE,
+                    address_scratch_reg: match scratch_reg == SCRATCH_NONE {
+                        true -> 16u8,
+                        false -> scratch_reg
+                    }
+                }
+            },
+        false -> {
+            let r: UnwindRestoreRow = all_restores[restores_start + i];
+            let reg: RegLookup = lookup_register_view(0u64, view_count, r.view_id, views);
+            let ok_reg: bool = match codec == CODEC_X86_64 {
+                true ->
+                    reg.found && ((reg.reg_kind == REG_KIND_X86_GPR && reg.reg_number < 16u8) || (reg.reg_kind == REG_KIND_X86_XMM && reg.reg_number < 16u8)),
+                false ->
+                    match codec == CODEC_AARCH64 {
+                        true ->
+                            reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number < 31u8) || (reg.reg_kind == REG_KIND_AARCH64_D
+                                && reg.reg_number < 32u8)),
+                        false -> false
+                    }
+            };
+            let ok_bounds: bool = r.size_bytes <= 255u64 && r.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
+            match !ok_reg || !ok_bounds {
+                true ->
+                    EffectsResult {
+                        status: PROTO_ERR_NON_CANONICAL_ENCODING,
+                        effects: FrameProtocolEffects {
+                            committed_bytes: 0u32,
+                            probe_touches: 0u32,
+                            saved_gpr_mask: 0u64,
+                            saved_fp_mask: 0u64,
+                            memory_access_count: 0u32,
+                            uses_address_scratch: false,
+                            address_scratch_reg: 16u8
+                        }
+                    },
+                false -> {
+                    let is_gpr: bool = reg.reg_kind == REG_KIND_X86_GPR || reg.reg_kind == REG_KIND_AARCH64_X;
+                    let b: u64 = bit_for_reg(reg.reg_number);
+                    let next_gpr: u64 = match is_gpr {
+                        true -> gpr_mask | b,
+                        false -> gpr_mask
+                    };
+                    let next_fp: u64 = match is_gpr {
+                        true -> fp_mask,
+                        false -> fp_mask | b
+                    };
+                    // Each restore emits one prologue store and one epilogue load (2 memory ops).
+                    accumulate_protocol_effects(
+                        i + 1u64,
+                        count,
+                        restores_start,
+                        codec,
+                        next_gpr,
+                        next_fp,
+                        mem_ops + 2u32,
+                        committed_u32,
+                        probe_touches,
+                        scratch_reg,
+                        all_restores,
+                        views,
+                        view_count
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine plan_functions_loop(
+    fn_idx: u64,
+    fn_count: u64,
+    codec: u8,
+    slots_cursor: u64,
+    functions: @[FunctionLayoutIn],
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64,
+    out_functions: @mutable [PlannedFrameFunction],
+    out_slots: @mutable [PlannedFrameSlot]
+) -> FrameProtocolPlanResult
+    requires fn_idx <= fn_count
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires slots_cursor <= out_slots.length
+    requires view_count <= views.length
+    terminates by fn_count - fn_idx
+{
+    match fn_idx >= fn_count {
+        true -> FrameProtocolPlanResult {
+                status: PROTO_OK,
+                codec: codec,
+                planned_count: fn_count,
+                total_slots_written: slots_cursor
+            },
+        false -> {
+            let f: FunctionLayoutIn = functions[fn_idx];
+            match f.frame_size_bytes < f.red_zone_resident_bytes {
+                true ->
+                    FrameProtocolPlanResult {
+                        status: PROTO_ERR_NON_CANONICAL_ENCODING,
+                        codec: codec,
+                        planned_count: fn_idx,
+                        total_slots_written: slots_cursor
+                    },
+                false -> {
+                    let committed: u64 = f.frame_size_bytes - f.red_zone_resident_bytes;
+                    match !continuation_admits_custody(codec, f.return_custody_kind) {
+                        true ->
+                            FrameProtocolPlanResult {
+                                status: PROTO_ERR_UNSUPPORTED_CUSTODY,
+                                codec: codec,
+                                planned_count: fn_idx,
+                                total_slots_written: slots_cursor
+                            },
+                        false -> {
+                            let r_start: u64 = f.restores_start;
+                            let r_count: u64 = f.restores_count;
+                            let src_ok: bool = match r_start <= all_restores.length {
+                                true -> r_count <= all_restores.length - r_start,
+                                false -> false
+                            };
+                            let dst_ok: bool = r_count <= out_slots.length - slots_cursor;
+                            match !src_ok {
+                                true ->
+                                    FrameProtocolPlanResult {
+                                        status: PROTO_ERR_NON_CANONICAL_ENCODING,
+                                        codec: codec,
+                                        planned_count: fn_idx,
+                                        total_slots_written: slots_cursor
+                                    },
+                                false ->
+                                    match !dst_ok {
+                                        true ->
+                                            FrameProtocolPlanResult {
+                                                status: PROTO_ERR_BUFFER_OVERFLOW,
+                                                codec: codec,
+                                                planned_count: fn_idx,
+                                                total_slots_written: slots_cursor
+                                            },
+                                        false -> {
+                                            write_reversed_slots(0u64, r_count, r_start, slots_cursor, all_restores, out_slots);
+                                            plan_single_function_after_slots(
+                                                fn_idx,
+                                                fn_count,
+                                                codec,
+                                                slots_cursor,
+                                                committed,
+                                                f,
+                                                functions,
+                                                all_restores,
+                                                views,
+                                                view_count,
+                                                out_functions,
+                                                out_slots
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_single_function_after_slots(
+    fn_idx: u64,
+    fn_count: u64,
+    codec: u8,
+    slots_cursor: u64,
+    committed: u64,
+    f: FunctionLayoutIn,
+    functions: @[FunctionLayoutIn],
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64,
+    out_functions: @mutable [PlannedFrameFunction],
+    out_slots: @mutable [PlannedFrameSlot]
+) -> FrameProtocolPlanResult
+    requires fn_idx < fn_count
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires slots_cursor <= out_slots.length
+    requires f.restores_count <= out_slots.length - slots_cursor
+    requires f.restores_start <= all_restores.length
+    requires f.restores_count <= all_restores.length - f.restores_start
+    requires view_count <= views.length
+    terminates by fn_count - fn_idx
+{
+    let r_count: u64 = f.restores_count;
+    match codec == CODEC_X86_64 {
+        true -> {
+            match committed > MAX_I32_U64 {
+                true -> FrameProtocolPlanResult {
+                        status: PROTO_ERR_INVALID_FRAME_SIZE,
+                        codec: codec,
+                        planned_count: fn_idx,
+                        total_slots_written: slots_cursor
+                    },
+                false ->
+                    match !validate_x86_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                        true ->
+                            FrameProtocolPlanResult {
+                                status: PROTO_ERR_NON_CANONICAL_PROBE,
+                                codec: codec,
+                                planned_count: fn_idx,
+                                total_slots_written: slots_cursor
+                            },
+                        false -> {
+                            let slot_err: u8 = validate_x86_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                            match slot_err != PROTO_OK {
+                                true -> FrameProtocolPlanResult {
+                                        status: slot_err,
+                                        codec: codec,
+                                        planned_count: fn_idx,
+                                        total_slots_written: slots_cursor
+                                    },
+                                false ->
+                                    finish_function_protocol(
+                                        fn_idx,
+                                        fn_count,
+                                        codec,
+                                        slots_cursor,
+                                        committed,
+                                        0u64,
+                                        SCRATCH_NONE,
+                                        f,
+                                        functions,
+                                        all_restores,
+                                        views,
+                                        view_count,
+                                        out_functions,
+                                        out_slots
+                                    )
+                            }
+                        }
+                    }
+            }
+        },
+        false -> {
+            match (committed % 16u64) != 0u64 || committed > MAX_U32_U64 {
+                true -> FrameProtocolPlanResult {
+                        status: PROTO_ERR_INVALID_FRAME_SIZE,
+                        codec: codec,
+                        planned_count: fn_idx,
+                        total_slots_written: slots_cursor
+                    },
+                false ->
+                    match !validate_aarch64_probe(committed, f.probe_interval_bytes, f.probe_touches) {
+                        true ->
+                            FrameProtocolPlanResult {
+                                status: PROTO_ERR_NON_CANONICAL_PROBE,
+                                codec: codec,
+                                planned_count: fn_idx,
+                                total_slots_written: slots_cursor
+                            },
+                        false -> {
+                            let slot_err: u8 = validate_aarch64_slots(0u64, r_count, slots_cursor, committed, 0u64, out_slots);
+                            match slot_err != PROTO_OK {
+                                true -> FrameProtocolPlanResult {
+                                        status: slot_err,
+                                        codec: codec,
+                                        planned_count: fn_idx,
+                                        total_slots_written: slots_cursor
+                                    },
+                                false -> {
+                                    let lower: u64 = compute_aarch64_split_lower_bytes(slots_cursor, r_count, out_slots);
+                                    let scratch: ScratchResult = select_aarch64_scratch(slots_cursor, r_count, lower, out_slots, views, view_count);
+                                    match scratch.status != PROTO_OK {
+                                        true ->
+                                            FrameProtocolPlanResult {
+                                                status: scratch.status,
+                                                codec: codec,
+                                                planned_count: fn_idx,
+                                                total_slots_written: slots_cursor
+                                            },
+                                        false ->
+                                            finish_function_protocol(
+                                                fn_idx,
+                                                fn_count,
+                                                codec,
+                                                slots_cursor,
+                                                committed,
+                                                lower,
+                                                scratch.reg,
+                                                f,
+                                                functions,
+                                                all_restores,
+                                                views,
+                                                view_count,
+                                                out_functions,
+                                                out_slots
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine finish_function_protocol(
+    fn_idx: u64,
+    fn_count: u64,
+    codec: u8,
+    slots_cursor: u64,
+    committed: u64,
+    split_lower: u64,
+    scratch_reg: u8,
+    f: FunctionLayoutIn,
+    functions: @[FunctionLayoutIn],
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64,
+    out_functions: @mutable [PlannedFrameFunction],
+    out_slots: @mutable [PlannedFrameSlot]
+) -> FrameProtocolPlanResult
+    requires fn_idx < fn_count
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires slots_cursor <= out_slots.length
+    requires f.restores_count <= out_slots.length - slots_cursor
+    requires f.restores_start <= all_restores.length
+    requires f.restores_count <= all_restores.length - f.restores_start
+    requires view_count <= views.length
+    requires committed <= MAX_U32_U64
+    terminates by fn_count - fn_idx
+{
+    let eff: EffectsResult = accumulate_protocol_effects(
+        0u64,
+        f.restores_count,
+        f.restores_start,
+        codec,
+        0u64,
+        0u64,
+        0u32,
+        committed as u32,
+        f.probe_touches,
+        scratch_reg,
+        all_restores,
+        views,
+        view_count
+    );
+    match eff.status != PROTO_OK {
+        true -> FrameProtocolPlanResult {
+                status: eff.status,
+                codec: codec,
+                planned_count: fn_idx,
+                total_slots_written: slots_cursor
+            },
+        false -> {
+            out_functions[fn_idx] = PlannedFrameFunction {
+                machine_id: f.machine_id,
+                codec: codec,
+                committed_bytes: committed,
+                probe_interval_bytes: f.probe_interval_bytes,
+                probe_touches: f.probe_touches,
+                slots_start: slots_cursor,
+                slots_count: f.restores_count,
+                split_lower_bytes: split_lower,
+                address_scratch_reg: scratch_reg,
+                effects: eff.effects
+            };
+            plan_functions_loop(
+                fn_idx + 1u64,
+                fn_count,
+                codec,
+                slots_cursor + f.restores_count,
+                functions,
+                all_restores,
+                views,
+                view_count,
+                out_functions,
+                out_slots
+            )
+        }
+    }
+}
+
+public machine plan_target_frame_protocols(
+    header: FrameProtocolHeader,
+    fn_count: u64,
+    functions: @[FunctionLayoutIn],
+    all_restores: @[UnwindRestoreRow],
+    views: @[RegisterViewInfo],
+    view_count: u64,
+    out_functions: @mutable [PlannedFrameFunction],
+    out_slots: @mutable [PlannedFrameSlot]
+) -> FrameProtocolPlanResult
+    requires fn_count <= functions.length
+    requires fn_count <= out_functions.length
+    requires view_count <= views.length
+{
+    match header.policy != POLICY_CANONICAL_FIXED_FRAME_V1 {
+        true -> FrameProtocolPlanResult {
+                status: PROTO_ERR_UNSUPPORTED_POLICY,
+                codec: CODEC_NONE,
+                planned_count: 0u64,
+                total_slots_written: 0u64
+            },
+        false -> {
+            let mismatch: bool = header.frame_abi != header.env_abi || header.frame_env_id != header.env_id || header.frame_model_id != header.env_model_id;
+            match mismatch {
+                true -> FrameProtocolPlanResult {
+                        status: PROTO_ERR_ROOT_MISMATCH,
+                        codec: CODEC_NONE,
+                        planned_count: 0u64,
+                        total_slots_written: 0u64
+                    },
+                false -> {
+                    let codec: u8 = frame_protocol_codec(header.env_abi);
+                    match codec == CODEC_NONE {
+                        true ->
+                            FrameProtocolPlanResult {
+                                status: PROTO_ERR_UNSUPPORTED_TARGET,
+                                codec: CODEC_NONE,
+                                planned_count: 0u64,
+                                total_slots_written: 0u64
+                            },
+                        false ->
+                            match header.env_model_id != header.canonical_model_id {
+                                true ->
+                                    FrameProtocolPlanResult {
+                                        status: PROTO_ERR_MODEL_MISMATCH,
+                                        codec: codec,
+                                        planned_count: 0u64,
+                                        total_slots_written: 0u64
+                                    },
+                                false -> plan_functions_loop(0u64, fn_count, codec, 0u64, functions, all_restores, views, view_count, out_functions, out_slots)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
