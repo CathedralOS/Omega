@@ -2786,6 +2786,65 @@ public machine concrete_data_subst(
     }
 }
 
+public machine retain_mono_data_slot(
+    prog: @mutable |pops|::ProgramArena,
+    mono: @MonoTable,
+    slot_index: u64
+) -> bool
+    terminates?
+{
+    transition slot_index > 0 && slot_index <= mono.mono_count && slot_index < MAX_MONOS {
+        true -> {
+            let declaration_id: u64 = mono.concrete_decl[slot_index];
+            let type_index: u64 = mono.concrete_ty[slot_index] as u64;
+            let closed: bool = mono.state [slot_index] == MONO_DONE && declaration_id > 0 && declaration_id <= prog.decl_count && declaration_id < |arena|::MAX_DECLS
+                && type_index > 0 && type_index <= prog.type_count && type_index < |arena|::MAX_TYPES && prog.types[type_index].decl_id == declaration_id
+                && prog.decls[declaration_id].kind == |arena|::DECL_DATA && prog.decls[declaration_id].mono_origin_decl == mono.template_decl[slot_index]
+                && mono.template_decl[slot_index] > 0;
+            transition closed {
+                true -> {
+                    let substitution: TypeSubst = load_subst(mono, slot_index);
+                    retain_applied_data_entry(prog, @substitution, declaration_id, mono.concrete_ty[slot_index])
+                },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine retain_applied_data_entry(
+    prog: @mutable |pops|::ProgramArena,
+    subst: @TypeSubst,
+    did: u64,
+    tid: u16
+) -> bool
+    terminates?
+{
+    let hash: u64 = hash_mono_key(subst.template_decl, subst);
+    let old: u64 = applied_data_row(prog, subst.template_decl, subst, hash);
+    let count: u64 = prog.applied_data_layout_count;
+    transition {
+        old > 0 && old < |arena|::MAX_TYPES -> (prog.applied_data_layouts[old].declaration == did && prog.applied_data_layouts[old].type_index == tid),
+        count < |arena|::MAX_TYPES - 1 -> {
+            let next: u64 = count + 1;
+            prog.applied_data_layouts[next] = |ptab|::AppliedDataLayout {
+                template: subst.template_decl,
+                argument_count: subst.arg_count,
+                argument_kinds: subst.arg_kinds,
+                argument_types: subst.arg_types,
+                argument_values: subst.arg_consts,
+                key_hash: hash,
+                declaration: did,
+                type_index: tid
+            };
+            prog.applied_data_layout_count = next;
+            true
+        },
+        _ -> false
+    }
+}
+
 public machine retain_applied_data_layouts(
     prog: @mutable |pops|::ProgramArena,
     mono: @MonoTable
@@ -2802,55 +2861,13 @@ public machine retain_applied_data_layouts(
     {
         transition mid <= mono.mono_count && mid < MAX_MONOS {
             true -> {
-                let did: u64 = mono.concrete_decl[mid];
-                let tid: u64 = mono.concrete_ty[mid] as u64;
-                let closed: bool = mono.state [mid] == MONO_DONE && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && tid > 0 && tid <= prog.type_count
-                    && tid < |arena|::MAX_TYPES && prog.types[tid].decl_id == did && prog.decls[did].kind == |arena|::DECL_DATA && prog.decls[did].mono_origin_decl == mono.template_decl[mid]
-                    && mono.template_decl[mid] > 0;
-                let saved: bool = match closed {
-                    true -> {
-                        let subst: TypeSubst = load_subst(mono, mid);
-                        retain(prog, @subst, did, mono.concrete_ty[mid])
-                    },
-                    _ -> true
-                };
+                let saved: bool = retain_mono_data_slot(prog, mono, mid);
                 transition saved {
                     true -> visit(prog, mono, mid + 1),
                     _ -> false
                 }
             },
             _ -> true
-        }
-    }
-    machine retain(
-        prog: @mutable |pops|::ProgramArena,
-        subst: @TypeSubst,
-        did: u64,
-        tid: u16
-    ) -> bool
-        terminates?
-    {
-        let hash: u64 = hash_mono_key(subst.template_decl, subst);
-        let old: u64 = applied_data_row(prog, subst.template_decl, subst, hash);
-        let count: u64 = prog.applied_data_layout_count;
-        transition {
-            old > 0 && old < |arena|::MAX_TYPES -> (prog.applied_data_layouts[old].declaration == did && prog.applied_data_layouts[old].type_index == tid),
-            count < |arena|::MAX_TYPES - 1 -> {
-                let next: u64 = count + 1;
-                prog.applied_data_layouts[next] = |ptab|::AppliedDataLayout {
-                    template: subst.template_decl,
-                    argument_count: subst.arg_count,
-                    argument_kinds: subst.arg_kinds,
-                    argument_types: subst.arg_types,
-                    argument_values: subst.arg_consts,
-                    key_hash: hash,
-                    declaration: did,
-                    type_index: tid
-                };
-                prog.applied_data_layout_count = next;
-                true
-            },
-            _ -> false
         }
     }
 }

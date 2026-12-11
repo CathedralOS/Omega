@@ -652,6 +652,7 @@ machine tws_step_app_args(
         );
         mono.concrete_ty[new_mid] = tid;
         mono.state [new_mid] = |mcor|::MONO_DONE;
+        _ = |mcor|::retain_mono_data_slot(prog, mono, new_mid);
         tid
     }
 
@@ -5441,6 +5442,7 @@ public machine instantiate_decl(
             );
             mono.concrete_ty[new_mid] = tid;
             mono.state [new_mid] = |mcor|::MONO_DONE;
+            _ = |mcor|::retain_mono_data_slot(prog, mono, new_mid);
             match tid > 0 {
                 true -> new_did,
                 _ -> 0
@@ -5734,6 +5736,7 @@ public machine instantiate_decl(
         );
         mono.concrete_ty[new_mid] = tid;
         mono.state [new_mid] = |mcor|::MONO_DONE;
+        _ = |mcor|::retain_mono_data_slot(prog, mono, new_mid);
         match tid > 0 {
             true -> new_did,
             _ -> 0

@@ -400,6 +400,7 @@ public machine tws_step_data_fields(
         );
         mono.concrete_ty[new_mid] = tid;
         mono.state [new_mid] = |mcor|::MONO_DONE;
+        _ = |mcor|::retain_mono_data_slot(prog, mono, new_mid);
         prog.mods.active_fid = stk.frames[top].saved_fid;
         stk.sp = top; // pop TFRM_DATA_FIELDS
         |mcor|::tws_set_val(
@@ -863,6 +864,7 @@ public machine tws_step_sum_fields(
         );
         mono.concrete_ty[new_mid] = tid;
         mono.state [new_mid] = |mcor|::MONO_DONE;
+        _ = |mcor|::retain_mono_data_slot(prog, mono, new_mid);
         prog.mods.active_fid = stk.frames[top].saved_fid;
         stk.sp = top; // pop TFRM_SUM_FIELDS
         |mcor|::tws_set_val(
