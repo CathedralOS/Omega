@@ -2147,10 +2147,23 @@ machine lower_fixed_empty_array_in_record(
     terminates?
 {
     mutable checker: |cst|::CheckState;
-    let empty: @[u8] = "data Row [copy] { left: u8; items: [u8; 0]; right: u8; } machine make() -> Row { Row { left: 3u8, items: [], right: 7u8 } }";
+    let empty: @[u8] = "data Row [copy] { left: u8; items: [u8; 0]; right: u8; } machine make() -> Row { Row { right: 7u8, left: 3u8, items: [] } }";
     require_true(|index|::scan_file(empty, ts, prog));
     let make_empty: u64 = find_last_machine_did(prog);
     require_true(lower_plain(empty, prog, mono, make_empty, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+
+    require_true(has_checked_empty_field_write(ir, 1));
+
+    let typed: @[u8] = "data Row [copy] { left: u8; items: [u8; 0]; right: u8; } machine make() -> Row { let a: [u8; 0] = []; Row { right: 7u8, left: 3u8, items: a } }";
+    require_true(|index|::scan_file(typed, ts, prog));
+    let make_typed: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(typed, prog, mono, make_typed, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(has_checked_empty_field_write(ir, 1));
+
+    let mismatch: @[u8] = "data Row [copy] { items: [u8; 0]; } machine make() -> Row { let a: [u8; 1] = [9u8]; Row { items: a } }";
+    require_true(|index|::scan_file(mismatch, ts, prog));
+    let make_mismatch: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(mismatch, prog, mono, make_mismatch, ts, ir));
 
     let missing: @[u8] = "data Row [copy] { items: [u8; 1]; } machine make() -> Row { Row { items: [] } }";
     require_true(|index|::scan_file(missing, ts, prog));
@@ -2161,4 +2174,22 @@ machine lower_fixed_empty_array_in_record(
     require_true(|index|::scan_file(extra, ts, prog));
     let make_extra: u64 = find_last_machine_did(prog);
     require_true(!lower_plain(extra, prog, mono, make_extra, ts, ir));
+
+    machine has_checked_empty_field_write(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true -> {
+                let inst: |psi|::Inst = ir.insts[i];
+                transition inst.op == |psi|::OP_FIELD_WRITE && inst.type_id == |psi|::TY_ARRAY && inst.imm == 1 {
+                    true -> (ir.inst_flags[i] & |psi|::INST_ERASED) != 0,
+                    _ -> has_checked_empty_field_write(ir, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
 }

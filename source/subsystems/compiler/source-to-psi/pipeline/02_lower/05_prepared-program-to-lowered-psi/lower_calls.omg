@@ -807,6 +807,124 @@ public machine inst_tf_data_at_lt(
     }
 }
 
+machine fixed_array_shape(
+    element: u16,
+    count: u64
+) -> u64 {
+    match element != |psi|::TY_NONE && count <= 1048576 {
+        true -> (count << 16) | (element as u64),
+        _ -> 0
+    }
+}
+
+machine infer_array_shape(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    value: u64
+) -> u64
+    terminates?
+{
+    let def: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
+    transition def > 0 && def < |psi|::MAX_INSTS {
+        true -> array_place_shape(prog, ir, ir.insts[def]),
+        _ -> 0
+    }
+    machine array_place_shape(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        inst: |psi|::Inst
+    ) -> u64
+        terminates?
+    {
+        let pid: u64 = inst.arg0;
+        transition (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE || inst.op == |psi|::OP_BORROW || (inst.op == |psi|::OP_REBORROW && inst.arg1 == |psi|::FIELD_WHOLE))
+                && pid > 0 && pid < |psi|::MAX_PLACES {
+            true -> {
+                let p: |psi|::Place = ir.places[pid];
+                let direct: bool = |psi|::strip_domains(prog, p.type_id) == |psi|::TY_ARRAY;
+                // One is also the placeholder count used by lowering for an unresolved borrowed array.
+                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count > 1 && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW);
+                match direct || forwarded {
+                    true -> fixed_array_shape(p.elem_type, p.field_count),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+machine indexed_field_array_shape(
+    prog: @|pops|::ProgramArena,
+    member: u64
+) -> u64
+    terminates?
+{
+    let tid: u64 = match member > 0 && member < |arena|::MAX_MEMBERS {
+        true -> prog.members[member].type_id as u64,
+        _ -> 0
+    };
+    transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
+        true -> {
+            let array: |ptab|::TypeEntry = prog.types[tid];
+            let element: u64 = array.elem_ty as u64;
+            transition array.kind == |arena|::TYK_ARRAY && element > 0 && element < |arena|::MAX_TYPES {
+                true -> fixed_array_shape(|lcor|::resolve_type_entry_to_psi(prog, element), array.array_len),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine emit_record_field_value(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    pid: u64,
+    field: |lcor|::FieldInfo,
+    value: |lcor|::ExprResult,
+    f_pos: u64
+) -> u64
+    terminates?
+{
+    let field_shape: u64 = match field.type_id == |psi|::TY_ARRAY {
+        true -> indexed_field_array_shape(prog, field.member_slot),
+        _ -> 0
+    };
+    let value_shape: u64 = match field_shape != 0 && value.type_id == |psi|::TY_ARRAY {
+        true -> infer_array_shape(prog, ir, value.val_id),
+        _ -> 0
+    };
+    let compatible: bool = field_shape == 0 || (value.type_id == |psi|::TY_ARRAY && (value_shape == 0 || value_shape == field_shape));
+    let iid: u64 = match compatible {
+        true ->
+            |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_FIELD_WRITE,
+                    type_id: field.type_id,
+                    dst: pid,
+                    arg0: value.val_id,
+                    arg1: field.leaf_slot,
+                    imm: field.byte_off,
+                    src_tok: f_pos
+                },
+                f_pos
+            ),
+        _ -> 0
+    };
+    // A zero-length field still has a checked initialization and its
+    // initializer still runs. The record has no bytes for the write.
+    match field_shape != 0 && (field_shape >> 16) == 0 && iid > 0 && iid < |psi|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ERASED;
+        },
+        _ -> {
+        }
+    };
+    iid
+}
+
 public machine lower_inline_record_lit_by_did(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1362,20 +1480,7 @@ public machine lower_inline_record_lit_by_did(
         };
         let dom_ok: bool = val_res.val_id > 0 && !wit_conflict && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(prog, fi.type_id);
         let iid: u64 = match dom_ok {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_FIELD_WRITE,
-                        type_id: fi.type_id,
-                        dst: pid,
-                        arg0: val_res.val_id,
-                        arg1: fi.leaf_slot,
-                        imm: fi.byte_off,
-                        src_tok: f_pos
-                    },
-                    f_pos
-                ),
+            true -> emit_record_field_value(prog, ir, pid, fi, val_res, f_pos),
             _ -> 0
         };
         let next_i: u64 = match |lcor|::tok_kind(ts, val_res.next_tok) == |lex|::TOK_COMMA && val_res.next_tok < |lex|::TOK_LAST {
@@ -5516,44 +5621,6 @@ public machine lower_inferred_generic_call(
         transition arg_vals[idx] > 0 && next_i > cur {
             true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
-        }
-    }
-
-    machine infer_array_shape(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        value: u64
-    ) -> u64
-        terminates?
-    {
-        let def: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
-        transition def > 0 && def < |psi|::MAX_INSTS {
-            true -> array_place_shape(prog, ir, ir.insts[def]),
-            _ -> 0
-        }
-    }
-
-    machine array_place_shape(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        inst: |psi|::Inst
-    ) -> u64
-        terminates?
-    {
-        let pid: u64 = inst.arg0;
-        transition (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE || inst.op == |psi|::OP_BORROW || (inst.op == |psi|::OP_REBORROW && inst.arg1 == |psi|::FIELD_WHOLE))
-                && pid > 0 && pid < |psi|::MAX_PLACES {
-            true -> {
-                let p: |psi|::Place = ir.places[pid];
-                let direct: bool = |psi|::strip_domains(prog, p.type_id) == |psi|::TY_ARRAY;
-                // One is also the placeholder count used by lowering for an unresolved borrowed array.
-                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count > 1 && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW);
-                match (direct || forwarded) && p.elem_type != |psi|::TY_NONE && p.field_count <= 1048576 {
-                    true -> (p.field_count << 16) | (p.elem_type as u64),
-                    _ -> 0
-                }
-            },
-            _ -> 0
         }
     }
 
