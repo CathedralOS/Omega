@@ -112,7 +112,8 @@ impl ArrayInitialization {
         home: StructuralRuntimePlace,
         structural_type: StructuralTypeId,
     ) -> Result<(), TerminalInterpretError> {
-        if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+        if types
+            .scalar_array_leaf_shape(structural_type)
             .is_none_or(|(_, count)| count != 0)
         {
             return Err(malformed());
@@ -296,7 +297,8 @@ impl ArrayInitialization {
         home: &StructuralRuntimePlace,
         structural_type: StructuralTypeId,
     ) -> Result<bool, TerminalInterpretError> {
-        if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+        if types
+            .scalar_array_leaf_shape(structural_type)
             .is_none_or(|(_, count)| count != 0)
         {
             return Err(malformed());
@@ -489,7 +491,8 @@ fn select(
         let (element, _, _) = fixed_index_step(types, structural_type, segment)?;
         structural_type = element;
     }
-    if terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
+    if types
+        .scalar_array_leaf_shape(structural_type)
         .is_none_or(|(_, count)| count != 0)
     {
         return Err(malformed());

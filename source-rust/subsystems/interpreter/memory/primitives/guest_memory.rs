@@ -617,7 +617,8 @@ impl TerminalExecution<'_> {
             cur_ty = elem;
         }
         let leaf_ty = structural_type.unwrap_or(cur_ty);
-        let (leaf_scalar, _) = terminal_semantics::scalar_array_leaf_shape(types.values(), leaf_ty)
+        let (leaf_scalar, _) = types
+            .scalar_array_leaf_shape(leaf_ty)
             .ok_or_else(malformed)?;
         let (elem_bytes, _) = scalar_size_align(leaf_scalar, pointer_bytes);
         Ok((start, total, leaf_scalar, elem_bytes as usize))

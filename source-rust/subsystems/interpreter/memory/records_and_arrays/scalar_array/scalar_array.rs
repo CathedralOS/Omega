@@ -272,11 +272,10 @@ impl TerminalExecution<'_> {
         mut elements: impl ExactSizeIterator<Item = ScalarType>,
         qualifications: &[semantic_vocabulary::StructuralDomainId],
     ) -> Result<(), TerminalInterpretError> {
-        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
-            self.structural_types().values(),
-            structural_type,
-        )
-        .ok_or(malformed())?;
+        let (scalar_type, count) = self
+            .structural_types()
+            .scalar_array_leaf_shape(structural_type)
+            .ok_or(malformed())?;
         if u64::try_from(elements.len()).ok() != Some(count)
             || elements.any(|element_type| element_type != scalar_type)
             || qualifications.iter().any(|domain| {
@@ -301,11 +300,10 @@ impl TerminalExecution<'_> {
         argument: &StructuralArgument,
         structural_type: StructuralTypeId,
     ) -> Result<TerminalScalarArrayValue, TerminalInterpretError> {
-        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
-            self.structural_types().values(),
-            structural_type,
-        )
-        .ok_or(malformed())?;
+        let (scalar_type, count) = self
+            .structural_types()
+            .scalar_array_leaf_shape(structural_type)
+            .ok_or(malformed())?;
         let Some(value) = argument
             .path
             .is_empty()
@@ -345,7 +343,8 @@ impl TerminalExecution<'_> {
         if count == 0 {
             let initialized = if let Some(array) = self.scalar_array_values.get(&argument.place) {
                 array.structural_type == root_type
-                    && terminal_semantics::scalar_array_leaf_shape(types.values(), root_type)
+                    && types
+                        .scalar_array_leaf_shape(root_type)
                         .is_some_and(|(_, count)| count == 0 && array.is_empty())
             } else {
                 let selected = self.resolve_live_storage_projection(
@@ -368,6 +367,13 @@ impl TerminalExecution<'_> {
             if !initialized {
                 return Err(malformed());
             }
+            return TerminalScalarArrayValue::collect(
+                structural_type,
+                Vec::new(),
+                0,
+                std::iter::empty(),
+                self.account.as_ref(),
+            );
         }
         let mut dimensions = Vec::new();
         let mut current = structural_type;
@@ -2703,11 +2709,10 @@ impl TerminalExecution<'_> {
         elements: &[ValueId],
     ) -> Result<(), TerminalInterpretError> {
         let result = operation.result.structural().ok_or(malformed())?;
-        let (scalar_type, count) = terminal_semantics::scalar_array_leaf_shape(
-            self.structural_types().values(),
-            result.structural_type,
-        )
-        .ok_or(malformed())?;
+        let (scalar_type, count) = self
+            .structural_types()
+            .scalar_array_leaf_shape(result.structural_type)
+            .ok_or(malformed())?;
         if result.multiplicity != StructuralMultiplicity::Unrestricted
             || !result.claims.is_empty()
             || !result.qualification_establishments.is_empty()

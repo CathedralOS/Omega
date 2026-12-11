@@ -1,5 +1,6 @@
 use array_initialization.omg as ai;
 use array_loans.omg as al;
+use scalar_array_snapshots.omg as snapshots;
 
 public trait ScalarArrayInitLoansTests {
     machine run()
@@ -169,4 +170,121 @@ machine test_borrowed_array_memberships_and_loan_capture()
 
     assert_true(|al|::prepare_scalar_array_loan_check(shared_weaken) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(mut_weaken_bad) == |al|::LOAN_MALFORMED
         && |al|::prepare_scalar_array_loan_check(mut_exact_ok) == |al|::LOAN_OK && |al|::prepare_scalar_array_loan_check(view_with_qual_bad) == |al|::LOAN_MALFORMED);
+}
+
+machine test_scalar_array_snapshots_and_leaf_coordinates()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+    terminates?
+{
+    let entry_claims: [u64; 2] = [10u64, 12u64];
+    let content_claims: [u64; 1] = [14u64];
+    let admitted_header: |snapshots|::ScalarArrayArgumentCheck = |snapshots|::ScalarArrayArgumentCheck {
+        parameter_access: |snapshots|::ACCESS_OWNED,
+        argument_access: |snapshots|::ACCESS_OWNED,
+        parameter_multiplicity: |snapshots|::MULTIPLICITY_UNRESTRICTED,
+        parameter_place: 11u64
+    };
+    let claimed_header: |snapshots|::ScalarArrayArgumentCheck = |snapshots|::ScalarArrayArgumentCheck {
+        parameter_access: |snapshots|::ACCESS_OWNED,
+        argument_access: |snapshots|::ACCESS_OWNED,
+        parameter_multiplicity: |snapshots|::MULTIPLICITY_UNRESTRICTED,
+        parameter_place: 14u64
+    };
+    let once_header: |snapshots|::ScalarArrayArgumentCheck = |snapshots|::ScalarArrayArgumentCheck {
+        parameter_access: |snapshots|::ACCESS_OWNED,
+        argument_access: |snapshots|::ACCESS_OWNED,
+        parameter_multiplicity: |snapshots|::MULTIPLICITY_ONCE,
+        parameter_place: 11u64
+    };
+    assert_true(|snapshots|::scalar_array_argument_header_admitted(admitted_header, @entry_claims[..], @content_claims[..]));
+    assert_true(!|snapshots|::scalar_array_argument_header_admitted(claimed_header, @entry_claims[..], @content_claims[..]));
+    assert_true(!|snapshots|::scalar_array_argument_header_admitted(once_header, @entry_claims[..], @content_claims[..]));
+
+    let element_types: [u64; 4] = [3u64, 3u64, 3u64, 3u64];
+    let bad_element_types: [u64; 4] = [3u64, 3u64, 9u64, 3u64];
+    let domains: [|snapshots|::DomainDeclaration; 2] = [
+        |snapshots|::DomainDeclaration { domain_identity: 100u64, carrier_type: 50u64 },
+        |snapshots|::DomainDeclaration { domain_identity: 101u64, carrier_type: 51u64 }
+    ];
+    let valid_qualifications: [u64; 1] = [100u64];
+    let wrong_carrier_qualifications: [u64; 1] = [101u64];
+    assert_true(|snapshots|::validate_scalar_array_contents_qualifications(50u64, 3u64, 4u64, @element_types[..], @valid_qualifications[..], @domains[..]));
+    assert_true(!|snapshots|::validate_scalar_array_contents_qualifications(50u64, 3u64, 4u64, @bad_element_types[..], @valid_qualifications[..], @domains[..]));
+    assert_true(!|snapshots|::validate_scalar_array_contents_qualifications(
+        50u64,
+        3u64,
+        4u64,
+        @element_types[..],
+        @wrong_carrier_qualifications[..],
+        @domains[..]
+    ));
+
+    let direct_ok: |snapshots|::DirectSnapshotCheck = |snapshots|::DirectSnapshotCheck {
+        has_empty_argument_path: true,
+        has_direct_array_binding: true,
+        binding_structural_type: 50u64,
+        expected_structural_type: 50u64,
+        expected_leaf_count: 4u64,
+        expected_scalar_type: 3u64,
+        place_is_claimed: false,
+        has_competing_structural_value: false
+    };
+    let direct_claimed: |snapshots|::DirectSnapshotCheck = |snapshots|::DirectSnapshotCheck {
+        has_empty_argument_path: true,
+        has_direct_array_binding: true,
+        binding_structural_type: 50u64,
+        expected_structural_type: 50u64,
+        expected_leaf_count: 4u64,
+        expected_scalar_type: 3u64,
+        place_is_claimed: true,
+        has_competing_structural_value: false
+    };
+    let empty_stored: |snapshots|::DirectSnapshotCheck = |snapshots|::DirectSnapshotCheck {
+        has_empty_argument_path: false,
+        has_direct_array_binding: false,
+        binding_structural_type: 0u64,
+        expected_structural_type: 60u64,
+        expected_leaf_count: 0u64,
+        expected_scalar_type: 3u64,
+        place_is_claimed: false,
+        has_competing_structural_value: false
+    };
+    assert_true(|snapshots|::classify_scalar_array_snapshot_route(direct_ok, @element_types[..], true, false) == |snapshots|::SNAPSHOT_ROUTE_DIRECT_BINDING);
+    assert_true(|snapshots|::classify_scalar_array_snapshot_route(direct_claimed, @element_types[..], true, false) == |snapshots|::SNAPSHOT_ROUTE_MALFORMED);
+    assert_true(|snapshots|::classify_scalar_array_snapshot_route(empty_stored, @element_types[..], true, true) == |snapshots|::SNAPSHOT_ROUTE_EMPTY_STORED_COPY);
+    assert_true(|snapshots|::classify_scalar_array_snapshot_route(empty_stored, @element_types[..], true, false) == |snapshots|::SNAPSHOT_ROUTE_MALFORMED);
+
+    let install_local_to_resident: |snapshots|::ResidentInstallCheck = |snapshots|::ResidentInstallCheck {
+        previous_is_resident: false,
+        previous_resident_identity: 0u64,
+        previous_scalar_type: 3u64,
+        previous_scalar_value: 42u64,
+        incoming_is_resident: true,
+        incoming_resident_identity: 99u64,
+        incoming_scalar_type: 3u64,
+        incoming_scalar_value: 42u64
+    };
+    let install_mismatch_resident: |snapshots|::ResidentInstallCheck = |snapshots|::ResidentInstallCheck {
+        previous_is_resident: true,
+        previous_resident_identity: 88u64,
+        previous_scalar_type: 3u64,
+        previous_scalar_value: 42u64,
+        incoming_is_resident: true,
+        incoming_resident_identity: 99u64,
+        incoming_scalar_type: 3u64,
+        incoming_scalar_value: 42u64
+    };
+    assert_true(|snapshots|::resident_install_admitted(install_local_to_resident));
+    assert_true(!|snapshots|::resident_install_admitted(install_mismatch_resident));
+    assert_true(|snapshots|::empty_scalar_array_leaf_admitted(false, false, true, 0u64));
+    assert_true(|snapshots|::empty_scalar_array_leaf_admitted(true, true, true, 0u64));
+    assert_true(!|snapshots|::empty_scalar_array_leaf_admitted(true, false, true, 0u64));
+    assert_true(!|snapshots|::empty_scalar_array_leaf_admitted(false, false, true, 2u64));
+
+    let dimensions: [u64; 3] = [2u64, 3u64, 4u64];
+    mutable coordinates: [u64; 3] = [0u64, 0u64, 0u64];
+    let decomposed: bool = |snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 17u64, @mutable coordinates[..]);
+    assert_true(decomposed && coordinates[0u64] == 1u64 && coordinates[1u64] == 1u64 && coordinates[2u64] == 1u64);
+    assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 24u64, @mutable coordinates[..]));
 }
