@@ -2231,3 +2231,115 @@ fn aarch64_does_not_coalesce_unaligned_external_stores_above_255() {
         "16-byte aligned offset 528 should still coalesce on AArch64: kinds={kinds:?}"
     );
 }
+
+#[test]
+fn x86_masked_table_indices_require_a_low_nibble_in_every_lane() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::macos_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let and_key = keys.packed_bit_and_u8x16_reg.unwrap();
+    let table_key = keys.packed_tbl_u8x16_reg.unwrap();
+    let vector_class = env.constraint(and_key).unwrap().operands[0].class;
+    let nibbles = 0x0f0f_0f0f_0f0f_0f0fu64;
+    // A zeroing table index (0x9f) can become 0x1f after AND.
+    for (hi, multiple_defs, needs_check) in [
+        (nibbles, false, false),
+        ((nibbles & !255) | 0x9f, false, true),
+        (nibbles, true, true),
+    ] {
+        let mut instructions = Vec::new();
+        let mut append = |kind, key, ids: &[u32]| {
+            let row = env.constraint(key).unwrap();
+            instructions.push(SelectedInstruction {
+                id: SelectedInstructionId(instructions.len() as u32),
+                kind,
+                constraint: key,
+                operands: ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &id)| op_from(row, i, VirtualRegisterId(id)))
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        };
+        for (id, value) in [(1, nibbles), (2, hi)] {
+            append(
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(value.into()),
+                },
+                keys.materialize_i64,
+                &[id],
+            );
+        }
+        append(
+            SelectedInstructionKind::PackedFromGpr64Pair,
+            keys.packed_from_gpr64_pair.unwrap(),
+            &[1, 2, 3],
+        );
+        append(
+            SelectedInstructionKind::PackedBitAndU8x16Reg,
+            and_key,
+            &[0, 3, 4],
+        );
+        append(
+            SelectedInstructionKind::PackedTblU8x16Reg,
+            table_key,
+            &[0, 4, 5],
+        );
+        let mut registers = vec![VirtualRegister {
+            id: VirtualRegisterId(0),
+            class: vector_class,
+            scalar_type: packed_vector_scalar_type(),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }];
+        for instruction in &instructions {
+            let dst = instruction.operands.last().unwrap();
+            let mut register =
+                make_vreg(dst.virtual_register, dst.class, instruction.id, dst.operand);
+            if dst.class == vector_class {
+                register.scalar_type = packed_vector_scalar_type();
+            }
+            registers.push(register);
+        }
+        let mut function = base_function(
+            vec![],
+            registers,
+            instructions,
+            SelectedInstructionId(5),
+            keys.return_i64,
+        );
+        let mut next_instruction = 6;
+        let mut next_register = 6;
+        assert!(cleanup::split_x86_tbl_u8x16(
+            &mut function,
+            &env,
+            &keys,
+            vector_class,
+            |v| multiple_defs && v == VirtualRegisterId(3),
+            &mut next_instruction,
+            &mut next_register
+        ));
+        let block = &function.blocks[0];
+        assert_eq!(
+            block
+                .instructions
+                .iter()
+                .any(|i| i.kind == SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg),
+            needs_check
+        );
+        let lookup = block.instructions.last().unwrap();
+        assert_eq!(lookup.kind, SelectedInstructionKind::PackedTblU8x16RawReg);
+        assert_eq!(
+            lookup.operands[1].virtual_register,
+            VirtualRegisterId(if needs_check { 6 } else { 4 })
+        );
+    }
+}

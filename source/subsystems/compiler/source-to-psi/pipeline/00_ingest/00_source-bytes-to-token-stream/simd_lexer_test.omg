@@ -9,6 +9,7 @@ refusal positions.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/simd_scan.omg as scan;
 use representations/ingest.omg as ing;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/parallel_lex.omg as par00;
@@ -253,6 +254,26 @@ machine test_negative_twins(
 
     d1.err && !r1.ok && d1.err_pos == 76u64 && r1.err_pos == 76u64 && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err
         && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
+}
+
+machine simd_lexer_reuses_chunk_masks(
+    _ts: @mutable |lex|::TokenStream,
+    _kinds: @mutable [u8; 512],
+    _starts: @mutable [u32; 512],
+    _lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap
+    terminates?
+{
+    let mixed: [u8; 72] = "0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ ";
+    let blank: [u8; 72] = "                                                                        ";
+    mutable masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@mixed[..], 0u64);
+    require_true(masks.ws != 0u64 && masks.ident_cont != 0u64 && masks.digit != 0u64 && masks.simple_punct != 0u64 && masks.maybe_multi != 0u64
+        && masks.colon != 0u64 && masks.amp != 0u64 && masks.operators.pairs != 0u64 && masks.operators.triples != 0u64 && masks.operators.comments != 0u64
+        && masks.operators.leading_float != 0u64 && masks.operators.short_radix != 0u64 && masks.operators.exponents != 0u64);
+    |scan|::classify_chunk64_into(@blank[..], 0u64, @mutable masks);
+    require_true(masks.ws == (~0u64) && (masks.ident_cont | masks.digit | masks.simple_punct | masks.maybe_multi | masks.colon | masks.amp | masks.operators.pairs | masks.operators.triples | masks.operators.comments | masks.operators.leading_float | masks.operators.short_radix | masks.operators.exponents) == 0u64);
 }
 
 machine simd_lexer_keywords(

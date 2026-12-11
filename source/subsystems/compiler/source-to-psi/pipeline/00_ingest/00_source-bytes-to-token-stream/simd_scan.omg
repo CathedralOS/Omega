@@ -117,25 +117,6 @@ const V_ZERO_BYTES: [u8; 16] = [
     0u8
 ];
 
-const V_0F_BYTES: [u8; 16] = [
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8,
-    15u8
-];
-
 const V_WS_BITS: [u8; 16] = [
     3u8,
     3u8,
@@ -368,37 +349,35 @@ machine test_nonzero_mask16(
 }
 
 machine classify_16(
-    src: @[u8],
-    offset: u64,
-    v: @|simd|::Lanes<u8, 16>,
-    lo1: @|simd|::Lanes<u8, 16>,
-    hi1: @|simd|::Lanes<u8, 16>,
-    lo2: @|simd|::Lanes<u8, 16>,
-    hi2: @|simd|::Lanes<u8, 16>,
-    mask0f: @|simd|::Lanes<u8, 16>,
-    zero: @|simd|::Lanes<u8, 16>,
-    v_ws: @|simd|::Lanes<u8, 16>,
-    v_id: @|simd|::Lanes<u8, 16>,
-    v_dg: @|simd|::Lanes<u8, 16>,
-    v_cl: @|simd|::Lanes<u8, 16>,
-    v_sp: @|simd|::Lanes<u8, 16>,
-    v_mm: @|simd|::Lanes<u8, 16>
+    v: @|simd|::Lanes<u8, 16>
 ) -> ChunkMasks16
-    requires src.length >= 16u64 && offset <= src.length - 16u64
     terminates?
 {
-    let v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(src, offset);
+    let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
+    let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
+    let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO2_BYTES);
+    let hi2: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI2_BYTES);
+    let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
+    let zero: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_ZERO_BYTES);
+    let v_ws: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_WS_BITS);
+    let v_id: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_IDENT_BITS);
+    let v_dg: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_DIGIT_BITS);
+    let v_cl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_COLON_BITS);
+    let v_sp: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SIMPLE_BITS);
+    let v_mm: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_MULTI_BITS);
+
+    let v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v.values[..], 0u64);
     let hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@v16);
     let hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@hi_shifted16);
-    let lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, mask0f);
-    let hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@hi_raw, mask0f);
+    let lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(v, @mask0f);
+    let hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@hi_raw, @mask0f);
 
-    let t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(lo1, @lo);
-    let t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(hi1, @hi);
+    let t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @lo);
+    let t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @hi);
     let c1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t1_lo, @t1_hi);
 
-    let t2_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(lo2, @lo);
-    let t2_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(hi2, @hi);
+    let t2_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo2, @lo);
+    let t2_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi2, @hi);
     let c2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@t2_lo, @t2_hi);
 
     // Bit 7 of `c1` is directly `AMP_BITS` (`0x80`), so `to_bitmask_u8x16` extracts it with 0 compares.
@@ -406,12 +385,12 @@ machine classify_16(
     let amp_m: u64 = |mask|::to_bitmask_u8x16(@c1_raw_mask) & 65535u64;
 
     ChunkMasks16 {
-        ws: test_nonzero_mask16(@c1, v_ws, zero),
-        ident_cont: test_nonzero_mask16(@c1, v_id, zero),
-        digit: test_nonzero_mask16(@c1, v_dg, zero),
-        simple_punct: test_nonzero_mask16(@c2, v_sp, zero),
-        maybe_multi: test_nonzero_mask16(@c2, v_mm, zero),
-        colon: test_nonzero_mask16(@c1, v_cl, zero),
+        ws: test_nonzero_mask16(@c1, @v_ws, @zero),
+        ident_cont: test_nonzero_mask16(@c1, @v_id, @zero),
+        digit: test_nonzero_mask16(@c1, @v_dg, @zero),
+        simple_punct: test_nonzero_mask16(@c2, @v_sp, @zero),
+        maybe_multi: test_nonzero_mask16(@c2, @v_mm, @zero),
+        colon: test_nonzero_mask16(@c1, @v_cl, @zero),
         amp: amp_m
     }
 }
@@ -423,27 +402,28 @@ public machine classify_chunk64(
     requires src.length >= 72u64 && pos <= src.length - 72u64
     terminates?
 {
-    let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
-    let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
-    let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO2_BYTES);
-    let hi2: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI2_BYTES);
-    let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_0F_BYTES);
-    let zero: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_ZERO_BYTES);
-    let v_ws: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_WS_BITS);
-    let v_id: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_IDENT_BITS);
-    let v_dg: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_DIGIT_BITS);
-    let v_cl: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_COLON_BITS);
-    let v_sp: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_SIMPLE_BITS);
-    let v_mm: |simd|::Lanes<u8, 16> = |u8x16|::load(@V_MULTI_BITS);
+    mutable masks: ChunkMasks;
+    classify_chunk64_into(src, pos, @mutable masks);
+    masks
+}
 
+// The scanner supplies the mask storage so each 64-byte window is classified in place.
+public machine classify_chunk64_into(
+    src: @[u8],
+    pos: u64,
+    masks: @mutable ChunkMasks
+)
+    requires src.length >= 72u64 && pos <= src.length - 72u64
+    terminates?
+{
     let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
-    let m0: ChunkMasks16 = classify_16(src, pos, @v0, @lo1, @hi1, @lo2, @hi2, @mask0f, @zero, @v_ws, @v_id, @v_dg, @v_cl, @v_sp, @v_mm);
+    let m0: ChunkMasks16 = classify_16(@v0);
     let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
-    let m1: ChunkMasks16 = classify_16(src, pos + 16u64, @v1, @lo1, @hi1, @lo2, @hi2, @mask0f, @zero, @v_ws, @v_id, @v_dg, @v_cl, @v_sp, @v_mm);
+    let m1: ChunkMasks16 = classify_16(@v1);
     let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
-    let m2: ChunkMasks16 = classify_16(src, pos + 32u64, @v2, @lo1, @hi1, @lo2, @hi2, @mask0f, @zero, @v_ws, @v_id, @v_dg, @v_cl, @v_sp, @v_mm);
+    let m2: ChunkMasks16 = classify_16(@v2);
     let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
-    let m3: ChunkMasks16 = classify_16(src, pos + 48u64, @v3, @lo1, @hi1, @lo2, @hi2, @mask0f, @zero, @v_ws, @v_id, @v_dg, @v_cl, @v_sp, @v_mm);
+    let m3: ChunkMasks16 = classify_16(@v3);
 
     let digits: u64 = m0.digit | (m1.digit <<% 16u64) | (m2.digit <<% 32u64) | (m3.digit <<% 48u64);
     let ws: u64 = m0.ws | (m1.ws <<% 16u64) | (m2.ws <<% 32u64) | (m3.ws <<% 48u64);
@@ -474,16 +454,14 @@ public machine classify_chunk64(
                 }
             }
     };
-    ChunkMasks {
-        ws: ws,
-        ident_cont: ident_cont,
-        digit: digits,
-        simple_punct: m0.simple_punct | (m1.simple_punct <<% 16u64) | (m2.simple_punct <<% 32u64) | (m3.simple_punct <<% 48u64),
-        maybe_multi: maybe_multi,
-        colon: colon,
-        amp: amp,
-        operators: operators
-    }
+    masks.ws = ws;
+    masks.ident_cont = ident_cont;
+    masks.digit = digits;
+    masks.simple_punct = m0.simple_punct | (m1.simple_punct <<% 16u64) | (m2.simple_punct <<% 32u64) | (m3.simple_punct <<% 48u64);
+    masks.maybe_multi = maybe_multi;
+    masks.colon = colon;
+    masks.amp = amp;
+    masks.operators = operators;
 }
 
 public data OperatorMasks [copy] {
