@@ -106,23 +106,31 @@ fn literal(value: u128) -> IntegerMathTerm {
 }
 
 fn decimal(value: &str) -> Option<IntegerMathTerm> {
-    if value.is_empty()
-        || (value.len() > 1 && value.starts_with('0'))
-        || !value.bytes().all(|b| b.is_ascii_digit())
+    let bytes = value.as_bytes();
+    if bytes.is_empty()
+        || (bytes.len() > 1 && bytes[0] == b'0')
+        || !bytes.iter().all(u8::is_ascii_digit)
     {
         return None;
     }
-    // Each chunk fits u128. The enclosing term is mathematical even for a longer numeral.
-    let chunk = |digits: &[u8]| -> Option<u128> { std::str::from_utf8(digits).ok()?.parse().ok() };
-    let mut chunks = value.as_bytes().chunks(38);
-    let mut result = literal(chunk(chunks.next()?)?);
+    let parse_chunk = |digits: &[u8]| -> u128 {
+        digits
+            .iter()
+            .fold(0u128, |acc, &digit| acc * 10 + u128::from(digit - b'0'))
+    };
+    // Each 38-digit chunk fits u128; short numerals avoid chunk-loop overhead.
+    if bytes.len() <= 38 {
+        return Some(literal(parse_chunk(bytes)));
+    }
+    let mut chunks = bytes.chunks(38);
+    let mut result = literal(parse_chunk(chunks.next()?));
     for digits in chunks {
         result = IntegerMathTerm::Add(
             Box::new(IntegerMathTerm::Multiply(
                 Box::new(result),
                 Box::new(literal(10u128.pow(digits.len() as u32))),
             )),
-            Box::new(literal(chunk(digits)?)),
+            Box::new(literal(parse_chunk(digits))),
         );
     }
     Some(result)
@@ -191,4 +199,27 @@ fn scalar(
             IntegerMathTerm::Subtract(left, right)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_parses_single_and_multi_chunk_naturals_and_rejects_malformed() {
+        assert_eq!(decimal("0"), Some(literal(0)));
+        assert_eq!(decimal("4207"), Some(literal(4207)));
+        assert_eq!(decimal(""), None);
+        assert_eq!(decimal("01"), None);
+        assert_eq!(decimal("12a4"), None);
+        let big = "1000000000000000000000000000000000000000"; // 10^39 (40 digits)
+        let expected = IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::Multiply(
+                Box::new(literal(10u128.pow(37))),
+                Box::new(literal(100)),
+            )),
+            Box::new(literal(0)),
+        );
+        assert_eq!(decimal(big), Some(expected));
+    }
 }

@@ -12,13 +12,19 @@ pub(super) fn check(
     declarations: &[ClauseApplications],
     activity: &mut ProofSearchActivity,
 ) -> Checked<()> {
-    if declarations.is_empty() {
+    if declarations
+        .iter()
+        .all(|declaration| declaration.calls.is_empty())
+    {
         return Ok(());
     }
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
     for declaration in declarations {
+        if declaration.calls.is_empty() {
+            continue;
+        }
         let mut scope = Scope::for_signature(
             module,
             &type_index,
@@ -33,7 +39,8 @@ pub(super) fn check(
         // Checkpoint each completely formed prefix so later calls form only
         // their newly appended premises instead of re-proving the whole prefix.
         let mut checkpoints: Vec<(bool, &[Proposition], Facts)> = Vec::new();
-        for call in &declaration.calls {
+        let last_call = declaration.calls.len() - 1;
+        for (call_index, call) in declaration.calls.iter().enumerate() {
             while let Some(&(at_completion, prefix, _)) = checkpoints.last() {
                 if at_completion == call.at_completion && call.premises.starts_with(prefix) {
                     break;
@@ -49,7 +56,10 @@ pub(super) fn check(
                 &call.premises[..]
             };
             let complete = scope.clauses_complete(remainder, "clause call premises")?;
-            if complete && (!remainder.is_empty() || checkpoints.is_empty()) {
+            if call_index < last_call
+                && complete
+                && (!remainder.is_empty() || checkpoints.is_empty())
+            {
                 checkpoints.push((call.at_completion, &call.premises[..], scope.facts.clone()));
             }
             let form = |scope: &mut Scope<'_, '_>| {
