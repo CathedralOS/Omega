@@ -249,8 +249,8 @@ pub(crate) mod tests {
         let next = SymbolHandle::from_parts(7, 2);
         let absent = SymbolHandle::from_parts(8, 1);
         let symbols = [first, next, absent, SymbolHandle::invalid()];
-        let mut p = TypedTrees::default();
-        assert_queries(&p, &symbols);
+        let mut program = TypedTrees::default();
+        assert_queries(&program, &symbols);
         for row in [
             parameter(first, "type", TypeParameterKind::Type),
             parameter(
@@ -278,11 +278,12 @@ pub(crate) mod tests {
             callable(first, "first-contract"),
             callable(first, "later-contract"),
         ] {
-            p.tables.data_type_parameters.insert(row);
-            assert_queries(&p, &symbols);
+            program.tables.data_type_parameters.insert(row);
+            assert_queries(&program, &symbols);
         }
         assert_eq!(
-            p.retained_static_machine_contract(first)
+            program
+                .retained_static_machine_contract(first)
                 .unwrap()
                 .signature()
                 .name
@@ -290,14 +291,15 @@ pub(crate) mod tests {
             "first-contract"
         );
         assert_eq!(
-            p.retained_static_machine_contract(next)
+            program
+                .retained_static_machine_contract(next)
                 .unwrap()
                 .signature()
                 .name
                 .as_str(),
             "generation-two"
         );
-        assert_queries(&FrozenTypedTrees::from(p), &symbols);
+        assert_queries(&FrozenTypedTrees::from(program), &symbols);
     }
 
     #[test]
@@ -305,36 +307,40 @@ pub(crate) mod tests {
         let first = SymbolHandle::from_parts(11, 1);
         let other = SymbolHandle::from_parts(12, 1);
         let symbols = [first, other];
-        let mut p = TypedTrees::default();
-        let handle = p
+        let mut program = TypedTrees::default();
+        let handle = program
             .tables
             .data_type_parameters
             .insert(callable(first, "original"));
-        assert_queries(&p, &symbols);
-        let mut cloned = p.clone();
+        assert_queries(&program, &symbols);
+        let mut cloned = program.clone();
         cloned
             .tables
             .data_type_parameters
             .mutate_handle(handle, |parameter| parameter.symbol = other);
         assert_queries(&cloned, &symbols);
-        assert_queries(&p, &symbols);
+        assert_queries(&program, &symbols);
         let mut replacement = Arena::default();
         replacement.insert(callable(other, "replacement"));
         assert_ne!(
             replacement.revision(),
-            p.tables.data_type_parameters.revision()
+            program.tables.data_type_parameters.revision()
         );
-        p.tables.data_type_parameters.replace_arena(replacement);
-        assert_queries(&p, &symbols);
-        let frozen = FrozenTypedTrees::from(p);
+        program
+            .tables
+            .data_type_parameters
+            .replace_arena(replacement);
+        assert_queries(&program, &symbols);
+        let frozen = FrozenTypedTrees::from(program);
         assert_queries(&frozen, &symbols);
-        let mut p = frozen.into_inner();
-        p.tables
+        let mut program = frozen.into_inner();
+        program
+            .tables
             .data_type_parameters
             .mutate_handle(handle, |parameter| parameter.symbol = first);
-        assert_queries(&p, &symbols);
-        p.tables.data_type_parameters = cloned.tables.data_type_parameters.clone();
-        assert_queries(&p, &symbols);
+        assert_queries(&program, &symbols);
+        program.tables.data_type_parameters = cloned.tables.data_type_parameters.clone();
+        assert_queries(&program, &symbols);
         assert_queries(&cloned, &symbols);
     }
 }

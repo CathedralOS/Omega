@@ -468,9 +468,9 @@ mod tests {
         )
         .collect::<Vec<_>>();
         let other = children.pop().unwrap();
-        let t = children.pop().unwrap();
-        let m = children.pop().unwrap();
-        let n = children.pop().unwrap();
+        let type_parameter = children.pop().unwrap();
+        let second_const_parameter = children.pop().unwrap();
+        let first_const_parameter = children.pop().unwrap();
         let mut typed = TypedTrees {
             symbols: builder.finish(),
             ..Default::default()
@@ -492,26 +492,26 @@ mod tests {
                 name: name.into(),
             })
         };
-        let n_ref = reference(n, "N");
-        let m_ref = reference(m, "M");
-        let t_ref = reference(t, "T");
+        let first_const_reference = reference(first_const_parameter, "N");
+        let second_const_reference = reference(second_const_parameter, "M");
+        let type_parameter_reference = reference(type_parameter, "T");
         let other_ref = reference(other, "Other");
         let four = reference(SymbolHandle::invalid(), "4");
         let five = reference(SymbolHandle::invalid(), "5");
         for (symbol, kind) in [
             (
-                n,
+                first_const_parameter,
                 TypeParameterKind::Const {
                     type_reference: u64_type,
                 },
             ),
             (
-                m,
+                second_const_parameter,
                 TypeParameterKind::Const {
                     type_reference: u64_type,
                 },
             ),
-            (t, TypeParameterKind::Type),
+            (type_parameter, TypeParameterKind::Type),
             (
                 other,
                 TypeParameterKind::Const {
@@ -526,44 +526,67 @@ mod tests {
             });
         }
         let scope = SourceTypeScope {
-            rigid_parameters: vec![n, m, t, other],
+            rigid_parameters: vec![
+                first_const_parameter,
+                second_const_parameter,
+                type_parameter,
+                other,
+            ],
             ..Default::default()
         };
-        assert!(scope.integer_argument_matches(&typed, n_ref, PrimitiveType::U64));
+        assert!(scope.integer_argument_matches(&typed, first_const_reference, PrimitiveType::U64));
         assert!(!scope.integer_argument_matches(&typed, other_ref, PrimitiveType::U64));
-        assert!(!scope.integer_argument_matches(&typed, t_ref, PrimitiveType::U64));
+        assert!(!scope.integer_argument_matches(
+            &typed,
+            type_parameter_reference,
+            PrimitiveType::U64
+        ));
         assert!(!SourceTypeScope::default().integer_argument_matches(
             &typed,
-            n_ref,
+            first_const_reference,
             PrimitiveType::U64
         ));
         let bound = Arc::new(SourceTypeScope {
-            substitutions: vec![(n, four), (m, five)],
+            substitutions: vec![
+                (first_const_parameter, four),
+                (second_const_parameter, five),
+            ],
             ..Default::default()
         });
         let swapped = SourceTypeScope {
             parent: Some(bound),
-            substitutions: vec![(n, m_ref), (m, n_ref)],
+            substitutions: vec![
+                (first_const_parameter, second_const_reference),
+                (second_const_parameter, first_const_reference),
+            ],
             ..Default::default()
         };
         assert_eq!(
-            swapped.index_identity(&typed, n_ref),
+            swapped.index_identity(&typed, first_const_reference),
             scope.index_identity(&typed, five)
         );
         assert_eq!(
-            swapped.index_identity(&typed, m_ref),
+            swapped.index_identity(&typed, second_const_reference),
             scope.index_identity(&typed, four)
         );
-        assert!(swapped.integer_argument_matches(&typed, n_ref, PrimitiveType::U64));
+        assert!(swapped.integer_argument_matches(
+            &typed,
+            first_const_reference,
+            PrimitiveType::U64
+        ));
         let foreign_carrier = SourceTypeScope {
             parent: Some(Arc::new(SourceTypeScope {
                 parent: Some(Arc::new(scope)),
                 substitutions: vec![(other, four)],
                 ..Default::default()
             })),
-            substitutions: vec![(n, other_ref)],
+            substitutions: vec![(first_const_parameter, other_ref)],
             ..Default::default()
         };
-        assert!(!foreign_carrier.integer_argument_matches(&typed, n_ref, PrimitiveType::U64));
+        assert!(!foreign_carrier.integer_argument_matches(
+            &typed,
+            first_const_reference,
+            PrimitiveType::U64
+        ));
     }
 }
