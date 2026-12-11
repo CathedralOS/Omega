@@ -108,34 +108,34 @@ machine binary_search_u64(
     requires entry_count <= sorted_entries.length
     reaches none
 {
-    search_range(sorted_entries, entry_count, target_entry_id, 0u64, entry_count, entry_count)
+    search_range(sorted_entries, entry_count, target_entry_id, 0u64, entry_count)
 
     machine search_range(
         sorted_entries: @[u64],
         entry_count: u64,
         target_entry_id: u64,
         low_index: u64,
-        high_index: u64,
-        remaining_steps: u64
+        span: u64
     ) -> bool
-        requires entry_count <= sorted_entries.length && low_index <= high_index && high_index <= entry_count
-        terminates by remaining_steps
+        requires entry_count <= sorted_entries.length && low_index <= entry_count && span <= entry_count - low_index
+        terminates by span
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> false,
-            true -> {
-                let half_span: u64 = (high_index - low_index) / 2u64;
-                let middle_index: u64 = low_index + half_span;
-                transition low_index <= middle_index && middle_index < high_index {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half_span: u64 = span / 2u64;
+                transition half_span <= span_minus_one && half_span < entry_count - low_index {
                     false -> false,
                     true -> {
+                        let middle_index: u64 = low_index + half_span;
                         let candidate_id: u64 = sorted_entries[middle_index];
                         match candidate_id == target_entry_id {
                             true -> true,
                             false ->
                                 match candidate_id < target_entry_id {
-                                    true -> search_range(sorted_entries, entry_count, target_entry_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                                    false -> search_range(sorted_entries, entry_count, target_entry_id, low_index, middle_index, remaining_steps - 1u64)
+                                    true -> search_range(sorted_entries, entry_count, target_entry_id, middle_index + 1u64, span_minus_one - half_span),
+                                    false -> search_range(sorted_entries, entry_count, target_entry_id, low_index, half_span)
                                 }
                         }
                     }
@@ -155,29 +155,29 @@ public machine find_delta_entry(
     ensures !result.found || result.entry_index < delta_count
     reaches none
 {
-    search_delta(delta_entries, delta_count, target_entry_id, 0u64, delta_count, delta_count)
+    search_delta(delta_entries, delta_count, target_entry_id, 0u64, delta_count)
 
     machine search_delta(
         delta_entries: @[FrontierDeltaEntry],
         delta_count: u64,
         target_entry_id: u64,
         low_index: u64,
-        high_index: u64,
-        remaining_steps: u64
+        span: u64
     ) -> DeltaSearchResult
-        requires delta_count <= delta_entries.length && low_index <= high_index && high_index <= delta_count
+        requires delta_count <= delta_entries.length && low_index <= delta_count && span <= delta_count - low_index
         ensures result.entry_index <= delta_count
         ensures !result.found || result.entry_index < delta_count
-        terminates by remaining_steps
+        terminates by span
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
-            true -> {
-                let half_span: u64 = (high_index - low_index) / 2u64;
-                let middle_index: u64 = low_index + half_span;
-                transition low_index <= middle_index && middle_index < high_index {
+        transition span == 0u64 {
+            true -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half_span: u64 = span / 2u64;
+                transition half_span <= span_minus_one && half_span < delta_count - low_index {
                     false -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
                     true -> {
+                        let middle_index: u64 = low_index + half_span;
                         let candidate: FrontierDeltaEntry = delta_entries[middle_index];
                         match candidate.entry_id == target_entry_id {
                             true -> DeltaSearchResult {
@@ -187,8 +187,8 @@ public machine find_delta_entry(
                                 },
                             false ->
                                 match candidate.entry_id < target_entry_id {
-                                    true -> search_delta(delta_entries, delta_count, target_entry_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                                    false -> search_delta(delta_entries, delta_count, target_entry_id, low_index, middle_index, remaining_steps - 1u64)
+                                    true -> search_delta(delta_entries, delta_count, target_entry_id, middle_index + 1u64, span_minus_one - half_span),
+                                    false -> search_delta(delta_entries, delta_count, target_entry_id, low_index, half_span)
                                 }
                         }
                     }
