@@ -1,0 +1,140 @@
+use trait_operator_lookup.omg as tol;
+use callable_value_lowering.omg as cvl;
+
+public trait TraitOperatorsAndCallableValuesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_trait_operator_fast_paths_and_visibility()
+    satisfies TraitOperatorsAndCallableValuesTests::run
+    crashes? Trap
+{
+    let all_unknown: [u64; 2] = [0u64, 0u64];
+    let one_known: [u64; 2] = [0u64, 42u64];
+    require_true(!|tol|::has_known_operand(@all_unknown[..], 2u64));
+    require_true(|tol|::has_known_operand(@one_known[..], 2u64));
+
+    // Trait arg matching with empty bindings fast-path & non-empty check
+    let params: [u64; 2] = [10u64, 20u64];
+    let expected: [u64; 2] = [100u64, 200u64];
+    let ok_bindings: [|tol|::TypeBinding; 1] = [|tol|::TypeBinding { param_symbol: 10u64, actual_identity: 100u64 }];
+    let bad_bindings: [|tol|::TypeBinding; 1] = [|tol|::TypeBinding { param_symbol: 10u64, actual_identity: 999u64 }];
+    require_true(|tol|::trait_operator_args_match(1u64, 1u64, @params[..], @expected[..], 2u64, @ok_bindings[..], 0u64));
+    require_true(|tol|::trait_operator_args_match(2u64, 1u64, @params[..], @expected[..], 2u64, @bad_bindings[..], 1u64));
+    require_true(|tol|::trait_operator_args_match(1u64, 1u64, @params[..], @expected[..], 2u64, @ok_bindings[..], 1u64));
+    require_true(!|tol|::trait_operator_args_match(1u64, 1u64, @params[..], @expected[..], 2u64, @bad_bindings[..], 1u64));
+
+    // Public-first visibility check
+    require_true(|tol|::boundary_trait_visible(true, true, false, true));
+    require_true(!|tol|::boundary_trait_visible(false, true, false, true));
+    require_true(|tol|::boundary_trait_visible(false, true, true, true));
+
+    // Leaf trait returns false immediately; trait reaching spelling through bound returns true
+    let traits: [|tol|::TraitNode; 3] = [
+        |tol|::TraitNode {
+            symbol: 1u64,
+            has_spelling: true,
+            bound_target: 99u64,
+            require_target: 99u64
+        },
+        |tol|::TraitNode {
+            symbol: 2u64,
+            has_spelling: false,
+            bound_target: 2u64,
+            require_target: 99u64
+        },
+        |tol|::TraitNode {
+            symbol: 3u64,
+            has_spelling: true,
+            bound_target: 99u64,
+            require_target: 99u64
+        }
+    ];
+    require_true(!|tol|::abstract_requirement_may_have_operator_bound(@traits[..], 3u64, 0u64));
+    require_true(|tol|::abstract_requirement_may_have_operator_bound(@traits[..], 3u64, 1u64));
+}
+
+public machine test_callable_lowering_source_rows_and_cycle_guards()
+    satisfies TraitOperatorsAndCallableValuesTests::run
+    crashes? Trap
+{
+    let entries: [|cvl|::SourceContractEntry; 3] = [
+        |cvl|::SourceContractEntry {
+            has_resolved_source: true,
+            source_index: 2u64,
+            contract_handle: 11u64
+        },
+        |cvl|::SourceContractEntry {
+            has_resolved_source: false,
+            source_index: 0u64,
+            contract_handle: 22u64
+        },
+        |cvl|::SourceContractEntry {
+            has_resolved_source: true,
+            source_index: 0u64,
+            contract_handle: 33u64
+        }
+    ];
+    mutable sources: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    require_true(|cvl|::rebuild_source_rows(@entries[..], 3u64, @mutable sources[..]));
+    require_true(sources[0u64] == 33u64);
+    require_true(sources[2u64] == 11u64);
+
+    // Duplicate source ownership is refused
+    let dup_entries: [|cvl|::SourceContractEntry; 2] = [
+        |cvl|::SourceContractEntry {
+            has_resolved_source: true,
+            source_index: 1u64,
+            contract_handle: 11u64
+        },
+        |cvl|::SourceContractEntry {
+            has_resolved_source: true,
+            source_index: 1u64,
+            contract_handle: 12u64
+        }
+    ];
+    mutable sources2: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    require_true(!|cvl|::rebuild_source_rows(@dup_entries[..], 2u64, @mutable sources2[..]));
+
+    // Alias chains: 0-hop, 1-hop, 2-hop, self-cycle, 2-cycle
+    let nodes: [|cvl|::AliasNode; 6] = [
+        |cvl|::AliasNode { kind: 1u64, target: 777u64 },
+        |cvl|::AliasNode { kind: 2u64, target: 0u64 },
+        |cvl|::AliasNode { kind: 2u64, target: 1u64 },
+        |cvl|::AliasNode { kind: 2u64, target: 3u64 },
+        |cvl|::AliasNode { kind: 2u64, target: 5u64 },
+        |cvl|::AliasNode { kind: 2u64, target: 4u64 }
+    ];
+    mutable seen: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let r0: |cvl|::AliasOutcome = |cvl|::follow_const_callable_alias(@nodes[..], 6u64, 0u64, @mutable seen[..]);
+    require_true(r0.status == 1u64 && r0.value_id == 777u64);
+
+    let r1: |cvl|::AliasOutcome = |cvl|::follow_const_callable_alias(@nodes[..], 6u64, 1u64, @mutable seen[..]);
+    require_true(r1.status == 1u64 && r1.value_id == 777u64);
+
+    let r2: |cvl|::AliasOutcome = |cvl|::follow_const_callable_alias(@nodes[..], 6u64, 2u64, @mutable seen[..]);
+    require_true(r2.status == 1u64 && r2.value_id == 777u64);
+
+    let self_cyc: |cvl|::AliasOutcome = |cvl|::follow_const_callable_alias(@nodes[..], 6u64, 3u64, @mutable seen[..]);
+    require_true(self_cyc.status == 2u64);
+
+    let two_cyc: |cvl|::AliasOutcome = |cvl|::follow_const_callable_alias(@nodes[..], 6u64, 4u64, @mutable seen[..]);
+    require_true(two_cyc.status == 2u64);
+}

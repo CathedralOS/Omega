@@ -21,19 +21,21 @@ pub fn trait_operator_matches_application(
         return false;
     };
 
+    if application.trait_definition != trait_definition.symbol || bindings.types.is_empty() {
+        return true;
+    }
     let binding_identity = |symbol| {
         bindings.types.iter().find_map(|(bound, actual)| {
             (*bound == symbol).then(|| program.normalized_type_identity_text(*actual))
         })
     };
-    application.trait_definition != trait_definition.symbol
-        || program
-            .trait_type_parameters(trait_definition)
-            .iter()
-            .zip(&application.trait_arguments)
-            .all(|(parameter, expected)| {
-                binding_identity(parameter.symbol).is_none_or(|actual| actual == *expected)
-            })
+    program
+        .trait_type_parameters(trait_definition)
+        .iter()
+        .zip(&application.trait_arguments)
+        .all(|(parameter, expected)| {
+            binding_identity(parameter.symbol).is_none_or(|actual| actual == *expected)
+        })
 }
 
 const STACK_OPERAND_CAPACITY: usize = 4;
@@ -261,42 +263,44 @@ fn visit_trait_operator_meanings<'program>(
             else {
                 continue;
             };
-            let matches = program
-                .trait_type_parameters(trait_definition)
-                .iter()
-                .all(|parameter| {
-                    if let Some(binding) = bindings
-                        .constants
-                        .iter()
-                        .find(|binding| binding.symbol == parameter.symbol)
-                    {
-                        let crate::source_state::data::TypeParameterKind::Const { type_reference } =
-                            parameter.kind
-                        else {
-                            return false;
-                        };
-                        let supplied = scope.parameter_argument(program, parameter.symbol);
-                        return program.contains_type_reference(supplied)
-                            && closed_const_identity_from_type_reference(
-                                program,
-                                supplied,
+            let matches = (bindings.constants.is_empty() && bindings.types.is_empty())
+                || program
+                    .trait_type_parameters(trait_definition)
+                    .iter()
+                    .all(|parameter| {
+                        if let Some(binding) = bindings
+                            .constants
+                            .iter()
+                            .find(|binding| binding.symbol == parameter.symbol)
+                        {
+                            let crate::source_state::data::TypeParameterKind::Const {
                                 type_reference,
-                            )
-                            .is_some_and(|expected| expected == binding.value);
-                    }
-                    bindings
-                        .types
-                        .iter()
-                        .find(|(binder, _)| *binder == parameter.symbol)
-                        .is_none_or(|(_, actual)| {
-                            program.normalized_type_identity(*actual)
-                                == scope.parameter_identity(
+                            } = parameter.kind
+                            else {
+                                return false;
+                            };
+                            let supplied = scope.parameter_argument(program, parameter.symbol);
+                            return program.contains_type_reference(supplied)
+                                && closed_const_identity_from_type_reference(
                                     program,
-                                    parameter.symbol,
-                                    TypeIdentityQualification::Ordinary,
+                                    supplied,
+                                    type_reference,
                                 )
-                        })
-                });
+                                .is_some_and(|expected| expected == binding.value);
+                        }
+                        bindings
+                            .types
+                            .iter()
+                            .find(|(binder, _)| *binder == parameter.symbol)
+                            .is_none_or(|(_, actual)| {
+                                program.normalized_type_identity(*actual)
+                                    == scope.parameter_identity(
+                                        program,
+                                        parameter.symbol,
+                                        TypeIdentityQualification::Ordinary,
+                                    )
+                            })
+                    });
             if !matches {
                 continue;
             }
@@ -322,6 +326,9 @@ pub fn selected_trait_operator_meanings<'program>(
     spelling: OperatorSpelling,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> Vec<SelectedTraitOperatorMeaning<'program>> {
+    if operand_types.iter().all(Option::is_none) {
+        return Vec::new();
+    }
     let Some(specialization) = program.machine_specialization(machine_symbol) else {
         return Vec::new();
     };
@@ -359,6 +366,9 @@ pub fn selected_trait_operator_meaning_exists(
     spelling: OperatorSpelling,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> bool {
+    if operand_types.iter().all(Option::is_none) {
+        return false;
+    }
     let Some(specialization) = program.machine_specialization(machine_symbol) else {
         return false;
     };
@@ -413,6 +423,12 @@ pub(crate) fn abstract_requirement_may_have_operator_bound(
         || !(refined_member || signatures.iter().any(|signature| signature.symbol == owner))
     {
         return true;
+    }
+    if declaration.conformance_bounds.is_empty()
+        && declaration.requires.is_empty()
+        && declaration.refines.is_none()
+    {
+        return false;
     }
     let mut pending = vec![(declaration.symbol, false)];
     let mut visited = Vec::new();
@@ -504,11 +520,10 @@ fn boundary_trait_visible(
     declaration: &crate::source_state::trait_definition::TraitDefinition,
     use_site: source_text::SourceSpan,
 ) -> bool {
-    let provenance = program
-        .symbols
-        .symbol_provenance_source_span(declaration.symbol);
     (declaration.is_public
-        || provenance
+        || program
+            .symbols
+            .symbol_provenance_source_span(declaration.symbol)
             .is_none_or(|provenance| program.symbols.same_source_package(use_site, provenance)))
         && program
             .symbols

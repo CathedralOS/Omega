@@ -62,9 +62,13 @@ impl crate::source_state::TypedTrees {
         mut symbol: SymbolHandle,
     ) -> Result<Option<MachineValue>, String> {
         use crate::source_state::expression::ExpressionNode;
+        let first = symbol;
+        let mut hops = 0usize;
         let mut visited: Option<Vec<SymbolHandle>> = None;
         while let Some(constant) = self.const_declaration_by_symbol(symbol) {
-            if visited.as_ref().is_some_and(|seen| seen.contains(&symbol)) {
+            if hops > 0
+                && (symbol == first || visited.as_ref().is_some_and(|seen| seen.contains(&symbol)))
+            {
                 return Err("constant bound callable depends on its own value".into());
             }
             let initializer = constant.authored_initializer;
@@ -76,7 +80,10 @@ impl crate::source_state::TypedTrees {
                     return Ok(Some((**value).clone()));
                 }
                 ExpressionNode::Name(path) if path.symbol.is_valid() => {
-                    visited.get_or_insert_with(Vec::new).push(symbol);
+                    if hops >= 1 {
+                        visited.get_or_insert_with(Vec::new).push(symbol);
+                    }
+                    hops += 1;
                     symbol = path.symbol;
                 }
                 _ => return Ok(None),
@@ -123,9 +130,17 @@ impl RuntimeCallableLowering {
         contracts: &arena::RootedArena<RuntimeCallableContract>,
     ) -> Result<(), &'static str> {
         self.sources.clear();
-        for (handle, contract) in contracts.iter() {
-            if let Some((index, _)) = contract.resolved_source {
-                self.retain(index, handle)?;
+        if let Some(max_index) = contracts
+            .iter()
+            .filter_map(|(_, contract)| contract.resolved_source.map(|(index, _)| index as usize))
+            .max()
+        {
+            self.sources
+                .resize(max_index + 1, RuntimeCallableContractHandle::invalid());
+            for (handle, contract) in contracts.iter() {
+                if let Some((index, _)) = contract.resolved_source {
+                    self.retain(index, handle)?;
+                }
             }
         }
         Ok(())
@@ -334,19 +349,26 @@ impl crate::source_state::TypedTrees {
         }
         let reference = match self.expression_table.expression(expression) {
             ExpressionNode::MachineValue(value) => {
-                let mut current = value.type_reference;
+                let first = value.type_reference;
+                let mut current = first;
+                let mut hops = 0usize;
                 let mut seen: Option<Vec<crate::source_state::types::TypeReferenceHandle>> = None;
                 let contract = loop {
                     if !self.type_reference_table.contains_type_reference(current)
-                        || seen
-                            .as_ref()
-                            .is_some_and(|visited| visited.contains(&current))
+                        || (hops > 0
+                            && (current == first
+                                || seen
+                                    .as_ref()
+                                    .is_some_and(|visited| visited.contains(&current))))
                     {
                         return Err("machine value type query has a stale or cyclic type");
                     }
                     match self.type_reference_table.type_reference(current) {
                         TypeReferenceNode::Constrained { base_type, .. } => {
-                            seen.get_or_insert_with(Vec::new).push(current);
+                            if hops >= 1 {
+                                seen.get_or_insert_with(Vec::new).push(current);
+                            }
+                            hops += 1;
                             current = *base_type;
                         }
                         TypeReferenceNode::Callable { contract } => break *contract,
