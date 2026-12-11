@@ -1,0 +1,8 @@
+use static_interrupts_and_foreign_abi_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "static_interrupts_and_foreign_abi" };
+    _ = builder.tests.group::<|tests|::StaticInterruptsAndForeignAbiTests::run>();
+}

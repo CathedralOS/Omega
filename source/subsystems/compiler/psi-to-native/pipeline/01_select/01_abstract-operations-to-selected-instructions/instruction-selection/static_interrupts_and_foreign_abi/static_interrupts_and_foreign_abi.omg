@@ -1,0 +1,248 @@
+public const INTERRUPT_WORD_BYTES: u64 = 8u64;
+public const INTERRUPT_ALIGNMENT: u64 = 8u64;
+public const PERMIT_BYTES: u64 = 24u64;
+public const ACK_BYTES: u64 = 40u64;
+public const ARRIVAL_FRAME_WORDS: u64 = 21u64;
+
+public data StaticInterruptOpKind [copy] {
+    case Install;
+    case Context;
+    case ArrivalFrame;
+    case BeginCompletion;
+    case FinishCompletion;
+}
+
+public data StaticInterruptPlan [copy] {
+    valid: bool;
+    expected_token_bytes: u64;
+    expected_result_bytes: u64;
+    word_checks: u64;
+    clears_debt_and_frame: bool;
+}
+
+public data InstallationCallRoleKind [copy] {
+    case Validate;
+    case Work;
+}
+
+public data InstallationCallPlan [copy] {
+    appends_boolean_output: bool;
+    finishes_installation_work: bool;
+    is_no_normal: bool;
+}
+
+public data ForeignMechanismKind [copy] {
+    case FixedActivation;
+    case Import;
+    case CompilerImport;
+    case BuildImport;
+    case Component;
+    case Table;
+    case SystemCall;
+}
+
+public data ConstraintFamilyKind [copy] {
+    case Call;
+    case SystemCall;
+}
+
+public machine plan_static_interrupt_op(
+    op: StaticInterruptOpKind,
+    is_x86_64: bool,
+    has_scalar_result: bool,
+    token_readable: bool,
+    token_bytes: u64,
+    token_alignment: u64,
+    has_structural_result: bool,
+    result_bytes: u64,
+    result_alignment: u64
+) -> StaticInterruptPlan {
+    let invalid_plan: StaticInterruptPlan = StaticInterruptPlan {
+        valid: false,
+        expected_token_bytes: 0u64,
+        expected_result_bytes: 0u64,
+        word_checks: 0u64,
+        clears_debt_and_frame: false
+    };
+    match !is_x86_64 || has_scalar_result {
+        true -> invalid_plan,
+        false ->
+            match op {
+                StaticInterruptOpKind::Install -> invalid_plan,
+                StaticInterruptOpKind::FinishCompletion -> {
+                    let ok: bool = token_readable && token_bytes == PERMIT_BYTES && token_alignment == INTERRUPT_ALIGNMENT && !has_structural_result;
+                    StaticInterruptPlan {
+                        valid: ok,
+                        expected_token_bytes: PERMIT_BYTES,
+                        expected_result_bytes: 0u64,
+                        word_checks: 3u64,
+                        clears_debt_and_frame: true
+                    }
+                },
+                StaticInterruptOpKind::Context -> {
+                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                        && result_bytes == INTERRUPT_WORD_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
+                    StaticInterruptPlan {
+                        valid: ok,
+                        expected_token_bytes: ACK_BYTES,
+                        expected_result_bytes: INTERRUPT_WORD_BYTES,
+                        word_checks: 5u64,
+                        clears_debt_and_frame: false
+                    }
+                },
+                StaticInterruptOpKind::ArrivalFrame -> {
+                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                        && result_bytes == INTERRUPT_WORD_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
+                    StaticInterruptPlan {
+                        valid: ok,
+                        expected_token_bytes: ACK_BYTES,
+                        expected_result_bytes: INTERRUPT_WORD_BYTES,
+                        word_checks: 5u64,
+                        clears_debt_and_frame: false
+                    }
+                },
+                StaticInterruptOpKind::BeginCompletion -> {
+                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                        && result_bytes == PERMIT_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
+                    StaticInterruptPlan {
+                        valid: ok,
+                        expected_token_bytes: ACK_BYTES,
+                        expected_result_bytes: PERMIT_BYTES,
+                        word_checks: 5u64,
+                        clears_debt_and_frame: false
+                    }
+                }
+            }
+    }
+}
+
+public machine is_shared_arrival_frame_reference(
+    is_shared_reference: bool,
+    referent_is_fixed_array: bool,
+    array_literal_len: u64,
+    element_is_u64: bool
+) -> bool {
+    is_shared_reference && referent_is_fixed_array && array_literal_len == ARRIVAL_FRAME_WORDS && element_is_u64
+}
+
+public machine plan_installation_call(
+    role: InstallationCallRoleKind
+) -> InstallationCallPlan {
+    match role {
+        InstallationCallRoleKind::Validate -> InstallationCallPlan {
+                appends_boolean_output: true,
+                finishes_installation_work: false,
+                is_no_normal: false
+            },
+        InstallationCallRoleKind::Work -> InstallationCallPlan {
+                appends_boolean_output: false,
+                finishes_installation_work: true,
+                is_no_normal: true
+            }
+    }
+}
+
+public machine foreign_entry_family(
+    mechanism: ForeignMechanismKind
+) -> ConstraintFamilyKind {
+    match mechanism {
+        ForeignMechanismKind::SystemCall -> ConstraintFamilyKind::SystemCall,
+        _ -> ConstraintFamilyKind::Call
+    }
+}
+
+public machine validate_foreign_call_arity(
+    has_operation_site: bool,
+    is_unit_result: bool,
+    has_scalar_result: bool,
+    operand_count: u64,
+    scalar_arg_count: u64,
+    structural_arg_count: u64,
+    callback_count: u64,
+    private_callback_count: u64
+) -> bool
+    requires scalar_arg_count <= 1024u64
+    requires structural_arg_count <= 1024u64
+    requires private_callback_count <= 1024u64
+{
+    let non_op_ok: bool = match has_operation_site {
+        true -> true,
+        false -> is_unit_result && !has_scalar_result && callback_count == 0u64 && structural_arg_count == 0u64
+    };
+    non_op_ok && operand_count == scalar_arg_count + structural_arg_count + private_callback_count
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    low: u64,
+    high: u64,
+    rem: u64,
+    target: u64
+) -> bool
+    requires high <= sorted.length
+    requires low <= high
+    terminates by rem
+{
+    match low < high {
+        false -> false,
+        true -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let v: u64 = sorted[mid];
+            match v == target {
+                true -> true,
+                false ->
+                    match v < target {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_rem: u64 = high - next_low;
+                            match next_rem < rem {
+                                true -> binary_search_u64_loop(sorted, next_low, high, next_rem, target),
+                                false -> false
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - low;
+                            match next_rem < rem {
+                                true -> binary_search_u64_loop(sorted, low, mid, next_rem, target),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_scalar_order_loop(
+    scalar_indices: @[u64],
+    private_ordinals: @[u64],
+    idx: u64,
+    operand_count: u64
+) -> bool
+    requires idx <= scalar_indices.length
+    terminates by scalar_indices.length - idx
+{
+    match idx >= scalar_indices.length {
+        true -> true,
+        false -> {
+            let pos: u64 = scalar_indices[idx];
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                false -> scalar_indices[idx - 1u64] < pos
+            };
+            let in_private: bool = binary_search_u64_loop(private_ordinals, 0u64, private_ordinals.length, private_ordinals.length, pos);
+            match order_ok && pos < operand_count && !in_private {
+                true -> validate_scalar_order_loop(scalar_indices, private_ordinals, idx + 1u64, operand_count),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine validate_foreign_scalar_arguments(
+    scalar_indices: @[u64],
+    private_ordinals: @[u64],
+    operand_count: u64
+) -> bool {
+    validate_scalar_order_loop(scalar_indices, private_ordinals, 0u64, operand_count)
+}

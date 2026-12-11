@@ -65,16 +65,17 @@ pub(crate) fn emit(
         }
     }
     .ok_or_else(invalid)?;
+    let constraint = crate::instruction_selection::selection::construction::scalar_graph::row(
+        builder.catalog,
+        key,
+    )?;
     crate::instruction_selection::selection::scalar_call_abi::validate(
         function,
         source,
         call,
         owner,
         key,
-        crate::instruction_selection::selection::construction::scalar_graph::row(
-            builder.catalog,
-            key,
-        )?,
+        constraint,
         environment,
     )?;
     let invocation = Invocation { row, call };
@@ -87,11 +88,6 @@ pub(crate) fn emit(
     )?;
     let (kind, result) = match role {
         InstallationCallRole::Validate => {
-            let constraint =
-                crate::instruction_selection::selection::construction::scalar_graph::row(
-                    builder.catalog,
-                    key,
-                )?;
             let output = constraint.operands.last().ok_or_else(invalid)?;
             let result = crate::instruction_selection::selection::construction::scalar_graph::no_normal::scratch(
                 builder,
