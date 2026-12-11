@@ -127,14 +127,12 @@ public machine validate_target_realization_facts(
     profile: u8,
     realization_target: @[u8],
     realization: TargetRealizationFacts
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition profile_has_layout_facts(profile) {
         true -> {
             let geometry: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
             let expected_name: @[u8] = |tp|::profile_target_name(profile);
-            let name_ok: bool = bytes_eq(realization_target, expected_name);
+            let name_ok: bool = |tp|::bytes_eq(realization_target, expected_name);
             transition name_ok && realization.pointer_size == geometry.pointer_size && realization.pointer_alignment == geometry.pointer_alignment
                     && realization.little_endian {
                 true -> LAYOUT_OK,
@@ -142,35 +140,6 @@ public machine validate_target_realization_facts(
             }
         },
         _ -> LAYOUT_ERR_NO_LAYOUT_FACTS
-    }
-
-    machine bytes_eq(
-        a: @[u8],
-        b: @[u8]
-    ) -> bool {
-        transition a.length != b.length {
-            true -> false,
-            _ -> cmp(a, b, 0u64)
-        }
-
-        machine cmp(
-            a: @[u8],
-            b: @[u8],
-            i: u64
-        ) -> bool
-            requires a.length == b.length && i <= a.length
-            terminates by a.length - i
-        {
-            transition i < a.length {
-                true -> {
-                    transition a[i] == b[i] {
-                        true -> cmp(a, b, i + 1u64),
-                        _ -> false
-                    }
-                },
-                _ -> true
-            }
-        }
     }
 }
 
@@ -182,9 +151,7 @@ public machine compute_terminal_layout_ids(
     has_realization_facts: bool,
     realization_target: @[u8],
     realization: TargetRealizationFacts
-) -> TerminalLayoutIds
-    terminates?
-{
+) -> TerminalLayoutIds {
     transition data_identity.length == 0u64 || policy_identity.length == 0u64 {
         true -> TerminalLayoutIds {
                 ok: false,

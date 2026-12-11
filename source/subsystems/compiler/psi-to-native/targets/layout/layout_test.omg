@@ -19,15 +19,13 @@ public trait TargetLayoutTests {
     machine run(
         bufs: @mutable LayoutTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetLayoutTestFn = machine(bufs: @mutable LayoutTestBufs) crashes? Trap terminates?;
+public data TargetLayoutTestFn = machine(bufs: @mutable LayoutTestBufs) crashes? Trap;
 
 public machine with_layout_test_bufs<const Test: TargetLayoutTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: LayoutTestBufs;
     Test(@mutable bufs);
@@ -52,7 +50,6 @@ machine test_carrier_geometry_and_layout_ids(
 )
     satisfies TargetLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u64 = bufs.state_a.shape_len;
     let p64: |lay|::TypeLayout = |lay|::pointer_layout(|tp|::target_macos_arm64());
@@ -118,7 +115,6 @@ machine test_records_hfa_arrays_and_opaque_remapping(
 )
     satisfies TargetLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // Recipes:
     // 0: u8, 1: u64, 2: f32, 3: u16, 4: [u16; 3], 5: ref(false), 6: ref(true),
@@ -221,6 +217,18 @@ machine test_records_hfa_arrays_and_opaque_remapping(
                         1u64
                     );
                     assert_true(!mr_bad.matched && mr_bad.next_opaque_len == 1u64 && bufs.opaques_out[0u64].selection_ordinal == 99u64);
+
+                    // Cyclic malformed fixed-array graph must fail closed instead of looping.
+                    |bv|::init_boundary_layout(@mutable bufs.state_a, |tp|::target_windows_x64());
+                    bufs.state_a.shapes[0u64] = |bv|::BoundaryValueShape {
+                        byte_size: 4u16,
+                        alignment: 4u16,
+                        class_kind: |bv|::BV_CLASS_FIXED_ARRAY,
+                        aux0: 0u16,
+                        aux1: 1u16
+                    };
+                    bufs.state_a.shape_len = 1u64;
+                    assert_true(!|bv|::matches_value(@bufs.state_a, 0u16, @bufs.state_a.shapes[0u64..1u64], @bufs.state_a.fields[0u64..0u64], 0u16));
                 },
                 _ -> {
                     crash Trap;
