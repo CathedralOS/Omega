@@ -707,8 +707,17 @@ public machine rewrite_psi_mod_nat_ffi(
             true -> find_native_provider_import(imports, pm.op_arg0[o], 0),
             _ -> 0
         };
-        match import_row > 0 {
+        match import_row > 0 && import_row <= 32 {
             true -> {
+                let import_index: u64 = (import_row as u64) - 1;
+                let requirement: u64 = pm.op_arg0[o];
+                match pm.native_provider_signatures[import_index].requirement == 0 {
+                    true -> {
+                        pm.native_provider_signatures[import_index] = |pw_cod|::checked_native_provider_signature(prog, requirement);
+                    },
+                    _ -> {
+                    }
+                };
                 pm.op_native_provider_import[o] = import_row;
                 pm.has_native_provider_calls = true;
             },
