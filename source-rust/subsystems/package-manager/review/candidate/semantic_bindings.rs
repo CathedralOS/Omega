@@ -58,6 +58,32 @@ pub(super) type ConsumerSemanticBindings = Vec<(
     Vec<AcceptedSemanticBinding>,
 )>;
 
+fn lookup_consumer_bindings(
+    groups: &ConsumerSemanticBindings,
+    consumer: &PackageKey,
+    purpose: DependencyPurpose,
+) -> Result<usize, usize> {
+    if let Some(((last_consumer, last_purpose), _)) = groups.last() {
+        match last_consumer
+            .cmp(consumer)
+            .then_with(|| (*last_purpose).cmp(&purpose))
+        {
+            std::cmp::Ordering::Less => return Err(groups.len()),
+            std::cmp::Ordering::Equal => return Ok(groups.len() - 1),
+            std::cmp::Ordering::Greater => {
+                return groups[..groups.len() - 1].binary_search_by(
+                    |((existing_consumer, existing_purpose), _)| {
+                        existing_consumer
+                            .cmp(consumer)
+                            .then_with(|| (*existing_purpose).cmp(&purpose))
+                    },
+                );
+            }
+        }
+    }
+    Err(0)
+}
+
 pub(super) fn semantic_bindings_by_consumer(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
     execution_profile: Option<target::TargetProfile>,
@@ -67,20 +93,9 @@ pub(super) fn semantic_bindings_by_consumer(
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
-    let mut previous_role_key: Option<(
-        &PackageKey,
-        DependencyPurpose,
-        AcceptedSemanticBindingRole,
-    )> = None;
-    let mut seen_role_set: Option<
-        std::collections::BTreeSet<(&PackageKey, DependencyPurpose, AcceptedSemanticBindingRole)>,
-    > = None;
     let mut bindings_by_consumer: ConsumerSemanticBindings = Vec::new();
-    let mut out_of_order_bindings: Option<
-        std::collections::BTreeMap<(PackageKey, DependencyPurpose), Vec<AcceptedSemanticBinding>>,
-    > = None;
     let closure = target_closure.source_closure();
-    for (input_index, input) in inputs.iter().enumerate() {
+    for input in inputs {
         let consumer = input.consumer();
         let role = input.binding().role();
         if closure.custody(consumer).is_none() {
@@ -108,80 +123,29 @@ pub(super) fn semantic_bindings_by_consumer(
             ));
         }
         let purpose = context.purpose();
-        let role_key = (consumer, purpose, role);
-        if let Some(role_set) = seen_role_set.as_mut() {
-            if !role_set.insert(role_key) {
-                return Err(CompileResolvedPackageReviewsError::new(
-                    crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
-                        consumer: consumer.clone(),
-                        role,
-                    },
-                ));
-            }
-        } else if previous_role_key.is_none_or(|previous| previous < role_key) {
-            previous_role_key = Some(role_key);
-        } else if previous_role_key == Some(role_key) {
-            return Err(CompileResolvedPackageReviewsError::new(
-                crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
-                    consumer: consumer.clone(),
-                    role,
-                },
-            ));
-        } else {
-            let mut role_set = std::collections::BTreeSet::new();
-            for prior in &inputs[..input_index] {
-                role_set.insert((
-                    prior.consumer(),
-                    prior.checked_context().purpose(),
-                    prior.binding().role(),
-                ));
-            }
-            if !role_set.insert(role_key) {
-                return Err(CompileResolvedPackageReviewsError::new(
-                    crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
-                        consumer: consumer.clone(),
-                        role,
-                    },
-                ));
-            }
-            seen_role_set = Some(role_set);
-        }
-
-        if let Some(binding_map) = out_of_order_bindings.as_mut() {
-            binding_map
-                .entry((consumer.clone(), purpose))
-                .or_default()
-                .push(input.binding().clone());
-        } else {
-            match bindings_by_consumer.last_mut() {
-                Some(((last_consumer, last_purpose), last_bindings)) => {
-                    match (*last_consumer)
-                        .cmp(consumer)
-                        .then_with(|| (*last_purpose).cmp(&purpose))
-                    {
-                        std::cmp::Ordering::Equal => last_bindings.push(input.binding().clone()),
-                        std::cmp::Ordering::Less => bindings_by_consumer
-                            .push(((consumer.clone(), purpose), vec![input.binding().clone()])),
-                        std::cmp::Ordering::Greater => {
-                            let mut binding_map: std::collections::BTreeMap<_, _> =
-                                bindings_by_consumer.drain(..).collect();
-                            binding_map
-                                .entry((consumer.clone(), purpose))
-                                .or_default()
-                                .push(input.binding().clone());
-                            out_of_order_bindings = Some(binding_map);
-                        }
-                    }
+        match lookup_consumer_bindings(&bindings_by_consumer, consumer, purpose) {
+            Ok(slot) => {
+                let group_bindings = &mut bindings_by_consumer[slot].1;
+                if group_bindings
+                    .iter()
+                    .any(|existing| existing.role() == role)
+                {
+                    return Err(CompileResolvedPackageReviewsError::new(
+                        crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
+                            consumer: consumer.clone(),
+                            role,
+                        },
+                    ));
                 }
-                None => {
-                    bindings_by_consumer
-                        .push(((consumer.clone(), purpose), vec![input.binding().clone()]));
-                }
+                group_bindings.push(input.binding().clone());
+            }
+            Err(insert_at) => {
+                bindings_by_consumer.insert(
+                    insert_at,
+                    ((consumer.clone(), purpose), vec![input.binding().clone()]),
+                );
             }
         }
-    }
-    if let Some(binding_map) = out_of_order_bindings {
-        return Ok(binding_map.into_iter().collect());
     }
     Ok(bindings_by_consumer)
 }
