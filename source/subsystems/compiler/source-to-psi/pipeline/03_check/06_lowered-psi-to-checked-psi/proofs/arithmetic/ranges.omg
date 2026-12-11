@@ -1,0 +1,216 @@
+// Stage 06 arithmetic range propagation: endpoint-chain operand routing,
+// bitwise literal prefix bounds, exact remainder/quotient bounds, and
+// multiple-remainder polynomial divisibility.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/prove/arithmetic/ranges.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/prove/arithmetic/quotient_remainder.rs
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_EXACT_DIV: u8 = 1u8;
+public const OP_WRAP_DIV: u8 = 2u8;
+public const OP_SAT_DIV: u8 = 3u8;
+public const OP_EXACT_REM: u8 = 4u8;
+public const OP_WRAP_REM: u8 = 5u8;
+public const OP_WRAP_SUB: u8 = 6u8;
+public const OP_SAT_SUB: u8 = 7u8;
+public const OP_WRAP_ADD: u8 = 8u8;
+public const OP_SAT_ADD: u8 = 9u8;
+public const OP_BIT_AND: u8 = 10u8;
+public const OP_BIT_OR: u8 = 11u8;
+public const OP_EXACT_SHL: u8 = 12u8;
+public const OP_EXACT_SHR: u8 = 13u8;
+
+public const CHAIN_NONE: u8 = 0u8;
+public const CHAIN_LEFT_ONLY: u8 = 1u8;
+public const CHAIN_BOTH_SIDES: u8 = 2u8;
+
+public data SignedRange [copy] {
+    valid: bool;
+    low: i64;
+    high: i64;
+}
+
+public data UnsignedRange [copy] {
+    valid: bool;
+    low: u64;
+    high: u64;
+}
+
+// Mirrors `ranges.rs::chain_operands`:
+// - Div, Rem, Sub, Shifts root only at the left/value operand.
+// - Wrapping/Saturating Add and Bitwise And/Or root at either operand.
+public machine chain_operand_mode(
+    op_kind: u8
+) -> u8 {
+    match op_kind == OP_WRAP_ADD || op_kind == OP_SAT_ADD || op_kind == OP_BIT_AND || op_kind == OP_BIT_OR {
+        true -> CHAIN_BOTH_SIDES,
+        false ->
+            match op_kind == OP_EXACT_DIV || op_kind == OP_WRAP_DIV || op_kind == OP_SAT_DIV || op_kind == OP_EXACT_REM || op_kind == OP_WRAP_REM
+                    || op_kind == OP_WRAP_SUB || op_kind == OP_SAT_SUB || op_kind == OP_EXACT_SHL || op_kind == OP_EXACT_SHR {
+                true -> CHAIN_LEFT_ONLY,
+                false -> CHAIN_NONE
+            }
+    }
+}
+
+// Computes a mask covering all bit positions at or below the highest set bit of `diff`.
+machine spread_low_bits_step(
+    x: u64,
+    shift: u64
+) -> u64
+    requires shift <= 32u64
+    terminates?
+{
+    match shift == 0u64 {
+        true -> x,
+        false -> {
+            let next_x: u64 = x | (x >> shift);
+            match shift == 1u64 {
+                true -> next_x,
+                false -> spread_low_bits_step(next_x, shift / 2u64)
+            }
+        }
+    }
+}
+
+public machine varying_low_bits_mask(
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    let diff: u64 = lo ^ hi;
+    spread_low_bits_step(diff, 32u64)
+}
+
+// Mirrors `ranges.rs` `bitwise_within_prefix` for `raw & literal_mask`:
+// Values in `[lo, hi]` share their high prefix bits (`lo & !low_mask`), and
+// bitwise AND preserves those high bits masked by `literal_mask`.
+// Example from spec: `112 <= raw <= 127` gives `48 <= raw & 63 <= 63`.
+public machine bitwise_and_within_prefix(
+    lo: u64,
+    hi: u64,
+    literal_mask: u64
+) -> UnsignedRange
+    terminates?
+{
+    match lo <= hi {
+        false -> UnsignedRange { valid: false, low: 0u64, high: 0u64 },
+        true -> {
+            let low_mask: u64 = varying_low_bits_mask(lo, hi);
+            let fixed_prefix: u64 = lo & (18446744073709551615u64 ^ low_mask);
+            let out_lo: u64 = fixed_prefix & literal_mask;
+            let out_hi: u64 = (fixed_prefix | low_mask) & literal_mask;
+            UnsignedRange { valid: true, low: out_lo, high: out_hi }
+        }
+    }
+}
+
+// Mirrors `ranges.rs` `bitwise_within_prefix` for `raw | literal_mask`.
+public machine bitwise_or_within_prefix(
+    lo: u64,
+    hi: u64,
+    literal_mask: u64
+) -> UnsignedRange
+    terminates?
+{
+    match lo <= hi {
+        false -> UnsignedRange { valid: false, low: 0u64, high: 0u64 },
+        true -> {
+            let low_mask: u64 = varying_low_bits_mask(lo, hi);
+            let fixed_prefix: u64 = lo & (18446744073709551615u64 ^ low_mask);
+            let out_lo: u64 = fixed_prefix | literal_mask;
+            let out_hi: u64 = (fixed_prefix | low_mask) | literal_mask;
+            UnsignedRange { valid: true, low: out_lo, high: out_hi }
+        }
+    }
+}
+
+// Mirrors `ranges.rs` `remainder_within_dividend`:
+// When divisor is proved positive (`divisor_lo >= 1`) or strictly below `-1`
+// (`divisor_hi <= -2`), exact remainder lies between `min(dividend_lo, 0)`
+// and `max(dividend_hi, 0)`.
+public machine remainder_within_dividend_bounds(
+    dividend_lo: i64,
+    dividend_hi: i64,
+    divisor_lo: i64,
+    divisor_hi: i64
+) -> SignedRange {
+    let divisor_safe: bool = divisor_lo >= 1i64 || divisor_hi <= -2i64;
+    match dividend_lo <= dividend_hi && divisor_lo <= divisor_hi && divisor_safe {
+        false -> SignedRange { valid: false, low: 0i64, high: 0i64 },
+        true -> {
+            let rem_lo: i64 = match dividend_lo < 0i64 {
+                true -> dividend_lo,
+                false -> 0i64
+            };
+            let rem_hi: i64 = match dividend_hi > 0i64 {
+                true -> dividend_hi,
+                false -> 0i64
+            };
+            SignedRange { valid: true, low: rem_lo, high: rem_hi }
+        }
+    }
+}
+
+// Mirrors `ranges.rs` `remainder_below_divisor`:
+// For unsigned remainder with `0 < divisor <= divisor_hi`, `0 <= rem <= divisor_hi - 1`.
+public machine unsigned_remainder_below_divisor(
+    divisor_lo: u64,
+    divisor_hi: u64
+) -> UnsignedRange {
+    match divisor_lo >= 1u64 && divisor_lo <= divisor_hi {
+        false -> UnsignedRange { valid: false, low: 0u64, high: 0u64 },
+        true -> UnsignedRange { valid: true, low: 0u64, high: divisor_hi - 1u64 }
+    }
+}
+
+// Mirrors `ranges.rs::quotient_order`:
+// - Non-strict `q <= dividend`: admitted when `dividend >= 0` and `divisor > 0`.
+// - Strict `q < dividend`: admitted when `dividend > 0` and `divisor > 1`.
+public machine quotient_order_admitted(
+    dividend_lo: i64,
+    divisor_lo: i64,
+    strict: bool
+) -> bool {
+    match strict {
+        true -> dividend_lo >= 1i64 && divisor_lo >= 2i64,
+        false -> dividend_lo >= 0i64 && divisor_lo >= 1i64
+    }
+}
+
+// Mirrors `ranges.rs` `multiple_remainder_bound`:
+// Exact remainder by a nonzero literal divisor (excluding signed `-1`) is 0
+// when every polynomial coefficient and constant term is divisible by `divisor`.
+machine all_divisible_step(
+    coeffs: @[i64],
+    pos: u64,
+    divisor: i64
+) -> bool
+    requires pos <= coeffs.length
+    requires divisor != 0i64 && divisor != -1i64
+    terminates?
+{
+    match pos < coeffs.length {
+        false -> true,
+        true ->
+            match coeffs[pos] % divisor == 0i64 {
+                true -> all_divisible_step(coeffs, pos + 1u64, divisor),
+                false -> false
+            }
+    }
+}
+
+public machine polynomial_remainder_is_zero(
+    coeffs: @[i64],
+    constant_term: i64,
+    divisor: i64
+) -> bool
+    terminates?
+{
+    match divisor == 0i64 || divisor == -1i64 {
+        true -> false,
+        false -> constant_term % divisor == 0i64 && all_divisible_step(coeffs, 0u64, divisor)
+    }
+}
