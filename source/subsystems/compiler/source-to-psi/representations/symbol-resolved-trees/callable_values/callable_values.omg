@@ -1,0 +1,293 @@
+/*
+    Callable value-binding priority, lexical signature-input scopes, and
+    O(log N) visited-expression deduplication matching
+    `symbol-resolved-trees/nodes/callable_values.rs`.
+*/
+
+public const INVALID_HANDLE: u32 = 0u32;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_LOCAL: u8 = 1u8;
+public const SYM_KIND_PARAMETER: u8 = 2u8;
+public const SYM_KIND_FIELD: u8 = 3u8;
+public const SYM_KIND_CONST: u8 = 4u8;
+
+public const CALLEE_KIND_NAME: u8 = 0u8;
+public const CALLEE_KIND_MEMBER: u8 = 1u8;
+public const CALLEE_KIND_TYPE_EXPR: u8 = 2u8;
+public const CALLEE_KIND_OTHER: u8 = 3u8;
+
+public data ScopeNode [copy] {
+    has_parent: bool;
+    parent: u64;
+    declaration: u32;
+    bound_start: u64;
+    bound_len: u64;
+}
+
+public data VisitedExpressionKey [copy] {
+    scope: u64;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data VisitedInsertResult [copy] {
+    inserted: bool;
+    new_len: u64;
+}
+
+public machine is_value_symbol_kind(
+    kind: u8
+) -> bool {
+    kind == SYM_KIND_LOCAL || kind == SYM_KIND_PARAMETER || kind == SYM_KIND_FIELD || kind == SYM_KIND_CONST
+}
+
+/*
+    Value binding takes priority over declaration and builtin call shortcuts.
+    A `::`-qualified `Type::name` path cannot read a struct field as a runtime
+    callable value when a data type has both a field and an attached machine
+    with the same name.
+*/
+public machine callee_uses_value_binding(
+    callee_valid: bool,
+    callee_kind: u8,
+    member_count: u32,
+    symbol_valid: bool,
+    symbol_kind: u8,
+    head_symbol_valid: bool,
+    head_symbol_kind: u8
+) -> bool {
+    match callee_valid {
+        false -> false,
+        true ->
+            match callee_kind {
+                0u8 -> {
+                    let is_qualified_field: bool = member_count > 1u32 && symbol_valid && symbol_kind == SYM_KIND_FIELD;
+                    let symbol_is_value: bool = symbol_valid && is_value_symbol_kind(symbol_kind);
+                    let head_is_value: bool = head_symbol_valid && is_value_symbol_kind(head_symbol_kind);
+                    (!is_qualified_field && symbol_is_value) || (member_count == 1u32 && head_is_value)
+                },
+                1u8 -> symbol_valid && is_value_symbol_kind(symbol_kind),
+                2u8 -> false,
+                _ -> true
+            }
+    }
+}
+
+machine sorted_u32_contains_step(
+    values: @[u32],
+    limit: u64,
+    target: u32,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> bool
+    requires limit <= values.length
+    requires lo <= hi
+    requires hi <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> false,
+                true -> {
+                    let item: u32 = values[mid];
+                    match item == target {
+                        true -> true,
+                        false ->
+                            match item < target {
+                                true -> sorted_u32_contains_step(values, limit, target, mid + 1u64, hi, remaining - 1u64),
+                                false -> sorted_u32_contains_step(values, limit, target, lo, mid, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scope_is_bound_walk(
+    scopes: @[ScopeNode],
+    bound_pool: @[u32],
+    scope: u64,
+    symbol: u32,
+    remaining: u64
+) -> bool
+    requires scope < scopes.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let current: ScopeNode = scopes[scope];
+            let found_here: bool = match current.bound_start <= bound_pool.length && current.bound_len <= bound_pool.length - current.bound_start {
+                false -> false,
+                true -> {
+                    let hi: u64 = current.bound_start + current.bound_len;
+                    sorted_u32_contains_step(bound_pool, hi, symbol, current.bound_start, hi, current.bound_len)
+                }
+            };
+            match found_here {
+                true -> true,
+                false ->
+                    match current.has_parent && current.parent < scopes.length {
+                        true -> scope_is_bound_walk(scopes, bound_pool, current.parent, symbol, remaining - 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine scope_is_bound(
+    scopes: @[ScopeNode],
+    bound_pool: @[u32],
+    scope: u64,
+    symbol: u32
+) -> bool
+    requires scope < scopes.length
+{
+    match symbol == INVALID_HANDLE {
+        true -> false,
+        false -> scope_is_bound_walk(scopes, bound_pool, scope, symbol, scopes.length)
+    }
+}
+
+machine scope_owns_result_walk(
+    scopes: @[ScopeNode],
+    scope: u64,
+    owner: u32,
+    remaining: u64
+) -> bool
+    requires scope < scopes.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let current: ScopeNode = scopes[scope];
+            match current.declaration == owner {
+                true -> true,
+                false ->
+                    match current.has_parent && current.parent < scopes.length {
+                        true -> scope_owns_result_walk(scopes, current.parent, owner, remaining - 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine scope_owns_result(
+    scopes: @[ScopeNode],
+    scope: u64,
+    owner: u32
+) -> bool
+    requires scope < scopes.length
+{
+    match owner == INVALID_HANDLE {
+        true -> false,
+        false -> scope_owns_result_walk(scopes, scope, owner, scopes.length)
+    }
+}
+
+public machine visited_key_less(
+    left: VisitedExpressionKey,
+    right: VisitedExpressionKey
+) -> bool {
+    match left.scope < right.scope {
+        true -> true,
+        false ->
+            match left.scope > right.scope {
+                true -> false,
+                false ->
+                    match left.arena_index < right.arena_index {
+                        true -> true,
+                        false -> left.arena_index == right.arena_index && left.generation < right.generation
+                    }
+            }
+    }
+}
+
+public machine visited_key_equal(
+    left: VisitedExpressionKey,
+    right: VisitedExpressionKey
+) -> bool {
+    left.scope == right.scope && left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine lower_bound_visited_step(
+    entries: @[VisitedExpressionKey],
+    limit: u64,
+    target: VisitedExpressionKey,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires limit <= entries.length
+    requires lo <= hi
+    requires hi <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match visited_key_less(entries[mid], target) {
+                        true -> lower_bound_visited_step(entries, limit, target, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_visited_step(entries, limit, target, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_visited_right(
+    entries: @mutable [VisitedExpressionKey],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor
+    requires cursor < entries.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {
+        },
+        true -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_visited_right(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_visited_expression(
+    entries: @mutable [VisitedExpressionKey],
+    len: u64,
+    key: VisitedExpressionKey
+) -> VisitedInsertResult
+    requires len < entries.length
+    ensures result.new_len <= len + 1u64
+    ensures result.new_len <= entries.length
+{
+    let pos: u64 = lower_bound_visited_step(entries, len, key, 0u64, len, len);
+    let exists: bool = match pos < len {
+        true -> visited_key_equal(entries[pos], key),
+        false -> false
+    };
+    match exists {
+        true -> VisitedInsertResult { inserted: false, new_len: len },
+        false -> {
+            shift_visited_right(entries, pos, len);
+            entries[pos] = key;
+            VisitedInsertResult { inserted: true, new_len: len + 1u64 }
+        }
+    }
+}

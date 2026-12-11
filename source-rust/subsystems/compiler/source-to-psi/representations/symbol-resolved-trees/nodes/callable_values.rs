@@ -28,6 +28,7 @@ pub struct ResolvedSignatureInputs<'program> {
         &'program crate::source_resolved::types::TypeReference,
     )>,
     pub expressions: Vec<(usize, crate::source_resolved::expression::ExpressionHandle)>,
+    visited_expressions: Vec<(usize, u32, u32)>,
     pub static_arguments: Vec<(
         usize,
         &'program crate::source_resolved::expression::StaticMachineArgument,
@@ -40,11 +41,56 @@ pub struct ResolvedSignatureInputs<'program> {
     unresolved: bool,
 }
 
+const SORTED_BOUND_THRESHOLD: usize = 8;
+
+#[inline]
+fn symbol_order_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
 #[derive(Default)]
 struct SignatureInputScope {
     parent: Option<usize>,
     declaration: SymbolHandle,
     bound: Vec<SymbolHandle>,
+    sorted_bound: Vec<(u32, u32)>,
+}
+
+impl SignatureInputScope {
+    fn from_bound(
+        parent: Option<usize>,
+        declaration: SymbolHandle,
+        bound: Vec<SymbolHandle>,
+    ) -> Self {
+        let sorted_bound = if bound.len() > SORTED_BOUND_THRESHOLD {
+            let mut keys = bound
+                .iter()
+                .map(|&symbol| symbol_order_key(symbol))
+                .collect::<Vec<_>>();
+            keys.sort_unstable();
+            keys.dedup();
+            keys
+        } else {
+            Vec::new()
+        };
+        Self {
+            parent,
+            declaration,
+            bound,
+            sorted_bound,
+        }
+    }
+
+    #[inline]
+    fn contains_bound(&self, symbol: SymbolHandle) -> bool {
+        if self.sorted_bound.is_empty() {
+            self.bound.contains(&symbol)
+        } else {
+            self.sorted_bound
+                .binary_search(&symbol_order_key(symbol))
+                .is_ok()
+        }
+    }
 }
 
 impl<'program> ResolvedSignatureInputs<'program> {
@@ -73,7 +119,7 @@ impl<'program> ResolvedSignatureInputs<'program> {
         }
         loop {
             let current = &self.scopes[scope];
-            if current.bound.contains(&symbol) {
+            if current.contains_bound(symbol) {
                 return true;
             }
             let Some(parent) = current.parent else {
@@ -83,16 +129,22 @@ impl<'program> ResolvedSignatureInputs<'program> {
         }
     }
 
-    pub fn bound_symbols(&self, mut scope: usize) -> Vec<SymbolHandle> {
-        let mut bound = Vec::new();
-        loop {
-            let current = &self.scopes[scope];
-            bound.extend(current.bound.iter().copied());
-            let Some(parent) = current.parent else {
-                return bound;
-            };
-            scope = parent;
+    pub fn bound_symbols(&self, scope: usize) -> Vec<SymbolHandle> {
+        let mut total = 0usize;
+        let mut cursor = Some(scope);
+        while let Some(index) = cursor {
+            let current = &self.scopes[index];
+            total += current.bound.len();
+            cursor = current.parent;
         }
+        let mut bound = Vec::with_capacity(total);
+        let mut cursor = Some(scope);
+        while let Some(index) = cursor {
+            let current = &self.scopes[index];
+            bound.extend_from_slice(&current.bound);
+            cursor = current.parent;
+        }
+        bound
     }
 
     pub fn owns_result(&self, mut scope: usize, owner: SymbolHandle) -> bool {
@@ -133,27 +185,28 @@ impl<'program> ResolvedSignatureInputs<'program> {
         let parameters = program.data_type_parameters(signature.type_parameters);
         let arguments = program.state_parameters(signature.parameters);
         let scope = self.scopes.len();
-        self.scopes.push(SignatureInputScope {
+        let mut bound = Vec::with_capacity(
+            parameters.len() + arguments.len() + signature.conformance_bounds.len(),
+        );
+        let mut has_invalid_bound = !signature.symbol.is_valid();
+        for parameter in parameters {
+            has_invalid_bound |= !parameter.symbol.is_valid();
+            bound.push(parameter.symbol);
+        }
+        for argument in arguments {
+            has_invalid_bound |= !argument.symbol.is_valid();
+            bound.push(argument.symbol);
+        }
+        for conformance in &signature.conformance_bounds {
+            has_invalid_bound |= !conformance.binder.is_valid();
+            bound.push(conformance.binder);
+        }
+        self.scopes.push(SignatureInputScope::from_bound(
             parent,
-            declaration: signature.symbol,
-            bound: parameters
-                .iter()
-                .map(|parameter| parameter.symbol)
-                .chain(arguments.iter().map(|argument| argument.symbol))
-                .chain(
-                    signature
-                        .conformance_bounds
-                        .iter()
-                        .map(|bound| bound.binder),
-                )
-                .collect(),
-        });
-        if !signature.symbol.is_valid()
-            || self.scopes[scope]
-                .bound
-                .iter()
-                .any(|symbol| !symbol.is_valid())
-        {
+            signature.symbol,
+            bound,
+        ));
+        if has_invalid_bound {
             self.unresolved = true;
         }
         // A bound service contributes its declaration and actual arguments.
@@ -232,11 +285,12 @@ impl<'program> ResolvedSignatureInputs<'program> {
                 TypeParameterKind::Proposition { contract } => {
                     let arguments = program.state_parameters(contract.parameters);
                     let nested = self.scopes.len();
-                    self.scopes.push(SignatureInputScope {
-                        parent: Some(scope),
-                        bound: arguments.iter().map(|argument| argument.symbol).collect(),
-                        ..Default::default()
-                    });
+                    let bound = arguments.iter().map(|argument| argument.symbol).collect();
+                    self.scopes.push(SignatureInputScope::from_bound(
+                        Some(scope),
+                        SymbolHandle::default(),
+                        bound,
+                    ));
                     self.types.extend(
                         arguments
                             .iter()
@@ -345,8 +399,13 @@ impl<'program> ResolvedSignatureInputs<'program> {
         scope: usize,
     ) {
         use crate::source_resolved::expression::{ExpressionNode, MatchFieldAction, MatchPattern};
-        if !expression.is_valid() || self.expressions.contains(&(scope, expression)) {
+        if !expression.is_valid() {
             return;
+        }
+        let visit_key = (scope, expression.arena_index(), expression.generation());
+        match self.visited_expressions.binary_search(&visit_key) {
+            Ok(_) => return,
+            Err(slot) => self.visited_expressions.insert(slot, visit_key),
         }
         self.expressions.push((scope, expression));
         let table = &program.tables.bodies.expressions;
@@ -362,14 +421,16 @@ impl<'program> ResolvedSignatureInputs<'program> {
                 if path.head_symbol.is_valid() {
                     self.symbol(scope, path.head_symbol);
                 }
-                self.symbols.extend(
-                    table
-                        .name_path_member_symbols(path.member_symbols)
-                        .iter()
-                        .copied()
-                        .filter(|symbol| symbol.is_valid())
-                        .map(|symbol| (scope, symbol)),
-                );
+                if !path.member_symbols.is_empty() {
+                    self.symbols.extend(
+                        table
+                            .name_path_member_symbols(path.member_symbols)
+                            .iter()
+                            .copied()
+                            .filter(|symbol| symbol.is_valid())
+                            .map(|symbol| (scope, symbol)),
+                    );
+                }
             }
             ExpressionNode::Call(call) => {
                 // Erased evidence operands have not acquired exact selections in
@@ -556,16 +617,17 @@ pub fn callee_uses_value_binding(
     if !callee.is_valid() {
         return false;
     }
-    let value_symbol = |symbol: SymbolHandle| {
-        symbol.is_valid()
-            && matches!(
-                symbols.get(symbol).kind,
-                symbols::SymbolKind::Local
-                    | symbols::SymbolKind::Parameter
-                    | symbols::SymbolKind::Field
-                    | symbols::SymbolKind::Const,
-            )
+    let is_value_kind = |kind: symbols::SymbolKind| {
+        matches!(
+            kind,
+            symbols::SymbolKind::Local
+                | symbols::SymbolKind::Parameter
+                | symbols::SymbolKind::Field
+                | symbols::SymbolKind::Const,
+        )
     };
+    let value_symbol =
+        |symbol: SymbolHandle| symbol.is_valid() && is_value_kind(symbols.get(symbol).kind);
     match expressions.expression(callee) {
         crate::source_resolved::expression::ExpressionNode::Name(path) => {
             // A qualified call names its final declaration. A local that
@@ -573,10 +635,13 @@ pub fn callee_uses_value_binding(
             // a `::`-qualified `Type::name` path cannot read a struct field as
             // a runtime callable value when a data type has both a field and an
             // attached machine with the same name.
-            let is_qualified_field = path.members.count() > 1
-                && path.symbol.is_valid()
-                && symbols.get(path.symbol).kind == symbols::SymbolKind::Field;
-            (!is_qualified_field && value_symbol(path.symbol))
+            let symbol_kind = path
+                .symbol
+                .is_valid()
+                .then(|| symbols.get(path.symbol).kind);
+            let is_qualified_field =
+                path.members.count() > 1 && symbol_kind == Some(symbols::SymbolKind::Field);
+            (!is_qualified_field && symbol_kind.is_some_and(is_value_kind))
                 || (path.members.count() == 1 && value_symbol(path.head_symbol))
         }
         crate::source_resolved::expression::ExpressionNode::Member(member) => {
