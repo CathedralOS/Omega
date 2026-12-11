@@ -67,6 +67,60 @@ pub(crate) fn adapt(
     .ok_or(failure)
 }
 
+enum BlockLookup {
+    /// Small machines (<= 8 blocks): linear scan preserves duplicate detection with zero allocation.
+    Linear,
+    /// Dense 1..=N block IDs in slot order: O(1) direct index with zero heap allocation.
+    Dense,
+    /// Sparse or reordered block IDs: sorted flat pairs; duplicates are detected via neighbors.
+    Sorted(Vec<(semantic_vocabulary::BlockId, usize)>),
+}
+
+impl BlockLookup {
+    fn new(blocks: &[terminal_psi::Block]) -> Self {
+        if blocks.len() <= 8 {
+            return Self::Linear;
+        }
+        if blocks
+            .iter()
+            .enumerate()
+            .all(|(index, block)| block.id.get() == (index as u64) + 1)
+        {
+            return Self::Dense;
+        }
+        let mut entries: Vec<(semantic_vocabulary::BlockId, usize)> = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.id, index))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        Self::Sorted(entries)
+    }
+
+    fn unique<'a>(
+        &self,
+        blocks: &'a [terminal_psi::Block],
+        target: semantic_vocabulary::BlockId,
+    ) -> Option<&'a terminal_psi::Block> {
+        match self {
+            Self::Linear => exactly_one(blocks.iter(), |block| block.id == target),
+            Self::Dense => {
+                let index = usize::try_from(target.get()).ok()?.checked_sub(1)?;
+                blocks.get(index)
+            }
+            Self::Sorted(entries) => {
+                let pos = entries.binary_search_by_key(&target, |&(id, _)| id).ok()?;
+                if (pos > 0 && entries[pos - 1].0 == target)
+                    || (pos + 1 < entries.len() && entries[pos + 1].0 == target)
+                {
+                    return None;
+                }
+                blocks.get(entries[pos].1)
+            }
+        }
+    }
+}
+
 struct FlowAdapter<'a> {
     tracks_native_addresses: bool,
     module: &'a TerminalModule,
@@ -78,7 +132,7 @@ struct FlowAdapter<'a> {
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
-    blocks_by_id: Option<arena::HandleKeyMap<semantic_vocabulary::BlockId, Option<usize>>>,
+    blocks_by_id: BlockLookup,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
@@ -104,11 +158,7 @@ impl<'a> FlowAdapter<'a> {
         &self,
         target: semantic_vocabulary::BlockId,
     ) -> Option<&'a terminal_psi::Block> {
-        if let Some(blocks_by_id) = &self.blocks_by_id {
-            let index = (*blocks_by_id.get(&target)?)?;
-            return self.machine.blocks.get(index);
-        }
-        exactly_one(self.machine.blocks.iter(), |block| block.id == target)
+        self.blocks_by_id.unique(&self.machine.blocks, target)
     }
 
     fn scalar_expressions(&self) -> &super::payload_predicates::TerminalScalarExpressions<'a> {
@@ -298,18 +348,7 @@ fn adapt_flow(
             })
             .collect(),
     );
-    let blocks_by_id = (machine.blocks.len() > 8).then(|| {
-        let mut map = arena::HandleKeyMap::with_capacity_and_hasher(
-            machine.blocks.len(),
-            arena::BuildIndexHasher,
-        );
-        for (index, block) in machine.blocks.iter().enumerate() {
-            map.entry(block.id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
-        }
-        map
-    });
+    let blocks_by_id = BlockLookup::new(&machine.blocks);
     let mut adapter = FlowAdapter {
         tracks_native_addresses,
         module,
