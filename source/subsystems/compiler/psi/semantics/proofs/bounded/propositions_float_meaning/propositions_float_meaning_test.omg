@@ -1,0 +1,314 @@
+use propositions_float_meaning.omg as pfm;
+
+public trait PropositionsFloatMeaningTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_congruence_and_timestamped_proof_forest()
+    satisfies PropositionsFloatMeaningTests::run
+    crashes? Trap
+{
+    mutable g: |pfm|::FloatEGraphState;
+    |pfm|::egraph_init(@mutable g);
+
+    // Projections a, b, c in f32
+    let a: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 10u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let b: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 20u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let c: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 30u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+
+    let add_ac: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_ADD,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: a,
+            arg1: c,
+            arg2: 0u32
+        }
+    );
+    let add_bc: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_ADD,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: b,
+            arg1: c,
+            arg2: 0u32
+        }
+    );
+
+    // Premise edge 0: a == b
+    |pfm|::egraph_join(@mutable g, a, b, |pfm|::REASON_PREMISE, 0u32);
+    |pfm|::egraph_finish(@mutable g);
+
+    require_true(|pfm|::egraph_root(@g, add_ac) == |pfm|::egraph_root(@g, add_bc));
+    require_true(g.edge_count == 2u32);
+    require_true(g.proof_edges[1u64].reason == |pfm|::REASON_CONGRUENCE);
+
+    // Timestamped proof forest: add_ac == add_bc uses edge 1 (available at max_time=2, NOT at max_time=1).
+    mutable steps: [|pfm|::PathStep; 8];
+    let p_blocked: |pfm|::PathResult = |pfm|::egraph_find_path(@g, add_ac, add_bc, 1u32, @mutable steps[..]);
+    require_true(!p_blocked.found);
+
+    let p_full: |pfm|::PathResult = |pfm|::egraph_find_path(@g, add_ac, add_bc, 2u32, @mutable steps[..]);
+    require_true(p_full.found && p_full.step_count == 1u32 && steps[0u64].edge_idx == 1u32);
+
+    // Subproof for congruence edge 1 uses max_time=1 -> strictly finds premise edge 0 (a == b).
+    let p_sub: |pfm|::PathResult = |pfm|::egraph_find_path(@g, a, b, 1u32, @mutable steps[..]);
+    require_true(p_sub.found && p_sub.step_count == 1u32 && steps[0u64].edge_idx == 0u32 && !steps[0u64].reversed);
+}
+
+public machine test_multiply_then_add_and_widen_narrow_roundtrip()
+    satisfies PropositionsFloatMeaningTests::run
+    crashes? Trap
+{
+    mutable g: |pfm|::FloatEGraphState;
+    |pfm|::egraph_init(@mutable g);
+
+    let x: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 100u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let y: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 101u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let z: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 102u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+
+    // MultiplyThenAdd(x, y, z) vs Add(Mul(x, y), z)
+    let mta: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_MULTIPLY_THEN_ADD,
+            arg_count: 3u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: x,
+            arg1: y,
+            arg2: z
+        }
+    );
+    let mul: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_MULTIPLY,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: x,
+            arg1: y,
+            arg2: 0u32
+        }
+    );
+    let add: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_ADD,
+            arg_count: 2u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: mul,
+            arg1: z,
+            arg2: 0u32
+        }
+    );
+
+    // WidenNarrowRoundtrip: convert(f32, convert(f64, x)) == x
+    let wide: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F64,
+            contract: |pfm|::OP_CONVERT,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: x,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let narrow: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_CONVERT,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: wide,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+
+    |pfm|::egraph_finish(@mutable g);
+    require_true(|pfm|::egraph_root(@g, mta) == |pfm|::egraph_root(@g, add));
+    require_true(|pfm|::egraph_root(@g, narrow) == |pfm|::egraph_root(@g, x));
+}
+
+public machine test_literal_projection_closed_eval_and_balanced_join()
+    satisfies PropositionsFloatMeaningTests::run
+    crashes? Trap
+{
+    mutable g: |pfm|::FloatEGraphState;
+    |pfm|::egraph_init(@mutable g);
+
+    // Projection of f32 +1.0 (0x3f80_0000 = 1065353216) -> auto-joins Literal(+1.0)
+    let proj_one: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 1u32,
+            lit_bits: 1065353216u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    let neg_one: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_NEGATE,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: proj_one,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    // Literal -1.0 (0xbf80_0000 = 3212836864)
+    let lit_neg_one: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_LITERAL,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 3212836864u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+
+    |pfm|::egraph_finish(@mutable g);
+    require_true(|pfm|::egraph_root(@g, neg_one) == |pfm|::egraph_root(@g, lit_neg_one));
+
+    // Verify logarithmic depth of balanced binary identity joining.
+    require_true(|pfm|::balanced_identity_join_depth(1u32) == 0u32);
+    require_true(|pfm|::balanced_identity_join_depth(2u32) == 1u32);
+    require_true(|pfm|::balanced_identity_join_depth(4u32) == 2u32);
+    require_true(|pfm|::balanced_identity_join_depth(5u32) == 3u32);
+    require_true(|pfm|::balanced_identity_join_depth(8u32) == 3u32);
+}
