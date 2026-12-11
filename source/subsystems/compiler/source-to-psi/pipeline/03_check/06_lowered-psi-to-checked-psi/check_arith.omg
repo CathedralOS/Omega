@@ -5689,6 +5689,7 @@ public machine check_shift_inst(
             ins.imm == |psi|::ARITH_SAT -> do_sat(dst, rlo, rhi, cnt_ok, idx, ins.src_tok, cs),
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, rlo, rhi, exact_ok, idx, ins.src_tok, cs),
             exact_ok -> |cint|::set_val_bounds(dst, rlo, rhi, cs),
+            is_shl && cnt_ok -> |cint|::reject(cs, |cst|::CHK_SHIFT_RESULT_RANGE, idx, ins.src_tok),
             _ -> |cint|::reject(cs, |cst|::CHK_SHIFT_RANGE, idx, ins.src_tok)
         }
     }
