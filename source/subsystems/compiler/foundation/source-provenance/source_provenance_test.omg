@@ -12,15 +12,13 @@ public trait SourceProvenanceTests {
     machine run(
         bufs: @mutable ProvTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProvTestFn = machine(bufs: @mutable ProvTestBufs) crashes? Trap terminates?;
+public data ProvTestFn = machine(bufs: @mutable ProvTestBufs) crashes? Trap;
 
 public machine with_prov_bufs<const Test: ProvTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProvTestBufs;
     Test(@mutable bufs);
@@ -47,23 +45,21 @@ machine require_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match left[byte_index] == right[byte_index] {
+                    true -> loop_eq(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -76,7 +72,6 @@ public machine test_streaming_toolchain_owned_identity_matches_materialized(
 )
     satisfies SourceProvenanceTests::run
     crashes? Trap
-    terminates?
 {
     let source: [u8; 18] = "machine main() {}\n";
     let ns: [u8; 5] = "omega";
@@ -131,7 +126,6 @@ public machine test_rejects_invalid_coordinates_and_paths(
 )
     satisfies SourceProvenanceTests::run
     crashes? Trap
-    terminates?
 {
     require_true(!|prov|::package_key_is_valid(|prov|::package_key_zero()));
     mutable pk_bytes: [u8; 32];
