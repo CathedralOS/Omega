@@ -175,3 +175,81 @@ public machine test_obligation_path_collision_and_single_pass_completion()
     let dup: |obr|::CompleteResult = |obr|::complete_obligation_single_pass(@mutable obs[..], 0u64, 10u32, @sealed[..], @mutable receipts[..], 1u64, 13u64);
     require_true(dup.status == 2u8);
 }
+
+public machine test_flat_expected_entry_table_verification()
+    satisfies OutputCustodyAndObligationsTests::run
+    crashes? Trap
+{
+    mutable entries: [|oc|::ExpectedEntrySlot; 4] = [
+        |oc|::ExpectedEntrySlot {
+            path_key: 10u64,
+            kind: 0u8,
+            expected_len: 0u64,
+            remaining: true
+        },
+        |oc|::ExpectedEntrySlot {
+            path_key: 20u64,
+            kind: 1u8,
+            expected_len: 64u64,
+            remaining: true
+        },
+        |oc|::ExpectedEntrySlot {
+            path_key: 30u64,
+            kind: 2u8,
+            expected_len: 128u64,
+            remaining: true
+        },
+        |oc|::ExpectedEntrySlot {
+            path_key: 40u64,
+            kind: 1u8,
+            expected_len: 16u64,
+            remaining: true
+        }
+    ];
+    require_true(|oc|::expected_entries_strictly_sorted(@entries[..], 4u64));
+
+    // Negative twin: unsorted table is rejected by strict-order check.
+    let unsorted: [|oc|::ExpectedEntrySlot; 2] = [
+        |oc|::ExpectedEntrySlot {
+            path_key: 30u64,
+            kind: 1u8,
+            expected_len: 1u64,
+            remaining: true
+        },
+        |oc|::ExpectedEntrySlot {
+            path_key: 10u64,
+            kind: 0u8,
+            expected_len: 0u64,
+            remaining: true
+        }
+    ];
+    require_true(!|oc|::expected_entries_strictly_sorted(@unsorted[..], 2u64));
+
+    // First missing starts at canonical smallest key (10).
+    let m0: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
+    require_true(m0.has_missing && m0.path_key == 10u64);
+
+    // Positive take on key 10 succeeds once; duplicate take fails closed.
+    let t10: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
+    require_true(t10.found && t10.kind == 0u8 && t10.expected_len == 0u64);
+    let t10_dup: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 10u64);
+    require_true(!t10_dup.found);
+
+    // Negative twin: unexpected key fails closed.
+    let t99: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 99u64);
+    require_true(!t99.found);
+
+    // Out-of-order take on key 40 still leaves key 20 as lexicographically first missing.
+    let t40: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 40u64);
+    require_true(t40.found && t40.kind == 1u8 && t40.expected_len == 16u64);
+    let m1: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
+    require_true(m1.has_missing && m1.path_key == 20u64);
+
+    // Consume remaining keys 20 and 30 -> zero missing entries.
+    let t20: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 20u64);
+    require_true(t20.found && t20.kind == 1u8 && t20.expected_len == 64u64);
+    let t30: |oc|::ExpectedEntryTakeResult = |oc|::take_expected_entry(@mutable entries[..], 4u64, 30u64);
+    require_true(t30.found && t30.kind == 2u8 && t30.expected_len == 128u64);
+    let m_done: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
+    require_true(!m_done.has_missing);
+}

@@ -204,3 +204,164 @@ public machine verify_file_metadata(
             }
     }
 }
+
+// Flat sorted expected-entry table mirroring `completed_outputs/verification.rs::ExpectedEntryTable`.
+// Entry kind codes: 0 = Directory, 1 = RegularFile, 2 = ExecutableFile.
+public data ExpectedEntrySlot [copy] {
+    path_key: u64;
+    kind: u8;
+    expected_len: u64;
+    remaining: bool;
+}
+
+public data ExpectedEntryTakeResult [copy] {
+    found: bool;
+    kind: u8;
+    expected_len: u64;
+}
+
+public data ExpectedMissingResult [copy] {
+    has_missing: bool;
+    path_key: u64;
+}
+
+public machine expected_entries_strictly_sorted(
+    entries: @[ExpectedEntrySlot],
+    count: u64
+) -> bool
+    requires count <= entries.length
+{
+    transition count <= 1u64 {
+        true -> true,
+        false -> walk(entries, count, 0u64)
+    }
+
+    machine walk(
+        entries: @[ExpectedEntrySlot],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= entries.length
+        requires count >= 2u64
+        requires idx <= count - 1u64
+        terminates by count - idx
+    {
+        transition idx < count - 1u64 {
+            false -> true,
+            true -> {
+                match entries[idx].path_key < entries[idx + 1u64].path_key {
+                    true -> walk(entries, count, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Binary search over strictly sorted `entries[0..count]`, consuming the entry on
+// first match (`remaining = false`) so duplicates and unexpected paths fail closed.
+public machine take_expected_entry(
+    entries: @mutable [ExpectedEntrySlot],
+    count: u64,
+    target_key: u64
+) -> ExpectedEntryTakeResult
+    requires count <= entries.length
+{
+    let found_idx: u64 = search(entries, count, 0u64, count, target_key);
+    transition found_idx < count {
+        false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
+        true -> {
+            let slot: ExpectedEntrySlot = entries[found_idx];
+            match slot.remaining && slot.path_key == target_key {
+                false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
+                true -> {
+                    entries[found_idx] = ExpectedEntrySlot {
+                        path_key: slot.path_key,
+                        kind: slot.kind,
+                        expected_len: slot.expected_len,
+                        remaining: false
+                    };
+                    ExpectedEntryTakeResult {
+                        found: true,
+                        kind: slot.kind,
+                        expected_len: slot.expected_len
+                    }
+                }
+            }
+        }
+    }
+
+    machine search(
+        entries: @[ExpectedEntrySlot],
+        cap: u64,
+        lo: u64,
+        span: u64,
+        target: u64
+    ) -> u64
+        requires cap <= entries.length
+        requires lo <= cap && span <= cap - lo
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> cap,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < cap - lo {
+                    false -> cap,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let key: u64 = entries[mid].path_key;
+                        match key == target {
+                            true -> mid,
+                            false ->
+                                match key < target {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        let next_span: u64 = span_m1 - half;
+                                        match next_lo <= cap && next_span <= cap - next_lo {
+                                            true -> search(entries, cap, next_lo, next_span, target),
+                                            false -> cap
+                                        }
+                                    },
+                                    false -> search(entries, cap, lo, half, target)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reports the first unconsumed expected entry in canonical sorted order.
+public machine first_missing_expected_entry(
+    entries: @[ExpectedEntrySlot],
+    count: u64
+) -> ExpectedMissingResult
+    requires count <= entries.length
+{
+    walk(entries, count, count)
+
+    machine walk(
+        entries: @[ExpectedEntrySlot],
+        count: u64,
+        remaining: u64
+    ) -> ExpectedMissingResult
+        requires count <= entries.length
+        requires remaining <= count
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> ExpectedMissingResult { has_missing: false, path_key: 0u64 },
+            false -> {
+                let idx: u64 = count - remaining;
+                let slot: ExpectedEntrySlot = entries[idx];
+                match slot.remaining {
+                    true -> ExpectedMissingResult { has_missing: true, path_key: slot.path_key },
+                    false -> walk(entries, count, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
