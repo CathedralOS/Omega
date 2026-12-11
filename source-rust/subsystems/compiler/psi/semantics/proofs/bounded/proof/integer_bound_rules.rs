@@ -54,6 +54,9 @@ pub(crate) fn affine_bound_relation(
         check_integer_affine_bound_conversion(&form, root_bound, normalized_conclusion)
             .map_err(ProofError::IntegerAffineBoundConversion)?;
     }
+    if witness.definition_axioms.is_empty() {
+        return Ok((rule, Vec::new()));
+    }
     let cited_capacity =
         witness.definition_axioms.len() + witness.literal_axioms.iter().flatten().count();
     let mut cited = Vec::with_capacity(cited_capacity);
@@ -158,22 +161,19 @@ pub(crate) fn exact_definition_bound_relation(
             operation.definition_label(),
         ));
     };
-    let (output, expression) = match (first, second) {
-        (ScalarTerm::Value { .. }, expression) if operation.operands(expression).is_some() => {
-            (first, second)
-        }
-        (expression, ScalarTerm::Value { .. }) if operation.operands(expression).is_some() => {
-            (second, first)
-        }
-        _ => {
-            return Err(ProofError::RulePremiseMismatch(
-                operation.definition_label(),
-            ));
-        }
+    let (output, expression, scalar_type, left) = if matches!(first, ScalarTerm::Value { .. })
+        && let Some((scalar_type, left)) = operation.operands(second)
+    {
+        (first, second, scalar_type, left)
+    } else if matches!(second, ScalarTerm::Value { .. })
+        && let Some((scalar_type, left)) = operation.operands(first)
+    {
+        (second, first, scalar_type, left)
+    } else {
+        return Err(ProofError::RulePremiseMismatch(
+            operation.definition_label(),
+        ));
     };
-    let (scalar_type, left) = operation
-        .operands(expression)
-        .expect("matched the exact-operation definition");
     if !scalar_type.is_computational()
         || output.scalar_type() != semantic_vocabulary::ScalarType::Integer(scalar_type)
     {
@@ -287,14 +287,14 @@ pub(crate) fn cast_bound_relation(
         check_integer_cast_bound_conversion(&chain, root_bound, normalized_conclusion)
             .map_err(ProofError::IntegerCastBoundConversion)?;
     }
-    let mut cited = Vec::with_capacity(witness.definition_axioms.len());
-    for &index in &witness.definition_axioms {
-        if index >= semantic_axioms.len() {
-            return Err(ProofError::UnknownSemanticAxiom(index));
-        }
-        cited.push(index);
+    if let Some(&bad) = witness
+        .definition_axioms
+        .iter()
+        .find(|&&index| index >= semantic_axioms.len())
+    {
+        return Err(ProofError::UnknownSemanticAxiom(bad));
     }
-    Ok((cited, chain))
+    Ok((witness.definition_axioms.clone(), chain))
 }
 
 pub(super) fn check_integer_cited_bound(
@@ -386,7 +386,21 @@ pub(crate) fn correlated_forbidden_roots_relation(
     check_integer_correlated_forbidden_root_conversion(&checked, conclusion)
         .map_err(ProofError::IntegerCorrelatedForbiddenRootConversion)?;
 
-    let mut citations = CorrelatedCitations::default();
+    let semantic_capacity = [&witness.dividend, &witness.divisor]
+        .into_iter()
+        .map(|branch| {
+            branch.steps.len()
+                + branch
+                    .steps
+                    .iter()
+                    .filter(|step| step.literal_axiom.is_some())
+                    .count()
+        })
+        .sum();
+    let mut citations = CorrelatedCitations {
+        semantic_axioms: Vec::with_capacity(semantic_capacity),
+        assumptions: Vec::with_capacity(2),
+    };
     for branch in [&witness.dividend, &witness.divisor] {
         for step in &branch.steps {
             if let Some(index) = step.literal_axiom {
@@ -432,12 +446,10 @@ pub(super) fn check_integer_correlated_forbidden_roots(
     let assumption_slice = if assumptions.local.is_empty() {
         assumptions.ambient
     } else {
-        combined_assumptions = assumptions
-            .ambient
-            .iter()
-            .chain(assumptions.local.iter().copied())
-            .cloned()
-            .collect();
+        let mut combined = Vec::with_capacity(assumptions.ambient.len() + assumptions.local.len());
+        combined.extend_from_slice(assumptions.ambient);
+        combined.extend(assumptions.local.iter().copied().cloned());
+        combined_assumptions = combined;
         &combined_assumptions
     };
     let (citations, _) = correlated_forbidden_roots_relation(

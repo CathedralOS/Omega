@@ -402,11 +402,10 @@ pub(super) fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
     if value.bit_length() > u128::BITS as usize {
         return None;
     }
-    let (hi, lo) = value.abs().div_rem(&BigInt::from_u128(1_u128 << 64))?;
-    Some((
-        value.is_negative(),
-        (u128::from(hi.to_u64()?) << 64) | u128::from(lo.to_u64()?),
-    ))
+    let words = value.magnitude_words();
+    let lo = words.first().copied().unwrap_or(0);
+    let hi = words.get(1).copied().unwrap_or(0);
+    Some((value.is_negative(), (u128::from(hi) << 64) | u128::from(lo)))
 }
 
 pub(super) fn integer_value_of(value: &BigInt) -> Option<IntegerValue> {
@@ -525,11 +524,12 @@ pub(super) fn affine_carrier_endpoint_equality<'a>(
     } else {
         ity.maximum_value()
     }?;
-    let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
     if endpoint.integer_value() == Some((ity, val)) {
+        let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
         return Some((None, lit));
     }
     let (other, ev, prop) = affine_equality_for(defs, endpoint)?;
+    let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
     (other == &lit).then_some((Some((ev, prop)), lit))
 }
 

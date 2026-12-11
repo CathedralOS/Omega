@@ -1,0 +1,8 @@
+use vocabulary_and_bound_rules_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_vocabulary_and_bound_rules" };
+    _ = builder.tests.group::<|tests|::BoundedVocabularyAndBoundRulesTests::run>();
+}
