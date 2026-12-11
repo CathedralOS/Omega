@@ -1,0 +1,8 @@
+use tree_traversal_and_batch_request_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_tree_traversal_and_batch_request" };
+    _ = builder.tests.group::<|tests|::TreeTraversalAndBatchRequestTests::run>();
+}
