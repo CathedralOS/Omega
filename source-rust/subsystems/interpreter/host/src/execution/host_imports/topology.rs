@@ -33,91 +33,64 @@ enum TopologyOperation {
 }
 
 impl TopologyOperation {
-    fn from_binding(
-        binding: &NormalizedForeignCallBinding,
-    ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(locator) = binding.foreign_import_locator() else {
-            return Ok(None);
-        };
+    fn from_binding(binding: &NormalizedForeignCallBinding) -> Option<Self> {
+        let locator = binding.foreign_import_locator()?;
         let target = locator.target();
         match target {
             TargetProfile::MacosArm64 | TargetProfile::MacosX64 => {
-                for (symbol, op) in [
-                    (b"_sysctlbyname".as_slice(), Self::DarwinSysctlByName),
-                    (b"_sysconf".as_slice(), Self::DarwinSysconf),
-                    (
-                        b"_pthread_set_qos_class_self_np".as_slice(),
-                        Self::DarwinSetQosClassSelf,
-                    ),
-                ] {
-                    let offered = target::normalize_foreign_locator(
-                        ForeignLocatorCandidate::MachODylibSymbol {
-                            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                            symbol: symbol.to_vec(),
-                        },
-                        target,
-                    )
-                    .map_err(|_| {
-                        TerminalRuntimeError::InvalidProvision(
-                            "Darwin topology/QoS import has an invalid locator",
-                        )
-                    })?;
-                    if offered == *locator {
-                        return Ok(Some(op));
-                    }
+                let ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name,
+                    symbol,
+                } = locator.locator()
+                else {
+                    return None;
+                };
+                if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
+                    return None;
+                }
+                match symbol.as_slice() {
+                    b"_sysctlbyname" => Some(Self::DarwinSysctlByName),
+                    b"_sysconf" => Some(Self::DarwinSysconf),
+                    b"_pthread_set_qos_class_self_np" => Some(Self::DarwinSetQosClassSelf),
+                    _ => None,
                 }
             }
             TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-                let version = match target {
-                    TargetProfile::LinuxX64 => b"GLIBC_2.2.5".as_slice(),
-                    TargetProfile::LinuxArm64 => b"GLIBC_2.17".as_slice(),
+                let expected_version: &[u8] = match target {
+                    TargetProfile::LinuxX64 => b"GLIBC_2.2.5",
+                    TargetProfile::LinuxArm64 => b"GLIBC_2.17",
                     _ => unreachable!(),
                 };
-                let offered = target::normalize_foreign_locator(
+                match locator.locator() {
                     ForeignLocatorCandidate::ElfVersioned {
-                        object: b"libc.so.6".to_vec(),
-                        symbol: b"sysconf".to_vec(),
-                        version: version.to_vec(),
-                    },
-                    target,
-                )
-                .map_err(|_| {
-                    TerminalRuntimeError::InvalidProvision(
-                        "Linux sysconf import has an invalid locator",
-                    )
-                })?;
-                if offered == *locator {
-                    return Ok(Some(Self::LinuxSysconf));
+                        object,
+                        symbol,
+                        version,
+                    } if object.as_slice() == b"libc.so.6"
+                        && symbol.as_slice() == b"sysconf"
+                        && version.as_slice() == expected_version =>
+                    {
+                        Some(Self::LinuxSysconf)
+                    }
+                    _ => None,
                 }
             }
             TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
-                for (export, op) in [
-                    (b"GetSystemInfo".as_slice(), Self::WindowsGetSystemInfo),
-                    (
-                        b"GetLogicalProcessorInformation".as_slice(),
-                        Self::WindowsGetLogicalProcessorInfo,
-                    ),
-                ] {
-                    let offered = target::normalize_foreign_locator(
-                        ForeignLocatorCandidate::PeByName {
-                            library: b"kernel32.dll".to_vec(),
-                            export: export.to_vec(),
-                        },
-                        target,
-                    )
-                    .map_err(|_| {
-                        TerminalRuntimeError::InvalidProvision(
-                            "Windows topology import has an invalid locator",
-                        )
-                    })?;
-                    if offered == *locator {
-                        return Ok(Some(op));
-                    }
+                let ForeignLocatorCandidate::PeByName { library, export } = locator.locator()
+                else {
+                    return None;
+                };
+                if library.as_slice() != b"kernel32.dll" {
+                    return None;
+                }
+                match export.as_slice() {
+                    b"GetSystemInfo" => Some(Self::WindowsGetSystemInfo),
+                    b"GetLogicalProcessorInformation" => Some(Self::WindowsGetLogicalProcessorInfo),
+                    _ => None,
                 }
             }
-            _ => {}
+            _ => None,
         }
-        Ok(None)
     }
 }
 
@@ -137,7 +110,7 @@ impl SystemTopologyImport {
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(operation) = TopologyOperation::from_binding(binding)? else {
+        let Some(operation) = TopologyOperation::from_binding(binding) else {
             return Ok(None);
         };
         let invalid = super::unprovisioned(
@@ -151,17 +124,16 @@ impl SystemTopologyImport {
         let u32_scalar = ScalarType::Integer(u32_type);
         let i64_scalar = ScalarType::Integer(i64_type);
         let u64_scalar = ScalarType::Integer(u64_type);
-        let signature = TerminalImportSignature::from(declaration);
 
         let (call_sig, primary_layout) = match operation {
             TopologyOperation::DarwinSysctlByName => {
                 let [name_formal, oldp_formal, oldlenp_formal] =
-                    signature.structural_parameters.as_slice()
+                    declaration.structural_parameters.as_slice()
                 else {
                     return Err(invalid());
                 };
-                if signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
-                    || signature.scalar_parameters != [u64_scalar, u64_scalar]
+                if declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.scalar_parameters != [u64_scalar, u64_scalar]
                     || declaration.parameter_order
                         != [
                             BoundaryParameterKind::Structural,
@@ -179,8 +151,7 @@ impl SystemTopologyImport {
                 let name_layout = storage_layouts
                     .iter()
                     .find(|layout| layout.structural_type == name_formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                    .ok_or_else(invalid)?;
                 if name_layout.byte_size < 1 {
                     return Err(invalid());
                 }
@@ -195,13 +166,13 @@ impl SystemTopologyImport {
                         ],
                         result: Some(ValueShape::integer(4, 4)),
                     },
-                    Some(name_layout),
+                    Some(name_layout.clone()),
                 )
             }
             TopologyOperation::DarwinSysconf | TopologyOperation::LinuxSysconf => {
-                if signature.result != BoundaryMachineResult::Scalar(i64_scalar.into())
-                    || signature.scalar_parameters != [i32_scalar]
-                    || !signature.structural_parameters.is_empty()
+                if declaration.result != BoundaryMachineResult::Scalar(i64_scalar.into())
+                    || declaration.scalar_parameters != [i32_scalar]
+                    || !declaration.structural_parameters.is_empty()
                     || declaration.parameter_order != [BoundaryParameterKind::Scalar]
                 {
                     return Err(invalid());
@@ -215,9 +186,9 @@ impl SystemTopologyImport {
                 )
             }
             TopologyOperation::DarwinSetQosClassSelf => {
-                if signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
-                    || signature.scalar_parameters != [u32_scalar, i32_scalar]
-                    || !signature.structural_parameters.is_empty()
+                if declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.scalar_parameters != [u32_scalar, i32_scalar]
+                    || !declaration.structural_parameters.is_empty()
                     || declaration.parameter_order
                         != [BoundaryParameterKind::Scalar, BoundaryParameterKind::Scalar]
                 {
@@ -232,11 +203,11 @@ impl SystemTopologyImport {
                 )
             }
             TopologyOperation::WindowsGetSystemInfo => {
-                let [info_formal] = signature.structural_parameters.as_slice() else {
+                let [info_formal] = declaration.structural_parameters.as_slice() else {
                     return Err(invalid());
                 };
-                if !signature.result.is_unit()
-                    || !signature.scalar_parameters.is_empty()
+                if !declaration.result.is_unit()
+                    || !declaration.scalar_parameters.is_empty()
                     || declaration.parameter_order != [BoundaryParameterKind::Structural]
                     || info_formal.access != StructuralAccess::MutableBorrow
                 {
@@ -245,8 +216,7 @@ impl SystemTopologyImport {
                 let info_layout = storage_layouts
                     .iter()
                     .find(|layout| layout.structural_type == info_formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                    .ok_or_else(invalid)?;
                 if info_layout.byte_size < 48 {
                     return Err(invalid());
                 }
@@ -255,15 +225,15 @@ impl SystemTopologyImport {
                         parameters: vec![ValueShape::integer(8, 8)],
                         result: None,
                     },
-                    Some(info_layout),
+                    Some(info_layout.clone()),
                 )
             }
             TopologyOperation::WindowsGetLogicalProcessorInfo => {
-                let [buf_formal, len_formal] = signature.structural_parameters.as_slice() else {
+                let [buf_formal, len_formal] = declaration.structural_parameters.as_slice() else {
                     return Err(invalid());
                 };
-                if signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
-                    || !signature.scalar_parameters.is_empty()
+                if declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || !declaration.scalar_parameters.is_empty()
                     || declaration.parameter_order
                         != [
                             BoundaryParameterKind::Structural,
@@ -277,17 +247,18 @@ impl SystemTopologyImport {
                 let buf_layout = storage_layouts
                     .iter()
                     .find(|layout| layout.structural_type == buf_formal.structural_type)
-                    .ok_or_else(invalid)?
-                    .clone();
+                    .ok_or_else(invalid)?;
                 (
                     CallSignature {
                         parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(8, 8)],
                         result: Some(ValueShape::integer(4, 4)),
                     },
-                    Some(buf_layout),
+                    Some(buf_layout.clone()),
                 )
             }
         };
+
+        let signature = TerminalImportSignature::from(declaration);
 
         super::admit_exact_foreign_call_allowing_crash_routes(
             &signature,
