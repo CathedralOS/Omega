@@ -5,6 +5,7 @@
 use call_frames.omg as cf;
 use component_contents.omg as cc;
 use component_scalar_args.omg as csa;
+use call_arguments_and_references.omg as car;
 
 public trait InterpreterCallFramesTests {
     machine run()
@@ -182,4 +183,132 @@ machine test_component_scalar_loans_and_addresses()
     // Conflicting address for existing key fails cleanly.
     let bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 10u64, 8192u64);
     assert_true(bad.status == |csa|::ADDR_CONFLICT);
+}
+
+machine test_call_arguments_element_views_and_component_references()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Carrier partition validation.
+    let valid_partition: [|car|::CarrierPartitionEntry; 2] = [
+        |car|::CarrierPartitionEntry {
+            in_opaque_values: true,
+            in_scalar_arrays: false,
+            descriptor_matches_parameter: true
+        },
+        |car|::CarrierPartitionEntry {
+            in_opaque_values: false,
+            in_scalar_arrays: true,
+            descriptor_matches_parameter: false
+        }
+    ];
+    assert_true(|car|::validate_carrier_partition(@valid_partition[..], 2u64, 1u64, 1u64, 1u64) == |car|::CALL_ARG_OK);
+
+    let overlap_partition: [|car|::CarrierPartitionEntry; 1] = [|car|::CarrierPartitionEntry { in_opaque_values: true, in_scalar_arrays: true, descriptor_matches_parameter: true }];
+    assert_true(|car|::validate_carrier_partition(@overlap_partition[..], 1u64, 1u64, 0u64, 1u64) == |car|::CALL_ARG_ERR_MALFORMED);
+
+    // 2. Owned literal scalar-array routing vs opened-owner descriptor routing.
+    let scalar_arr_route: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
+        |car|::ARG_ACCESS_OWNED,
+        |car|::ARG_ACCESS_OWNED,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false
+    );
+    assert_true(scalar_arr_route.status == |car|::CALL_ARG_OK && scalar_arr_route.carrier_kind == |car|::CARRIER_SCALAR_ARRAY);
+
+    let borrowed_arr_route: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false
+    );
+    assert_true(borrowed_arr_route.status == |car|::CALL_ARG_OK && borrowed_arr_route.carrier_kind == |car|::CARRIER_OPAQUE_DESCRIPTOR);
+
+    let opened_owned_projected: |car|::CallArgumentRouteOutcome = |car|::classify_structural_call_argument(
+        |car|::ARG_ACCESS_OWNED,
+        |car|::ARG_ACCESS_OWNED,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true
+    );
+    assert_true(opened_owned_projected.status == |car|::CALL_ARG_ERR_MALFORMED);
+
+    // 3. Direct borrowed rebinding & single-pass element-view access selection.
+    assert_true(|car|::validate_direct_borrowed_rebinding(true, true, |car|::ARG_ACCESS_SHARED_BORROW, |car|::ARG_ACCESS_SHARED_BORROW, true, true, true));
+    assert_true(!|car|::validate_direct_borrowed_rebinding(
+        true,
+        true,
+        |car|::ARG_ACCESS_WRITE_ONLY_BORROW,
+        |car|::ARG_ACCESS_WRITE_ONLY_BORROW,
+        true,
+        true,
+        true
+    ));
+
+    let skip_borrowed: |car|::ElementViewAccessOutcome = |car|::resolve_element_view_argument_access(
+        true,
+        false,
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        true,
+        false,
+        |car|::ARG_ACCESS_SHARED_BORROW,
+        false
+    );
+    assert_true(skip_borrowed.status == |car|::CALL_ARG_OK && skip_borrowed.skip_binding);
+
+    let ceiling_borrowed: |car|::ElementViewAccessOutcome = |car|::resolve_element_view_argument_access(
+        true,
+        true,
+        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        true,
+        false,
+        |car|::ARG_ACCESS_MUTABLE_BORROW,
+        false
+    );
+    assert_true(ceiling_borrowed.status == |car|::CALL_ARG_OK && !ceiling_borrowed.skip_binding && ceiling_borrowed.effective_access == |car|::ARG_ACCESS_MUTABLE_BORROW);
+
+    // 4. Component reference return header, actual view check, and source candidate selection.
+    let valid_ref_header: |car|::ComponentReferenceHeaderCheck = |car|::ComponentReferenceHeaderCheck {
+        has_reference_sources: true,
+        result_claims_empty: true,
+        result_projected_qualifications_empty: true,
+        shape_is_reference: true,
+        zeroed_leaves_empty: false
+    };
+    assert_true(|car|::validate_component_reference_return_header(valid_ref_header) == |car|::CALL_ARG_OK);
+    assert_true(|car|::validate_component_reference_actual_view(false, false, false, false, false) == |car|::CALL_ARG_OK);
+    assert_true(|car|::validate_component_reference_actual_view(false, false, true, false, false) == |car|::CALL_ARG_ERR_UNSUPPORTED_VARIANT);
+
+    let candidates: [|car|::ComponentReferenceCandidate; 2] = [
+        |car|::ComponentReferenceCandidate {
+            is_parameter_source: true,
+            argument_access: |car|::ARG_ACCESS_OWNED,
+            identity_matches: true,
+            path_prefix_matches: true
+        },
+        |car|::ComponentReferenceCandidate {
+            is_parameter_source: true,
+            argument_access: |car|::ARG_ACCESS_MUTABLE_BORROW,
+            identity_matches: true,
+            path_prefix_matches: true
+        }
+    ];
+    let selected: |car|::ComponentReferenceSourceMatch = |car|::select_component_reference_source(@candidates[..], 2u64, |car|::ARG_ACCESS_SHARED_BORROW);
+    assert_true(selected.found && selected.selected_candidate_index == 1u64);
 }

@@ -44,16 +44,19 @@ pub(crate) fn transferred_call_sources(
     parameters: &[StructuralParameterDeclaration],
     values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
 ) -> Result<Vec<PlaceId>, TerminalInterpretError> {
-    let sources = arguments
-        .iter()
-        .zip(parameters)
-        .filter(|(argument, parameter)| {
-            argument.access == StructuralAccess::Owned
-                && parameter.multiplicity != StructuralMultiplicity::Unrestricted
-                && argument.path.is_empty()
-        })
-        .map(|(argument, _)| argument.place)
-        .collect::<BTreeSet<_>>();
+    let mut sources = Vec::new();
+    for (argument, parameter) in arguments.iter().zip(parameters) {
+        if argument.access == StructuralAccess::Owned
+            && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            && argument.path.is_empty()
+        {
+            sources.push(argument.place);
+        }
+    }
+    if sources.len() > 1 {
+        sources.sort_unstable();
+        sources.dedup();
+    }
     for place in &sources {
         if !values.contains_key(place) {
             return Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(
@@ -61,7 +64,7 @@ pub(crate) fn transferred_call_sources(
             ));
         }
     }
-    Ok(sources.into_iter().collect())
+    Ok(sources)
 }
 
 fn retire_transferred_call_sources(
@@ -154,22 +157,18 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut values = RuntimeRows::new(self.account.as_ref());
+        let types = self.structural_types();
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {
-            let declaration = self.structural_declaration(parameter.structural_type)?;
+            let declaration = types.declaration(&parameter.structural_type)?;
             let StructuralTypeShape::ByteSequence(carrier) = &declaration.shape else {
                 continue;
             };
-            if terminal_semantics::borrowed_storage_parameter(
-                parameter,
-                self.structural_types().values(),
-            ) && terminal_semantics::stored_reference_access(&declaration.shape).is_some()
-                && terminal_semantics::borrowed_storage_reference_ceiling(
-                    parameter,
-                    self.structural_types().values(),
-                )
-                .is_none()
+            if terminal_semantics::borrowed_storage_parameter(parameter, types.values())
+                && terminal_semantics::stored_reference_access(&declaration.shape).is_some()
+                && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types.values())
+                    .is_none()
             {
                 continue;
             }
@@ -246,30 +245,34 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let mut values = RuntimeRows::new(self.account.as_ref());
+        let types = self.structural_types();
         for ((parameter, argument), resolved) in
             parameters.iter().zip(arguments).zip(resolved_arguments)
         {
-            let declaration = self.structural_declaration(parameter.structural_type)?;
+            let declaration = types.declaration(&parameter.structural_type)?;
             if !matches!(declaration.shape, StructuralTypeShape::ElementView { .. }) {
                 continue;
             }
-            if terminal_semantics::borrowed_storage_parameter(
-                parameter,
-                self.structural_types().values(),
-            ) && terminal_semantics::borrowed_storage_reference_ceiling(
-                parameter,
-                self.structural_types().values(),
-            )
-            .is_none()
-            {
-                continue;
-            }
+            let is_borrowed_storage =
+                terminal_semantics::borrowed_storage_parameter(parameter, types.values());
+            let borrowed_ceiling = if is_borrowed_storage {
+                let ceiling = terminal_semantics::borrowed_storage_reference_ceiling(
+                    parameter,
+                    types.values(),
+                );
+                if ceiling.is_none() {
+                    continue;
+                }
+                ceiling
+            } else {
+                None
+            };
             let stored =
                 self.resolve_live_projection(argument.place, &argument.path, argument.access)?;
             if stored.opaque_identity != resolved.opaque_identity
                 || stored.path != resolved.path
                 || !terminal_semantics::borrowed_referent_matches(
-                    self.structural_types().values(),
+                    types.values(),
                     stored.structural_type,
                     resolved.structural_type,
                 )
@@ -285,26 +288,14 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 }
                 view.access()
-            } else if terminal_semantics::borrowed_storage_parameter(
-                parameter,
-                self.structural_types().values(),
-            ) {
+            } else if is_borrowed_storage {
                 if argument.access != parameter.access {
                     return Err(malformed());
                 }
                 self.validate_descriptor_borrow(argument, parameter.access)?;
-                terminal_semantics::borrowed_storage_reference_ceiling(
-                    parameter,
-                    self.structural_types().values(),
-                )
-                .ok_or(malformed())?
+                borrowed_ceiling.ok_or(malformed())?
             } else {
-                if !is_direct_borrowed_rebinding(
-                    parameter,
-                    argument,
-                    resolved,
-                    &self.structural_types(),
-                ) {
+                if !is_direct_borrowed_rebinding(parameter, argument, resolved, &types) {
                     return Err(TerminalInterpretError::StructuralArgumentPreparation {
                         stage: "rebind borrowed element view",
                         detail: format!(

@@ -31,15 +31,14 @@ impl TerminalExecution<'_> {
         if signature.reference_sources.is_empty() {
             return Ok(None);
         }
+        let child_types = child.structural_types();
         if !result.claims.is_empty()
             || !result.projected_qualifications.is_empty()
             || !(matches!(
-                child
-                    .structural_declaration(signature.structural_type)?
-                    .shape,
+                child_types.declaration(&signature.structural_type)?.shape,
                 StructuralTypeShape::Reference { .. }
             ) || terminal_semantics::zeroed_structural_leaves_modulo_references(
-                child.structural_types().values(),
+                child_types.values(),
                 signature.structural_type,
             )
             .is_some_and(|leaves| leaves.is_empty()))
@@ -53,6 +52,7 @@ impl TerminalExecution<'_> {
             .as_ref()
             .ok_or(malformed())?
             .parameters;
+        let self_types = self.structural_types();
         let mut cursor = self.local_structural_identities.cursor();
         let carrier = TerminalStructuralValue::minted(
             self.local_structural_identities
@@ -62,8 +62,7 @@ impl TerminalExecution<'_> {
         );
         let mut fields = RuntimeRows::new(self.account.as_ref());
         for origin in &signature.reference_sources {
-            let descriptor =
-                project_structural_value(&child.structural_types(), returned, &origin.path)?;
+            let descriptor = project_structural_value(&child_types, returned, &origin.path)?;
             let actual = child
                 .reference_referents
                 .get(&StructuralRuntimePlace::from(&descriptor))
@@ -133,7 +132,7 @@ impl TerminalExecution<'_> {
                 captured.ok_or(TerminalInterpretError::ContentTransformationMismatch(
                     "component returned reference does not select a live borrowed argument",
                 ))?;
-            let field_value = project_structural_value(&self.structural_types(), &carrier, &field)?;
+            let field_value = project_structural_value(&self_types, &carrier, &field)?;
             fields.insert_vacant(
                 StructuralRuntimePlace::from(&field_value),
                 reference.referent,

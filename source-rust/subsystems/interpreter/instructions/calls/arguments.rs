@@ -5,9 +5,55 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::scalar_array::ScalarArrayBindings;
-use semantic_vocabulary::{MachineId, PlaceId};
-use terminal_psi::{StructuralAccess, StructuralArgument, StructuralParameterDeclaration};
-use terminal_semantics::scalar_array_leaf_shape;
+use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
+use terminal_psi::{
+    ArrayExtent, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
+    StructuralTypeDeclaration, StructuralTypeShape,
+};
+
+fn is_literal_scalar_array(
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    root: StructuralTypeId,
+) -> bool {
+    let Some(first) = types.get(&root) else {
+        return false;
+    };
+    if !matches!(
+        first.shape,
+        StructuralTypeShape::FixedArray {
+            length: ArrayExtent::Literal(_),
+            ..
+        }
+    ) {
+        return false;
+    }
+    let limit = types.values().len();
+    let mut current = root;
+    let mut leaf_count = Some(1_u64);
+    let mut empty = false;
+    let mut saw_array = false;
+    for _ in 0..limit {
+        let Some(declaration) = types.get(&current) else {
+            return false;
+        };
+        match declaration.shape {
+            StructuralTypeShape::FixedArray {
+                element,
+                length: ArrayExtent::Literal(length),
+            } => {
+                saw_array = true;
+                empty |= length == 0;
+                leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
+                current = element;
+            }
+            StructuralTypeShape::PrimitiveScalar(_) if saw_array => {
+                return empty || leaf_count.is_some();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
 
 pub(crate) struct StructuralCallArguments {
     pub(crate) local_identity_cursor: Option<u64>,
@@ -75,6 +121,19 @@ impl TerminalExecution<'_> {
             });
         }
         let mut scalar_arrays = ScalarArrayBindings::new(self.account.as_ref());
+        if arguments.is_empty() {
+            return Ok(StructuralCallArguments {
+                local_identity_cursor: self.local_structural_identities.cursor(),
+                descriptor_parameters: Vec::new(),
+                values: RuntimeRows::new(self.account.as_ref()),
+                aggregate_backings: RuntimeRows::new(self.account.as_ref()),
+                byte_sequences: RuntimeRows::new(self.account.as_ref()),
+                primitive_loans: RuntimeRows::new(self.account.as_ref()),
+                scalar_arrays,
+                element_views: RuntimeRows::new(self.account.as_ref()),
+            });
+        }
+        let types = self.structural_types();
         let mut opaque_parameters = Vec::new();
         let mut opaque_arguments = Vec::new();
         let mut opened_owners = Vec::new();
@@ -84,9 +143,8 @@ impl TerminalExecution<'_> {
             .zip(arguments)
             .enumerate()
         {
-            if scalar_array_leaf_shape(self.structural_types().values(), parameter.structural_type)
-                .is_some()
-                && parameter.access == StructuralAccess::Owned
+            if parameter.access == StructuralAccess::Owned
+                && is_literal_scalar_array(&types, parameter.structural_type)
             {
                 let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
                 scalar_arrays.publish(parameter.place, value)?;
@@ -156,7 +214,7 @@ impl TerminalExecution<'_> {
         let mut prepared = boundary
             .into_call_arguments(
                 &opaque_parameters,
-                &self.structural_types(),
+                &types,
                 &self.array_initialization.cases(&self.structural_cases),
                 Some(StructuralArgumentSources {
                     arguments: &opaque_arguments,
