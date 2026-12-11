@@ -1,3 +1,6 @@
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_mut, shared_index_remove,
+};
 use super::spelled_declarations::{
     SpanEnvelope, insert_handle_ordered, remove_handle_ordered, roster_offset,
 };
@@ -5,7 +8,7 @@ use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateParameter;
 use crate::source_state::state::State;
 use crate::source_state::statement::{StatementHandle, StatementNode};
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -28,7 +31,7 @@ fn statement_span_buckets(span: HandleSpan<StatementNode>) -> Option<(u32, u32, 
 }
 
 fn record_state_statement_span(
-    by_bucket: &mut HandleKeyMap<(u32, u32), Vec<Handle<State>>>,
+    by_bucket: &mut Option<Arc<FlatHandleIndex<(u32, u32), State>>>,
     large: &mut Vec<Handle<State>>,
     handle: Handle<State>,
     span: HandleSpan<StatementNode>,
@@ -37,8 +40,9 @@ fn record_state_statement_span(
         return;
     }
     if let Some((generation, first_bucket, last_bucket)) = statement_span_buckets(span) {
+        let bucket_index = shared_index_mut(by_bucket);
         for bucket in first_bucket..=last_bucket {
-            insert_handle_ordered(by_bucket.entry((generation, bucket)).or_default(), handle);
+            bucket_index.insert_ordered((generation, bucket), handle);
         }
     } else {
         insert_handle_ordered(large, handle);
@@ -46,7 +50,7 @@ fn record_state_statement_span(
 }
 
 fn unrecord_state_statement_span(
-    by_bucket: &mut HandleKeyMap<(u32, u32), Vec<Handle<State>>>,
+    by_bucket: &mut Option<Arc<FlatHandleIndex<(u32, u32), State>>>,
     large: &mut Vec<Handle<State>>,
     handle: Handle<State>,
     span: HandleSpan<StatementNode>,
@@ -56,12 +60,7 @@ fn unrecord_state_statement_span(
     }
     if let Some((generation, first_bucket, last_bucket)) = statement_span_buckets(span) {
         for bucket in first_bucket..=last_bucket {
-            if let Some(rows) = by_bucket.get_mut(&(generation, bucket)) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    by_bucket.remove(&(generation, bucket));
-                }
-            }
+            shared_index_remove(by_bucket, &(generation, bucket), handle);
         }
     } else {
         remove_handle_ordered(large, handle);
@@ -71,8 +70,8 @@ fn unrecord_state_statement_span(
 #[derive(Clone, Default)]
 pub struct MachineDeclarationTable {
     arena: RootedArena<Machine>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<Machine>>>>,
-    by_state: Arc<HandleKeyMap<Handle<State>, Vec<Handle<Machine>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, Machine>>>,
+    by_state: Option<Arc<FlatHandleIndex<Handle<State>, Machine>>>,
     states_envelope: Arc<SpanEnvelope>,
 }
 
@@ -172,29 +171,33 @@ impl MachineDeclarationTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<Machine>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<Machine>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_symbol: None,
+                by_state: None,
+                states_envelope: Arc::new(SpanEnvelope::default()),
+            };
         }
-        let mut by_state: HandleKeyMap<Handle<State>, Vec<Handle<Machine>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        by_symbol.reserve(arena.len());
+        let mut by_state = FlatHandleIndex::new();
         let mut states_envelope = SpanEnvelope::default();
         for (handle, machine) in arena.iter() {
-            by_symbol.entry(machine.symbol).or_default().push(handle);
+            by_symbol.insert_ordered(machine.symbol, handle);
             states_envelope.record(machine.states);
             for state in machine.states.handles() {
-                by_state.entry(state).or_default().push(handle);
+                by_state.insert_ordered(state, handle);
             }
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_state: Arc::new(by_state),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_state: (!by_state.is_empty()).then(|| Arc::new(by_state)),
             states_envelope: Arc::new(states_envelope),
         }
     }
@@ -273,23 +276,11 @@ impl MachineDeclarationTable {
         };
         let freed = self.arena.free(handle);
         if freed {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = map.get_mut(&old_symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
             if !old_states.is_empty() {
                 Arc::make_mut(&mut self.states_envelope).unrecord(old_states);
-                let by_state = Arc::make_mut(&mut self.by_state);
                 for state in old_states.handles() {
-                    if let Some(rows) = by_state.get_mut(&state) {
-                        remove_handle_ordered(rows, handle);
-                        if rows.is_empty() {
-                            by_state.remove(&state);
-                        }
-                    }
+                    shared_index_remove(&mut self.by_state, &state, handle);
                 }
             }
         }
@@ -309,8 +300,7 @@ impl MachineDeclarationTable {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
     }
@@ -324,19 +314,14 @@ impl MachineDeclarationTable {
         if live_len == 0 {
             return Vec::new();
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(|handles| {
-                handles
-                    .iter()
-                    .filter_map(|&handle| roster_offset(roster, live_len, handle))
-                    .collect()
-            })
-            .unwrap_or_default()
+        shared_index_get(&self.by_symbol, &symbol)
+            .iter()
+            .filter_map(|&handle| roster_offset(roster, live_len, handle))
+            .collect()
     }
 
     pub(crate) fn retained_declaration(&self, symbol: SymbolHandle) -> Option<&Machine> {
-        let handles = self.by_symbol.get(&symbol)?;
+        let handles = shared_index_get(&self.by_symbol, &symbol);
         let (&first, rest) = handles.split_first()?;
         let machine = self.arena.get(first);
         rest.iter()
@@ -345,14 +330,11 @@ impl MachineDeclarationTable {
     }
 
     pub(crate) fn machines_owning_state(&self, state: Handle<State>) -> &[Handle<Machine>] {
-        self.by_state.get(&state).map(Vec::as_slice).unwrap_or(&[])
+        shared_index_get(&self.by_state, &state)
     }
 
     pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<Machine>] {
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     pub(crate) fn all_state_spans_valid(&self, states: &RootedArena<State>) -> bool {
@@ -364,17 +346,12 @@ impl MachineDeclarationTable {
             let machine = self.arena.get(handle);
             (machine.symbol, machine.states)
         };
-        insert_handle_ordered(
-            Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default(),
-            handle,
-        );
+        shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         if !states.is_empty() {
             Arc::make_mut(&mut self.states_envelope).record(states);
-            let by_state = Arc::make_mut(&mut self.by_state);
+            let by_state = shared_index_mut(&mut self.by_state);
             for state in states.handles() {
-                insert_handle_ordered(by_state.entry(state).or_default(), handle);
+                by_state.insert_ordered(state, handle);
             }
         }
     }
@@ -385,14 +362,8 @@ impl MachineDeclarationTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if let Some(rows) = map.get_mut(&old_symbol) {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
-        }
-        insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
+        shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
     }
 
     fn reindex_states_change(
@@ -404,17 +375,14 @@ impl MachineDeclarationTable {
         let envelope = Arc::make_mut(&mut self.states_envelope);
         envelope.unrecord(old_states);
         envelope.record(new_states);
-        let map = Arc::make_mut(&mut self.by_state);
         for state in old_states.handles() {
-            if let Some(rows) = map.get_mut(&state) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&state);
-                }
-            }
+            shared_index_remove(&mut self.by_state, &state, handle);
         }
-        for state in new_states.handles() {
-            insert_handle_ordered(map.entry(state).or_default(), handle);
+        if !new_states.is_empty() {
+            let by_state = shared_index_mut(&mut self.by_state);
+            for state in new_states.handles() {
+                by_state.insert_ordered(state, handle);
+            }
         }
     }
 
@@ -422,15 +390,16 @@ impl MachineDeclarationTable {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        let by_state = Arc::make_mut(&mut self.by_state);
         let envelope = Arc::make_mut(&mut self.states_envelope);
         for (offset, machine) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
-            insert_handle_ordered(by_symbol.entry(machine.symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(machine.symbol, handle);
             envelope.record(machine.states);
-            for state in machine.states.handles() {
-                insert_handle_ordered(by_state.entry(state).or_default(), handle);
+            if !machine.states.is_empty() {
+                let by_state = shared_index_mut(&mut self.by_state);
+                for state in machine.states.handles() {
+                    by_state.insert_ordered(state, handle);
+                }
             }
         }
     }
@@ -439,8 +408,8 @@ impl MachineDeclarationTable {
 #[derive(Clone, Default)]
 pub struct MachineStateTable {
     arena: RootedArena<State>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<State>>>>,
-    by_statement_bucket: Arc<HandleKeyMap<(u32, u32), Vec<Handle<State>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, State>>>,
+    by_statement_bucket: Option<Arc<FlatHandleIndex<(u32, u32), State>>>,
     large_statement_spans: Arc<Vec<Handle<State>>>,
     parameters_envelope: Arc<SpanEnvelope>,
     statements_envelope: Arc<SpanEnvelope>,
@@ -551,21 +520,28 @@ impl MachineStateTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<State>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<State>>> = HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_symbol: None,
+                by_statement_bucket: None,
+                large_statement_spans: Arc::new(Vec::new()),
+                parameters_envelope: Arc::new(SpanEnvelope::default()),
+                statements_envelope: Arc::new(SpanEnvelope::default()),
+            };
         }
-        let mut by_statement_bucket: HandleKeyMap<(u32, u32), Vec<Handle<State>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        by_symbol.reserve(arena.len());
+        let mut by_statement_bucket: Option<Arc<FlatHandleIndex<(u32, u32), State>>> = None;
         let mut large_statement_spans = Vec::new();
         let mut parameters_envelope = SpanEnvelope::default();
         let mut statements_envelope = SpanEnvelope::default();
         for (handle, state) in arena.iter() {
-            by_symbol.entry(state.symbol).or_default().push(handle);
+            by_symbol.insert_ordered(state.symbol, handle);
             parameters_envelope.record(state.parameters);
             statements_envelope.record(state.statement_nodes);
             record_state_statement_span(
@@ -577,8 +553,8 @@ impl MachineStateTable {
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_statement_bucket: Arc::new(by_statement_bucket),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_statement_bucket,
             large_statement_spans: Arc::new(large_statement_spans),
             parameters_envelope: Arc::new(parameters_envelope),
             statements_envelope: Arc::new(statements_envelope),
@@ -674,20 +650,14 @@ impl MachineStateTable {
         };
         let freed = self.arena.free(handle);
         if freed {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = map.get_mut(&old_symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
             if !old_parameters.is_empty() {
                 Arc::make_mut(&mut self.parameters_envelope).unrecord(old_parameters);
             }
             if !old_statement_nodes.is_empty() {
                 Arc::make_mut(&mut self.statements_envelope).unrecord(old_statement_nodes);
                 unrecord_state_statement_span(
-                    Arc::make_mut(&mut self.by_statement_bucket),
+                    &mut self.by_statement_bucket,
                     Arc::make_mut(&mut self.large_statement_spans),
                     handle,
                     old_statement_nodes,
@@ -702,10 +672,7 @@ impl MachineStateTable {
     }
 
     pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<State>] {
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     pub(crate) fn all_parameter_spans_valid(
@@ -728,10 +695,8 @@ impl MachineStateTable {
             statement.generation(),
             statement.arena_index() >> STATEMENT_BUCKET_SHIFT,
         );
-        if let Some(candidates) = self.by_statement_bucket.get(&bucket) {
-            for &state in candidates {
-                visit(state);
-            }
+        for &state in shared_index_get(&self.by_statement_bucket, &bucket) {
+            visit(state);
         }
         for &state in self.large_statement_spans.iter() {
             visit(state);
@@ -743,19 +708,14 @@ impl MachineStateTable {
             let state = self.arena.get(handle);
             (state.symbol, state.parameters, state.statement_nodes)
         };
-        insert_handle_ordered(
-            Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default(),
-            handle,
-        );
+        shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         if !parameters.is_empty() {
             Arc::make_mut(&mut self.parameters_envelope).record(parameters);
         }
         if !statement_nodes.is_empty() {
             Arc::make_mut(&mut self.statements_envelope).record(statement_nodes);
             record_state_statement_span(
-                Arc::make_mut(&mut self.by_statement_bucket),
+                &mut self.by_statement_bucket,
                 Arc::make_mut(&mut self.large_statement_spans),
                 handle,
                 statement_nodes,
@@ -769,14 +729,8 @@ impl MachineStateTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if let Some(rows) = map.get_mut(&old_symbol) {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
-        }
-        insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
+        shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
     }
 
     fn reindex_parameters_change(
@@ -798,27 +752,29 @@ impl MachineStateTable {
         let envelope = Arc::make_mut(&mut self.statements_envelope);
         envelope.unrecord(old_statements);
         envelope.record(new_statements);
-        let by_bucket = Arc::make_mut(&mut self.by_statement_bucket);
         let large = Arc::make_mut(&mut self.large_statement_spans);
-        unrecord_state_statement_span(by_bucket, large, handle, old_statements);
-        record_state_statement_span(by_bucket, large, handle, new_statements);
+        unrecord_state_statement_span(&mut self.by_statement_bucket, large, handle, old_statements);
+        record_state_statement_span(&mut self.by_statement_bucket, large, handle, new_statements);
     }
 
     fn record_span(&mut self, span: HandleSpan<State>) {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        let by_bucket = Arc::make_mut(&mut self.by_statement_bucket);
         let large = Arc::make_mut(&mut self.large_statement_spans);
         let parameters_envelope = Arc::make_mut(&mut self.parameters_envelope);
         let statements_envelope = Arc::make_mut(&mut self.statements_envelope);
         for (offset, state) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
-            insert_handle_ordered(by_symbol.entry(state.symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(state.symbol, handle);
             parameters_envelope.record(state.parameters);
             statements_envelope.record(state.statement_nodes);
-            record_state_statement_span(by_bucket, large, handle, state.statement_nodes);
+            record_state_statement_span(
+                &mut self.by_statement_bucket,
+                large,
+                handle,
+                state.statement_nodes,
+            );
         }
     }
 }
@@ -826,7 +782,7 @@ impl MachineStateTable {
 #[derive(Clone, Default)]
 pub struct StateParameterTable {
     arena: RootedArena<StateParameter>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<StateParameter>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, StateParameter>>>,
 }
 
 impl PartialEq for StateParameterTable {
@@ -917,33 +873,27 @@ impl StateParameterTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<StateParameter>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateParameter>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
-        }
-        for (handle, parameter) in arena.iter() {
-            by_symbol.entry(parameter.symbol).or_default().push(handle);
-        }
-        Self {
-            arena,
-            by_symbol: Arc::new(by_symbol),
-        }
+        let by_symbol = if arena.is_empty() {
+            None
+        } else {
+            let mut index = FlatHandleIndex::new();
+            index.reserve(arena.len());
+            for (handle, parameter) in arena.iter() {
+                index.insert_ordered(parameter.symbol, handle);
+            }
+            (!index.is_empty()).then(|| Arc::new(index))
+        };
+        Self { arena, by_symbol }
     }
 
     pub fn insert(&mut self, parameter: StateParameter) -> Handle<StateParameter> {
         let symbol = parameter.symbol;
         let handle = self.arena.insert(parameter);
-        insert_handle_ordered(
-            Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default(),
-            handle,
-        );
+        shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         handle
     }
 
@@ -966,12 +916,7 @@ impl StateParameterTable {
         let added = self.arena.len().saturating_sub(before_len);
         if added == 1 {
             let symbol = self.arena.get(handle).symbol;
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         } else if added > 1 {
             self.record_span(*span);
         }
@@ -1003,13 +948,7 @@ impl StateParameterTable {
         let old_symbol = self.arena.get(handle).symbol;
         let freed = self.arena.free(handle);
         if freed {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = map.get_mut(&old_symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         freed
     }
@@ -1019,10 +958,7 @@ impl StateParameterTable {
     }
 
     pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<StateParameter>] {
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     fn reindex_symbol_change(
@@ -1031,26 +967,17 @@ impl StateParameterTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if let Some(rows) = map.get_mut(&old_symbol) {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
-        }
-        insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
+        shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
     }
 
     fn record_span(&mut self, span: HandleSpan<StateParameter>) {
         if span.is_empty() {
             return;
         }
-        let map = Arc::make_mut(&mut self.by_symbol);
         for (offset, parameter) in self.arena.span_or_empty(span).iter().enumerate() {
-            insert_handle_ordered(
-                map.entry(parameter.symbol).or_default(),
-                span.handle_at(offset as u32),
-            );
+            shared_index_mut(&mut self.by_symbol)
+                .insert_ordered(parameter.symbol, span.handle_at(offset as u32));
         }
     }
 }

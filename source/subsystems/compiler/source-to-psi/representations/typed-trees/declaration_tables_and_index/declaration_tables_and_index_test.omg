@@ -1,4 +1,5 @@
 use flat_handle_index.omg as handle_index;
+use machine_and_state_tables.omg as machine_tables;
 use symbol_and_const_declarations.omg as declarations;
 use trait_domain_and_operator_tables.omg as spelled_tables;
 use type_parameters_and_signature_queries.omg as type_parameters;
@@ -1061,4 +1062,222 @@ public machine test_trait_domain_operator_tables_and_span_envelope()
     );
     let prefix_promoted: |spelled_tables|::SingleGenerationPrefix = |spelled_tables|::single_generation_prefix_from_envelope(envelope_promoted);
     require_true(prefix_promoted.valid && prefix_promoted.generation == 2u32 && prefix_promoted.max_end == 7u32);
+}
+
+public machine test_machine_state_and_parameter_tables()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+    let empty_generation_row: |spelled_tables|::GenerationCountRow = |spelled_tables|::empty_generation_count_row();
+
+    mutable symbol_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable symbol_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable symbol_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable state_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable state_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable state_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable extra_generations: [|spelled_tables|::GenerationCountRow; 4] = [
+        empty_generation_row,
+        empty_generation_row,
+        empty_generation_row,
+        empty_generation_row
+    ];
+    |handle_index|::clear_buckets(@mutable symbol_buckets[..]);
+    |handle_index|::clear_buckets(@mutable state_buckets[..]);
+
+    // 1. MachineDeclarationTable: record machine symbol, owned states, and states_envelope.
+    let machine_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 25u32, generation: 1u32 };
+    let machine_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 3u32, generation: 1u32 };
+    let machine_states: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 10u32,
+        generation: 1u32,
+        live_length: 3u32
+    };
+    let recorded_machine: |machine_tables|::MachineRecordOutcome = |machine_tables|::record_machine_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        0u64,
+        0u64,
+        @mutable state_entries[..],
+        @mutable state_buckets[..],
+        @mutable state_overflow[..],
+        0u64,
+        0u64,
+        |spelled_tables|::empty_span_envelope(),
+        @mutable extra_generations[..],
+        machine_symbol,
+        machine_states,
+        machine_handle
+    );
+    require_true(recorded_machine.inserted && recorded_machine.symbol_entry_count == 1u64 && recorded_machine.state_entry_count == 3u64);
+    let states_prefix: |spelled_tables|::SingleGenerationPrefix = |spelled_tables|::single_generation_prefix_from_envelope(recorded_machine.states_envelope);
+    require_true(states_prefix.valid && states_prefix.generation == 1u32 && states_prefix.max_end == 12u32);
+    require_true(|handle_index|::count_handles_for_key(@state_entries[..], @state_buckets[..], recorded_machine.state_entry_count, 10u32, 1u32) == 1u64);
+    require_true(|handle_index|::count_handles_for_key(@state_entries[..], @state_buckets[..], recorded_machine.state_entry_count, 12u32, 1u32) == 1u64);
+
+    // 2. MachineStateTable: 64-statement spatial bucketing crossing bucket boundary 0 -> 1.
+    mutable bucket_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable bucket_slots: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable bucket_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable large_spans: [|handle_index|::ArenaHandle; 4] = [empty_handle, empty_handle, empty_handle, empty_handle];
+    |handle_index|::clear_buckets(@mutable bucket_slots[..]);
+
+    let first_state: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 10u32, generation: 1u32 };
+    let huge_state: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 11u32, generation: 1u32 };
+    let crossing_statements: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 60u32,
+        generation: 1u32,
+        live_length: 10u32
+    };
+    let huge_statements: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 1u32,
+        generation: 1u32,
+        live_length: 70000u32
+    };
+
+    let after_crossing: |machine_tables|::StatementSpanRecordOutcome = |machine_tables|::record_state_statement_span(
+        @mutable bucket_entries[..],
+        @mutable bucket_slots[..],
+        @mutable bucket_overflow[..],
+        0u64,
+        0u64,
+        @mutable large_spans[..],
+        0u64,
+        first_state,
+        crossing_statements
+    );
+    require_true(after_crossing.inserted && after_crossing.bucket_entry_count == 2u64 && after_crossing.large_span_count == 0u64);
+    let statement_in_bucket_zero: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 62u32, generation: 1u32 };
+    let statement_in_bucket_one: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 66u32, generation: 1u32 };
+    let statement_in_bucket_two: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 130u32, generation: 1u32 };
+    require_true(|machine_tables|::count_candidate_states_for_statement(
+        @bucket_entries[..],
+        @bucket_slots[..],
+        after_crossing.bucket_entry_count,
+        after_crossing.large_span_count,
+        statement_in_bucket_zero
+    ) == 1u64);
+    require_true(|machine_tables|::count_candidate_states_for_statement(
+        @bucket_entries[..],
+        @bucket_slots[..],
+        after_crossing.bucket_entry_count,
+        after_crossing.large_span_count,
+        statement_in_bucket_one
+    ) == 1u64);
+    require_true(|machine_tables|::count_candidate_states_for_statement(
+        @bucket_entries[..],
+        @bucket_slots[..],
+        after_crossing.bucket_entry_count,
+        after_crossing.large_span_count,
+        statement_in_bucket_two
+    ) == 0u64);
+
+    // Huge span (> 1024 buckets) falls back to large_spans and is included in candidate counts.
+    let after_huge: |machine_tables|::StatementSpanRecordOutcome = |machine_tables|::record_state_statement_span(
+        @mutable bucket_entries[..],
+        @mutable bucket_slots[..],
+        @mutable bucket_overflow[..],
+        after_crossing.bucket_entry_count,
+        after_crossing.bucket_overflow_used,
+        @mutable large_spans[..],
+        after_crossing.large_span_count,
+        huge_state,
+        huge_statements
+    );
+    require_true(after_huge.inserted && after_huge.bucket_entry_count == 2u64 && after_huge.large_span_count == 1u64);
+    require_true(|machine_tables|::count_candidate_states_for_statement(
+        @bucket_entries[..],
+        @bucket_slots[..],
+        after_huge.bucket_entry_count,
+        after_huge.large_span_count,
+        statement_in_bucket_zero
+    ) == 2u64);
+    require_true(|machine_tables|::count_candidate_states_for_statement(
+        @bucket_entries[..],
+        @bucket_slots[..],
+        after_huge.bucket_entry_count,
+        after_huge.large_span_count,
+        statement_in_bucket_two
+    ) == 1u64);
+
+    // Unrecording both spans clears buckets and large_spans cleanly.
+    let after_unrecord_crossing: |machine_tables|::StatementSpanRemoveOutcome = |machine_tables|::unrecord_state_statement_span(
+        @mutable bucket_entries[..],
+        @mutable bucket_slots[..],
+        @mutable bucket_overflow[..],
+        after_huge.bucket_entry_count,
+        @mutable large_spans[..],
+        after_huge.large_span_count,
+        first_state,
+        crossing_statements
+    );
+    require_true(after_unrecord_crossing.bucket_entry_count == 0u64 && after_unrecord_crossing.large_span_count == 1u64);
+    let after_unrecord_huge: |machine_tables|::StatementSpanRemoveOutcome = |machine_tables|::unrecord_state_statement_span(
+        @mutable bucket_entries[..],
+        @mutable bucket_slots[..],
+        @mutable bucket_overflow[..],
+        after_unrecord_crossing.bucket_entry_count,
+        @mutable large_spans[..],
+        after_unrecord_crossing.large_span_count,
+        huge_state,
+        huge_statements
+    );
+    require_true(after_unrecord_huge.bucket_entry_count == 0u64 && after_unrecord_huge.large_span_count == 0u64);
 }

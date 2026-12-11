@@ -1,0 +1,499 @@
+/*
+    1:1 Omega port of `machine_declarations.rs`:
+    `MachineDeclarationTable`, `MachineStateTable` (including 64-statement
+    spatial bucket indexing and large-span fallback), and `StateParameterTable`.
+*/
+
+use flat_handle_index.omg as handle_index;
+use trait_domain_and_operator_tables.omg as spelled_tables;
+
+public const STATEMENT_BUCKET_SHIFT: u32 = 6u32;
+public const MAX_STATEMENT_SPAN_BUCKETS: u32 = 1024u32;
+
+public data StatementBucketRange [copy] {
+    bucketed: bool;
+    generation: u32;
+    first_bucket: u32;
+    last_bucket: u32;
+}
+
+public data StatementSpanRecordOutcome [copy] {
+    inserted: bool;
+    bucket_entry_count: u64;
+    bucket_overflow_used: u64;
+    large_span_count: u64;
+}
+
+public data StatementSpanRemoveOutcome [copy] {
+    bucket_entry_count: u64;
+    large_span_count: u64;
+}
+
+public data MachineRecordOutcome [copy] {
+    inserted: bool;
+    symbol_entry_count: u64;
+    symbol_overflow_used: u64;
+    state_entry_count: u64;
+    state_overflow_used: u64;
+    states_envelope: |spelled_tables|::SpanEnvelopeState;
+}
+
+// =========================================================================
+// 64-statement spatial bucket indexing (`statement_span_buckets` in Rust)
+// =========================================================================
+
+public machine compute_statement_span_buckets(
+    statement_span: |handle_index|::HandleSpanWindow
+) -> StatementBucketRange {
+    match statement_span.live_length == 0u32 {
+        true -> StatementBucketRange {
+                bucketed: false,
+                generation: 0u32,
+                first_bucket: 0u32,
+                last_bucket: 0u32
+            },
+        false -> {
+            let span_offset: u32 = statement_span.live_length - 1u32;
+            match span_offset <= 4294967295u32 - statement_span.start_arena_index {
+                false -> StatementBucketRange {
+                        bucketed: false,
+                        generation: 0u32,
+                        first_bucket: 0u32,
+                        last_bucket: 0u32
+                    },
+                true -> {
+                    let end_inclusive: u32 = statement_span.start_arena_index + span_offset;
+                    let first_bucket: u32 = statement_span.start_arena_index >> STATEMENT_BUCKET_SHIFT;
+                    let last_bucket: u32 = end_inclusive >> STATEMENT_BUCKET_SHIFT;
+                    match last_bucket >= first_bucket && last_bucket - first_bucket <= MAX_STATEMENT_SPAN_BUCKETS {
+                        false -> StatementBucketRange {
+                                bucketed: false,
+                                generation: 0u32,
+                                first_bucket: 0u32,
+                                last_bucket: 0u32
+                            },
+                        true ->
+                            StatementBucketRange {
+                                bucketed: true,
+                                generation: statement_span.generation,
+                                first_bucket: first_bucket,
+                                last_bucket: last_bucket
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_statement_buckets_loop(
+    bucket_entries: @mutable [|handle_index|::HandleIndexEntry],
+    bucket_slots: @mutable [u32],
+    bucket_overflow: @mutable [|handle_index|::ArenaHandle],
+    bucket_entry_count: u64,
+    bucket_overflow_used: u64,
+    state_handle: |handle_index|::ArenaHandle,
+    generation: u32,
+    current_bucket: u32,
+    last_bucket: u32
+) -> |handle_index|::IndexInsertOutcome
+    requires bucket_entry_count <= bucket_entries.length
+    requires bucket_overflow_used <= bucket_overflow.length
+    requires current_bucket <= last_bucket
+    ensures result.entry_count <= bucket_entries.length
+    ensures result.overflow_used <= bucket_overflow.length
+    terminates by last_bucket - current_bucket
+{
+    let step_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        bucket_entries,
+        bucket_slots,
+        bucket_overflow,
+        bucket_entry_count,
+        bucket_overflow_used,
+        current_bucket,
+        generation,
+        state_handle
+    );
+    match !step_outcome.inserted || current_bucket == last_bucket {
+        true -> step_outcome,
+        false ->
+            insert_statement_buckets_loop(
+                bucket_entries,
+                bucket_slots,
+                bucket_overflow,
+                step_outcome.entry_count,
+                step_outcome.overflow_used,
+                state_handle,
+                generation,
+                current_bucket + 1u32,
+                last_bucket
+            )
+    }
+}
+
+machine remove_statement_buckets_loop(
+    bucket_entries: @mutable [|handle_index|::HandleIndexEntry],
+    bucket_slots: @mutable [u32],
+    bucket_overflow: @mutable [|handle_index|::ArenaHandle],
+    bucket_entry_count: u64,
+    state_handle: |handle_index|::ArenaHandle,
+    generation: u32,
+    current_bucket: u32,
+    last_bucket: u32
+) -> u64
+    requires bucket_entry_count <= bucket_entries.length
+    requires current_bucket <= last_bucket
+    ensures result <= bucket_entries.length
+    terminates by last_bucket - current_bucket
+{
+    let step_outcome: |handle_index|::IndexRemoveOutcome = |handle_index|::remove_handle_from_index(
+        bucket_entries,
+        bucket_slots,
+        bucket_overflow,
+        bucket_entry_count,
+        current_bucket,
+        generation,
+        state_handle
+    );
+    match current_bucket == last_bucket {
+        true -> step_outcome.entry_count,
+        false ->
+            remove_statement_buckets_loop(
+                bucket_entries,
+                bucket_slots,
+                bucket_overflow,
+                step_outcome.entry_count,
+                state_handle,
+                generation,
+                current_bucket + 1u32,
+                last_bucket
+            )
+    }
+}
+
+machine large_spans_contains_loop(
+    large_spans: @mutable [|handle_index|::ArenaHandle],
+    large_span_count: u64,
+    span_index: u64,
+    state_handle: |handle_index|::ArenaHandle
+) -> bool
+    requires span_index <= large_span_count
+    requires large_span_count <= large_spans.length
+    terminates by large_span_count - span_index
+{
+    match span_index == large_span_count {
+        true -> false,
+        false ->
+            match |handle_index|::handles_equal(large_spans[span_index], state_handle) {
+                true -> true,
+                false -> large_spans_contains_loop(large_spans, large_span_count, span_index + 1u64, state_handle)
+            }
+    }
+}
+
+machine remove_from_large_spans_loop(
+    large_spans: @mutable [|handle_index|::ArenaHandle],
+    read_index: u64,
+    write_index: u64,
+    large_span_count: u64,
+    state_handle: |handle_index|::ArenaHandle
+) -> u64
+    requires read_index <= large_span_count
+    requires write_index <= read_index
+    requires write_index <= large_span_count
+    requires large_span_count <= large_spans.length
+    ensures result <= large_span_count
+    terminates by large_span_count - read_index
+{
+    match read_index < large_span_count {
+        false -> write_index,
+        true -> {
+            let current: |handle_index|::ArenaHandle = large_spans[read_index];
+            match |handle_index|::handles_equal(current, state_handle) {
+                true -> remove_from_large_spans_loop(large_spans, read_index + 1u64, write_index, large_span_count, state_handle),
+                false -> {
+                    large_spans[write_index] = current;
+                    remove_from_large_spans_loop(large_spans, read_index + 1u64, write_index + 1u64, large_span_count, state_handle)
+                }
+            }
+        }
+    }
+}
+
+public machine record_state_statement_span(
+    bucket_entries: @mutable [|handle_index|::HandleIndexEntry],
+    bucket_slots: @mutable [u32],
+    bucket_overflow: @mutable [|handle_index|::ArenaHandle],
+    bucket_entry_count: u64,
+    bucket_overflow_used: u64,
+    large_spans: @mutable [|handle_index|::ArenaHandle],
+    large_span_count: u64,
+    state_handle: |handle_index|::ArenaHandle,
+    statement_span: |handle_index|::HandleSpanWindow
+) -> StatementSpanRecordOutcome
+    requires bucket_entry_count <= bucket_entries.length
+    requires bucket_overflow_used <= bucket_overflow.length
+    requires large_span_count <= large_spans.length
+    ensures result.bucket_entry_count <= bucket_entries.length
+    ensures result.bucket_overflow_used <= bucket_overflow.length
+    ensures result.large_span_count <= large_spans.length
+{
+    match statement_span.live_length == 0u32 {
+        true ->
+            StatementSpanRecordOutcome {
+                inserted: true,
+                bucket_entry_count: bucket_entry_count,
+                bucket_overflow_used: bucket_overflow_used,
+                large_span_count: large_span_count
+            },
+        false -> {
+            let range: StatementBucketRange = compute_statement_span_buckets(statement_span);
+            match range.bucketed && range.first_bucket <= range.last_bucket {
+                true -> {
+                    let bucket_outcome: |handle_index|::IndexInsertOutcome = insert_statement_buckets_loop(
+                        bucket_entries,
+                        bucket_slots,
+                        bucket_overflow,
+                        bucket_entry_count,
+                        bucket_overflow_used,
+                        state_handle,
+                        range.generation,
+                        range.first_bucket,
+                        range.last_bucket
+                    );
+                    StatementSpanRecordOutcome {
+                        inserted: bucket_outcome.inserted,
+                        bucket_entry_count: bucket_outcome.entry_count,
+                        bucket_overflow_used: bucket_outcome.overflow_used,
+                        large_span_count: large_span_count
+                    }
+                },
+                false ->
+                    match large_spans_contains_loop(large_spans, large_span_count, 0u64, state_handle) {
+                        true ->
+                            StatementSpanRecordOutcome {
+                                inserted: true,
+                                bucket_entry_count: bucket_entry_count,
+                                bucket_overflow_used: bucket_overflow_used,
+                                large_span_count: large_span_count
+                            },
+                        false ->
+                            match large_span_count < large_spans.length {
+                                false ->
+                                    StatementSpanRecordOutcome {
+                                        inserted: false,
+                                        bucket_entry_count: bucket_entry_count,
+                                        bucket_overflow_used: bucket_overflow_used,
+                                        large_span_count: large_span_count
+                                    },
+                                true -> {
+                                    large_spans[large_span_count] = state_handle;
+                                    StatementSpanRecordOutcome {
+                                        inserted: true,
+                                        bucket_entry_count: bucket_entry_count,
+                                        bucket_overflow_used: bucket_overflow_used,
+                                        large_span_count: large_span_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine unrecord_state_statement_span(
+    bucket_entries: @mutable [|handle_index|::HandleIndexEntry],
+    bucket_slots: @mutable [u32],
+    bucket_overflow: @mutable [|handle_index|::ArenaHandle],
+    bucket_entry_count: u64,
+    large_spans: @mutable [|handle_index|::ArenaHandle],
+    large_span_count: u64,
+    state_handle: |handle_index|::ArenaHandle,
+    statement_span: |handle_index|::HandleSpanWindow
+) -> StatementSpanRemoveOutcome
+    requires bucket_entry_count <= bucket_entries.length
+    requires large_span_count <= large_spans.length
+    ensures result.bucket_entry_count <= bucket_entries.length
+    ensures result.large_span_count <= large_spans.length
+{
+    match statement_span.live_length == 0u32 {
+        true -> StatementSpanRemoveOutcome {
+                bucket_entry_count: bucket_entry_count,
+                large_span_count: large_span_count
+            },
+        false -> {
+            let range: StatementBucketRange = compute_statement_span_buckets(statement_span);
+            match range.bucketed && range.first_bucket <= range.last_bucket {
+                true -> {
+                    let next_bucket_count: u64 = remove_statement_buckets_loop(
+                        bucket_entries,
+                        bucket_slots,
+                        bucket_overflow,
+                        bucket_entry_count,
+                        state_handle,
+                        range.generation,
+                        range.first_bucket,
+                        range.last_bucket
+                    );
+                    StatementSpanRemoveOutcome {
+                        bucket_entry_count: next_bucket_count,
+                        large_span_count: large_span_count
+                    }
+                },
+                false -> {
+                    let next_large_count: u64 = remove_from_large_spans_loop(large_spans, 0u64, 0u64, large_span_count, state_handle);
+                    StatementSpanRemoveOutcome {
+                        bucket_entry_count: bucket_entry_count,
+                        large_span_count: next_large_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine count_candidate_states_for_statement(
+    bucket_entries: @[|handle_index|::HandleIndexEntry],
+    bucket_slots: @[u32],
+    bucket_entry_count: u64,
+    large_span_count: u64,
+    statement_handle: |handle_index|::ArenaHandle
+) -> u64 {
+    let bucket_number: u32 = statement_handle.arena_index >> STATEMENT_BUCKET_SHIFT;
+    let bucketed_count: u64 = |handle_index|::count_handles_for_key(
+        bucket_entries,
+        bucket_slots,
+        bucket_entry_count,
+        bucket_number,
+        statement_handle.generation
+    );
+    match large_span_count <= 4294967295u64 && bucketed_count <= 4294967295u64 {
+        true -> bucketed_count + large_span_count,
+        false -> bucketed_count
+    }
+}
+
+// =========================================================================
+// MachineDeclarationTable (`machine_declarations.rs`)
+// =========================================================================
+
+machine insert_state_span_loop(
+    state_entries: @mutable [|handle_index|::HandleIndexEntry],
+    state_buckets: @mutable [u32],
+    state_overflow: @mutable [|handle_index|::ArenaHandle],
+    state_entry_count: u64,
+    state_overflow_used: u64,
+    machine_handle: |handle_index|::ArenaHandle,
+    states_span: |handle_index|::HandleSpanWindow,
+    state_offset: u32
+) -> |handle_index|::IndexInsertOutcome
+    requires state_entry_count <= state_entries.length
+    requires state_overflow_used <= state_overflow.length
+    requires state_offset <= states_span.live_length
+    ensures result.entry_count <= state_entries.length
+    ensures result.overflow_used <= state_overflow.length
+    terminates by states_span.live_length - state_offset
+{
+    match state_offset == states_span.live_length {
+        true -> |handle_index|::IndexInsertOutcome {
+                inserted: true,
+                entry_count: state_entry_count,
+                overflow_used: state_overflow_used
+            },
+        false ->
+            match state_offset <= 4294967295u32 - states_span.start_arena_index {
+                false -> |handle_index|::IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: state_entry_count,
+                        overflow_used: state_overflow_used
+                    },
+                true -> {
+                    let state_index: u32 = states_span.start_arena_index + state_offset;
+                    let step_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+                        state_entries,
+                        state_buckets,
+                        state_overflow,
+                        state_entry_count,
+                        state_overflow_used,
+                        state_index,
+                        states_span.generation,
+                        machine_handle
+                    );
+                    match step_outcome.inserted {
+                        false -> step_outcome,
+                        true ->
+                            insert_state_span_loop(
+                                state_entries,
+                                state_buckets,
+                                state_overflow,
+                                step_outcome.entry_count,
+                                step_outcome.overflow_used,
+                                machine_handle,
+                                states_span,
+                                state_offset + 1u32
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine record_machine_declaration(
+    symbol_entries: @mutable [|handle_index|::HandleIndexEntry],
+    symbol_buckets: @mutable [u32],
+    symbol_overflow: @mutable [|handle_index|::ArenaHandle],
+    symbol_entry_count: u64,
+    symbol_overflow_used: u64,
+    state_entries: @mutable [|handle_index|::HandleIndexEntry],
+    state_buckets: @mutable [u32],
+    state_overflow: @mutable [|handle_index|::ArenaHandle],
+    state_entry_count: u64,
+    state_overflow_used: u64,
+    states_envelope: |spelled_tables|::SpanEnvelopeState,
+    extra_generations: @mutable [|spelled_tables|::GenerationCountRow],
+    machine_symbol: |handle_index|::ArenaHandle,
+    states_span: |handle_index|::HandleSpanWindow,
+    machine_handle: |handle_index|::ArenaHandle
+) -> MachineRecordOutcome
+    requires symbol_entry_count <= symbol_entries.length
+    requires symbol_overflow_used <= symbol_overflow.length
+    requires state_entry_count <= state_entries.length
+    requires state_overflow_used <= state_overflow.length
+    requires states_envelope.extra_count <= extra_generations.length
+    ensures result.symbol_entry_count <= symbol_entries.length
+    ensures result.symbol_overflow_used <= symbol_overflow.length
+    ensures result.state_entry_count <= state_entries.length
+    ensures result.state_overflow_used <= state_overflow.length
+    ensures result.states_envelope.extra_count <= extra_generations.length
+{
+    let symbol_outcome: |handle_index|::IndexInsertOutcome = |handle_index|::insert_ordered_handle_into_index(
+        symbol_entries,
+        symbol_buckets,
+        symbol_overflow,
+        symbol_entry_count,
+        symbol_overflow_used,
+        machine_symbol.arena_index,
+        machine_symbol.generation,
+        machine_handle
+    );
+    let updated_envelope: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::record_span_into_envelope(states_envelope, extra_generations, states_span);
+    let state_outcome: |handle_index|::IndexInsertOutcome = insert_state_span_loop(
+        state_entries,
+        state_buckets,
+        state_overflow,
+        state_entry_count,
+        state_overflow_used,
+        machine_handle,
+        states_span,
+        0u32
+    );
+    MachineRecordOutcome {
+        inserted: symbol_outcome.inserted && state_outcome.inserted,
+        symbol_entry_count: symbol_outcome.entry_count,
+        symbol_overflow_used: symbol_outcome.overflow_used,
+        state_entry_count: state_outcome.entry_count,
+        state_overflow_used: state_outcome.overflow_used,
+        states_envelope: updated_envelope
+    }
+}
