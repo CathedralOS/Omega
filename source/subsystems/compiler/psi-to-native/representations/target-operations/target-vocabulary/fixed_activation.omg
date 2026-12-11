@@ -190,7 +190,6 @@ public machine encode_binding(
     pos: u64
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     transition out.length - pos < 9u64 {
         true -> EncodeResult { ok: false, len: pos },
@@ -229,7 +228,6 @@ machine put_u32(
     v: u32
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     let r: |cb|::WriteResult = |cb|::write_u32(out, pos, v);
     EncodeResult { ok: r.ok, len: r.next_pos }
@@ -241,7 +239,6 @@ machine put_u64(
     v: u64
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     let r: |cb|::WriteResult = |cb|::write_u64(out, pos, v);
     EncodeResult { ok: r.ok, len: r.next_pos }
@@ -253,7 +250,6 @@ machine put_field(
     f: FixedField
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     let r1: EncodeResult = put_u32(out, pos, f.offset);
     transition !r1.ok || r1.len > out.length {
@@ -268,7 +264,6 @@ machine put_case(
     c: FixedCase3
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     let r_tag: EncodeResult = match c.tag < U32_MAX_U64 {
         true -> put_u32(out, pos, c.tag as u32),
@@ -285,7 +280,6 @@ machine put_case(
         tag: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u32(out, pos, 4294967295u32);
         transition !r0.ok || r0.len > out.length {
@@ -300,7 +294,6 @@ machine put_case(
         c: FixedCase3
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         transition c.field_count == 0u8 {
             true -> EncodeResult { ok: true, len: pos },
@@ -338,7 +331,6 @@ public machine encode_activation_call(
     pos: u64
 ) -> EncodeResult
     requires pos <= out.length
-    terminates?
 {
     let r0: EncodeResult = put_u64(out, pos, call.boundary);
     transition !r0.ok || r0.len > out.length {
@@ -358,7 +350,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r_kind: EncodeResult = put_u8(out, pos, a.kind);
         transition !r_kind.ok || r_kind.len > out.length {
@@ -384,7 +375,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u8(out, pos, a.storage);
         transition !r0.ok || r0.len > out.length {
@@ -418,7 +408,6 @@ public machine encode_activation_call(
         has_rejected: bool
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let pb: u8 = match a.progress_or_mut {
             true -> 1u8,
@@ -465,7 +454,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_field(out, pos, a.anchor);
         transition !r0.ok || r0.len > out.length {
@@ -486,7 +474,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
@@ -519,7 +506,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u8(out, pos, a.mode);
         transition !r0.ok || r0.len > out.length {
@@ -552,7 +538,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
@@ -603,7 +588,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
@@ -624,7 +608,6 @@ public machine encode_activation_call(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r0: EncodeResult = put_u64(out, pos, a.worker);
         transition !r0.ok || r0.len > out.length {
@@ -723,9 +706,7 @@ public machine plan_fixed_call_frame(
     params: @[FrameShapeArg],
     has_result: bool,
     result_shape: FrameShapeArg
-) -> FixedCallFrameSummary
-    terminates?
-{
+) -> FixedCallFrameSummary {
     let expected_shadow: u32 = match policy == CALL_POLICY_MICROSOFT_X64 {
         true -> 32u32,
         _ -> 0u32
@@ -788,7 +769,7 @@ public machine plan_fixed_call_frame(
         cursor: u32
     ) -> CursorStep
         requires i <= params.length
-        terminates?
+        terminates by params.length - i
     {
         transition i < params.length {
             true -> {

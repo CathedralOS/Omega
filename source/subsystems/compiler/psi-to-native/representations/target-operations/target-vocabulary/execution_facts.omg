@@ -75,9 +75,7 @@ public data ExecutionFactsSealResult [copy] {
 // Check strictly increasing order on a `u64` slice.
 public machine is_strictly_ordered_u64(
     rows: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition rows.length <= 1u64 {
         true -> true,
         _ -> check(rows, 1u64)
@@ -88,7 +86,7 @@ public machine is_strictly_ordered_u64(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -106,21 +104,20 @@ public machine is_strictly_ordered_u64(
 public machine contains_sorted_u64(
     rows: @[u64],
     target: u64
-) -> bool
-    terminates?
-{
-    search(rows, 0u64, rows.length, target)
+) -> bool {
+    search(rows, 0u64, rows.length, target, rows.length)
 
     machine search(
         rows: @[u64],
         lo: u64,
         hi: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> bool
         requires lo <= hi && hi <= rows.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let v: u64 = rows[mid];
@@ -128,8 +125,8 @@ public machine contains_sorted_u64(
                     true -> true,
                     _ -> {
                         transition v < target {
-                            true -> search(rows, mid + 1u64, hi, target),
-                            _ -> search(rows, lo, mid, target)
+                            true -> search(rows, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(rows, lo, mid, target, remaining - 1u64)
                         }
                     }
                 }
@@ -143,9 +140,7 @@ public machine contains_sorted_u64(
 public machine is_sorted_subset_u64(
     sub: @[u64],
     sup: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(sub, sup, 0u64, 0u64)
 
     machine scan(
@@ -155,7 +150,7 @@ public machine is_sorted_subset_u64(
         pi: u64
     ) -> bool
         requires si <= sub.length && pi <= sup.length
-        terminates?
+        terminates by sup.length - pi
     {
         transition si < sub.length {
             true -> {
@@ -186,9 +181,7 @@ public machine entry_roster_matches(
     main_roots: @[u64],
     main_entry: u64,
     entries: @[EntrySummarySpan]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(main_roots, main_entry, entries, 0u64, 0u64)
 
     machine scan(
@@ -199,7 +192,7 @@ public machine entry_roster_matches(
         ei: u64
     ) -> bool
         requires ri <= main_roots.length && ei <= entries.length
-        terminates?
+        terminates by main_roots.length - ri
     {
         transition ri < main_roots.length {
             true -> {
@@ -230,21 +223,20 @@ public machine entry_roster_matches(
 public machine find_entry_summary(
     entries: @[EntrySummarySpan],
     entry: u64
-) -> u64
-    terminates?
-{
-    search(entries, 0u64, entries.length, entry)
+) -> u64 {
+    search(entries, 0u64, entries.length, entry, entries.length)
 
     machine search(
         entries: @[EntrySummarySpan],
         lo: u64,
         hi: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi && hi <= entries.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let v: u64 = entries[mid].entry;
@@ -252,8 +244,8 @@ public machine find_entry_summary(
                     true -> mid,
                     _ -> {
                         transition v < target {
-                            true -> search(entries, mid + 1u64, hi, target),
-                            _ -> search(entries, lo, mid, target)
+                            true -> search(entries, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(entries, lo, mid, target, remaining - 1u64)
                         }
                     }
                 }
@@ -274,9 +266,7 @@ public machine seal_execution_facts(
     entry_roots_pool: @[u64],
     entry_reached_pool: @[u64],
     entry_bytes_pool: @[u8]
-) -> ExecutionFactsSealResult
-    terminates?
-{
+) -> ExecutionFactsSealResult {
     mutable zero: [u8; 32];
     let main_ordered: bool = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(main_roots, main_reached);
     transition !main_ordered {
@@ -311,7 +301,7 @@ public machine seal_execution_facts(
         i: u64
     ) -> u8
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true -> {
@@ -346,9 +336,7 @@ public machine seal_execution_facts(
         main_bytes: @[u8],
         entries: @[EntrySummarySpan],
         bytes_pool: @[u8]
-    ) -> [u8; 32]
-        terminates?
-    {
+    ) -> [u8; 32] {
         let dom: [u8; 32] = NATIVE_EXECUTION_FACTS_DOMAIN;
         |de|::dde_init(enc, @dom[..]);
         |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
@@ -375,7 +363,7 @@ public machine seal_execution_facts(
         i: u64
     )
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true -> {

@@ -135,9 +135,7 @@ public machine find_structural_parameter(
     block: TargetControlBlock,
     params: @[StructuralParameterDesc],
     place: u64
-) -> LookupIndex
-    terminates?
-{
+) -> LookupIndex {
     transition block.struct_param_start > params.length {
         true -> LookupIndex { found: false, index: 0u64 },
         _ -> {
@@ -155,7 +153,7 @@ public machine find_structural_parameter(
         place: u64
     ) -> LookupIndex
         requires i <= end && end <= params.length
-        terminates?
+        terminates by end - i
     {
         transition i < end {
             true -> {
@@ -174,9 +172,7 @@ public machine find_structural_binding(
     succ: TargetControlSuccessor,
     bindings: @[StructuralBindingDesc],
     parameter: u64
-) -> LookupIndex
-    terminates?
-{
+) -> LookupIndex {
     transition succ.binding_start > bindings.length {
         true -> LookupIndex { found: false, index: 0u64 },
         _ -> {
@@ -194,7 +190,7 @@ public machine find_structural_binding(
         parameter: u64
     ) -> LookupIndex
         requires i <= end && end <= bindings.length
-        terminates?
+        terminates by end - i
     {
         transition i < end {
             true -> {
@@ -213,9 +209,7 @@ public machine graph_operation_count(
     blocks: @[TargetControlBlock],
     block_start: u64,
     block_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition block_start > blocks.length {
         true -> 0u64,
         _ -> {
@@ -234,7 +228,7 @@ public machine graph_operation_count(
     ) -> u64
         requires i <= end && end <=
         blocks.length
-        terminates?
+        terminates by end - i
     {
         transition i < end {
             true -> {

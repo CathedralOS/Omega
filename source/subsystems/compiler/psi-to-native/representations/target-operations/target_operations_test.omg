@@ -6,8 +6,7 @@ use target_operations.omg as to;
 
 public trait TargetOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -33,7 +32,6 @@ machine require_true(
 public machine test_plan_and_control_flow()
     satisfies TargetOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // TargetOperationPlan::function lookup.
     let funcs: [|cf|::TargetFunctionDesc; 3] = [
@@ -201,7 +199,6 @@ public machine test_plan_and_control_flow()
 public machine test_operation_result_and_home_queries()
     satisfies TargetOperationsTests::run
     crashes? Trap
-    terminates?
 {
     let empty_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
         kind: |tvops|::HOME_AGGREGATE,

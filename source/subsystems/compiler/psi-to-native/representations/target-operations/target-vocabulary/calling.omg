@@ -100,9 +100,7 @@ public machine publishes_parameter_abi(
     scalar_param_count: u64,
     structural_param_accesses: @[u8],
     has_scalar_or_mixed_abi: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition has_result {
         true -> !has_scalar_or_mixed_abi,
         _ -> {
@@ -118,7 +116,7 @@ public machine publishes_parameter_abi(
         i: u64
     ) -> bool
         requires i <= accesses.length
-        terminates?
+        terminates by accesses.length - i
     {
         transition i < accesses.length {
             true -> {
@@ -304,9 +302,7 @@ public machine indirect_aggregate_result(
 public machine wide_scalar_argument_placement(
     p: ValuePlacementDesc,
     locs: @[ValueLocationDesc]
-) -> bool
-    terminates?
-{
+) -> bool {
     let w: u32 = p.shape.byte_size;
     transition w <= 8u32 || (w % 8u32) != 0u32 || p.shape.class != VCLASS_INTEGER || p.shape.alignment != 8u16 || p.loc_len == 0u64 {
         true -> false,
@@ -333,7 +329,7 @@ public machine wide_scalar_argument_placement(
         offset: u32
     ) -> bool
         requires i <= slice.length
-        terminates?
+        terminates by slice.length - i
     {
         transition i < slice.length {
             true -> {
@@ -401,9 +397,7 @@ public machine validate_call_completion(
     source_claim_ids: @[u64],
     receipts: @[CompletionReceiptSummary],
     claim_transfers: @[ClaimTransferSummary]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !all_unique_u64(source_claim_ids, 0u64) {
         true -> SOURCE_ERR_COMPLETION_EVIDENCE,
         _ -> {
@@ -419,7 +413,7 @@ public machine validate_call_completion(
         i: u64
     ) -> bool
         requires i <= ids.length
-        terminates?
+        terminates by ids.length - i
     {
         transition i < ids.length {
             true -> {
@@ -438,7 +432,7 @@ public machine validate_call_completion(
         j: u64
     ) -> bool
         requires j <= ids.length
-        terminates?
+        terminates by ids.length - j
     {
         transition j < ids.length {
             true -> {
@@ -458,7 +452,7 @@ public machine validate_call_completion(
         i: u64
     ) -> u8
         requires i <= receipts.length && receipts.length == transfers.length
-        terminates?
+        terminates by receipts.length - i
     {
         transition i < receipts.length {
             true -> {

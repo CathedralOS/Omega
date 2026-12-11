@@ -14,8 +14,7 @@ use identity_codec.omg as idc;
 
 public trait TargetVocabularyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -80,7 +79,6 @@ machine sample_digest(
 public machine test_provenance_and_execution_facts()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     // CallSiteOwner accessors and InvocationSite conversion.
     let op_owner: |prov|::CallSiteOwner = |prov|::owner_operation(7u64);
@@ -182,7 +180,6 @@ public machine test_provenance_and_execution_facts()
 public machine test_entry_emission_and_publication_facts()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
         vocabulary_marker: 1u16,
@@ -306,7 +303,6 @@ public machine test_entry_emission_and_publication_facts()
 public machine test_arithmetic_and_operations()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     // Fixed word vs wide fixed integer predicates.
     let w64: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
@@ -401,7 +397,7 @@ public machine test_arithmetic_and_operations()
     )
         requires ord <= |arith|::TRAPPING_FORM_COUNT
         crashes? Trap
-        terminates?
+        terminates by |arith|::TRAPPING_FORM_COUNT - ord
     {
         transition ord < |arith|::TRAPPING_FORM_COUNT {
             true -> {
@@ -431,7 +427,6 @@ public machine test_arithmetic_and_operations()
 public machine test_calling_abi_and_validation()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     // publishes_parameter_abi: unit with scalar or owned structural publishes; unit with only shared does not.
     let shared_only: [u8; 1] = [|ops|::ACCESS_SHARED];
@@ -577,7 +572,6 @@ public machine test_calling_abi_and_validation()
 public machine test_fixed_activation_encoding_and_frame()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     let zero_field: |fact|::FixedField = |fact|::FixedField { offset: 0u32, bytes: 0u32 };
     let zero_case: |fact|::FixedCase3 = |fact|::FixedCase3 {
@@ -691,7 +685,6 @@ public machine test_fixed_activation_encoding_and_frame()
 public machine test_boundary_execution_and_realizations()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     // ProviderExecutionBinding & NativeBindingExecution non-zero invariants.
     let prov_ok: |bnd|::ProviderExecutionBinding = |bnd|::provider_execution_binding_new(1u64, 2u64, 3u64, 4u64, 5u64);
@@ -970,8 +963,9 @@ public machine test_boundary_execution_and_realizations()
     machine verify_all_float_ordinals(
         ord: u8
     )
+        requires ord <= |bnd|::IEEE_FLOAT_ARITH_OP_COUNT
         crashes? Trap
-        terminates?
+        terminates by |bnd|::IEEE_FLOAT_ARITH_OP_COUNT - ord
     {
         transition ord < |bnd|::IEEE_FLOAT_ARITH_OP_COUNT {
             true -> {
@@ -988,7 +982,6 @@ public machine test_boundary_execution_and_realizations()
 public machine test_values_and_identity_codec()
     satisfies TargetVocabularyTests::run
     crashes? Trap
-    terminates?
 {
     // TargetCasePointerSlot and DescriptorInputGuard.
     let slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {

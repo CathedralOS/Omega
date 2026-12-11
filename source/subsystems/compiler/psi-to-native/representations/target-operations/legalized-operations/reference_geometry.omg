@@ -117,9 +117,7 @@ public machine scalar_access_within_storage(
     offset: u32,
     bytes: u32,
     elements: @[|si|::RuntimeElement]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition root_is_descriptor_frame {
         true -> true,
         _ -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
@@ -167,7 +165,6 @@ public machine apply_borrowed_element_index(
     requires geom.pointer_slot_count < slots.length
     requires geom.element_count <= elements.length
     requires !has_selector || geom.element_count < elements.length
-    terminates?
 {
     let count: u64 = match has_selector {
         true -> 1u64,
@@ -205,7 +202,7 @@ public machine apply_borrowed_element_index(
         delta: u64
     )
         requires i <= len && len < slots.length && delta <= 1u64
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -235,7 +232,7 @@ public machine apply_borrowed_element_index(
         idx: u64
     )
         requires idx < slots.length
-        terminates?
+        terminates by idx
     {
         transition idx > 0u64 {
             true -> {
@@ -251,7 +248,7 @@ public machine apply_borrowed_element_index(
         idx: u64
     )
         requires idx < elements.length
-        terminates?
+        terminates by idx
     {
         transition idx > 0u64 {
             true -> {
@@ -273,7 +270,6 @@ public machine apply_borrowed_element_index(
         requires geom.pointer_slot_count < slots.length
         requires geom.element_count <= elements.length
         requires !has_selector || geom.element_count < elements.length
-        terminates?
     {
         let next_el_count: u64 = prepend_element(elements, geom.element_count, has_selector, sel_el);
         shift_slots_right(slots, geom.pointer_slot_count);
@@ -305,7 +301,6 @@ public machine apply_borrowed_element_index(
     ) -> u64
         requires el_count <= elements.length
         requires !has_selector || el_count < elements.length
-        terminates?
     {
         transition has_selector {
             true -> {
@@ -336,9 +331,7 @@ public machine compute_collection_window(
     has_rep: bool,
     base_offset: u32,
     selected_size: u32
-) -> CollectionWindowResult
-    terminates?
-{
+) -> CollectionWindowResult {
     let fail_res: CollectionWindowResult = CollectionWindowResult {
         ok: false,
         offset: 0u32,
@@ -457,9 +450,7 @@ public machine compute_collection_window(
         has_rep: bool,
         base_offset: u32,
         selected_size: u32
-    ) -> CollectionWindowResult
-        terminates?
-    {
+    ) -> CollectionWindowResult {
         let fail_res: CollectionWindowResult = CollectionWindowResult {
             ok: false,
             offset: 0u32,
@@ -517,9 +508,7 @@ public machine compute_collection_window(
         has_rep_source_stride: bool,
         rep_source_stride: u64,
         has_rep: bool
-    ) -> |si|::MulU64Res
-        terminates?
-    {
+    ) -> |si|::MulU64Res {
         transition storage_kind == STORAGE_BORROWED {
             true -> {
                 let sz: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
@@ -550,7 +539,6 @@ public machine case_projection_admissible(
     slots: @[PointerSlot]
 ) -> bool
     requires geom.pointer_slot_count <= slots.length
-    terminates?
 {
     transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
         true -> false,
@@ -563,7 +551,7 @@ public machine case_projection_admissible(
         len: u64
     ) -> bool
         requires i <= len && len <= slots.length
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {

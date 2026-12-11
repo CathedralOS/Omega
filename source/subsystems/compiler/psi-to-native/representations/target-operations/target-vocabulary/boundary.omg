@@ -267,9 +267,7 @@ machine digest32_zero(
 
 public machine digest32_is_zero(
     d: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let zero: [u8; 32] = digest32_zero();
     |pubf|::digest32_eq(d, @zero)
 }
@@ -298,9 +296,7 @@ public machine native_binding_execution_new(
     receipt: [u8; 32],
     contract: [u8; 32],
     calling: [u8; 32]
-) -> NativeBindingExecution
-    terminates?
-{
+) -> NativeBindingExecution {
     let ok: bool = !digest32_is_zero(@receipt) && !digest32_is_zero(@contract) && !digest32_is_zero(@calling);
     NativeBindingExecution {
         valid: ok,
@@ -788,9 +784,7 @@ public machine ieee_float_op_signature_matches(
     format: u8,
     parameters: @[ScalarTypeDesc],
     result: ScalarTypeDesc
-) -> bool
-    terminates?
-{
+) -> bool {
     let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(op, format);
     let expected_res: ScalarTypeDesc = ieee_float_op_result_type(op, format);
     transition parameters.length != ieee_float_op_operand_count(op) || !scalar_type_eq(result, expected_res) {
@@ -804,7 +798,7 @@ public machine ieee_float_op_signature_matches(
         i: u64
     ) -> bool
         requires i <= params.length
-        terminates?
+        terminates by params.length - i
     {
         transition i < params.length {
             true -> {
@@ -1027,9 +1021,7 @@ public machine native_binding_stack_permits(
     stack: NativeBindingStack,
     profile: u8,
     receipt: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !stack.valid {
         true -> false,
         _ -> {
@@ -1048,9 +1040,7 @@ public machine native_binding_stack_permits(
 public machine native_binding_stack_commitment(
     enc: @mutable |de|::DomainDigestEncoder,
     stack: NativeBindingStack
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |de|::dde_init(enc, "omega.native-binding-caller-stack.v1");
     |de|::dde_byte(enc, 0u8);
     transition stack.kind == STACK_HOSTED {
@@ -1077,9 +1067,7 @@ public machine table_binding_source_commitment(
     stack: NativeBindingStack,
     receipt: @[u8; 32],
     requirement_identity: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     transition source_kind == TABLE_SRC_PROVIDER {
         true -> {
             |de|::dde_init(enc, "omega.table-call-source.v1");
@@ -1104,9 +1092,7 @@ public machine table_binding_source_commitment(
 // Mirrors `NormalizedForeignExecution::is_complete` and `provider_report`.
 public machine foreign_execution_is_complete(
     exec: NormalizedForeignExecution
-) -> bool
-    terminates?
-{
+) -> bool {
     transition exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
         true -> {
             exec.provider_report != 0u64 && !digest32_is_zero(@exec.commitment_or_receipt)
@@ -1190,9 +1176,7 @@ public machine foreign_call_operands_semantic_positions(
     ops: ForeignCallOperandsSummary,
     private_indices: @[u64],
     out: @mutable [u64]
-) -> SemanticPositionsResult
-    terminates?
-{
+) -> SemanticPositionsResult {
     let total: u64 = foreign_call_operands_len(ops);
     transition !validate_private(ops, total, private_indices, 0u64, false, 0u64) {
         true -> SemanticPositionsResult { valid: false, count: 0u64 },
@@ -1208,7 +1192,7 @@ public machine foreign_call_operands_semantic_positions(
         prev: u64
     ) -> bool
         requires i <= priv_idx.length
-        terminates?
+        terminates by priv_idx.length - i
     {
         transition i < priv_idx.length {
             true -> {
@@ -1229,7 +1213,8 @@ public machine foreign_call_operands_semantic_positions(
         end: u64,
         written: u64
     ) -> SemanticPositionsResult
-        terminates?
+        requires cur <= end
+        terminates by end - cur
     {
         transition cur < end {
             true -> {
@@ -1253,7 +1238,8 @@ public machine foreign_call_operands_semantic_positions(
         cursor: u64,
         written: u64
     ) -> SemanticPositionsResult
-        terminates?
+        requires pi <= priv_idx.length
+        terminates by priv_idx.length - pi
     {
         transition pi < priv_idx.length {
             true -> {
@@ -1269,7 +1255,12 @@ public machine foreign_call_operands_semantic_positions(
                     _ -> SemanticPositionsResult { valid: false, count: written }
                 }
             },
-            _ -> fill_range(dst, cursor, total_len, written)
+            _ -> {
+                transition cursor <= total_len {
+                    true -> fill_range(dst, cursor, total_len, written),
+                    _ -> SemanticPositionsResult { valid: true, count: written }
+                }
+            }
         }
     }
 }
@@ -1299,9 +1290,7 @@ public machine component_slot_matches_provider(
     provider: |fi|::TerminalPsiIdentity,
     application_commitment: @[u8; 32],
     locator_slot_commitment: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition digest32_is_zero(application_commitment) {
         true -> false,
         _ -> {

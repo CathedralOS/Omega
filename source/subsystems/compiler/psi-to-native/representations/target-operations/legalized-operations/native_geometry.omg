@@ -110,7 +110,6 @@ public machine find_catalog_key(
     target: CatalogSliceKey
 ) -> CatalogLookup
     requires len <= keys.length
-    terminates?
 {
     transition len == 0u64 {
         true -> CatalogLookup { found: false, index: 0u64 },
@@ -121,7 +120,7 @@ public machine find_catalog_key(
                         true -> CatalogLookup { found: true, index: 0u64 },
                         _ -> CatalogLookup { found: false, index: 0u64 }
                     },
-                _ -> search(keys, 0u64, len, target)
+                _ -> search(keys, 0u64, len, target, len)
             }
         }
     }
@@ -130,12 +129,13 @@ public machine find_catalog_key(
         keys: @[CatalogSliceKey],
         lo: u64,
         hi: u64,
-        target: CatalogSliceKey
+        target: CatalogSliceKey,
+        remaining: u64
     ) -> CatalogLookup
         requires lo <= hi && hi <= keys.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let k: CatalogSliceKey = keys[mid];
@@ -143,8 +143,8 @@ public machine find_catalog_key(
                     true -> CatalogLookup { found: true, index: mid },
                     _ -> {
                         transition catalog_key_lt(k, target) {
-                            true -> search(keys, mid + 1u64, hi, target),
-                            _ -> search(keys, lo, mid, target)
+                            true -> search(keys, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(keys, lo, mid, target, remaining - 1u64)
                         }
                     }
                 }
@@ -171,7 +171,6 @@ public machine sort_structural_producers(
     len: u64
 )
     requires len <= rows.length
-    terminates?
 {
     transition len <= 1u64 {
         true -> done(),
@@ -192,7 +191,7 @@ public machine sort_structural_producers(
         i: u64
     ) -> bool
         requires len <= rows.length && i >= 1u64 && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -211,7 +210,7 @@ public machine sort_structural_producers(
         i: u64
     )
         requires len <= rows.length && i >= 1u64 && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -229,7 +228,7 @@ public machine sort_structural_producers(
         key: StructuralProducer
     )
         requires j < rows.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -258,9 +257,8 @@ public machine find_structural_producers_range(
     place_id: u64
 ) -> ProducerRange
     requires len <= rows.length
-    terminates?
 {
-    let first: u64 = lower_bound(rows, 0u64, len, place_id);
+    let first: u64 = lower_bound(rows, 0u64, len, place_id, len);
     transition first > len {
         true -> ProducerRange { start: 0u64, len: 0u64 },
         _ -> {
@@ -273,17 +271,18 @@ public machine find_structural_producers_range(
         rows: @[StructuralProducer],
         lo: u64,
         hi: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi && hi <= rows.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 transition rows[mid].place_id < target {
-                    true -> lower_bound(rows, mid + 1u64, hi, target),
-                    _ -> lower_bound(rows, lo, mid, target)
+                    true -> lower_bound(rows, mid + 1u64, hi, target, remaining - 1u64),
+                    _ -> lower_bound(rows, lo, mid, target, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -298,7 +297,7 @@ public machine find_structural_producers_range(
         acc: u64
     ) -> u64
         requires len <= rows.length && i <= len && acc <= i
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {

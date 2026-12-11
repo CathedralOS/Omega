@@ -125,9 +125,7 @@ public machine owned_indirect_pointer_valid(
 public machine runtime_indices_match(
     indices: @[RuntimeIndexOperand],
     elements: @[RuntimeElement]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition indices.length != elements.length {
         true -> false,
         _ -> scan(indices, elements, 0u64)
@@ -139,7 +137,7 @@ public machine runtime_indices_match(
         i: u64
     ) -> bool
         requires i <= indices.length && indices.length == elements.length
-        terminates?
+        terminates by indices.length - i
     {
         transition i < indices.length {
             true -> {
@@ -165,49 +163,39 @@ public data MulU64Res [copy] {
 public machine checked_mul_u64(
     a: u64,
     b: u64
-) -> MulU64Res
-    terminates?
-{
-    loop (a, b, 0u64)
+) -> MulU64Res {
+    loop (a, b, 0u64, 64u64)
 
     machine loop(
         cur_a: u64,
         cur_b: u64,
-        acc: u64
+        acc: u64,
+        remaining: u64
     ) -> MulU64Res
-        terminates?
+        terminates by remaining
     {
-        transition cur_b == 0u64 {
+        transition cur_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: acc },
             _ -> {
                 let odd: bool = (cur_b & 1u64) != 0u64;
-                transition odd {
-                    true -> {
-                        transition cur_a > 18446744073709551615u64 - acc {
-                            true -> MulU64Res { ok: false, value: 0u64 },
-                            _ -> step_next(cur_a, cur_b, acc + cur_a)
-                        }
-                    },
-                    _ -> step_next(cur_a, cur_b, acc)
-                }
-            }
-        }
-    }
-
-    machine step_next(
-        cur_a: u64,
-        cur_b: u64,
-        next_acc: u64
-    ) -> MulU64Res
-        terminates?
-    {
-        let next_b: u64 = cur_b >> 1u64;
-        transition next_b == 0u64 {
-            true -> MulU64Res { ok: true, value: next_acc },
-            _ -> {
-                transition cur_a > 9223372036854775807u64 {
+                transition odd && cur_a > 18446744073709551615u64 - acc {
                     true -> MulU64Res { ok: false, value: 0u64 },
-                    _ -> loop (cur_a + cur_a, next_b, next_acc)
+                    _ -> {
+                        let next_acc: u64 = match odd {
+                            true -> acc + cur_a,
+                            _ -> acc
+                        };
+                        let next_b: u64 = cur_b >> 1u64;
+                        transition next_b == 0u64 {
+                            true -> MulU64Res { ok: true, value: next_acc },
+                            _ -> {
+                                transition cur_a > 9223372036854775807u64 {
+                                    true -> MulU64Res { ok: false, value: 0u64 },
+                                    _ -> loop (cur_a + cur_a, next_b, next_acc, remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -216,9 +204,7 @@ public machine checked_mul_u64(
 
 public machine runtime_reach(
     elements: @[RuntimeElement]
-) -> RuntimeReachResult
-    terminates?
-{
+) -> RuntimeReachResult {
     transition has_zero_extent(elements, 0u64) {
         true -> RuntimeReachResult { valid: true, is_empty: true, last: 0u64 },
         _ -> fold_reach(elements, 0u64, 0u64)
@@ -229,7 +215,7 @@ public machine runtime_reach(
         i: u64
     ) -> bool
         requires i <= elements.length
-        terminates?
+        terminates by elements.length - i
     {
         transition i < elements.length {
             true -> {
@@ -248,7 +234,7 @@ public machine runtime_reach(
         acc: u64
     ) -> RuntimeReachResult
         requires i <= elements.length
-        terminates?
+        terminates by elements.length - i
     {
         transition i < elements.length {
             true -> {
@@ -286,9 +272,7 @@ public machine runtime_span_within_storage(
     bytes: u64,
     elements: @[RuntimeElement],
     storage_bytes: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let reach: RuntimeReachResult = runtime_reach(elements);
     transition !reach.valid {
         true -> false,
@@ -339,9 +323,7 @@ public machine primitive_store_destination_admissible(
 public machine is_primitive_array_shape(
     root_id: u64,
     decls: @[StructuralDeclNode]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(root_id, decls, false, 0u64)
 
     machine find_decl(
@@ -350,7 +332,7 @@ public machine is_primitive_array_shape(
         i: u64
     ) -> u64
         requires i <= decls.length
-        terminates?
+        terminates by decls.length - i
     {
         transition i < decls.length {
             true -> {
@@ -370,7 +352,7 @@ public machine is_primitive_array_shape(
         steps: u64
     ) -> bool
         requires steps <= decls.length
-        terminates?
+        terminates by decls.length - steps
     {
         transition steps < decls.length {
             true -> {

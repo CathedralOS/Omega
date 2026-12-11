@@ -8,15 +8,13 @@ public trait NativeBodyPlanTests {
     machine run(
         bufs: @mutable NativeBodyPlanTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data NativeBodyPlanTestFn = machine(bufs: @mutable NativeBodyPlanTestBufs) crashes? Trap terminates?;
+public data NativeBodyPlanTestFn = machine(bufs: @mutable NativeBodyPlanTestBufs) crashes? Trap;
 
 public machine with_native_body_plan_bufs<const Test: NativeBodyPlanTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: NativeBodyPlanTestBufs;
     Test(@mutable bufs);
@@ -41,7 +39,6 @@ public machine test_native_body_plan_lifecycle(
 )
     satisfies NativeBodyPlanTests::run
     crashes? Trap
-    terminates?
 {
     let sel: |bp|::PreparedInstructionSelection = |bp|::PreparedInstructionSelection { execution_plan_digest: 888u64, selections_mask: 31u64 };
     let facts: |bp|::SemanticEmissionFacts = |bp|::SemanticEmissionFacts {
