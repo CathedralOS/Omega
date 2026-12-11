@@ -649,8 +649,9 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
             super::super::trapping_forms::append_words(&mut w, form, r);
         }
         Kind::MaterializeI64 { value } => {
-            let (buf, len) = canonical_materialization_words(r[0], integer_bits(value)?);
-            w.extend_slice(&buf[..len]);
+            let (materialization_words, word_count) =
+                canonical_materialization_words(r[0], integer_bits(value)?);
+            w.extend_slice(&materialization_words[..word_count]);
         }
         Kind::ImageAddress { .. } => {
             w.extend_slice(&[
@@ -708,7 +709,7 @@ fn bound_word(bound: u64, rd: u8) -> Result<u32, Error> {
 
 fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(), Error> {
     let real = SaturatingRealization::of_kind(kind).ok_or(Error::EncodedFormMismatch)?;
-    let (left, right, val) = (r[0], r[1], r[2]);
+    let (left, right, result_register) = (r[0], r[1], r[2]);
     if real.operand_count() == 4
         && (r[2..].iter().any(|late| r[..2].contains(late)) || r[2] == r[3])
     {
@@ -716,28 +717,28 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
     }
     match real {
         SaturatingRealization::AddU64 => w.extend_slice(&[
-            enc::rrr(0xab00_0000, val, left, right),
-            enc::rr(0xda9f_3000, val, val),
+            enc::rrr(0xab00_0000, result_register, left, right),
+            enc::rr(0xda9f_3000, result_register, result_register),
         ]),
         SaturatingRealization::SubtractUnsigned => w.extend_slice(&[
-            enc::rrr(0xeb00_0000, val, left, right),
-            enc::rr(0x9a9f_2000, val, val),
+            enc::rrr(0xeb00_0000, result_register, left, right),
+            enc::rr(0x9a9f_2000, result_register, result_register),
         ]),
         SaturatingRealization::DivideUnsigned => {
-            w.push(enc::rrr(0x9ac0_0800, val, left, right));
+            w.push(enc::rrr(0x9ac0_0800, result_register, left, right));
         }
         SaturatingRealization::Remainder { signed } => {
-            if val == left || val == right {
+            if result_register == left || result_register == right {
                 return Err(Error::EncodedFormMismatch);
             }
             w.extend_slice(&[
                 enc::rrr(
                     if signed { 0x9ac0_0c00 } else { 0x9ac0_0800 },
-                    val,
+                    result_register,
                     left,
                     right,
                 ),
-                enc::msub(val, val, right, left),
+                enc::msub(result_register, result_register, right, left),
             ]);
         }
         SaturatingRealization::ClampNarrow { operation, .. } => {
@@ -749,7 +750,7 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
                 selected_instructions::SaturatingOperation::Multiply => 0x9b00_7c00,
                 selected_instructions::SaturatingOperation::Remainder => unreachable!(),
             };
-            w.push(enc::rrr(op, val, left, right));
+            w.push(enc::rrr(op, result_register, left, right));
             for (i, bound) in real.clamp_bounds().into_iter().enumerate() {
                 let cond = if i == 0 {
                     real.upper_condition() as u8
@@ -758,8 +759,8 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
                 };
                 w.extend_slice(&[
                     bound_word(bound, s)?,
-                    enc::cmp_reg(val, s),
-                    enc::csel(val, s, val, cond),
+                    enc::cmp_reg(result_register, s),
+                    enc::csel(result_register, s, result_register, cond),
                 ]);
             }
         }
@@ -767,20 +768,20 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
             let s = r[3];
             w.extend_slice(&[
                 enc::rrr(0x9b40_7c00, s, left, right),
-                enc::rrr(0x9b00_7c00, val, left, right),
-                0xeb80_fc1f | (u32::from(val) << 16) | (u32::from(s) << 5),
+                enc::rrr(0x9b00_7c00, result_register, left, right),
+                0xeb80_fc1f | (u32::from(result_register) << 16) | (u32::from(s) << 5),
                 enc::rr(0x937f_fc00, s, s),
                 enc::rr(0xd240_f800, s, s),
-                enc::csel(val, s, val, enc::NE),
+                enc::csel(result_register, s, result_register, enc::NE),
             ]);
         }
         SaturatingRealization::MultiplyU64 => {
             let s = r[3];
             w.extend_slice(&[
                 enc::rrr(0x9bc0_7c00, s, left, right),
-                enc::rrr(0x9b00_7c00, val, left, right),
+                enc::rrr(0x9b00_7c00, result_register, left, right),
                 enc::cmp_imm(true, s, 0),
-                enc::rr(0xda9f_0000, val, val),
+                enc::rr(0xda9f_0000, result_register, result_register),
             ]);
         }
         SaturatingRealization::OverflowI64 { subtract } => {
@@ -790,22 +791,22 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
                 enc::rr(0xd240_f800, s, s),
                 enc::rrr(
                     if subtract { 0xeb00_0000 } else { 0xab00_0000 },
-                    val,
+                    result_register,
                     left,
                     right,
                 ),
-                enc::csel(val, s, val, enc::VS),
+                enc::csel(result_register, s, result_register, enc::VS),
             ]);
         }
         SaturatingRealization::DivideI64 => {
             let s = r[3];
             w.extend_slice(&[
-                enc::rrr(0x9ac0_0c00, val, left, right),
+                enc::rrr(0x9ac0_0c00, result_register, left, right),
                 bound_word(i64::MIN as u64, s)?,
-                enc::cmp_reg(val, s),
+                enc::cmp_reg(result_register, s),
                 0xba41_0800 | (u32::from(right) << 5),
                 bound_word(i64::MAX as u64, s)?,
-                enc::csel(val, s, val, enc::EQ),
+                enc::csel(result_register, s, result_register, enc::EQ),
             ]);
         }
     }
