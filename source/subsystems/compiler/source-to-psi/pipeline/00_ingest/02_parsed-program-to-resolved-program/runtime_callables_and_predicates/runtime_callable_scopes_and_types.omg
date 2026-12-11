@@ -1,0 +1,430 @@
+// Stage 02 runtime callable scope binding and enclosing type-parameter inheritance.
+// Mirrors runtime_callable_scopes.rs and runtime_callable_types.rs in 02_syntax-trees-to-symbol-resolved-trees.
+
+public const CALLABLE_SCOPE_ABSENT: u32 = 4294967295u32;
+
+public const SCOPE_BIND_OK: u32 = 0u32;
+public const SCOPE_BIND_LOST_SCOPE_OWNER: u32 = 1u32;
+public const SCOPE_BIND_OWNER_MISSING_SYMBOL: u32 = 2u32;
+public const SCOPE_BIND_ALREADY_BOUND: u32 = 3u32;
+
+public const OWNER_WALK_OK: u32 = 0u32;
+public const OWNER_WALK_CYCLE: u32 = 1u32;
+public const OWNER_WALK_MISSING_OWNER: u32 = 2u32;
+public const OWNER_WALK_LOST_SCOPE: u32 = 3u32;
+
+public const DECL_KIND_ROOT: u32 = 0u32;
+public const DECL_KIND_CALLABLE_CONTRACT: u32 = 1u32;
+public const DECL_KIND_MACHINE: u32 = 2u32;
+public const DECL_KIND_DATA: u32 = 3u32;
+public const DECL_KIND_TYPE_ALIAS: u32 = 4u32;
+public const DECL_KIND_DOMAIN: u32 = 5u32;
+public const DECL_KIND_TRAIT: u32 = 6u32;
+public const DECL_KIND_CONFORMANCE: u32 = 7u32;
+public const DECL_KIND_MATHEMATICAL: u32 = 8u32;
+public const DECL_KIND_PROPOSITION: u32 = 9u32;
+public const DECL_KIND_MEASURE: u32 = 10u32;
+public const DECL_KIND_TRAIT_STATE: u32 = 11u32;
+public const DECL_KIND_PARAMETER_CONTRACT: u32 = 12u32;
+public const DECL_KIND_STATE_OR_PARAM_PASSTHROUGH: u32 = 13u32;
+public const DECL_KIND_UNKNOWN: u32 = 14u32;
+
+public data CallableScopeRow [copy] {
+    parent_scope_index: u32;
+    has_owner: bool;
+    owner_symbol: u32;
+}
+
+public data PendingContractScopeRow [copy] {
+    contract_index: u32;
+    scope_index: u32;
+}
+
+public data RuntimeCallableContractRow [copy] {
+    signature_symbol: u32;
+    lexical_owner_symbol: u32;
+    own_parameter_start: u32;
+    own_parameter_count: u32;
+    opened_parameter_start: u32;
+    opened_parameter_count: u32;
+}
+
+// Indexed by dense symbol ordinal for O(1) dispatch by `declaration_kind`.
+public data DeclarationScopeNode [copy] {
+    declaration_kind: u32;
+    parent_symbol: u32;
+    attached_data_symbol: u32;
+    parameter_start: u32;
+    parameter_count: u32;
+    contract_index: u32;
+}
+
+public data ScopeBindResult [copy] {
+    status: u32;
+    failing_contract_index: u32;
+    bound_count: u32;
+}
+
+public data OwnerParameterWalkResult [copy] {
+    status: u32;
+    collected_parameter_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Mirrors runtime_callable_scopes.rs::RuntimeCallableScopes::bind_program.
+public machine bind_runtime_callable_scopes(
+    scopes: @[CallableScopeRow],
+    pending: @[PendingContractScopeRow],
+    contracts: @mutable [RuntimeCallableContractRow]
+) -> ScopeBindResult
+    terminates?
+{
+    bind_loop(scopes, pending, 0u64, contracts, 0u64)
+
+    machine bind_loop(
+        scope_table: @[CallableScopeRow],
+        pending_table: @[PendingContractScopeRow],
+        pending_index: u64,
+        contract_table: @mutable [RuntimeCallableContractRow],
+        bound_count: u64
+    ) -> ScopeBindResult
+        terminates?
+    {
+        transition pending_index >= pending_table.length {
+            true -> ScopeBindResult {
+                    status: SCOPE_BIND_OK,
+                    failing_contract_index: CALLABLE_SCOPE_ABSENT,
+                    bound_count: clamp_u64_to_u32(bound_count)
+                },
+            false -> {
+                let entry: PendingContractScopeRow = pending_table[pending_index];
+                let scope_slot: u64 = entry.scope_index as u64;
+                let contract_slot: u64 = entry.contract_index as u64;
+                transition scope_slot >= scope_table.length || !scope_table[scope_slot].has_owner {
+                    true -> ScopeBindResult {
+                            status: SCOPE_BIND_LOST_SCOPE_OWNER,
+                            failing_contract_index: entry.contract_index,
+                            bound_count: 0u32
+                        },
+                    false -> {
+                        let owner_symbol: u32 = scope_table[scope_slot].owner_symbol;
+                        transition owner_symbol == CALLABLE_SCOPE_ABSENT {
+                            true -> ScopeBindResult {
+                                    status: SCOPE_BIND_OWNER_MISSING_SYMBOL,
+                                    failing_contract_index: entry.contract_index,
+                                    bound_count: 0u32
+                                },
+                            false -> {
+                                transition contract_slot >= contract_table.length {
+                                    true ->
+                                        ScopeBindResult {
+                                            status: SCOPE_BIND_LOST_SCOPE_OWNER,
+                                            failing_contract_index: entry.contract_index,
+                                            bound_count: 0u32
+                                        },
+                                    false -> {
+                                        let existing: RuntimeCallableContractRow = contract_table[contract_slot];
+                                        transition existing.lexical_owner_symbol != CALLABLE_SCOPE_ABSENT {
+                                            true ->
+                                                ScopeBindResult {
+                                                    status: SCOPE_BIND_ALREADY_BOUND,
+                                                    failing_contract_index: entry.contract_index,
+                                                    bound_count: 0u32
+                                                },
+                                            false -> {
+                                                contract_table[contract_slot] = RuntimeCallableContractRow {
+                                                    signature_symbol: existing.signature_symbol,
+                                                    lexical_owner_symbol: owner_symbol,
+                                                    own_parameter_start: existing.own_parameter_start,
+                                                    own_parameter_count: existing.own_parameter_count,
+                                                    opened_parameter_start: existing.opened_parameter_start,
+                                                    opened_parameter_count: existing.opened_parameter_count
+                                                };
+                                                bind_loop(scope_table, pending_table, pending_index +% 1u64, contract_table, bound_count +% 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_unique_parameters(
+    source_parameters: @[u32],
+    source_index: u64,
+    source_end: u64,
+    output_parameters: @mutable [u32],
+    output_count: u64
+) -> u64
+    terminates?
+{
+    transition source_index >= source_end || source_index >= source_parameters.length {
+        true -> output_count,
+        false -> {
+            let candidate: u32 = source_parameters[source_index];
+            let already_present: bool = contains_parameter(output_parameters, 0u64, output_count, candidate);
+            let next_count: u64 = match !already_present && output_count < output_parameters.length {
+                true -> {
+                    output_parameters[output_count] = candidate;
+                    output_count +% 1u64
+                },
+                false -> output_count
+            };
+            append_unique_parameters(source_parameters, source_index +% 1u64, source_end, output_parameters, next_count)
+        }
+    }
+
+    machine contains_parameter(
+        table: @[u32],
+        scan_index: u64,
+        scan_end: u64,
+        target: u32
+    ) -> bool
+        terminates?
+    {
+        transition scan_index >= scan_end || scan_index >= table.length {
+            true -> false,
+            false -> {
+                transition table[scan_index] == target {
+                    true -> true,
+                    false -> contains_parameter(table, scan_index +% 1u64, scan_end, target)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors runtime_callable_types.rs::callable_parameters + owner_parameters using
+// O(1) declaration-kind dispatch and a dense visited bitmap for cycle detection.
+public machine collect_callable_inherited_parameters(
+    contracts: @[RuntimeCallableContractRow],
+    target_contract_index: u32,
+    declarations: @[DeclarationScopeNode],
+    parameter_pool: @[u32],
+    visited_bitmap: @mutable [u64],
+    output_parameters: @mutable [u32]
+) -> OwnerParameterWalkResult
+    terminates?
+{
+    let contract_slot: u64 = target_contract_index as u64;
+    transition contract_slot >= contracts.length {
+        true -> OwnerParameterWalkResult {
+                status: OWNER_WALK_MISSING_OWNER,
+                collected_parameter_count: 0u32
+            },
+        false -> {
+            clear_bitmap(visited_bitmap, 0u64);
+            let contract: RuntimeCallableContractRow = contracts[contract_slot];
+            let opened_start: u64 = contract.opened_parameter_start as u64;
+            let opened_end: u64 = opened_start +% (contract.opened_parameter_count as u64);
+            let initial_count: u64 = append_unique_parameters(parameter_pool, opened_start, opened_end, output_parameters, 0u64);
+            walk_owners(contracts, declarations, parameter_pool, contract.lexical_owner_symbol, visited_bitmap, output_parameters, initial_count)
+        }
+    }
+
+    machine clear_bitmap(
+        bitmap: @mutable [u64],
+        word_index: u64
+    )
+        terminates?
+    {
+        transition word_index >= bitmap.length {
+            true -> {
+            },
+            false -> {
+                bitmap[word_index] = 0u64;
+                clear_bitmap(bitmap, word_index +% 1u64)
+            }
+        }
+    }
+
+    machine walk_owners(
+        contract_table: @[RuntimeCallableContractRow],
+        declaration_table: @[DeclarationScopeNode],
+        pool: @[u32],
+        owner_symbol: u32,
+        visited: @mutable [u64],
+        output: @mutable [u32],
+        collected_count: u64
+    ) -> OwnerParameterWalkResult
+        terminates?
+    {
+        transition owner_symbol == CALLABLE_SCOPE_ABSENT {
+            true -> OwnerParameterWalkResult {
+                    status: OWNER_WALK_MISSING_OWNER,
+                    collected_parameter_count: 0u32
+                },
+            false -> {
+                let owner_slot: u64 = owner_symbol as u64;
+                transition owner_slot >= declaration_table.length {
+                    true -> OwnerParameterWalkResult {
+                            status: OWNER_WALK_LOST_SCOPE,
+                            collected_parameter_count: 0u32
+                        },
+                    false -> {
+                        let node: DeclarationScopeNode = declaration_table[owner_slot];
+                        transition node.declaration_kind == DECL_KIND_ROOT {
+                            true -> OwnerParameterWalkResult {
+                                    status: OWNER_WALK_OK,
+                                    collected_parameter_count: clamp_u64_to_u32(collected_count)
+                                },
+                            false -> {
+                                let word_index: u64 = owner_slot >> 6u64;
+                                let bit_mask: u64 = 1u64 << (owner_slot & 63u64);
+                                let is_cycle: bool = match word_index >= visited.length {
+                                    true -> false,
+                                    false -> (visited[word_index] & bit_mask) != 0u64
+                                };
+                                transition is_cycle {
+                                    true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
+                                    false -> {
+                                        match word_index < visited.length {
+                                            true -> {
+                                                visited[word_index] = visited[word_index] | bit_mask;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        transition node.declaration_kind == DECL_KIND_CALLABLE_CONTRACT {
+                                            true -> {
+                                                let enclosing_slot: u64 = node.contract_index as u64;
+                                                transition enclosing_slot >= contract_table.length {
+                                                    true -> OwnerParameterWalkResult {
+                                                            status: OWNER_WALK_LOST_SCOPE,
+                                                            collected_parameter_count: 0u32
+                                                        },
+                                                    false -> {
+                                                        let enclosing: RuntimeCallableContractRow = contract_table[enclosing_slot];
+                                                        let own_start: u64 = enclosing.own_parameter_start as u64;
+                                                        let own_end: u64 = own_start +% (enclosing.own_parameter_count as u64);
+                                                        let after_own: u64 = append_unique_parameters(pool, own_start, own_end, output, collected_count);
+                                                        let open_start: u64 = enclosing.opened_parameter_start as u64;
+                                                        let open_end: u64 = open_start +% (enclosing.opened_parameter_count as u64);
+                                                        let after_open: u64 = append_unique_parameters(pool, open_start, open_end, output, after_own);
+                                                        walk_owners(
+                                                            contract_table,
+                                                            declaration_table,
+                                                            pool,
+                                                            enclosing.lexical_owner_symbol,
+                                                            visited,
+                                                            output,
+                                                            after_open
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition node.declaration_kind == DECL_KIND_MACHINE {
+                                                    true -> {
+                                                        let own_start: u64 = node.parameter_start as u64;
+                                                        let own_end: u64 = own_start +% (node.parameter_count as u64);
+                                                        let after_machine: u64 = append_unique_parameters(pool, own_start, own_end, output, collected_count);
+                                                        let attached_slot: u64 = node.attached_data_symbol as u64;
+                                                        let final_count: u64 = match node.attached_data_symbol != CALLABLE_SCOPE_ABSENT && attached_slot < declaration_table.length {
+                                                            true -> {
+                                                                let data_node: DeclarationScopeNode = declaration_table[attached_slot];
+                                                                let data_start: u64 = data_node.parameter_start as u64;
+                                                                let data_end: u64 = data_start +% (data_node.parameter_count as u64);
+                                                                append_unique_parameters(pool, data_start, data_end, output, after_machine)
+                                                            },
+                                                            false -> after_machine
+                                                        };
+                                                        OwnerParameterWalkResult {
+                                                            status: OWNER_WALK_OK,
+                                                            collected_parameter_count: clamp_u64_to_u32(final_count)
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let is_terminal_declaration: bool = node.declaration_kind == DECL_KIND_DATA || node.declaration_kind == DECL_KIND_TYPE_ALIAS
+                                                            || node.declaration_kind == DECL_KIND_DOMAIN || node.declaration_kind == DECL_KIND_TRAIT
+                                                            || node.declaration_kind == DECL_KIND_CONFORMANCE || node.declaration_kind == DECL_KIND_MATHEMATICAL
+                                                            || node.declaration_kind == DECL_KIND_PROPOSITION;
+                                                        transition is_terminal_declaration {
+                                                            true -> {
+                                                                let own_start: u64 = node.parameter_start as u64;
+                                                                let own_end: u64 = own_start +% (node.parameter_count as u64);
+                                                                let final_count: u64 = append_unique_parameters(
+                                                                    pool,
+                                                                    own_start,
+                                                                    own_end,
+                                                                    output,
+                                                                    collected_count
+                                                                );
+                                                                OwnerParameterWalkResult {
+                                                                    status: OWNER_WALK_OK,
+                                                                    collected_parameter_count: clamp_u64_to_u32(final_count)
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                transition node.declaration_kind == DECL_KIND_MEASURE {
+                                                                    true ->
+                                                                        OwnerParameterWalkResult {
+                                                                            status: OWNER_WALK_OK,
+                                                                            collected_parameter_count: clamp_u64_to_u32(collected_count)
+                                                                        },
+                                                                    false -> {
+                                                                        let is_climbing_scope: bool = node.declaration_kind == DECL_KIND_TRAIT_STATE
+                                                                            || node.declaration_kind == DECL_KIND_PARAMETER_CONTRACT || node.declaration_kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH;
+                                                                        transition !is_climbing_scope {
+                                                                            true ->
+                                                                                OwnerParameterWalkResult {
+                                                                                    status: OWNER_WALK_LOST_SCOPE,
+                                                                                    collected_parameter_count: 0u32
+                                                                                },
+                                                                            false -> {
+                                                                                let next_count: u64 = match node.declaration_kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH {
+                                                                                    true -> collected_count,
+                                                                                    false -> {
+                                                                                        let own_start: u64 = node.parameter_start as u64;
+                                                                                        let own_end: u64 = own_start +% (node.parameter_count as u64);
+                                                                                        append_unique_parameters(
+                                                                                            pool,
+                                                                                            own_start,
+                                                                                            own_end,
+                                                                                            output,
+                                                                                            collected_count
+                                                                                        )
+                                                                                    }
+                                                                                };
+                                                                                walk_owners(
+                                                                                    contract_table,
+                                                                                    declaration_table,
+                                                                                    pool,
+                                                                                    node.parent_symbol,
+                                                                                    visited,
+                                                                                    output,
+                                                                                    next_count
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use runtime_callables_and_predicates_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_runtime_callables_and_predicates" };
+    _ = builder.tests.group::<|runtime_callables_and_predicates_test|::Stage02RuntimeCallablesAndPredicatesTests::run>();
+}
