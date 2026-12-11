@@ -1,0 +1,378 @@
+// x86-64 RFLAGS environment, descriptor-table (GDTR/segment) wire state,
+// host processor-state sorted register/MSR/port tables, and compiler-evaluation
+// supply admission guards.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs`.
+// RFLAGS masks (`TerminalX86FlagsEnvironment`).
+public const RFLAGS_ALWAYS_ONE_BIT: u64 = 2u64;
+public const RFLAGS_ALLOWED_MASK: u64 = 4161495u64; // 0x3f7fd7
+public const RFLAGS_SNAPSHOT_CLEAR_MASK: u64 = 196608u64; // (1 << 16) | (1 << 17)
+public const RFLAGS_ARITHMETIC_MASK: u64 = 2261u64; // 0x8d5
+public const RFLAGS_INTERRUPT_FLAG_BIT: u64 = 512u64; // 0x200
+
+// Target applicability kinds (`RegisterTargetApplicability`).
+public const TARGET_X86_64: u8 = 0u8;
+public const TARGET_AARCH64: u8 = 1u8;
+
+// Segment register selectors (`terminal_psi::SegmentRegister`).
+public const SEGMENT_CODE: u8 = 0u8;
+public const SEGMENT_DATA: u8 = 1u8;
+public const SEGMENT_EXTRA: u8 = 2u8;
+public const SEGMENT_STACK: u8 = 3u8;
+public const SEGMENT_FS: u8 = 4u8;
+public const SEGMENT_GS: u8 = 5u8;
+
+// Status codes for x86 flags, processor state, and supply admission.
+public const STATE_OK: u8 = 0u8;
+public const STATE_ERR_RESERVED_RFLAGS_BITS: u8 = 1u8;
+public const STATE_ERR_RFLAGS_VIA_SEPARATE_ENV: u8 = 2u8;
+public const STATE_ERR_TARGET_MISMATCH: u8 = 3u8;
+public const STATE_ERR_REQUIRES_X86_64: u8 = 4u8;
+public const STATE_ERR_TABLE_FULL: u8 = 5u8;
+public const STATE_ERR_SUPPLY_MISMATCH: u8 = 6u8;
+public const STATE_ERR_SCALAR_MISMATCH: u8 = 7u8;
+public const STATE_ERR_COMPONENT_CONFLICT: u8 = 8u8;
+
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data X86FlagsAdmitResult [copy] {
+    status: u8;
+    rflags: u64;
+}
+
+public data DescriptorTableState [copy] {
+    gdtr_limit: u16;
+    gdtr_base: u64;
+    task_register: u16;
+    code_segment: u16;
+    data_segment: u16;
+    extra_segment: u16;
+    stack_segment: u16;
+    fs_segment: u16;
+    gs_segment: u16;
+}
+
+public data SortedRegisterEntry [copy] {
+    register_key: u32;
+    register_value: u64;
+}
+
+public data SortedRegisterLookup [copy] {
+    found: bool;
+    register_value: u64;
+}
+
+public data SortedRegisterInsertResult [copy] {
+    status: u8;
+    new_length: u64;
+}
+
+public data CompilerEvaluationSupplyCheck [copy] {
+    has_entry: bool;
+    code_identity_matches: bool;
+    providers_match: bool;
+    target_machines_match: bool;
+    target_layouts_match: bool;
+    all_supplies_checked_providers: bool;
+    has_native_code_layouts: bool;
+    has_x86_flags: bool;
+    has_memory_ordering: bool;
+    has_processor_state: bool;
+    has_scalars: bool;
+    scalars_match: bool;
+}
+
+// Mirrors `TerminalX86FlagsEnvironment::new`: bit 1 must be set and no reserved
+// bits outside `0x3f7fd7` may be set.
+public machine admit_x86_flags_environment(
+    rflags: u64
+) -> X86FlagsAdmitResult
+    reaches none
+{
+    let reserved_mask: u64 = U64_MAXIMUM ^ RFLAGS_ALLOWED_MASK;
+    match (rflags & RFLAGS_ALWAYS_ONE_BIT) == 0u64 || (rflags & reserved_mask) != 0u64 {
+        true -> X86FlagsAdmitResult { status: STATE_ERR_RESERVED_RFLAGS_BITS, rflags: 0u64 },
+        false -> X86FlagsAdmitResult { status: STATE_OK, rflags: rflags }
+    }
+}
+
+// Mirrors `TerminalX86FlagsEnvironment::snapshot`: clears RF (bit 16) and VM (bit 17).
+public machine snapshot_x86_flags(
+    rflags: u64
+) -> u64
+    reaches none
+{
+    rflags & (U64_MAXIMUM ^ RFLAGS_SNAPSHOT_CLEAR_MASK)
+}
+
+// Mirrors `TerminalX86FlagsEnvironment::restore_arithmetic_bits`: updates mask `0x8d5`.
+public machine restore_x86_arithmetic_bits(
+    current_rflags: u64,
+    arithmetic_image: u64
+) -> u64
+    reaches none
+{
+    (current_rflags & (U64_MAXIMUM ^ RFLAGS_ARITHMETIC_MASK)) | (arithmetic_image & RFLAGS_ARITHMETIC_MASK)
+}
+
+// Mirrors `TerminalX86FlagsEnvironment::{interrupts_enabled, set_interrupt_flag}`.
+public machine x86_interrupts_enabled(
+    rflags: u64
+) -> bool
+    reaches none
+{
+    (rflags & RFLAGS_INTERRUPT_FLAG_BIT) != 0u64
+}
+
+public machine set_x86_interrupt_flag(
+    rflags: u64,
+    enabled: bool
+) -> u64
+    reaches none
+{
+    match enabled {
+        true -> rflags | RFLAGS_INTERRUPT_FLAG_BIT,
+        false -> rflags & (U64_MAXIMUM ^ RFLAGS_INTERRUPT_FLAG_BIT)
+    }
+}
+
+// Mirrors `TerminalDescriptorTableState::segment_selector`.
+public machine read_segment_selector(
+    state: DescriptorTableState,
+    segment_register: u8
+) -> u16
+    reaches none
+{
+    match segment_register == SEGMENT_CODE {
+        true -> state.code_segment,
+        false ->
+            match segment_register == SEGMENT_DATA {
+                true -> state.data_segment,
+                false ->
+                    match segment_register == SEGMENT_EXTRA {
+                        true -> state.extra_segment,
+                        false ->
+                            match segment_register == SEGMENT_STACK {
+                                true -> state.stack_segment,
+                                false ->
+                                    match segment_register == SEGMENT_FS {
+                                        true -> state.fs_segment,
+                                        false -> state.gs_segment
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `TerminalDescriptorTableState::gdtr_bytes`: 2-byte limit + 8-byte base.
+public machine encode_gdtr_bytes(
+    gdtr_limit: u16,
+    gdtr_base: u64,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 10u64
+    reaches none
+{
+    output_buffer[0u64] = (gdtr_limit & 255u16) as u8;
+    output_buffer[1u64] = ((gdtr_limit >> 8u16) & 255u16) as u8;
+    output_buffer[2u64] = (gdtr_base & 255u64) as u8;
+    output_buffer[3u64] = ((gdtr_base >> 8u64) & 255u64) as u8;
+    output_buffer[4u64] = ((gdtr_base >> 16u64) & 255u64) as u8;
+    output_buffer[5u64] = ((gdtr_base >> 24u64) & 255u64) as u8;
+    output_buffer[6u64] = ((gdtr_base >> 32u64) & 255u64) as u8;
+    output_buffer[7u64] = ((gdtr_base >> 40u64) & 255u64) as u8;
+    output_buffer[8u64] = ((gdtr_base >> 48u64) & 255u64) as u8;
+    output_buffer[9u64] = ((gdtr_base >> 56u64) & 255u64) as u8;
+}
+
+// Mirrors `TerminalDescriptorTableState::load_gdtr_bytes`.
+public machine decode_gdtr_bytes(
+    state: DescriptorTableState,
+    input_bytes: @[u8]
+) -> DescriptorTableState
+    requires input_bytes.length == 10u64
+    reaches none
+{
+    let limit: u16 = (input_bytes[0u64] as u16) | ((input_bytes[1u64] as u16) << 8u16);
+    let base: u64 = (input_bytes[2u64] as u64) | ((input_bytes[3u64] as u64) << 8u64) | ((input_bytes[4u64] as u64) << 16u64) | ((input_bytes[5u64] as u64) << 24u64) | ((input_bytes[6u64] as u64) << 32u64) | ((input_bytes[7u64] as u64) << 40u64) | ((input_bytes[8u64] as u64) << 48u64) | ((input_bytes[9u64] as u64) << 56u64);
+    DescriptorTableState {
+        gdtr_limit: limit,
+        gdtr_base: base,
+        task_register: state.task_register,
+        code_segment: state.code_segment,
+        data_segment: state.data_segment,
+        extra_segment: state.extra_segment,
+        stack_segment: state.stack_segment,
+        fs_segment: state.fs_segment,
+        gs_segment: state.gs_segment
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_system_register` target & RFLAGS guards.
+public machine validate_processor_system_register_install(
+    environment_target: u8,
+    register_target: u8,
+    is_rflags_register: bool
+) -> u8
+    reaches none
+{
+    match is_rflags_register {
+        true -> STATE_ERR_RFLAGS_VIA_SEPARATE_ENV,
+        false ->
+            match environment_target != register_target {
+                true -> STATE_ERR_TARGET_MISMATCH,
+                false -> STATE_OK
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment` x86-64-only feature guards
+// (descriptor tables, MSRs, port inputs, interrupt control).
+public machine validate_x86_64_processor_feature(
+    environment_target: u8
+) -> u8
+    reaches none
+{
+    match environment_target == TARGET_X86_64 {
+        true -> STATE_OK,
+        false -> STATE_ERR_REQUIRES_X86_64
+    }
+}
+
+machine lower_bound_register_key(
+    entries: @[SortedRegisterEntry],
+    active_length: u64,
+    target_key: u32,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires active_length <= entries.length
+    terminates by remaining_span
+    reaches none
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            let right_span: u64 = remaining_span - half_span;
+            match half_span < remaining_span && half_span <= U64_MAXIMUM - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < active_length && middle_index < entries.length {
+                        false -> low_index,
+                        true ->
+                            match entries[middle_index].register_key < target_key {
+                                true ->
+                                    match right_span >= 1u64 {
+                                        true -> lower_bound_register_key(entries, active_length, target_key, middle_index + 1u64, right_span - 1u64),
+                                        false -> low_index
+                                    },
+                                false -> lower_bound_register_key(entries, active_length, target_key, low_index, half_span)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_effects.rs::sorted_get`: O(log N) binary search over sorted entries.
+public machine sorted_register_get(
+    entries: @[SortedRegisterEntry],
+    active_length: u64,
+    target_key: u32
+) -> SortedRegisterLookup
+    requires active_length <= entries.length
+    reaches none
+{
+    let position: u64 = lower_bound_register_key(entries, active_length, target_key, 0u64, active_length);
+    match position < active_length {
+        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
+        true ->
+            match entries[position].register_key == target_key {
+                true -> SortedRegisterLookup {
+                        found: true,
+                        register_value: entries[position].register_value
+                    },
+                false -> SortedRegisterLookup { found: false, register_value: 0u64 }
+            }
+    }
+}
+
+// Mirrors `boundary_effects.rs::sorted_insert`: overwrites existing key or
+// inserts in sorted order within `entries[0..active_length]`.
+public machine sorted_register_insert(
+    entries: @mutable [SortedRegisterEntry],
+    active_length: u64,
+    target_key: u32,
+    new_value: u64
+) -> SortedRegisterInsertResult
+    requires active_length <= entries.length
+    reaches none
+{
+    let position: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
+    match position < active_length && entries[position].register_key == target_key {
+        true -> {
+            entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+            SortedRegisterInsertResult { status: STATE_OK, new_length: active_length }
+        },
+        false ->
+            match active_length >= entries.length || position > active_length {
+                true -> SortedRegisterInsertResult { status: STATE_ERR_TABLE_FULL, new_length: active_length },
+                false -> {
+                    shift_right(entries, position, active_length);
+                    entries[position] = SortedRegisterEntry { register_key: target_key, register_value: new_value };
+                    SortedRegisterInsertResult { status: STATE_OK, new_length: active_length + 1u64 }
+                }
+            }
+    }
+
+    machine shift_right(
+        table: @mutable [SortedRegisterEntry],
+        insert_index: u64,
+        write_index: u64
+    )
+        requires insert_index <= write_index && write_index < table.length
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {
+            },
+            true -> {
+                table[write_index] = table[write_index - 1u64];
+                shift_right(table, insert_index, write_index - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalRuntimeSupplies::require_compiler_evaluation` and `with_component_provider`.
+public machine validate_compiler_evaluation_supplies(
+    check: CompilerEvaluationSupplyCheck
+) -> u8
+    reaches none
+{
+    let supply_mismatch: bool = !check.has_entry || !check.code_identity_matches || !check.providers_match || !check.target_machines_match || !check.target_layouts_match
+        || !check.all_supplies_checked_providers || check.has_native_code_layouts || check.has_x86_flags || check.has_memory_ordering || check.has_processor_state;
+    match supply_mismatch {
+        true -> STATE_ERR_SUPPLY_MISMATCH,
+        false ->
+            match check.has_scalars && !check.scalars_match {
+                true -> STATE_ERR_SCALAR_MISMATCH,
+                false -> STATE_OK
+            }
+    }
+}
+
+public machine validate_component_provider_slot(
+    receiver_matches: bool,
+    slot_already_present: bool
+) -> u8
+    reaches none
+{
+    match !receiver_matches || slot_already_present {
+        true -> STATE_ERR_COMPONENT_CONFLICT,
+        false -> STATE_OK
+    }
+}

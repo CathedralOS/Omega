@@ -1,4 +1,5 @@
 use crash_and_loans.omg as cal;
+use processor_state_and_supplies.omg as pss;
 
 public trait InterpreterEmbeddingBoundaryEffectsTests {
     machine run()
@@ -99,4 +100,103 @@ public machine test_scalar_loan_replacement_and_byte_writeback()
     require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, |cal|::BYTE_WRITE_SCOPE_VIEW, |cal|::BYTE_WRITE_SCOPE_VIEW, 12u64) == |cal|::WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED);
     require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, |cal|::BYTE_WRITE_SCOPE_OWNER, |cal|::BYTE_WRITE_SCOPE_OWNER, 12u64) == |cal|::WRITEBACK_STATUS_OK);
     require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 8u64, |cal|::BYTE_WRITE_SCOPE_OWNER, |cal|::BYTE_WRITE_SCOPE_OWNER, 8u64) == |cal|::WRITEBACK_STATUS_METADATA_MISMATCH);
+}
+
+public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. RFLAGS validation, snapshot clearing RF/VM, arithmetic mask, and IF bit.
+    require_true(|pss|::admit_x86_flags_environment(0u64).status == |pss|::STATE_ERR_RESERVED_RFLAGS_BITS);
+    require_true(|pss|::admit_x86_flags_environment(2u64 | (1u64 << 32u64)).status == |pss|::STATE_ERR_RESERVED_RFLAGS_BITS);
+    let admitted: |pss|::X86FlagsAdmitResult = |pss|::admit_x86_flags_environment(2u64 | |pss|::RFLAGS_SNAPSHOT_CLEAR_MASK | |pss|::RFLAGS_INTERRUPT_FLAG_BIT);
+    require_true(admitted.status == |pss|::STATE_OK);
+    let snapped: u64 = |pss|::snapshot_x86_flags(admitted.rflags);
+    require_true(snapped == (2u64 | |pss|::RFLAGS_INTERRUPT_FLAG_BIT));
+    require_true(|pss|::x86_interrupts_enabled(snapped));
+    let disabled: u64 = |pss|::set_x86_interrupt_flag(snapped, false);
+    require_true(!|pss|::x86_interrupts_enabled(disabled));
+    let restored: u64 = |pss|::restore_x86_arithmetic_bits(disabled, 4095u64);
+    require_true(restored == (2u64 | |pss|::RFLAGS_ARITHMETIC_MASK));
+
+    // 2. Descriptor-table GDTR 10-byte round-trip & segment selector lookup.
+    let initial_dt: |pss|::DescriptorTableState = |pss|::DescriptorTableState {
+        gdtr_limit: 0u16,
+        gdtr_base: 0u64,
+        task_register: 40u16,
+        code_segment: 8u16,
+        data_segment: 16u16,
+        extra_segment: 24u16,
+        stack_segment: 32u16,
+        fs_segment: 48u16,
+        gs_segment: 56u16
+    };
+    require_true(|pss|::read_segment_selector(initial_dt, |pss|::SEGMENT_CODE) == 8u16);
+    require_true(|pss|::read_segment_selector(initial_dt, |pss|::SEGMENT_GS) == 56u16);
+
+    mutable gdtr_wire: [u8; 10];
+    |pss|::encode_gdtr_bytes(511u16, 1048576u64, @mutable gdtr_wire[..]);
+    let loaded_dt: |pss|::DescriptorTableState = |pss|::decode_gdtr_bytes(initial_dt, @gdtr_wire[..]);
+    require_true(loaded_dt.gdtr_limit == 511u16 && loaded_dt.gdtr_base == 1048576u64 && loaded_dt.code_segment == 8u16);
+
+    // 3. Processor-state feature guards & sorted register/MSR/port table insert + lookup.
+    require_true(|pss|::validate_processor_system_register_install(|pss|::TARGET_X86_64, |pss|::TARGET_X86_64, true) == |pss|::STATE_ERR_RFLAGS_VIA_SEPARATE_ENV);
+    require_true(|pss|::validate_processor_system_register_install(|pss|::TARGET_X86_64, |pss|::TARGET_AARCH64, false) == |pss|::STATE_ERR_TARGET_MISMATCH);
+    require_true(|pss|::validate_processor_system_register_install(|pss|::TARGET_X86_64, |pss|::TARGET_X86_64, false) == |pss|::STATE_OK);
+    require_true(|pss|::validate_x86_64_processor_feature(|pss|::TARGET_AARCH64) == |pss|::STATE_ERR_REQUIRES_X86_64);
+
+    mutable reg_table: [|pss|::SortedRegisterEntry; 4] = [
+        |pss|::SortedRegisterEntry { register_key: 0u32, register_value: 0u64 },
+        |pss|::SortedRegisterEntry { register_key: 0u32, register_value: 0u64 },
+        |pss|::SortedRegisterEntry { register_key: 0u32, register_value: 0u64 },
+        |pss|::SortedRegisterEntry { register_key: 0u32, register_value: 0u64 }
+    ];
+    let ins1: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], 0u64, 30u32, 300u64);
+    require_true(ins1.status == |pss|::STATE_OK && ins1.new_length == 1u64);
+    let ins2: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins1.new_length, 10u32, 100u64);
+    require_true(ins2.status == |pss|::STATE_OK && ins2.new_length == 2u64);
+    let ins3: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins2.new_length, 20u32, 200u64);
+    require_true(ins3.status == |pss|::STATE_OK && ins3.new_length == 3u64);
+    // Overwrite existing key 20 preserves length.
+    let ins4: |pss|::SortedRegisterInsertResult = |pss|::sorted_register_insert(@mutable reg_table[..], ins3.new_length, 20u32, 222u64);
+    require_true(ins4.status == |pss|::STATE_OK && ins4.new_length == 3u64);
+
+    let hit: |pss|::SortedRegisterLookup = |pss|::sorted_register_get(@reg_table[..], ins4.new_length, 20u32);
+    require_true(hit.found && hit.register_value == 222u64);
+    require_true(!|pss|::sorted_register_get(@reg_table[..], ins4.new_length, 99u32).found);
+
+    // 4. Compiler evaluation supplies & component provider slot guards.
+    let valid_eval: |pss|::CompilerEvaluationSupplyCheck = |pss|::CompilerEvaluationSupplyCheck {
+        has_entry: true,
+        code_identity_matches: true,
+        providers_match: true,
+        target_machines_match: true,
+        target_layouts_match: true,
+        all_supplies_checked_providers: true,
+        has_native_code_layouts: false,
+        has_x86_flags: false,
+        has_memory_ordering: false,
+        has_processor_state: false,
+        has_scalars: true,
+        scalars_match: true
+    };
+    require_true(|pss|::validate_compiler_evaluation_supplies(valid_eval) == |pss|::STATE_OK);
+    let bad_scalars: |pss|::CompilerEvaluationSupplyCheck = |pss|::CompilerEvaluationSupplyCheck {
+        has_entry: true,
+        code_identity_matches: true,
+        providers_match: true,
+        target_machines_match: true,
+        target_layouts_match: true,
+        all_supplies_checked_providers: true,
+        has_native_code_layouts: false,
+        has_x86_flags: false,
+        has_memory_ordering: false,
+        has_processor_state: false,
+        has_scalars: true,
+        scalars_match: false
+    };
+    require_true(|pss|::validate_compiler_evaluation_supplies(bad_scalars) == |pss|::STATE_ERR_SCALAR_MISMATCH);
+    require_true(|pss|::validate_component_provider_slot(true, false) == |pss|::STATE_OK);
+    require_true(|pss|::validate_component_provider_slot(true, true) == |pss|::STATE_ERR_COMPONENT_CONFLICT);
 }

@@ -697,3 +697,60 @@ impl TerminalProcessorStateEnvironment {
             .and_then(|ports| sorted_get(ports, &port))
     }
 }
+
+#[cfg(test)]
+mod processor_state_tests {
+    use super::*;
+
+    #[test]
+    fn x86_flags_and_descriptor_tables_enforce_reserved_bits_and_gdtr_encoding() {
+        assert!(TerminalX86FlagsEnvironment::new(0).is_err());
+        assert!(TerminalX86FlagsEnvironment::new(2 | (1 << 32)).is_err());
+        let mut flags = TerminalX86FlagsEnvironment::new(2 | (1 << 16) | (1 << 17) | 0x200)
+            .expect("valid RFLAGS");
+        assert_eq!(flags.snapshot(), 2 | 0x200);
+        assert!(flags.interrupts_enabled());
+        flags.set_interrupt_flag(false);
+        assert!(!flags.interrupts_enabled());
+        flags.restore_arithmetic_bits(0xfff);
+        assert_eq!(flags.snapshot(), 2 | 0x8d5);
+
+        let mut table = TerminalDescriptorTableState {
+            gdtr_limit: 0x1ff,
+            gdtr_base: 0x0010_0000,
+            code_segment: 0x08,
+            ..Default::default()
+        };
+        let wire = table.gdtr_bytes();
+        table.gdtr_limit = 0;
+        table.gdtr_base = 0;
+        table.load_gdtr_bytes(wire);
+        assert_eq!(table.gdtr_limit, 0x1ff);
+        assert_eq!(table.gdtr_base, 0x0010_0000);
+        assert_eq!(
+            table.segment_selector(terminal_psi::SegmentRegister::Code),
+            0x08
+        );
+    }
+
+    #[test]
+    fn processor_state_maintains_sorted_msrs_and_ports() {
+        let mut state = TerminalProcessorStateEnvironment::x86_64()
+            .with_model_specific_register(0xC000_0080, 0x1)
+            .unwrap()
+            .with_model_specific_register(0x1B, 0x2)
+            .unwrap()
+            .with_port_input(0x3F8, 0x41)
+            .unwrap();
+        assert_eq!(state.model_specific_register(0x1B), Some(0x2));
+        assert_eq!(state.model_specific_register(0xC000_0080), Some(0x1));
+        assert!(state.write_model_specific_register(0x1B, 0x99));
+        assert_eq!(state.model_specific_register(0x1B), Some(0x99));
+        assert_eq!(state.read_port_input(0x3F8), Some(0x41));
+        assert!(
+            TerminalProcessorStateEnvironment::aarch64()
+                .with_port_input(0x3F8, 0)
+                .is_err()
+        );
+    }
+}
