@@ -297,6 +297,7 @@ pub fn owned_storage_shape(
                 declaration.shape,
                 StructuralTypeShape::ElementView { access: None, .. }
                     | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::AtomicCell(_)
             )
     })?;
     stored_value_shape(structural_type, declarations)

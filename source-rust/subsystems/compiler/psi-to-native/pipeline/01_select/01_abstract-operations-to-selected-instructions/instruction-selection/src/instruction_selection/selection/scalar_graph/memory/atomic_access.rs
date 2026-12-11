@@ -86,12 +86,34 @@ pub(crate) fn emit(
         else {
             return Err(SelectedInstructionError::custody());
         };
+        let wide_operand = |value| {
+            builder
+                .resolve_wide(value)
+                .filter(|(_, operand_type)| *operand_type == integer)
+                .map(|(slot, _)| slot)
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "wide compare-exchange operand has no matching stack value",
+                    )
+                })
+        };
+        let expected_slot = wide_operand(expected)?;
+        let replacement_slot = wide_operand(replacement)?;
+        let mut emitter = super::super::wide_integer::WideEmitter::new(builder, row, Vec::new());
+        let expected_address = emitter.slot_addr(expected_slot)?;
+        let replacement_address = emitter.slot_addr(replacement_slot)?;
+        let expected_low = emitter.load_u64(expected_address, 0)?;
+        let expected_high = emitter.load_u64(expected_address, 8)?;
+        let replacement_low = emitter.load_u64(replacement_address, 0)?;
+        let replacement_high = emitter.load_u64(replacement_address, 8)?;
+        let observed_low = emitter.reg()?;
+        let observed_high = emitter.reg()?;
         for role in [
             SelectedMemoryAccessRole::ReadPlace,
             SelectedMemoryAccessRole::WritePlace,
         ] {
             memory_at_origin(
-                builder,
+                emitter.builder,
                 SelectedMemoryAccessOrigin::Operation(row.operation),
                 location.place,
                 *field_byte_offset,
@@ -99,19 +121,6 @@ pub(crate) fn emit(
                 role,
             )?;
         }
-        let mut emitter = super::super::wide_integer::WideEmitter::new(builder, row, Vec::new());
-        let expected_address = emitter
-            .slot_addr(selected_instructions::LocalStorageSlotId::WideScalar { value: expected })?;
-        let replacement_address =
-            emitter.slot_addr(selected_instructions::LocalStorageSlotId::WideScalar {
-                value: replacement,
-            })?;
-        let expected_low = emitter.load_u64(expected_address, 0)?;
-        let expected_high = emitter.load_u64(expected_address, 8)?;
-        let replacement_low = emitter.load_u64(replacement_address, 0)?;
-        let replacement_high = emitter.load_u64(replacement_address, 8)?;
-        let observed_low = emitter.reg()?;
-        let observed_high = emitter.reg()?;
         emitter.builder.emit(
             SelectedInstructionKind::AtomicAccess { form },
             constraint,
@@ -131,6 +140,12 @@ pub(crate) fn emit(
         let result_address = emitter.slot_addr(result_slot)?;
         emitter.store_u64(result_address, 0, observed_low)?;
         emitter.store_u64(result_address, 8, observed_high)?;
+        emitter.builder.wide_definitions.push((
+            result.value,
+            result_slot,
+            result.definition_site,
+            integer,
+        ));
         return Ok(true);
     }
     let mut registers = vec![address];

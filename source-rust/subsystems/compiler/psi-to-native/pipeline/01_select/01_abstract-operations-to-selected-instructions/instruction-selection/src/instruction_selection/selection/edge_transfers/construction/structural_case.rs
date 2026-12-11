@@ -50,7 +50,37 @@ pub(crate) fn snapshot(
     let source = case.source;
     for payload in &mut case.payloads {
         let parameter = match payload.transport {
-            SelectedCasePayloadTransport::Unused => continue,
+            SelectedCasePayloadTransport::Unused => {
+                let slot = selected_instructions::LocalStorageSlotId::WideScalar {
+                    value: payload.semantic.parameter.value,
+                };
+                if slots.iter().any(|storage| storage.id == slot) {
+                    let semantic_vocabulary::ClosedScalarType::Integer(integer) =
+                        payload.semantic.parameter.scalar_type
+                    else {
+                        return Err(invalid());
+                    };
+                    if integer.bits() != 128 || integer.is_address() {
+                        return Err(invalid());
+                    }
+                    snapshot_wide(
+                        function,
+                        psi_edge,
+                        source,
+                        place,
+                        byte_bound,
+                        payload.semantic.field_byte_offset,
+                        slot,
+                        registers,
+                        memory,
+                        next_instruction,
+                        constraints,
+                        catalog,
+                        instructions,
+                    )?;
+                }
+                continue;
+            }
             SelectedCasePayloadTransport::Unmaterialized { parameter } => parameter,
             SelectedCasePayloadTransport::Registers { .. } => return Err(invalid()),
         };
@@ -256,6 +286,178 @@ pub(crate) fn snapshot(
             argument: loaded,
             parameter,
         };
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snapshot_wide(
+    function: usize,
+    edge: semantic_vocabulary::EdgeId,
+    source: selected_instructions::SelectedCaseDispatchSource,
+    place: semantic_vocabulary::PlaceId,
+    byte_bound: u32,
+    field_offset: u32,
+    destination: selected_instructions::LocalStorageSlotId,
+    registers: &mut Vec<VirtualRegister>,
+    memory: &mut Vec<SelectedMemoryAccess>,
+    next_instruction: &mut usize,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+    instructions: &mut Vec<selected_instructions::SelectedInstruction>,
+) -> Result<(), SelectedInstructionError> {
+    let invalid = || super::super::invalid(function);
+    if field_offset % 16 != 0
+        || field_offset
+            .checked_add(16)
+            .is_none_or(|end| end > byte_bound)
+    {
+        return Err(invalid());
+    }
+    let address_key = constraints.keys.frame_address.ok_or_else(invalid)?;
+    let load_key = constraints.keys.load64.ok_or_else(invalid)?;
+    let store_key = constraints.keys.store.ok_or_else(invalid)?;
+    let register_class =
+        crate::instruction_selection::selection::constraints::row(catalog, address_key)?
+            .operands
+            .first()
+            .ok_or_else(invalid)?
+            .class;
+    let scalar_type =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?);
+    let provenance = || {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![edge],
+                ..Default::default()
+            },
+        )
+    };
+    let mut allocate_register = |instruction, byte_offset, observation| {
+        let register = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
+        registers.push(VirtualRegister {
+            id: register,
+            scalar_type,
+            class: register_class,
+            origin: if observation {
+                VirtualRegisterOrigin::StructuralObservation {
+                    instruction,
+                    place,
+                    byte_offset,
+                }
+            } else {
+                VirtualRegisterOrigin::AbiTransport {
+                    instruction,
+                    place,
+                    byte_offset,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        Ok::<_, SelectedInstructionError>(register)
+    };
+    let mut allocate_instruction = || {
+        let instruction =
+            SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
+        *next_instruction += 1;
+        Ok::<_, SelectedInstructionError>(instruction)
+    };
+    let pointer = match source {
+        selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
+            let instruction = allocate_instruction()?;
+            let register = allocate_register(instruction, 0, false)?;
+            instructions.push(
+                crate::instruction_selection::selection::constraints::instruction(
+                    instruction,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    address_key,
+                    &[register],
+                    provenance(),
+                    catalog,
+                )?,
+            );
+            memory.push(SelectedMemoryAccess {
+                instruction,
+                origin: SelectedMemoryAccessOrigin::Edge(edge),
+                place,
+                byte_offset: 0,
+                byte_count: byte_bound,
+                role: SelectedMemoryAccessRole::AddressLocal { slot },
+            });
+            register
+        }
+        selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } => pointer,
+    };
+    let address_instruction = allocate_instruction()?;
+    let payload_address = allocate_register(address_instruction, field_offset, false)?;
+    instructions.push(
+        crate::instruction_selection::selection::constraints::instruction(
+            address_instruction,
+            SelectedInstructionKind::AddressOffset {
+                byte_offset: field_offset,
+            },
+            constraints.keys.address_offset.ok_or_else(invalid)?,
+            &[pointer, payload_address],
+            provenance(),
+            catalog,
+        )?,
+    );
+    let destination_instruction = allocate_instruction()?;
+    let destination_pointer = allocate_register(destination_instruction, 0, false)?;
+    instructions.push(
+        crate::instruction_selection::selection::constraints::instruction(
+            destination_instruction,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(destination),
+                byte_offset: 0,
+            },
+            address_key,
+            &[destination_pointer],
+            provenance(),
+            catalog,
+        )?,
+    );
+    for limb_offset in [0, 8] {
+        let load_instruction = allocate_instruction()?;
+        let byte_offset = field_offset + limb_offset;
+        let limb = allocate_register(load_instruction, byte_offset, true)?;
+        instructions.push(
+            crate::instruction_selection::selection::constraints::instruction(
+                load_instruction,
+                SelectedInstructionKind::Load64 {
+                    byte_offset: limb_offset,
+                },
+                load_key,
+                &[payload_address, limb],
+                provenance(),
+                catalog,
+            )?,
+        );
+        memory.push(SelectedMemoryAccess {
+            instruction: load_instruction,
+            origin: SelectedMemoryAccessOrigin::Edge(edge),
+            place,
+            byte_offset,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::ReadPlace,
+        });
+        instructions.push(
+            crate::instruction_selection::selection::constraints::instruction(
+                allocate_instruction()?,
+                SelectedInstructionKind::Store {
+                    byte_offset: limb_offset,
+                    byte_size: 8,
+                },
+                store_key,
+                &[destination_pointer, limb],
+                provenance(),
+                catalog,
+            )?,
+        );
     }
     Ok(())
 }

@@ -1464,6 +1464,7 @@ impl Builder<'_> {
                 self.edge_work.push(
                     crate::instruction_selection::selection::edge_transfers::EdgeWork {
                         edge,
+                        wide_case_payload: false,
                         preparation: Vec::new(),
                         cleanup: Vec::new(),
                     },
