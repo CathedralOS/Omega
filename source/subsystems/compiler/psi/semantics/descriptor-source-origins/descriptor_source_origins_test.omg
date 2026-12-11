@@ -1,0 +1,192 @@
+use descriptor_source_origins.omg as dso;
+
+public trait DescriptorSourceOriginsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_read_stages_and_selected_input_ref()
+    satisfies DescriptorSourceOriginsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
+        prepared_ok: true,
+        machine_present: true,
+        snapshots_ready: true,
+        state_reachable: true,
+        value_present: true,
+        symbolic_ok: true
+    }) == |dso|::READ_STAGE_OK);
+    assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
+        prepared_ok: false,
+        machine_present: true,
+        snapshots_ready: true,
+        state_reachable: true,
+        value_present: true,
+        symbolic_ok: true
+    }) == |dso|::READ_STAGE_PREPARE_FAILED);
+    assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
+        prepared_ok: true,
+        machine_present: true,
+        snapshots_ready: true,
+        state_reachable: true,
+        value_present: false,
+        symbolic_ok: false
+    }) == |dso|::READ_STAGE_NO_VALUE);
+    assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
+        prepared_ok: true,
+        machine_present: true,
+        snapshots_ready: true,
+        state_reachable: true,
+        value_present: true,
+        symbolic_ok: false
+    }) == |dso|::READ_STAGE_UNREPRESENTABLE);
+
+    let good_steps: [bool; 3] = [false, true, true];
+    let bad_steps: [bool; 2] = [true, true];
+    let check_ok: |dso|::SelectedInputRefCheck = |dso|::SelectedInputRefCheck {
+        slot_kind: |dso|::SLOT_BORROWED_STORAGE,
+        current_is_ref: true,
+        current_access: |dso|::ACCESS_SHARED_BORROW,
+        origin_is_argument: true,
+        unique_param_found: true,
+        param_access: |dso|::ACCESS_MUTABLE_BORROW,
+        param_is_element_view: true,
+        path_starts_runtime_index: true,
+        projection_accessible: true,
+        query_is_symbolic: true,
+        selected_type_matches: true,
+        target_matches_query: true,
+        entry_storage_unchanged: true
+    };
+    let check_wrong_slot: |dso|::SelectedInputRefCheck = |dso|::SelectedInputRefCheck {
+        slot_kind: |dso|::SLOT_VIEWS,
+        current_is_ref: true,
+        current_access: |dso|::ACCESS_SHARED_BORROW,
+        origin_is_argument: true,
+        unique_param_found: true,
+        param_access: |dso|::ACCESS_MUTABLE_BORROW,
+        param_is_element_view: true,
+        path_starts_runtime_index: true,
+        projection_accessible: true,
+        query_is_symbolic: true,
+        selected_type_matches: true,
+        target_matches_query: true,
+        entry_storage_unchanged: true
+    };
+    assert_true(|dso|::can_recover_unchanged_selected_input_ref(check_ok, @good_steps[..]));
+    assert_true(!|dso|::can_recover_unchanged_selected_input_ref(check_ok, @bad_steps[..]));
+    assert_true(!|dso|::can_recover_unchanged_selected_input_ref(check_wrong_slot, @good_steps[..]));
+}
+
+public machine test_incoming_origins_export_and_substitution()
+    satisfies DescriptorSourceOriginsTests::run
+    crashes? Trap
+    terminates?
+{
+    let origins_ok: [|dso|::IncomingOriginSpec; 3] = [
+        |dso|::IncomingOriginSpec {
+            origin_kind: |dso|::ORIGIN_INCOMING_SLOT,
+            param_is_shared_byte_view: false,
+            entry_storage_unchanged: true
+        },
+        |dso|::IncomingOriginSpec {
+            origin_kind: |dso|::ORIGIN_INCOMING_CONTENTS,
+            param_is_shared_byte_view: false,
+            entry_storage_unchanged: true
+        },
+        |dso|::IncomingOriginSpec {
+            origin_kind: |dso|::ORIGIN_ARGUMENT,
+            param_is_shared_byte_view: true,
+            entry_storage_unchanged: true
+        }
+    ];
+    let origins_bad_arg: [|dso|::IncomingOriginSpec; 1] = [|dso|::IncomingOriginSpec { origin_kind: |dso|::ORIGIN_ARGUMENT, param_is_shared_byte_view: false, entry_storage_unchanged: true }];
+    assert_true(|dso|::check_unchanged_incoming_origins(|dso|::SLOT_BORROWED_STORAGE, @origins_ok[..]));
+    assert_true(!|dso|::check_unchanged_incoming_origins(|dso|::SLOT_REFERENCES, @origins_ok[..]));
+    assert_true(!|dso|::check_unchanged_incoming_origins(|dso|::SLOT_BORROWED_STORAGE, @origins_bad_arg[..]));
+
+    let template_paths: [u64; 3] = [10u64, 20u64, 30u64];
+    let slot_hit: u8 = |dso|::export_source_origin_kind(
+        |dso|::ExportOriginSpec {
+            origin_kind: |dso|::ORIGIN_INCOMING_SLOT,
+            replay_export_ok: false,
+            param_found: true,
+            template_known_complete: true,
+            slot_path_id: 20u64,
+            tip_present: false
+        },
+        @template_paths[..]
+    );
+    let slot_miss: u8 = |dso|::export_source_origin_kind(
+        |dso|::ExportOriginSpec {
+            origin_kind: |dso|::ORIGIN_INCOMING_SLOT,
+            replay_export_ok: false,
+            param_found: true,
+            template_known_complete: true,
+            slot_path_id: 99u64,
+            tip_present: false
+        },
+        @template_paths[..]
+    );
+    let slot_unknown: u8 = |dso|::export_source_origin_kind(
+        |dso|::ExportOriginSpec {
+            origin_kind: |dso|::ORIGIN_INCOMING_SLOT,
+            replay_export_ok: false,
+            param_found: true,
+            template_known_complete: false,
+            slot_path_id: 20u64,
+            tip_present: false
+        },
+        @template_paths[..]
+    );
+    let arg_export: u8 = |dso|::export_source_origin_kind(
+        |dso|::ExportOriginSpec {
+            origin_kind: |dso|::ORIGIN_ARGUMENT,
+            replay_export_ok: false,
+            param_found: true,
+            template_known_complete: false,
+            slot_path_id: 0u64,
+            tip_present: false
+        },
+        @template_paths[..]
+    );
+    assert_true(slot_hit == |dso|::EXPORT_INCOMING_SLOT);
+    assert_true(slot_miss == |dso|::EXPORT_NONE);
+    assert_true(slot_unknown == |dso|::EXPORT_NONE);
+    assert_true(arg_export == |dso|::EXPORT_PARAMETER);
+
+    assert_true(|dso|::validate_substitute_input_source(|dso|::SubstituteInputsSpec {
+        actual_arg_count: 2u64,
+        actual_content_count: 2u64,
+        callee_param_count: 2u64,
+        export_ok: true,
+        prepared_ok: true,
+        state_reachable: true
+    }));
+    assert_true(!|dso|::validate_substitute_input_source(|dso|::SubstituteInputsSpec {
+        actual_arg_count: 2u64,
+        actual_content_count: 1u64,
+        callee_param_count: 2u64,
+        export_ok: true,
+        prepared_ok: true,
+        state_reachable: true
+    }));
+}

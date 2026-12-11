@@ -89,11 +89,11 @@ impl<'a> DescriptorAnalysis<'a> {
         position: DescriptorPosition,
         location: &DescriptorLocation,
     ) -> Option<DescriptorCallOrigin> {
-        let types = self.replay.types;
-        let graph = self.replay.machine(machine.id)?;
         if self.replay.slot_kind != DescriptorSlotKind::BorrowedStorage {
             return None;
         }
+        let types = self.replay.types;
+        let graph = self.replay.machine(machine.id)?;
         let (current, access) = {
             let indexed: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> =
                 &self.replay.type_index;
@@ -210,11 +210,11 @@ impl<'a> DescriptorAnalysis<'a> {
             return stored.clone();
         }
         let result = (|| {
-            let incoming = self.storage_queries.incoming(machine)?;
             let origins = self.symbolic_source_origins(identity, position, location)?;
             if origins.is_empty() {
                 return None;
             }
+            let mut incoming = None;
             for origin in &origins {
                 let query = match origin {
                     DescriptorSourceOrigin::IncomingSlot(slot) => {
@@ -248,6 +248,10 @@ impl<'a> DescriptorAnalysis<'a> {
                     }
                     _ => return None,
                 };
+                let flow = match &incoming {
+                    Some(flow) => flow,
+                    None => incoming.insert(self.storage_queries.incoming(machine)?),
+                };
                 crate::descriptor_results::payload_versions::require_unchanged_entry_storage_with_incoming(
                     self.replay.types,
                     self.replay.machines,
@@ -255,7 +259,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     identity,
                     position,
                     &DescriptorPayloadTarget::Incoming(query),
-                    &incoming,
+                    flow,
                 )
                 .ok()?;
             }
@@ -372,7 +376,6 @@ impl<'a> DescriptorAnalysis<'a> {
         origin: &DescriptorSourceOrigin,
         stored_effects: bool,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
-        self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
         let call = machine.invocation(position, owner)?;
         let callee = self.replay.machine(if stored_effects {
@@ -381,6 +384,7 @@ impl<'a> DescriptorAnalysis<'a> {
             call.callee()?
         })?;
         let exported = self.export_source_origin(callee, origin)?;
+        self.replay.prepare_states(identity)?;
         let state = self.replay.invocation_state(identity, position, owner)?;
         self.replay.symbolic(
             machine,
@@ -396,7 +400,9 @@ impl<'a> DescriptorAnalysis<'a> {
         actuals: DescriptorActualInputs<'_>,
         origin: &DescriptorSourceOrigin,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
-        self.replay.prepare_states(identity)?;
+        if actuals.arguments.len() != actuals.argument_contents.len() {
+            return None;
+        }
         let machine = self.replay.machine(identity)?;
         let callee = self.replay.machine(callee)?;
         let parameter_count = callee
@@ -404,12 +410,11 @@ impl<'a> DescriptorAnalysis<'a> {
             .iter()
             .filter(|row| matches!(row.definition, DescriptorDefinition::Parameter { .. }))
             .count();
-        if actuals.arguments.len() != parameter_count
-            || actuals.argument_contents.len() != parameter_count
-        {
+        if actuals.arguments.len() != parameter_count {
             return None;
         }
         let exported = self.export_source_origin(callee, origin)?;
+        self.replay.prepare_states(identity)?;
         let state = self
             .replay
             .snapshots
@@ -473,11 +478,12 @@ impl<'a> DescriptorAnalysis<'a> {
             },
             DescriptorSourceOrigin::IncomingSlot(location) => {
                 let (position, _, ty) = self.replay.parameter(callee, location.root)?;
-                if !self
+                let template = self
                     .replay
                     .slot_kind
-                    .slots_indexed(&self.replay.type_index, location.root, ty)?
-                    .contains(location)
+                    .inventory_template_indexed(&self.replay.type_index, ty)?;
+                if !template.unknown_contents.is_empty()
+                    || !template.slots.iter().any(|path| path == &location.path)
                 {
                     return None;
                 }
