@@ -989,76 +989,76 @@ impl Denotation {
     pub(super) fn law(
         &mut self,
         law: CoreLaw,
-        args: &[TermHandle],
+        operands: &[TermHandle],
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let pos = if let Some(&p) = self.tables.laws.get(&law) {
-            p
+        let law_position = if let Some(&declaration_position) = self.tables.laws.get(&law) {
+            declaration_position
         } else {
             self.integer()?;
-            let p = if let Some(checked) = self.checked_core_law(law)? {
+            let declaration_position = if let Some(checked) = self.checked_core_law(law)? {
                 checked
             } else {
-                let ty = self.build_law_type(law)?;
-                let p = self.position()?;
-                self.declarations.push(Declaration::assumption(0, ty));
-                p
+                let law_type = self.build_law_type(law)?;
+                let declaration_position = self.position()?;
+                self.declarations.push(Declaration::assumption(0, law_type));
+                declaration_position
             };
-            self.tables.laws.insert(law, p);
-            p
+            self.tables.laws.insert(law, declaration_position);
+            declaration_position
         };
-        let head = self.constant(pos);
-        Ok(self.arena.apply_arguments(head, args))
+        let law_term = self.constant(law_position);
+        Ok(self.arena.apply_arguments(law_term, operands))
     }
 
     pub(super) fn parse_law_expr(
         &mut self,
-        src: &mut &[u8],
+        remaining_source: &mut &[u8],
         depth: u32,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let b = src[0];
-        *src = &src[1..];
-        Ok(match b {
-            b'0'..=b'3' => self.var(depth - 1 - u32::from(b - b'0')),
+        let expression_byte = remaining_source[0];
+        *remaining_source = &remaining_source[1..];
+        Ok(match expression_byte {
+            b'0'..=b'3' => self.var(depth - 1 - u32::from(expression_byte - b'0')),
             b'z' => {
-                let p = self.numeral_zero()?;
-                self.constant(p)
+                let zero_declaration = self.numeral_zero()?;
+                self.constant(zero_declaration)
             }
             b'#' => {
-                let neg = src[0] == b'-';
-                if neg {
-                    *src = &src[1..];
+                let is_negative = remaining_source[0] == b'-';
+                if is_negative {
+                    *remaining_source = &remaining_source[1..];
                 }
-                let mag = u128::from(src[0] - b'0');
-                *src = &src[1..];
-                self.binary_term(neg, mag)?
+                let magnitude = u128::from(remaining_source[0] - b'0');
+                *remaining_source = &remaining_source[1..];
+                self.binary_term(is_negative, magnitude)?
             }
             b'd' | b'o' | b'n' => {
-                let ctor = match b {
+                let numeral_constructor = match expression_byte {
                     b'd' => NumeralCtor::Double,
                     b'o' => NumeralCtor::Odd,
                     _ => NumeralCtor::Negate,
                 };
-                debug_assert_eq!(src[0], b'(');
-                *src = &src[1..];
-                let inner = self.parse_law_expr(src, depth)?;
-                debug_assert_eq!(src[0], b')');
-                *src = &src[1..];
-                let f = self.numeral_ctor(ctor)?;
-                let fh = self.constant(f);
-                self.app(fh, inner)
+                debug_assert_eq!(remaining_source[0], b'(');
+                *remaining_source = &remaining_source[1..];
+                let operand = self.parse_law_expr(remaining_source, depth)?;
+                debug_assert_eq!(remaining_source[0], b')');
+                *remaining_source = &remaining_source[1..];
+                let constructor_declaration = self.numeral_ctor(numeral_constructor)?;
+                let constructor_term = self.constant(constructor_declaration);
+                self.app(constructor_term, operand)
             }
             b'(' => {
-                let l = self.parse_law_expr(src, depth)?;
-                let op = src[0];
-                *src = &src[1..];
-                let r = self.parse_law_expr(src, depth)?;
-                debug_assert_eq!(src[0], b')');
-                *src = &src[1..];
-                match op {
-                    b'+' => self.binary_terms(BinaryOp::Add, l, r)?,
-                    b'-' => self.binary_terms(BinaryOp::Sub, l, r)?,
-                    b'*' => self.binary_terms(BinaryOp::Mul, l, r)?,
-                    b'/' => self.int_quot_terms(l, r)?,
+                let left_operand = self.parse_law_expr(remaining_source, depth)?;
+                let operator_byte = remaining_source[0];
+                *remaining_source = &remaining_source[1..];
+                let right_operand = self.parse_law_expr(remaining_source, depth)?;
+                debug_assert_eq!(remaining_source[0], b')');
+                *remaining_source = &remaining_source[1..];
+                match operator_byte {
+                    b'+' => self.binary_terms(BinaryOp::Add, left_operand, right_operand)?,
+                    b'-' => self.binary_terms(BinaryOp::Sub, left_operand, right_operand)?,
+                    b'*' => self.binary_terms(BinaryOp::Mul, left_operand, right_operand)?,
+                    b'/' => self.int_quot_terms(left_operand, right_operand)?,
                     _ => unreachable!("invalid law operator"),
                 }
             }

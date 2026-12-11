@@ -3,26 +3,27 @@ use super::*;
 impl Denotation {
     pub(in crate::bounded_denotation) fn carrier(
         &mut self,
-        ty: ScalarType,
+        scalar_type: ScalarType,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if ty == ScalarType::Boolean {
+        if scalar_type == ScalarType::Boolean {
             return Ok(self.two);
         }
-        if let ScalarType::IeeeFloat(format) = ty {
-            if let Some(&p) = self.tables.carriers.get(&ty) {
-                return Ok(self.constant(p));
+        if let ScalarType::IeeeFloat(format) = scalar_type {
+            if let Some(&carrier_position) = self.tables.carriers.get(&scalar_type) {
+                return Ok(self.constant(carrier_position));
             }
-            let int = self.integer_constant()?;
-            let meaning = self.meaning_carrier(format)?;
-            let body = self.sigma(int, meaning);
-            let p = self.position()?;
+            let integer_carrier = self.integer_constant()?;
+            let meaning_carrier = self.meaning_carrier(format)?;
+            let body = self.sigma(integer_carrier, meaning_carrier);
+            let carrier_position = self.position()?;
             self.declarations
                 .push(Declaration::definition(0, self.type_zero, body));
-            self.tables.carriers.insert(ty, p);
-            return Ok(self.constant(p));
+            self.tables.carriers.insert(scalar_type, carrier_position);
+            return Ok(self.constant(carrier_position));
         }
-        let p = self.interned_keyed(|s| &mut s.tables.carriers, ty, |s| Ok(s.type_zero))?;
-        Ok(self.constant(p))
+        let carrier_position =
+            self.interned_keyed(|s| &mut s.tables.carriers, scalar_type, |s| Ok(s.type_zero))?;
+        Ok(self.constant(carrier_position))
     }
 
     /// Classifies an IEEE-754 float literal into `(raw_bits, meaning_tag)` where
@@ -30,38 +31,43 @@ impl Denotation {
     pub(super) fn ieee_float_literal_parts(
         value: semantic_vocabulary::IeeeFloatValue,
     ) -> (u128, Option<Result<i128, u8>>) {
-        let (raw_bits, sign, exp_all_ones, frac_nonzero, mag) = match value {
-            semantic_vocabulary::IeeeFloatValue::Binary32(bits) => (
-                u128::from(bits),
-                (bits >> 31) != 0,
-                ((bits >> 23) & 0xff) == 0xff,
-                (bits & 0x7f_ffff) != 0,
-                u128::from(bits & 0x7fff_ffff),
-            ),
-            semantic_vocabulary::IeeeFloatValue::Binary64(bits) => (
-                u128::from(bits),
-                (bits >> 63) != 0,
-                ((bits >> 52) & 0x7ff) == 0x7ff,
-                (bits & 0xf_ffff_ffff_ffff) != 0,
-                u128::from(bits & 0x7fff_ffff_ffff_ffff),
-            ),
-        };
-        let meaning = if exp_all_ones {
-            if frac_nonzero {
+        let (raw_bits, is_negative, exponent_is_all_ones, has_nonzero_fraction, magnitude) =
+            match value {
+                semantic_vocabulary::IeeeFloatValue::Binary32(bits) => (
+                    u128::from(bits),
+                    (bits >> 31) != 0,
+                    ((bits >> 23) & 0xff) == 0xff,
+                    (bits & 0x7f_ffff) != 0,
+                    u128::from(bits & 0x7fff_ffff),
+                ),
+                semantic_vocabulary::IeeeFloatValue::Binary64(bits) => (
+                    u128::from(bits),
+                    (bits >> 63) != 0,
+                    ((bits >> 52) & 0x7ff) == 0x7ff,
+                    (bits & 0xf_ffff_ffff_ffff) != 0,
+                    u128::from(bits & 0x7fff_ffff_ffff_ffff),
+                ),
+            };
+        let meaning = if exponent_is_all_ones {
+            if has_nonzero_fraction {
                 Some(Err(0)) // NaN
-            } else if sign {
+            } else if is_negative {
                 Some(Err(1)) // NegInf
             } else {
                 Some(Err(2)) // PosInf
             }
-        } else if mag == 0 {
-            if sign {
+        } else if magnitude == 0 {
+            if is_negative {
                 Some(Err(3)) // NegZero
             } else {
                 Some(Ok(0)) // +0.0
             }
         } else {
-            let signed = if sign { -(mag as i128) } else { mag as i128 };
+            let signed = if is_negative {
+                -(magnitude as i128)
+            } else {
+                magnitude as i128
+            };
             Some(Ok(signed))
         };
         (raw_bits, meaning)
@@ -71,22 +77,22 @@ impl Denotation {
         &mut self,
         value: semantic_vocabulary::IeeeFloatValue,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (bin, ops) = self.ensure_ieee_ops()?;
+        let (binary_declarations, ops) = self.ensure_ieee_ops()?;
         let (_, meaning_tag) = Self::ieee_float_literal_parts(value);
         Ok(match meaning_tag {
             Some(Err(0)) => self.constant(ops.ieee_nan),
             Some(Err(1)) => self.constant(ops.ieee_neg_inf),
             Some(Err(2)) => self.constant(ops.ieee_pos_inf),
             Some(Err(3)) => self.constant(ops.ieee_neg_zero),
-            Some(Ok(q)) => {
-                let q_t = mathematical_kernel::arithmetic::bin_int_literal(
+            Some(Ok(signed_magnitude)) => {
+                let magnitude_term = mathematical_kernel::arithmetic::bin_int_literal(
                     &mut self.arena,
-                    bin,
-                    q < 0,
-                    q.unsigned_abs(),
+                    binary_declarations,
+                    signed_magnitude < 0,
+                    signed_magnitude.unsigned_abs(),
                 );
-                let fin = self.constant(ops.ieee_finite);
-                self.app(fin, q_t)
+                let finite_constructor = self.constant(ops.ieee_finite);
+                self.app(finite_constructor, magnitude_term)
             }
             _ => unreachable!(),
         })
@@ -97,20 +103,20 @@ impl Denotation {
         value: semantic_vocabulary::IeeeFloatValue,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let key = ScalarTerm::IeeeFloatLiteral(value);
-        if let Some(&p) = self.tables.terms.get(&key) {
-            return Ok(self.constant(p));
+        if let Some(&literal_position) = self.tables.terms.get(&key) {
+            return Ok(self.constant(literal_position));
         }
         let format = value.format();
-        let raw_ty = self.carrier(ScalarType::IeeeFloat(format))?;
+        let float_carrier = self.carrier(ScalarType::IeeeFloat(format))?;
         let (raw_bits, _) = Self::ieee_float_literal_parts(value);
-        let bits_t = self.binary_term(false, raw_bits)?;
-        let meaning_t = self.ieee_literal_meaning_term(value)?;
-        let body = self.pair(bits_t, meaning_t);
-        let p = self.position()?;
+        let raw_bits_term = self.binary_term(false, raw_bits)?;
+        let meaning_term = self.ieee_literal_meaning_term(value)?;
+        let body = self.pair(raw_bits_term, meaning_term);
+        let literal_position = self.position()?;
         self.declarations
-            .push(Declaration::definition(0, raw_ty, body));
-        self.tables.terms.insert(key, p);
-        Ok(self.constant(p))
+            .push(Declaration::definition(0, float_carrier, body));
+        self.tables.terms.insert(key, literal_position);
+        Ok(self.constant(literal_position))
     }
 
     /// Defines `float_int_exact(format, target) : Meaning(format) -> Type0` as
