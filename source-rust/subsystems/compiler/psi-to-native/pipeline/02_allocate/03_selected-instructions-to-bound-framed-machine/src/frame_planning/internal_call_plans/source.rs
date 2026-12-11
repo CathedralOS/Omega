@@ -1,35 +1,57 @@
 use super::{Error, MachineId, PlanningSource};
+fn find_unique_by_machine<T>(
+    rows: &[T],
+    strictly_sorted: bool,
+    machine: MachineId,
+    key: impl Fn(&T) -> MachineId,
+) -> Option<&T> {
+    if strictly_sorted {
+        if let Some(direct_index) = (machine.get() as usize).checked_sub(1)
+            && let Some(row) = rows.get(direct_index)
+            && key(row) == machine
+        {
+            return Some(row);
+        }
+        return rows
+            .binary_search_by_key(&machine, key)
+            .ok()
+            .map(|row_index| &rows[row_index]);
+    }
+    let mut matching = rows.iter().filter(|row| key(row) == machine);
+    match (matching.next(), matching.next()) {
+        (Some(row), None) => Some(row),
+        _ => None,
+    }
+}
+
 pub(super) fn frame<'a>(
     source: &'a PlanningSource<'_>,
     machine: MachineId,
 ) -> Result<Option<&'a machine_code::FunctionTargetFrameLayout>, Error> {
-    let mut rows = source
-        .frames
-        .functions
-        .iter()
-        .filter(|row| row.machine == machine);
-    match (rows.next(), rows.next()) {
-        (Some(row), None) => Ok(Some(row)),
-        _ => Err(Error::Mismatch(
-            "shared frame has no unique function geometry",
-        )),
-    }
+    find_unique_by_machine(
+        &source.frames.functions,
+        source.frames_strictly_sorted,
+        machine,
+        |row| row.machine,
+    )
+    .map(Some)
+    .ok_or(Error::Mismatch(
+        "shared frame has no unique function geometry",
+    ))
 }
 pub(super) fn function_facts<'a>(
     source: &'a PlanningSource<'_>,
     machine: MachineId,
 ) -> Result<&'a target_vocabulary::publication::EmissionFunctionFacts, Error> {
-    let mut rows = source
-        .semantic
-        .functions
-        .iter()
-        .filter(|row| row.machine == machine);
-    match (rows.next(), rows.next()) {
-        (Some(row), None) => Ok(row),
-        _ => Err(Error::Mismatch(
-            "shared function has no unique current source",
-        )),
-    }
+    find_unique_by_machine(
+        &source.semantic.functions,
+        source.semantic_strictly_sorted,
+        machine,
+        |row| row.machine,
+    )
+    .ok_or(Error::Mismatch(
+        "shared function has no unique current source",
+    ))
 }
 pub(super) fn function_abi<'a>(
     source: &'a PlanningSource<'_>,

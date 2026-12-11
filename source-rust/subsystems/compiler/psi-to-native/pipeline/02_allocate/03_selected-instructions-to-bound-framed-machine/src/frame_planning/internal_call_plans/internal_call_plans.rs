@@ -16,6 +16,8 @@ struct PlanningSource<'a> {
     program: &'a post_allocation_machine::PostAllocationMachineProgram,
     frames: &'a machine_code::TargetFrameLayoutPlan,
     semantic: &'a target_vocabulary::publication::EmissionProgramFacts,
+    frames_strictly_sorted: bool,
+    semantic_strictly_sorted: bool,
 }
 
 pub fn capture(
@@ -23,10 +25,20 @@ pub fn capture(
     frames: &machine_code::TargetFrameLayoutPlan,
     semantic: &target_vocabulary::publication::EmissionProgramFacts,
 ) -> PhysicalInternalCallPlans {
+    let frames_strictly_sorted = frames
+        .functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
+    let semantic_strictly_sorted = semantic
+        .functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
     let source = PlanningSource {
         program,
         frames,
         semantic,
+        frames_strictly_sorted,
+        semantic_strictly_sorted,
     };
     PhysicalInternalCallPlans {
         functions: program

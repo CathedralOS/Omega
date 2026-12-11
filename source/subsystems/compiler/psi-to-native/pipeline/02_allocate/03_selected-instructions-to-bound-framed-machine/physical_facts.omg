@@ -39,27 +39,25 @@ public data HardwareEntryCheckInput [copy] {
 // Mirrors `physical_facts::temporary_stack_bounds` per function.
 public machine function_temporary_stack_bound(
     insts: @[TempStackInstRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan(insts, 0u64, 0u32)
 
     machine scan(
         insts: @[TempStackInstRow],
-        i: u64,
+        inst_index: u64,
         best: u32
     ) -> u32
-        requires i <= insts.length
-        terminates?
+        requires inst_index <= insts.length
+        terminates by insts.length - inst_index
     {
-        transition i < insts.length {
+        transition inst_index < insts.length {
             true -> {
-                let row: TempStackInstRow = insts[i];
+                let row: TempStackInstRow = insts[inst_index];
                 let next: u32 = match row.is_temp_bytes && row.byte_count > best {
                     true -> row.byte_count,
                     _ -> best
                 };
-                scan(insts, i + 1u64, next)
+                scan(insts, inst_index + 1u64, next)
             },
             _ -> best
         }
@@ -70,24 +68,22 @@ public machine function_temporary_stack_bound(
 // every PortWrite must carry an exact single source operation.
 public machine validate_port_write_provenance(
     insts: @[PortWriteCandidateRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(insts, 0u64)
 
     machine scan(
         insts: @[PortWriteCandidateRow],
-        i: u64
+        inst_index: u64
     ) -> bool
-        requires i <= insts.length
-        terminates?
+        requires inst_index <= insts.length
+        terminates by insts.length - inst_index
     {
-        transition i < insts.length {
+        transition inst_index < insts.length {
             true -> {
-                let row: PortWriteCandidateRow = insts[i];
+                let row: PortWriteCandidateRow = insts[inst_index];
                 transition row.is_port_write && row.provenance_op_count != 1u32 {
                     true -> false,
-                    _ -> scan(insts, i + 1u64)
+                    _ -> scan(insts, inst_index + 1u64)
                 }
             },
             _ -> true
@@ -110,9 +106,7 @@ public machine is_zero_extended_u32_literal(
 public machine validate_hardware_entry(
     input: HardwareEntryCheckInput,
     control_effects: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !input.is_x86_64 {
         true -> HW_ENTRY_ERR_ARCH,
         _ -> {
@@ -131,18 +125,18 @@ public machine validate_hardware_entry(
 
     machine scan_controls(
         effects: @[u8],
-        i: u64,
+        effect_index: u64,
         saw_stop: bool
     ) -> u8
-        requires i <= effects.length
-        terminates?
+        requires effect_index <= effects.length
+        terminates by effects.length - effect_index
     {
-        transition i < effects.length {
+        transition effect_index < effects.length {
             true -> {
-                let eff: u8 = effects[i];
+                let eff: u8 = effects[effect_index];
                 transition eff == CTRL_RETURN {
                     true -> HW_ENTRY_ERR_ORDINARY_RETURN,
-                    _ -> scan_controls(effects, i + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
+                    _ -> scan_controls(effects, effect_index + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
                 }
             },
             _ ->

@@ -6,8 +6,7 @@ use assembly_returns.omg as aret;
 
 public trait OriginsAndReturnsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -52,7 +51,6 @@ machine blank_inst(
 public machine test_roster_dense_and_duplicate_lookup_matches_rust_contract()
     satisfies OriginsAndReturnsTests::run
     crashes? Trap
-    terminates?
 {
     // Block 0: body ids [5, 2], terminator id 9.
     // Block 1: body id [2] (duplicate of block 0's body id 2), terminator id 5 (duplicate of body id 5).
@@ -135,7 +133,6 @@ public machine test_roster_dense_and_duplicate_lookup_matches_rust_contract()
 public machine test_boundary_settlements_validate_hosted_read_write_exit_and_reject_mismatches()
     satisfies OriginsAndReturnsTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 1u64, inst_start: 0u64, inst_count: 2u64, terminator_inst_index: 2u64, terminator_kind: |orig|::TERM_HOSTED_EXIT_PROCESS, completion_edge: 88u64 }];
     let prov_ops: [u64; 3] = [100u64, 101u64, 102u64];
@@ -339,7 +336,6 @@ public machine test_boundary_settlements_validate_hosted_read_write_exit_and_rej
 public machine test_call_and_image_origins_project_provenance_and_reject_duplicate_owners()
     satisfies OriginsAndReturnsTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 4u64, inst_start: 0u64, inst_count: 3u64, terminator_inst_index: 3u64, terminator_kind: |orig|::TERM_OTHER, completion_edge: 0u64 }];
     let prov_ops: [u64; 3] = [700u64, 701u64, 702u64];
@@ -388,8 +384,8 @@ public machine test_call_and_image_origins_project_provenance_and_reject_duplica
             operand_count: 1u64,
             first_operand_access: |orig|::ACCESS_USE_DEF,
             first_operand_vreg: 0u64,
-            prov_op_start: 2u64,
-            prov_op_count: 1u64,
+            prov_op_start: 0u64,
+            prov_op_count: 3u64,
             prov_val_start: 0u64,
             prov_val_count: 0u64,
             prov_edge_start: 0u64,
@@ -475,7 +471,6 @@ public machine test_call_and_image_origins_project_provenance_and_reject_duplica
 public machine test_assembly_return_and_hardware_entry_validation_enforces_exact_contracts()
     satisfies OriginsAndReturnsTests::run
     crashes? Trap
-    terminates?
 {
     let protocols: [|aret|::FunctionProtocolMeta; 2] = [
         |aret|::FunctionProtocolMeta {

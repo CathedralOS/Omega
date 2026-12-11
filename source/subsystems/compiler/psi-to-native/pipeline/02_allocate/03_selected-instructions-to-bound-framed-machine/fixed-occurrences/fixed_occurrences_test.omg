@@ -6,8 +6,7 @@ use fixed_occurrences.omg as fo;
 
 public trait FixedOccurrencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_fixed_component_tie_closure_and_dangling_tie()
     satisfies FixedOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     // 3-operand chain: op 0 (no fixed) tied to op 1 (no fixed) tied to op 2 (fixed_view)
     let ops: [|fo|::OperandSpec; 4] = [
@@ -91,7 +89,6 @@ public machine test_fixed_component_tie_closure_and_dangling_tie()
 public machine test_instruction_local_classification_rules()
     satisfies FixedOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     // Case 1: Def at pos 0 (non-transport, prefix 0) followed immediately by constrained Use at pos 1 (prefix 1).
     // between = 1 - 0 - 1 = 0 == occ_inside (0) -> instruction_local = true!
@@ -150,7 +147,6 @@ public machine test_instruction_local_classification_rules()
 public machine test_copy_carrier_selection_and_activation_owner()
     satisfies FixedOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     let cfg: |fo|::CopyClassConfig = |fo|::CopyClassConfig {
         i64_class: 0u64,
@@ -205,7 +201,6 @@ public machine test_copy_carrier_selection_and_activation_owner()
 public machine test_csr_block_settlements_and_remapping()
     satisfies FixedOccurrencesTests::run
     crashes? Trap
-    terminates?
 {
     let blocks: [|fo|::BlockBounds; 2] = [
         |fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 },

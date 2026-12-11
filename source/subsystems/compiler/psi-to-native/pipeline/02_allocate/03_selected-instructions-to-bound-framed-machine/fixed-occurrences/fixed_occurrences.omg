@@ -86,21 +86,21 @@ machine find_operand_slot_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    pos: u64,
+    operand_pos: u64,
     target_slot: u64
 ) -> u64
     requires start <= end
     requires end <= operands.length
-    requires pos >= start && pos <= end
+    requires operand_pos >= start && operand_pos <= end
     ensures result == NO_INDEX || (result >= start && result < end)
-    terminates?
+    terminates by end - operand_pos
 {
-    match pos < end {
+    match operand_pos < end {
         false -> NO_INDEX,
         true ->
-            match operands[pos].operand_slot == target_slot {
-                true -> pos,
-                false -> find_operand_slot_step(operands, start, end, pos + 1u64, target_slot)
+            match operands[operand_pos].operand_slot == target_slot {
+                true -> operand_pos,
+                false -> find_operand_slot_step(operands, start, end, operand_pos + 1u64, target_slot)
             }
     }
 }
@@ -114,7 +114,7 @@ machine init_fixed_component_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    pos: u64,
+    operand_pos: u64,
     selected_out: @mutable [bool],
     has_fixed: bool,
     has_tied: bool
@@ -122,15 +122,15 @@ machine init_fixed_component_step(
     requires start <= end
     requires end <= operands.length
     requires end <= selected_out.length
-    requires pos >= start && pos <= end
-    terminates?
+    requires operand_pos >= start && operand_pos <= end
+    terminates by end - operand_pos
 {
-    match pos < end {
+    match operand_pos < end {
         false -> ComponentInitFlags { has_fixed: has_fixed, has_tied: has_tied },
         true -> {
-            let op: OperandSpec = operands[pos];
-            selected_out[pos] = op.has_fixed_view;
-            init_fixed_component_step(operands, start, end, pos + 1u64, selected_out, has_fixed || op.has_fixed_view, has_tied || op.has_tied_to)
+            let op: OperandSpec = operands[operand_pos];
+            selected_out[operand_pos] = op.has_fixed_view;
+            init_fixed_component_step(operands, start, end, operand_pos + 1u64, selected_out, has_fixed || op.has_fixed_view, has_tied || op.has_tied_to)
         }
     }
 }
@@ -139,23 +139,23 @@ machine validate_ties_only_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    pos: u64
+    operand_pos: u64
 ) -> u8
     requires start <= end
     requires end <= operands.length
-    requires pos >= start && pos <= end
-    terminates?
+    requires operand_pos >= start && operand_pos <= end
+    terminates by end - operand_pos
 {
-    match pos < end {
+    match operand_pos < end {
         false -> OK,
         true -> {
-            let op: OperandSpec = operands[pos];
+            let op: OperandSpec = operands[operand_pos];
             match op.has_tied_to {
-                false -> validate_ties_only_step(operands, start, end, pos + 1u64),
+                false -> validate_ties_only_step(operands, start, end, operand_pos + 1u64),
                 true ->
                     match find_operand_slot_step(operands, start, end, start, op.tied_to_slot) == NO_INDEX {
                         true -> ERR_CONSTRAINT_MISMATCH,
-                        false -> validate_ties_only_step(operands, start, end, pos + 1u64)
+                        false -> validate_ties_only_step(operands, start, end, operand_pos + 1u64)
                     }
             }
         }
@@ -171,34 +171,34 @@ machine tie_closure_pass_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    pos: u64,
+    operand_pos: u64,
     selected: @mutable [bool],
     changed: bool
 ) -> ClosurePassResult
     requires start <= end
     requires end <= operands.length
     requires end <= selected.length
-    requires pos >= start && pos <= end
-    terminates?
+    requires operand_pos >= start && operand_pos <= end
+    terminates by end - operand_pos
 {
-    match pos < end {
+    match operand_pos < end {
         false -> ClosurePassResult { status: OK, changed: changed },
         true -> {
-            let op: OperandSpec = operands[pos];
+            let op: OperandSpec = operands[operand_pos];
             match op.has_tied_to {
-                false -> tie_closure_pass_step(operands, start, end, pos + 1u64, selected, changed),
+                false -> tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, changed),
                 true -> {
                     let other: u64 = find_operand_slot_step(operands, start, end, start, op.tied_to_slot);
                     match other == NO_INDEX {
                         true -> ClosurePassResult { status: ERR_CONSTRAINT_MISMATCH, changed: false },
                         false ->
-                            match selected[pos] != selected[other] {
+                            match selected[operand_pos] != selected[other] {
                                 true -> {
-                                    selected[pos] = true;
+                                    selected[operand_pos] = true;
                                     selected[other] = true;
-                                    tie_closure_pass_step(operands, start, end, pos + 1u64, selected, true)
+                                    tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, true)
                                 },
-                                false -> tie_closure_pass_step(operands, start, end, pos + 1u64, selected, changed)
+                                false -> tie_closure_pass_step(operands, start, end, operand_pos + 1u64, selected, changed)
                             }
                     }
                 }
@@ -212,14 +212,14 @@ machine tie_closure_loop_step(
     start: u64,
     end: u64,
     selected: @mutable [bool],
-    fuel: u64
+    remaining_passes: u64
 ) -> u8
     requires start <= end
     requires end <= operands.length
     requires end <= selected.length
-    terminates?
+    terminates by remaining_passes
 {
-    match fuel == 0u64 {
+    match remaining_passes == 0u64 {
         true -> OK,
         false -> {
             let pass: ClosurePassResult = tie_closure_pass_step(operands, start, end, start, selected, false);
@@ -227,7 +227,7 @@ machine tie_closure_loop_step(
                 true -> pass.status,
                 false ->
                     match pass.changed {
-                        true -> tie_closure_loop_step(operands, start, end, selected, fuel - 1u64),
+                        true -> tie_closure_loop_step(operands, start, end, selected, remaining_passes - 1u64),
                         false -> OK
                     }
             }
@@ -245,7 +245,6 @@ public machine compute_fixed_component(
     requires start <= end
     requires end <= operands.length
     requires end <= selected_out.length
-    terminates?
 {
     let flags: ComponentInitFlags = init_fixed_component_step(operands, start, end, start, selected_out, false, false);
     match !flags.has_tied {
@@ -266,29 +265,29 @@ data ConstrainedScan [copy] {
 machine scan_constrained_step(
     refs: @[OccurrenceRef],
     ref_count: u64,
-    pos: u64,
+    ref_index: u64,
     found_count: u64,
-    occ_idx: u64
+    occ_index: u64
 ) -> ConstrainedScan
     requires ref_count <= refs.length
-    requires pos <= ref_count
-    requires found_count <= pos
-    requires found_count == 0u64 || occ_idx < ref_count
+    requires ref_index <= ref_count
+    requires found_count <= ref_index
+    requires found_count == 0u64 || occ_index < ref_count
     ensures result.count == 0u64 || result.occ_idx < ref_count
-    terminates?
+    terminates by ref_count - ref_index
 {
-    match pos < ref_count {
-        false -> ConstrainedScan { count: found_count, occ_idx: occ_idx },
+    match ref_index < ref_count {
+        false -> ConstrainedScan { count: found_count, occ_idx: occ_index },
         true ->
-            match refs[pos].is_constrained {
+            match refs[ref_index].is_constrained {
                 true -> {
                     let next_occ: u64 = match found_count == 0u64 {
-                        true -> pos,
-                        false -> occ_idx
+                        true -> ref_index,
+                        false -> occ_index
                     };
-                    scan_constrained_step(refs, ref_count, pos + 1u64, found_count + 1u64, next_occ)
+                    scan_constrained_step(refs, ref_count, ref_index + 1u64, found_count + 1u64, next_occ)
                 },
-                false -> scan_constrained_step(refs, ref_count, pos + 1u64, found_count, occ_idx)
+                false -> scan_constrained_step(refs, ref_count, ref_index + 1u64, found_count, occ_index)
             }
     }
 }
@@ -296,18 +295,18 @@ machine scan_constrained_step(
 machine all_same_block_step(
     refs: @[OccurrenceRef],
     ref_count: u64,
-    pos: u64,
+    ref_index: u64,
     block_index: u64
 ) -> bool
     requires ref_count <= refs.length
-    requires pos <= ref_count
-    terminates?
+    requires ref_index <= ref_count
+    terminates by ref_count - ref_index
 {
-    match pos < ref_count {
+    match ref_index < ref_count {
         false -> true,
         true ->
-            match refs[pos].block_index == block_index {
-                true -> all_same_block_step(refs, ref_count, pos + 1u64, block_index),
+            match refs[ref_index].block_index == block_index {
+                true -> all_same_block_step(refs, ref_count, ref_index + 1u64, block_index),
                 false -> false
             }
     }
@@ -316,21 +315,21 @@ machine all_same_block_step(
 machine all_refs_compatible_step(
     refs: @[OccurrenceRef],
     ref_count: u64,
-    pos: u64,
+    ref_index: u64,
     occ: OccurrenceRef
 ) -> bool
     requires ref_count <= refs.length
-    requires pos <= ref_count
-    terminates?
+    requires ref_index <= ref_count
+    terminates by ref_count - ref_index
 {
-    match pos < ref_count {
+    match ref_index < ref_count {
         false -> true,
         true -> {
-            let r: OccurrenceRef = refs[pos];
-            let ok: bool = r.is_constrained || r.is_transport || (occ.access == ACCESS_USE && r.access == ACCESS_DEF && r.inst_position < occ.inst_position
-                && !r.has_fixed_view && !r.has_tied_to && !r.early_clobber);
+            let ref_entry: OccurrenceRef = refs[ref_index];
+            let ok: bool = ref_entry.is_constrained || ref_entry.is_transport || (occ.access == ACCESS_USE && ref_entry.access == ACCESS_DEF && ref_entry.inst_position < occ.inst_position
+                && !ref_entry.has_fixed_view && !ref_entry.has_tied_to && !ref_entry.early_clobber);
             match ok {
-                true -> all_refs_compatible_step(refs, ref_count, pos + 1u64, occ),
+                true -> all_refs_compatible_step(refs, ref_count, ref_index + 1u64, occ),
                 false -> false
             }
         }
@@ -345,7 +344,6 @@ public machine is_instruction_local_occurrence(
     ref_count: u64
 ) -> bool
     requires ref_count <= refs.length
-    terminates?
 {
     match escapes || ref_count == 0u64 || ref_count > 3u64 {
         true -> false,
@@ -454,21 +452,22 @@ public machine check_activation_owner_operand(
 // O(1) direct block_id resolution with linear fallback (1:1 with `block_index_by_id`).
 machine find_block_linear_step(
     blocks: @[BlockBounds],
-    pos: u64,
+    block_index: u64,
     block_id: u64
 ) -> u64
-    requires pos <=
+    requires block_index <=
     blocks.length
     ensures result == NO_INDEX || result <
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - block_index
 {
-    match pos < blocks.length {
+    match block_index < blocks.length {
         false -> NO_INDEX,
         true ->
-            match blocks[pos].block_id == block_id {
-                true -> pos,
-                false -> find_block_linear_step(blocks, pos + 1u64, block_id)
+            match blocks[block_index].block_id == block_id {
+                true -> block_index,
+                false -> find_block_linear_step(blocks, block_index + 1u64, block_id)
             }
     }
 }
@@ -479,7 +478,6 @@ public machine block_index_by_id(
 ) -> u64
     ensures result == NO_INDEX || result <
     blocks.length
-    terminates?
 {
     match block_id < blocks.length {
         true ->
@@ -494,17 +492,17 @@ public machine block_index_by_id(
 machine zero_u64_step(
     buf: @mutable [u64],
     count: u64,
-    pos: u64
+    entry_index: u64
 ) -> u64
     requires count <= buf.length
-    requires pos <= count
-    terminates?
+    requires entry_index <= count
+    terminates by count - entry_index
 {
-    match pos < count {
-        false -> pos,
+    match entry_index < count {
+        false -> entry_index,
         true -> {
-            buf[pos] = 0u64;
-            zero_u64_step(buf, count, pos + 1u64)
+            buf[entry_index] = 0u64;
+            zero_u64_step(buf, count, entry_index + 1u64)
         }
     }
 }
@@ -512,24 +510,24 @@ machine zero_u64_step(
 machine count_block_settlements_step(
     blocks: @[BlockBounds],
     settlements: @[SettlementEntry],
-    pos: u64,
+    settlement_index: u64,
     counts: @mutable [u64]
 ) -> u64
-    requires pos <= settlements.length
+    requires settlement_index <= settlements.length
     requires
     blocks.length <= counts.length
-    terminates?
+    terminates by settlements.length - settlement_index
 {
-    match pos < settlements.length {
-        false -> pos,
+    match settlement_index < settlements.length {
+        false -> settlement_index,
         true -> {
-            let b_idx: u64 = block_index_by_id(blocks, settlements[pos].block_id);
-            match b_idx != NO_INDEX && counts[b_idx] < 4611686018427387903u64 {
+            let block_index: u64 = block_index_by_id(blocks, settlements[settlement_index].block_id);
+            match block_index != NO_INDEX && counts[block_index] < 4611686018427387903u64 {
                 true -> {
-                    counts[b_idx] = counts[b_idx] + 1u64;
-                    count_block_settlements_step(blocks, settlements, pos + 1u64, counts)
+                    counts[block_index] = counts[block_index] + 1u64;
+                    count_block_settlements_step(blocks, settlements, settlement_index + 1u64, counts)
                 },
-                false -> count_block_settlements_step(blocks, settlements, pos + 1u64, counts)
+                false -> count_block_settlements_step(blocks, settlements, settlement_index + 1u64, counts)
             }
         }
     }
@@ -538,7 +536,7 @@ machine count_block_settlements_step(
 machine prefix_sum_offsets_step(
     counts: @[u64],
     block_count: u64,
-    pos: u64,
+    block_index: u64,
     cursor: u64,
     offsets: @mutable [u64],
     next_pos: @mutable [u64]
@@ -546,24 +544,24 @@ machine prefix_sum_offsets_step(
     requires block_count <= counts.length
     requires block_count < offsets.length
     requires block_count <= next_pos.length
-    requires pos <= block_count
+    requires block_index <= block_count
     requires cursor <= 4611686018427387903u64
-    terminates?
+    terminates by block_count - block_index
 {
-    match pos < block_count {
+    match block_index < block_count {
         false -> {
             offsets[block_count] = cursor;
             cursor
         },
         true -> {
-            offsets[pos] = cursor;
-            next_pos[pos] = cursor;
-            let c: u64 = counts[pos];
-            let next_cursor: u64 = match c <= 4611686018427387903u64 - cursor {
-                true -> cursor + c,
+            offsets[block_index] = cursor;
+            next_pos[block_index] = cursor;
+            let count: u64 = counts[block_index];
+            let next_cursor: u64 = match count <= 4611686018427387903u64 - cursor {
+                true -> cursor + count,
                 false -> cursor
             };
-            prefix_sum_offsets_step(counts, block_count, pos + 1u64, next_cursor, offsets, next_pos)
+            prefix_sum_offsets_step(counts, block_count, block_index + 1u64, next_cursor, offsets, next_pos)
         }
     }
 }
@@ -571,30 +569,30 @@ machine prefix_sum_offsets_step(
 machine scatter_block_settlements_step(
     blocks: @[BlockBounds],
     settlements: @[SettlementEntry],
-    pos: u64,
+    settlement_index: u64,
     next_pos: @mutable [u64],
     indices_out: @mutable [u64]
 ) -> u64
-    requires pos <= settlements.length
+    requires settlement_index <= settlements.length
     requires
     blocks.length <= next_pos.length
-    terminates?
+    terminates by settlements.length - settlement_index
 {
-    match pos < settlements.length {
-        false -> pos,
+    match settlement_index < settlements.length {
+        false -> settlement_index,
         true -> {
-            let b_idx: u64 = block_index_by_id(blocks, settlements[pos].block_id);
-            match b_idx != NO_INDEX {
-                false -> scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out),
+            let block_index: u64 = block_index_by_id(blocks, settlements[settlement_index].block_id);
+            match block_index != NO_INDEX {
+                false -> scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out),
                 true -> {
-                    let slot: u64 = next_pos[b_idx];
+                    let slot: u64 = next_pos[block_index];
                     match slot < indices_out.length {
                         true -> {
-                            indices_out[slot] = pos;
-                            next_pos[b_idx] = slot + 1u64;
-                            scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out)
+                            indices_out[slot] = settlement_index;
+                            next_pos[block_index] = slot + 1u64;
+                            scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out)
                         },
-                        false -> scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out)
+                        false -> scatter_block_settlements_step(blocks, settlements, settlement_index + 1u64, next_pos, indices_out)
                     }
                 }
             }
@@ -617,7 +615,6 @@ public machine build_block_settlements_csr(
     blocks.length <= next_pos_scratch.length
     requires
     blocks.length < offsets_out.length
-    terminates?
 {
     let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
     let _c: u64 = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
@@ -636,31 +633,31 @@ machine remap_block_settlements_step(
     settlement_indices: @[u64],
     start: u64,
     end: u64,
-    pos: u64,
+    cursor: u64,
     positions: @[u64],
     settlements: @mutable [SettlementEntry]
 ) -> u8
     requires start <= end
     requires end <= settlement_indices.length
-    requires pos >= start && pos <= end
-    terminates?
+    requires cursor >= start && cursor <= end
+    terminates by end - cursor
 {
-    match pos < end {
+    match cursor < end {
         false -> OK,
         true -> {
-            let s_idx: u64 = settlement_indices[pos];
-            match s_idx < settlements.length {
+            let settlement_index: u64 = settlement_indices[cursor];
+            match settlement_index < settlements.length {
                 false -> ERR_SOURCE_MISMATCH,
                 true -> {
-                    let cur: SettlementEntry = settlements[s_idx];
+                    let cur: SettlementEntry = settlements[settlement_index];
                     match cur.inst_index < positions.length {
                         false -> ERR_SOURCE_MISMATCH,
                         true -> {
-                            settlements[s_idx] = SettlementEntry {
+                            settlements[settlement_index] = SettlementEntry {
                                 block_id: cur.block_id,
                                 inst_index: positions[cur.inst_index]
                             };
-                            remap_block_settlements_step(settlement_indices, start, end, pos + 1u64, positions, settlements)
+                            remap_block_settlements_step(settlement_indices, start, end, cursor + 1u64, positions, settlements)
                         }
                     }
                 }
@@ -678,7 +675,6 @@ public machine remap_block_settlements(
 ) -> u8
     requires block_index < offsets.length
     requires block_index + 1u64 < offsets.length
-    terminates?
 {
     let start: u64 = offsets[block_index];
     let end: u64 = offsets[block_index + 1u64];
