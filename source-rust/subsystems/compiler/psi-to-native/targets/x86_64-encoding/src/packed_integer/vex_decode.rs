@@ -5,37 +5,49 @@ impl Instruction {
         if bytes.starts_with(&[0xc5, 0xf8, 0x77]) {
             return Some((Self::Vzeroupper, &bytes[3..]));
         }
-        let (&lead, rest) = bytes.split_first()?;
-        let (map, r_high, b_high, w, is_256, vvvv, pp, after_vex) = match lead {
-            0xc5 => {
-                let (&b1, tail) = rest.split_first()?;
-                let is_256 = (b1 & 0x04) != 0;
-                let r_high = ((b1 >> 7) ^ 1) << 3;
-                let vvvv = (!(b1 >> 3)) & 0x0f;
-                (1_u8, r_high, 0_u8, false, is_256, vvvv, b1 & 3, tail)
-            }
-            0xc4 => {
-                let (&b1, tail) = rest.split_first()?;
-                let (&b2, tail) = tail.split_first()?;
-                if (b1 & 0x40) == 0 {
-                    return None; // X=0 (~X=1) required
+        let (&leading_prefix_byte, bytes_after_prefix_lead) = bytes.split_first()?;
+        let (map, r_high, b_high, w, is_256, vvvv, pp, bytes_after_prefix) =
+            match leading_prefix_byte {
+                0xc5 => {
+                    let (&first_prefix_payload_byte, tail) =
+                        bytes_after_prefix_lead.split_first()?;
+                    let is_256 = (first_prefix_payload_byte & 0x04) != 0;
+                    let r_high = ((first_prefix_payload_byte >> 7) ^ 1) << 3;
+                    let vvvv = (!(first_prefix_payload_byte >> 3)) & 0x0f;
+                    (
+                        1_u8,
+                        r_high,
+                        0_u8,
+                        false,
+                        is_256,
+                        vvvv,
+                        first_prefix_payload_byte & 3,
+                        tail,
+                    )
                 }
-                let map = b1 & 0x1f;
-                let r_high = ((b1 >> 7) ^ 1) << 3;
-                let b_high = (((b1 >> 5) & 1) ^ 1) << 3;
-                let w = (b2 >> 7) != 0;
-                let is_256 = (b2 & 0x04) != 0;
-                let vvvv = (!(b2 >> 3)) & 0x0f;
-                let pp = b2 & 3;
-                if map == 1 && !w && b_high == 0 {
-                    return None; // Non-canonical 3-byte VEX when 2-byte applies
+                0xc4 => {
+                    let (&first_prefix_payload_byte, tail) =
+                        bytes_after_prefix_lead.split_first()?;
+                    let (&second_prefix_payload_byte, tail) = tail.split_first()?;
+                    if (first_prefix_payload_byte & 0x40) == 0 {
+                        return None; // X=0 (~X=1) required
+                    }
+                    let map = first_prefix_payload_byte & 0x1f;
+                    let r_high = ((first_prefix_payload_byte >> 7) ^ 1) << 3;
+                    let b_high = (((first_prefix_payload_byte >> 5) & 1) ^ 1) << 3;
+                    let w = (second_prefix_payload_byte >> 7) != 0;
+                    let is_256 = (second_prefix_payload_byte & 0x04) != 0;
+                    let vvvv = (!(second_prefix_payload_byte >> 3)) & 0x0f;
+                    let pp = second_prefix_payload_byte & 3;
+                    if map == 1 && !w && b_high == 0 {
+                        return None; // Non-canonical 3-byte VEX when 2-byte applies
+                    }
+                    (map, r_high, b_high, w, is_256, vvvv, pp, tail)
                 }
-                (map, r_high, b_high, w, is_256, vvvv, pp, tail)
-            }
-            _ => return None,
-        };
-        let (&opcode, after_op) = after_vex.split_first()?;
-        let (&modrm, after_modrm) = after_op.split_first()?;
+                _ => return None,
+            };
+        let (&opcode, bytes_after_opcode) = bytes_after_prefix.split_first()?;
+        let (&modrm, after_modrm) = bytes_after_opcode.split_first()?;
         let mode = modrm >> 6;
         let reg = r_high | ((modrm >> 3) & 7);
         let rm = b_high | (modrm & 7);

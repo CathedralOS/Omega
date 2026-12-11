@@ -1772,12 +1772,12 @@ impl Instruction {
             2
         } else {
             let inv_b = ((spec.rm >> 3) ^ 1) << 5;
-            let b1 = inv_r | 0x40 | inv_b | spec.map;
+            let first_prefix_payload_byte = inv_r | 0x40 | inv_b | spec.map;
             let w_bit = if spec.w { 0x80 } else { 0 };
-            let b2 = w_bit | inv_vvvv | l_bit | spec.pp;
+            let second_prefix_payload_byte = w_bit | inv_vvvv | l_bit | spec.pp;
             instruction_bytes[0] = 0xc4;
-            instruction_bytes[1] = b1;
-            instruction_bytes[2] = b2;
+            instruction_bytes[1] = first_prefix_payload_byte;
+            instruction_bytes[2] = second_prefix_payload_byte;
             3
         };
         instruction_bytes[encoded_byte_count] = spec.opcode;
