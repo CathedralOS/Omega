@@ -41,18 +41,18 @@ impl FieldOpenings {
             .map(|index| &self.0[index].1)
     }
 
-    fn insert(
+    fn record_consistent(
         &mut self,
         member: MachineId,
         expression: ExpressionHandle,
         opening: FieldOpening,
-    ) -> Option<FieldOpening> {
+    ) -> bool {
         let key = Self::key(member, expression);
         match self.0.binary_search_by_key(&key, |(existing, _)| *existing) {
-            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, opening)),
+            Ok(index) => self.0[index].1 == opening,
             Err(index) => {
                 self.0.insert(index, (key, opening));
-                None
+                true
             }
         }
     }
@@ -80,9 +80,10 @@ impl crate::read::Program<'_> {
                 "package projection changed its selected field",
             ));
         }
-        let mut witnesses = Vec::new();
-        let mut rigid_parameters = Vec::new();
-        for (_, witness) in &self.typed.package_opening(projection.opening).witnesses {
+        let witness_entries = &self.typed.package_opening(projection.opening).witnesses;
+        let mut witnesses = Vec::with_capacity(witness_entries.len());
+        let mut rigid_parameters = Vec::with_capacity(witness_entries.len());
+        for (_, witness) in witness_entries {
             let ValueType::Record(record, ..) = self.value_type(id, *witness)? else {
                 return Err(crate::publication::identity(
                     id,
@@ -107,10 +108,9 @@ impl crate::read::Program<'_> {
         let member = source.source_member().ok_or_else(|| {
             crate::reject(id, source, "package projection lost its machine occurrence")
         })?;
-        if self
+        if !self
             .field_openings
-            .insert(member, expression, prepared.clone())
-            .is_some_and(|previous| previous != prepared)
+            .record_consistent(member, expression, prepared)
         {
             return Err(crate::reject(
                 id,

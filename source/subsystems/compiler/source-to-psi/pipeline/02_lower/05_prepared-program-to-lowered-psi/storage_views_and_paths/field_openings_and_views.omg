@@ -1,0 +1,458 @@
+// Stage 05 field opening witness tracking and source view resolution
+// (ported 1:1 from `read/storage/field_openings.rs` and `read/storage/source_views.rs`).
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_NONE: u64 = 1u64;
+public const STATUS_ERR_FOREIGN_IDENTITY: u64 = 2u64;
+public const STATUS_ERR_VIOLATION: u64 = 3u64;
+public const STATUS_ERR_UNSUPPORTED: u64 = 4u64;
+
+public const DETAIL_NONE: u64 = 0u64;
+public const DETAIL_PROJECTION_CHANGED_FIELD: u64 = 1u64;
+public const DETAIL_WITNESS_LOST_CARRIER: u64 = 2u64;
+public const DETAIL_WITNESS_LOST_BINDER: u64 = 3u64;
+public const DETAIL_PROJECTION_LOST_MACHINE: u64 = 4u64;
+public const DETAIL_CONFLICTING_OPENED_FIELD: u64 = 5u64;
+public const DETAIL_MISSING_SLICE_REFERENCE: u64 = 6u64;
+public const DETAIL_BYTE_VIEW_REFUSED: u64 = 7u64;
+public const DETAIL_SEQUENCE_VIEW_REFUSED: u64 = 8u64;
+
+public const VIEW_KIND_NONE: u64 = 0u64;
+public const VIEW_KIND_BYTES: u64 = 1u64;
+public const VIEW_KIND_ELEMENTS: u64 = 2u64;
+
+public const KEY_LESS: u64 = 0u64;
+public const KEY_EQUAL: u64 = 1u64;
+public const KEY_GREATER: u64 = 2u64;
+
+public data FieldOpeningKey [copy] {
+    machine_id: u64;
+    expression_index: u64;
+    expression_generation: u64;
+}
+
+public data FieldOpeningRecord [copy] {
+    key: FieldOpeningKey;
+    opening_id: u64;
+    witness_offset: u64;
+    witness_count: u64;
+}
+
+public data OpenedWitnessInput [copy] {
+    has_record_carrier: bool;
+    record_type_id: u64;
+    has_named_binder: bool;
+    binder_symbol: u64;
+}
+
+public data FieldOpeningInput [copy] {
+    has_expression_node: bool;
+    has_package_projection: bool;
+    requested_field: u64;
+    projection_field: u64;
+    opening_id: u64;
+    has_source_member: bool;
+    source_member: u64;
+    expression_index: u64;
+    expression_generation: u64;
+    witness_offset: u64;
+    witness_count: u64;
+    result_type_id: u64;
+}
+
+public data FieldOpeningLookup [copy] {
+    found: bool;
+    record_index: u64;
+    insertion_index: u64;
+}
+
+public data FieldOpeningOutcome [copy] {
+    status: u64;
+    detail: u64;
+    already_recorded: bool;
+    insertion_index: u64;
+    witness_count: u64;
+    result_type_id: u64;
+}
+
+public data SourceViewInput [copy] {
+    has_slice_reference: bool;
+    is_slice_application: bool;
+    slice_region_id: u64;
+    byte_view_status: u64;
+    byte_view_id: u64;
+    sequence_view_status: u64;
+    sequence_view_id: u64;
+}
+
+public data SourceViewOutcome [copy] {
+    status: u64;
+    detail: u64;
+    view_kind: u64;
+    view_id: u64;
+    slice_region_id: u64;
+}
+
+public machine compare_field_opening_keys(
+    left_key: FieldOpeningKey,
+    right_key: FieldOpeningKey
+) -> u64 {
+    match left_key.machine_id < right_key.machine_id {
+        true -> KEY_LESS,
+        false ->
+            match left_key.machine_id > right_key.machine_id {
+                true -> KEY_GREATER,
+                false ->
+                    match left_key.expression_index < right_key.expression_index {
+                        true -> KEY_LESS,
+                        false ->
+                            match left_key.expression_index > right_key.expression_index {
+                                true -> KEY_GREATER,
+                                false ->
+                                    match left_key.expression_generation < right_key.expression_generation {
+                                        true -> KEY_LESS,
+                                        false ->
+                                            match left_key.expression_generation > right_key.expression_generation {
+                                                true -> KEY_GREATER,
+                                                false -> KEY_EQUAL
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_field_opening_loop(
+    records: @[FieldOpeningRecord],
+    target_key: FieldOpeningKey,
+    low_index: u64,
+    remaining_span: u64
+) -> FieldOpeningLookup
+    requires low_index <= records.length && remaining_span <= records.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> FieldOpeningLookup { found: false, record_index: 0u64, insertion_index: low_index },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < records.length - low_index {
+                true -> {
+                    let midpoint: u64 = low_index + half_span;
+                    let ordering: u64 = compare_field_opening_keys(records[midpoint].key, target_key);
+                    match ordering == KEY_EQUAL {
+                        true -> FieldOpeningLookup {
+                                found: true,
+                                record_index: midpoint,
+                                insertion_index: midpoint
+                            },
+                        false ->
+                            match ordering == KEY_LESS {
+                                true -> find_field_opening_loop(records, target_key, midpoint + 1u64, remaining_minus_one - half_span),
+                                false -> find_field_opening_loop(records, target_key, low_index, half_span)
+                            }
+                    }
+                },
+                false -> FieldOpeningLookup { found: false, record_index: 0u64, insertion_index: low_index }
+            }
+        }
+    }
+}
+
+public machine find_field_opening(
+    records: @[FieldOpeningRecord],
+    target_key: FieldOpeningKey
+) -> FieldOpeningLookup {
+    find_field_opening_loop(records, target_key, 0u64, records.length)
+}
+
+machine validate_witnesses_loop(
+    witnesses: @[OpenedWitnessInput],
+    cursor: u64,
+    limit: u64
+) -> u64
+    requires cursor <= limit && limit <= witnesses.length
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        true -> {
+            let entry: OpenedWitnessInput = witnesses[cursor];
+            match !entry.has_record_carrier {
+                true -> DETAIL_WITNESS_LOST_CARRIER,
+                false ->
+                    match !entry.has_named_binder {
+                        true -> DETAIL_WITNESS_LOST_BINDER,
+                        false -> validate_witnesses_loop(witnesses, cursor + 1u64, limit)
+                    }
+            }
+        },
+        false -> DETAIL_NONE
+    }
+}
+
+machine witnesses_match_existing_loop(
+    existing_witness_pool: @[u64],
+    existing_offset: u64,
+    candidate_witnesses: @[OpenedWitnessInput],
+    candidate_offset: u64,
+    matched_count: u64,
+    total_count: u64
+) -> bool
+    requires existing_offset <= existing_witness_pool.length
+        && total_count <= existing_witness_pool.length - existing_offset
+        && candidate_offset <= candidate_witnesses.length
+        && total_count <= candidate_witnesses.length - candidate_offset
+        && matched_count <= total_count
+    terminates by total_count - matched_count
+{
+    transition matched_count < total_count {
+        true -> {
+            let existing_id: u64 = existing_witness_pool[existing_offset + matched_count];
+            let candidate_id: u64 = candidate_witnesses[candidate_offset + matched_count].record_type_id;
+            match existing_id != candidate_id {
+                true -> false,
+                false ->
+                    witnesses_match_existing_loop(
+                        existing_witness_pool,
+                        existing_offset,
+                        candidate_witnesses,
+                        candidate_offset,
+                        matched_count + 1u64,
+                        total_count
+                    )
+            }
+        },
+        false -> true
+    }
+}
+
+// Mirrors `read/storage/field_openings.rs::opened_field_type` + `FieldOpenings::record_consistent`.
+public machine check_opened_field_type(
+    input: FieldOpeningInput,
+    candidate_witnesses: @[OpenedWitnessInput],
+    existing_records: @[FieldOpeningRecord],
+    existing_witness_pool: @[u64]
+) -> FieldOpeningOutcome {
+    match !input.has_expression_node || !input.has_package_projection {
+        true ->
+            FieldOpeningOutcome {
+                status: STATUS_NONE,
+                detail: DETAIL_NONE,
+                already_recorded: false,
+                insertion_index: 0u64,
+                witness_count: 0u64,
+                result_type_id: 0u64
+            },
+        false ->
+            match input.projection_field != input.requested_field {
+                true ->
+                    FieldOpeningOutcome {
+                        status: STATUS_ERR_VIOLATION,
+                        detail: DETAIL_PROJECTION_CHANGED_FIELD,
+                        already_recorded: false,
+                        insertion_index: 0u64,
+                        witness_count: 0u64,
+                        result_type_id: 0u64
+                    },
+                false ->
+                    match input.witness_offset > candidate_witnesses.length || input.witness_count > candidate_witnesses.length - input.witness_offset {
+                        true ->
+                            FieldOpeningOutcome {
+                                status: STATUS_ERR_FOREIGN_IDENTITY,
+                                detail: DETAIL_WITNESS_LOST_CARRIER,
+                                already_recorded: false,
+                                insertion_index: 0u64,
+                                witness_count: 0u64,
+                                result_type_id: 0u64
+                            },
+                        false -> {
+                            let witness_error: u64 = validate_witnesses_loop(
+                                candidate_witnesses,
+                                input.witness_offset,
+                                input.witness_offset + input.witness_count
+                            );
+                            match witness_error == DETAIL_WITNESS_LOST_CARRIER {
+                                true ->
+                                    FieldOpeningOutcome {
+                                        status: STATUS_ERR_FOREIGN_IDENTITY,
+                                        detail: DETAIL_WITNESS_LOST_CARRIER,
+                                        already_recorded: false,
+                                        insertion_index: 0u64,
+                                        witness_count: 0u64,
+                                        result_type_id: 0u64
+                                    },
+                                false ->
+                                    match witness_error == DETAIL_WITNESS_LOST_BINDER {
+                                        true ->
+                                            FieldOpeningOutcome {
+                                                status: STATUS_ERR_VIOLATION,
+                                                detail: DETAIL_WITNESS_LOST_BINDER,
+                                                already_recorded: false,
+                                                insertion_index: 0u64,
+                                                witness_count: 0u64,
+                                                result_type_id: 0u64
+                                            },
+                                        false ->
+                                            match !input.has_source_member {
+                                                true ->
+                                                    FieldOpeningOutcome {
+                                                        status: STATUS_ERR_VIOLATION,
+                                                        detail: DETAIL_PROJECTION_LOST_MACHINE,
+                                                        already_recorded: false,
+                                                        insertion_index: 0u64,
+                                                        witness_count: 0u64,
+                                                        result_type_id: 0u64
+                                                    },
+                                                false -> {
+                                                    let lookup_key: FieldOpeningKey = FieldOpeningKey {
+                                                        machine_id: input.source_member,
+                                                        expression_index: input.expression_index,
+                                                        expression_generation: input.expression_generation
+                                                    };
+                                                    let lookup: FieldOpeningLookup = find_field_opening(existing_records, lookup_key);
+                                                    match lookup.found && lookup.record_index < existing_records.length {
+                                                        true -> {
+                                                            let existing: FieldOpeningRecord = existing_records[lookup.record_index];
+                                                            match existing.opening_id == input.opening_id && existing.witness_count == input.witness_count
+                                                                    && existing.witness_offset <= existing_witness_pool.length && input.witness_count <= existing_witness_pool.length - existing.witness_offset {
+                                                                true -> {
+                                                                    let same_witnesses: bool = witnesses_match_existing_loop(
+                                                                        existing_witness_pool,
+                                                                        existing.witness_offset,
+                                                                        candidate_witnesses,
+                                                                        input.witness_offset,
+                                                                        0u64,
+                                                                        input.witness_count
+                                                                    );
+                                                                    match same_witnesses {
+                                                                        true ->
+                                                                            FieldOpeningOutcome {
+                                                                                status: STATUS_OK,
+                                                                                detail: DETAIL_NONE,
+                                                                                already_recorded: true,
+                                                                                insertion_index: lookup.record_index,
+                                                                                witness_count: input.witness_count,
+                                                                                result_type_id: input.result_type_id
+                                                                            },
+                                                                        false ->
+                                                                            FieldOpeningOutcome {
+                                                                                status: STATUS_ERR_VIOLATION,
+                                                                                detail: DETAIL_CONFLICTING_OPENED_FIELD,
+                                                                                already_recorded: true,
+                                                                                insertion_index: lookup.record_index,
+                                                                                witness_count: 0u64,
+                                                                                result_type_id: 0u64
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    FieldOpeningOutcome {
+                                                                        status: STATUS_ERR_VIOLATION,
+                                                                        detail: DETAIL_CONFLICTING_OPENED_FIELD,
+                                                                        already_recorded: true,
+                                                                        insertion_index: lookup.record_index,
+                                                                        witness_count: 0u64,
+                                                                        result_type_id: 0u64
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            FieldOpeningOutcome {
+                                                                status: STATUS_OK,
+                                                                detail: DETAIL_NONE,
+                                                                already_recorded: false,
+                                                                insertion_index: lookup.insertion_index,
+                                                                witness_count: input.witness_count,
+                                                                result_type_id: input.result_type_id
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `read/storage/source_views.rs::source_view`: resolves slice application
+// once, refuses missing type reference as ForeignIdentity, prefers byte view
+// before sequence view, and propagates view errors faithfully.
+public machine resolve_source_view(
+    input: SourceViewInput
+) -> SourceViewOutcome {
+    match !input.has_slice_reference {
+        true ->
+            SourceViewOutcome {
+                status: STATUS_ERR_FOREIGN_IDENTITY,
+                detail: DETAIL_MISSING_SLICE_REFERENCE,
+                view_kind: VIEW_KIND_NONE,
+                view_id: 0u64,
+                slice_region_id: 0u64
+            },
+        false ->
+            match !input.is_slice_application {
+                true -> SourceViewOutcome {
+                        status: STATUS_NONE,
+                        detail: DETAIL_NONE,
+                        view_kind: VIEW_KIND_NONE,
+                        view_id: 0u64,
+                        slice_region_id: 0u64
+                    },
+                false ->
+                    match input.byte_view_status == STATUS_OK {
+                        true ->
+                            SourceViewOutcome {
+                                status: STATUS_OK,
+                                detail: DETAIL_NONE,
+                                view_kind: VIEW_KIND_BYTES,
+                                view_id: input.byte_view_id,
+                                slice_region_id: input.slice_region_id
+                            },
+                        false ->
+                            match input.byte_view_status != STATUS_NONE {
+                                true ->
+                                    SourceViewOutcome {
+                                        status: input.byte_view_status,
+                                        detail: DETAIL_BYTE_VIEW_REFUSED,
+                                        view_kind: VIEW_KIND_NONE,
+                                        view_id: 0u64,
+                                        slice_region_id: 0u64
+                                    },
+                                false ->
+                                    match input.sequence_view_status == STATUS_OK {
+                                        true ->
+                                            SourceViewOutcome {
+                                                status: STATUS_OK,
+                                                detail: DETAIL_NONE,
+                                                view_kind: VIEW_KIND_ELEMENTS,
+                                                view_id: input.sequence_view_id,
+                                                slice_region_id: input.slice_region_id
+                                            },
+                                        false ->
+                                            match input.sequence_view_status != STATUS_NONE {
+                                                true ->
+                                                    SourceViewOutcome {
+                                                        status: input.sequence_view_status,
+                                                        detail: DETAIL_SEQUENCE_VIEW_REFUSED,
+                                                        view_kind: VIEW_KIND_NONE,
+                                                        view_id: 0u64,
+                                                        slice_region_id: 0u64
+                                                    },
+                                                false ->
+                                                    SourceViewOutcome {
+                                                        status: STATUS_NONE,
+                                                        detail: DETAIL_NONE,
+                                                        view_kind: VIEW_KIND_NONE,
+                                                        view_id: 0u64,
+                                                        slice_region_id: 0u64
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

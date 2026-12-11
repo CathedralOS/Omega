@@ -1,0 +1,8 @@
+use storage_views_and_paths_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_storage_views_and_paths" };
+    _ = builder.tests.group::<|tests|::Stage05StorageViewsAndPathsTests::run>();
+}
