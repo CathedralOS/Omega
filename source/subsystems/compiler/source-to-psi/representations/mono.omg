@@ -3593,8 +3593,8 @@ machine instantiate_callable_application(
                     _ -> false
                 }
             },
-            len > 0 && gp.kind == |arena|::GPARAM_CONST && gp.const_ty_id == |psi|::TY_U64 -> {
-                let value: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, start, len, enclosing);
+            len > 0 && gp.kind == |arena|::GPARAM_CONST && (gp.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(gp.const_ty_id) > 0) -> {
+                let value: |mcor|::ConstEvalRes = |mcor|::eval_scalar_const(src, prog, start, len, enclosing, gp.const_ty_id);
                 match value.ok {
                     true -> {
                         sub.arg_kinds[k] = gp.kind;
