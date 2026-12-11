@@ -7029,91 +7029,103 @@ public machine bind_sum_paren_pat(
             true -> cur + 2,
             _ -> cur + 1
         };
-        let ok: bool = |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && (is_wild || bind_payload_slot(prog, subj_pid, vi.tag, m_slot, m, b_pos, b_len, src, ir));
+        let ok: bool = |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && (is_wild || bind_sum_value(src, prog, subj_pid, vi.tag, m_slot, m, b_pos, b_len, ir));
         transition ok {
             true -> walk(src, prog, ts, next_i, subj_pid, vi, k + 1, base, ir),
             _ -> 0
         }
     }
-    machine bind_payload_slot(
-        prog: @|pops|::ProgramArena,
-        subj_pid: u64,
-        tag: u8,
-        m_slot: u64,
-        m: |ptab|::Member,
-        b_pos: u64,
-        b_len: u64,
-        src: @[u8],
-        ir: @mutable |fir|::FlatIR
-    ) -> bool
-        terminates?
-    {
-        let dup: u64 = |lcor|::lookup_place(src, ir, b_pos, b_len);
-        let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
-            true -> prog.decls[ir.decl_id].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let fty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let bfty: u16 = |fir|::strip_domains(prog, fty);
-        let is_br: bool = |fir|::is_borrow_type(bfty);
-        let is_sl: bool = bfty == |fir|::TY_SLICE;
-        let sl_tid: u64 = m.type_id as u64;
-        let sl_et: u16 = match is_sl && sl_tid > 0 && sl_tid < |arena|::MAX_TYPES && prog.types[sl_tid].kind == |arena|::TYK_SLICE && (prog.types[sl_tid].elem_ty as u64) > 0
-                && (prog.types[sl_tid].elem_ty as u64) < |arena|::MAX_TYPES {
-            true -> |lcor|::resolve_type_entry_to_fir(prog, prog.types[sl_tid].elem_ty as u64),
-            _ -> |fir|::TY_NONE
-        };
-        let be: u16 = match {
-            is_br -> |llfp|::resolve_member_borrow_elem(src, prog, m_slot),
-            is_sl -> sl_et,
-            _ -> 0
-        };
-        let vid: u64 = match dup == 0 && fty != |fir|::TY_NONE {
-            true -> |lcor|::emit_val_inst(|fir|::OP_CASE_PAYLOAD, fty, subj_pid, tag as u64, m.byte_offset, b_pos, ir),
-            _ -> 0
-        };
-        match is_br && be != |fir|::TY_NONE && vid > 0 && vid < |fir|::MAX_VALS {
-            true -> {
-                ir.val_elem_types[vid] = be;
-            },
-            _ -> {
-            }
-        };
-        let pid: u64 = match vid > 0 {
-            true ->
-                |llfp|::push_named_place_typed(
-                    src,
-                    prog,
-                    ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
-                        mutable_flag: match bfty == |fir|::TY_BORROW_MUT || bfty == |fir|::TY_BORROW_WRITE {
-                            true -> 1,
-                            _ -> 0
-                        },
-                        copy_kind: |lcor|::type_copy_kind(prog, fty),
-                        lifetime_origin: 0,
-                        type_id: fty,
-                        elem_type: be,
-                        name_start: b_pos,
-                        name_len: b_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: match is_sl {
-                            true -> 2,
-                            _ -> 1
-                        }
+}
+
+machine bind_sum_value(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    subj_pid: u64,
+    tag: u8,
+    m_slot: u64,
+    m: |ptab|::Member,
+    b_pos: u64,
+    b_len: u64,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+    terminates?
+{
+    let dup: u64 = |lcor|::lookup_place(src, ir, b_pos, b_len);
+    let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
+        true -> prog.decls[ir.decl_id].file_id,
+        _ -> prog.mods.active_fid
+    };
+    let fty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
+    let bfty: u16 = |fir|::strip_domains(prog, fty);
+    let is_br: bool = |fir|::is_borrow_type(bfty);
+    let is_sl: bool = bfty == |fir|::TY_SLICE;
+    let is_arr: bool = bfty == |fir|::TY_ARRAY;
+    let sl_tid: u64 = m.type_id as u64;
+    let arr: |ptab|::TypeEntry = match is_arr && sl_tid > 31 && sl_tid < |arena|::MAX_TYPES {
+        true -> prog.types[sl_tid],
+        _ -> |ptab|::TypeEntry { .. }
+    };
+    let arr_elem: u16 = match arr.kind == |arena|::TYK_ARRAY && arr.elem_ty > 0 && (arr.elem_ty as u64) < |arena|::MAX_TYPES {
+        true -> |lcor|::resolve_type_entry_to_fir(prog, arr.elem_ty as u64),
+        _ -> |fir|::TY_NONE
+    };
+    let sl_et: u16 = match is_sl && sl_tid > 0 && sl_tid < |arena|::MAX_TYPES && prog.types[sl_tid].kind == |arena|::TYK_SLICE && (prog.types[sl_tid].elem_ty as u64) > 0
+            && (prog.types[sl_tid].elem_ty as u64) < |arena|::MAX_TYPES {
+        true -> |lcor|::resolve_type_entry_to_fir(prog, prog.types[sl_tid].elem_ty as u64),
+        _ -> |fir|::TY_NONE
+    };
+    let be: u16 = match {
+        is_br -> |llfp|::resolve_member_borrow_elem(src, prog, m_slot),
+        is_sl -> sl_et,
+        is_arr -> arr_elem,
+        _ -> 0
+    };
+    let vid: u64 = match dup == 0 && fty != |fir|::TY_NONE && (!is_arr || (arr_elem != |fir|::TY_NONE && arr.array_len > 0)) {
+        true -> |lcor|::emit_val_inst(|fir|::OP_CASE_PAYLOAD, fty, subj_pid, tag as u64, m.byte_offset, b_pos, ir),
+        _ -> 0
+    };
+    match (is_br || is_sl || is_arr) && be != |fir|::TY_NONE && vid > 0 && vid < |fir|::MAX_VALS {
+        true -> {
+            ir.val_elem_types[vid] = be;
+        },
+        _ -> {
+        }
+    };
+    let pid: u64 = match vid > 0 {
+        true ->
+            |llfp|::push_named_place_typed(
+                src,
+                prog,
+                ir,
+                |fir|::Place {
+                    kind: |fir|::PLACE_LOCAL,
+                    mutable_flag: match bfty == |fir|::TY_BORROW_MUT || bfty == |fir|::TY_BORROW_WRITE {
+                        true -> 1,
+                        _ -> 0
                     },
-                    b_pos
-                ),
-            _ -> 0
-        };
-        let sid: u64 = match pid > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fty, dst: pid, arg0: vid, arg1: 0, imm: 0, src_tok: b_pos }, b_pos),
-            _ -> 0
-        };
-        sid > 0
-    }
+                    copy_kind: |lcor|::type_copy_kind(prog, fty),
+                    lifetime_origin: 0,
+                    type_id: fty,
+                    elem_type: be,
+                    name_start: b_pos,
+                    name_len: b_len,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: match {
+                        is_sl -> 2,
+                        is_arr -> arr.array_len,
+                        _ -> 1
+                    }
+                },
+                b_pos
+            ),
+        _ -> 0
+    };
+    let sid: u64 = match pid > 0 {
+        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fty, dst: pid, arg0: vid, arg1: 0, imm: 0, src_tok: b_pos }, b_pos),
+        _ -> 0
+    };
+    sid > 0
 }
 
 // Helper: bind sum variant payload fields in brace form `{ f: x, g }` -> next_tok after `}` (0 = fail).
@@ -7216,71 +7228,8 @@ public machine bind_sum_brace_pat(
         terminates?
     {
         let m: |ptab|::Member = prog.members[m_slot];
-        let dup: u64 = |lcor|::lookup_place(src, ir, b_pos, b_len);
-        let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
-            true -> prog.decls[ir.decl_id].file_id,
-            _ -> prog.mods.active_fid
-        };
-        let fty: u16 = |llfp|::resolve_variant_member_ty(src, prog, cur_fid, m);
-        let bfty: u16 = |fir|::strip_domains(prog, fty);
-        let is_br: bool = |fir|::is_borrow_type(bfty);
-        let is_sl: bool = bfty == |fir|::TY_SLICE;
-        let sl_tid: u64 = m.type_id as u64;
-        let sl_et: u16 = match is_sl && sl_tid > 0 && sl_tid < |arena|::MAX_TYPES && prog.types[sl_tid].kind == |arena|::TYK_SLICE && (prog.types[sl_tid].elem_ty as u64) > 0
-                && (prog.types[sl_tid].elem_ty as u64) < |arena|::MAX_TYPES {
-            true -> |lcor|::resolve_type_entry_to_fir(prog, prog.types[sl_tid].elem_ty as u64),
-            _ -> |fir|::TY_NONE
-        };
-        let be: u16 = match {
-            is_br -> |llfp|::resolve_member_borrow_elem(src, prog, m_slot),
-            is_sl -> sl_et,
-            _ -> 0
-        };
-        let vid: u64 = match dup == 0 && fty != |fir|::TY_NONE {
-            true -> |lcor|::emit_val_inst(|fir|::OP_CASE_PAYLOAD, fty, subj_pid, vi.tag as u64, m.byte_offset, b_pos, ir),
-            _ -> 0
-        };
-        match is_br && be != |fir|::TY_NONE && vid > 0 && vid < |fir|::MAX_VALS {
-            true -> {
-                ir.val_elem_types[vid] = be;
-            },
-            _ -> {
-            }
-        };
-        let pid: u64 = match vid > 0 {
-            true ->
-                |llfp|::push_named_place_typed(
-                    src,
-                    prog,
-                    ir,
-                    |fir|::Place {
-                        kind: |fir|::PLACE_LOCAL,
-                        mutable_flag: match bfty == |fir|::TY_BORROW_MUT || bfty == |fir|::TY_BORROW_WRITE {
-                            true -> 1,
-                            _ -> 0
-                        },
-                        copy_kind: |lcor|::type_copy_kind(prog, fty),
-                        lifetime_origin: 0,
-                        type_id: fty,
-                        elem_type: be,
-                        name_start: b_pos,
-                        name_len: b_len,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: match is_sl {
-                            true -> 2,
-                            _ -> 1
-                        }
-                    },
-                    b_pos
-                ),
-            _ -> 0
-        };
-        let sid: u64 = match pid > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: fty, dst: pid, arg0: vid, arg1: 0, imm: 0, src_tok: b_pos }, b_pos),
-            _ -> 0
-        };
-        transition sid > 0 {
+        let bound: bool = bind_sum_value(src, prog, subj_pid, vi.tag, m_slot, m, b_pos, b_len, ir);
+        transition bound {
             true -> walk(src, prog, ts, next_i, subj_pid, vi, base, ir),
             _ -> 0
         }
