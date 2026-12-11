@@ -956,7 +956,8 @@ machine release_one_call_loan(
             requires alid < 32
             terminates?
         {
-            match (amask & ((1u64 << alid) as u32)) != 0 && cs.loan_active[alid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[alid] == 0 && cs.loan_child_cnt[alid] == 0 {
+            match (amask & ((1u64 << alid) as u32)) != 0 && cs.loan_active[alid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[alid] == 0 && cs.loan_child_cnt[alid] == 0
+                    && !has_live_holder(ir, cs, alid, 1) {
                 true -> clear_alias_loan(prog, ir, alid, cs),
                 _ -> {
                 }
