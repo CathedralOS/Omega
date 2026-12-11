@@ -178,6 +178,67 @@ public data PsiBuffer {
     ok: bool;
 }
 
+// The resolved coordinates are live-only. A linker soname does not supply
+// an absolute object path for the provider loader.
+public data NativeProviderLocator [copy] {
+    absolute_image: bool;
+    object_length: u64;
+    symbol_length: u64;
+    version_length: u64;
+    object: [u8; 256];
+    symbol: [u8; 256];
+    version: [u8; 256];
+}
+
+public machine native_provider_locator(
+    object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> NativeProviderLocator
+    terminates?
+{
+    mutable locator: NativeProviderLocator;
+    transition object.length > 0 && object.length < 256 && symbol.length > 0 && symbol.length < 256 && version.length > 0 && version.length < 256 {
+        true -> {
+            let copied: bool = copy_coordinate(object, @mutable locator.object, 0) && copy_coordinate(symbol, @mutable locator.symbol, 0) && copy_coordinate(
+                version,
+                @mutable locator.version,
+                0
+            );
+            match copied {
+                true -> {
+                    locator.object_length = object.length;
+                    locator.symbol_length = symbol.length;
+                    locator.version_length = version.length;
+                    locator.absolute_image = object[0] == 47;
+                },
+                _ -> {
+                }
+            };
+            locator
+        },
+        _ -> locator
+    }
+
+    machine copy_coordinate(
+        input: @[u8],
+        destination: @mutable [u8; 256],
+        byte_index: u64
+    ) -> bool
+        requires input.length < 256
+        terminates?
+    {
+        transition {
+            byte_index == input.length -> true,
+            byte_index < input.length && input[byte_index] != 0 -> {
+                destination[byte_index] = input[byte_index];
+                copy_coordinate(input, destination, byte_index + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
 // Live signature retained from the checked requirement selected by Build.
 // Parameter IDs belong to the checked program's type arena.
 public data NativeProviderSignature [copy] {
@@ -185,6 +246,7 @@ public data NativeProviderSignature [copy] {
     result_type: u16;
     parameter_count: u64;
     parameter_types: [u16; 16];
+    locator: NativeProviderLocator;
 }
 
 public machine checked_native_provider_signature(

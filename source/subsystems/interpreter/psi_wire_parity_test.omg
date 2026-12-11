@@ -1237,6 +1237,7 @@ machine native_provider_record_writeback(
         program.decls[78].first_param = 1;
         program.params[1].type_id = record_type;
         module.native_provider_signatures[3] = |pw_cod|::checked_native_provider_signature(program, 78);
+        module.native_provider_signatures[3].locator = |pw_cod|::native_provider_locator("/admitted/provider.so", "consume", "PROVIDER_1.0");
         mutable memory: |pmem|::PsiMemArena;
         mutable environment: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable memory);
@@ -1262,6 +1263,9 @@ machine native_provider_record_writeback(
         let replayed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "ZYXWVUTSzyxwvuts");
         let second_request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
         let signature: |phost|::PendingNativeProviderSignature = |phost|::pending_native_provider_signature(module, state, second_request, state.steps);
+        let relative_locator: |pw_cod|::NativeProviderLocator = |pw_cod|::native_provider_locator("provider.so", "consume", "PROVIDER_1.0");
+        let locator_checked: bool = signature.signature.locator.absolute_image && signature.signature.locator.object_length == 21 && signature.signature.locator.symbol_length == 7
+            && signature.signature.locator.version_length == 12 && signature.signature.locator.object[0] == 47 && !relative_locator.absolute_image;
         let stale_signature: |phost|::PendingNativeProviderSignature = |phost|::pending_native_provider_signature(module, state, request, request_step);
         let signature_checked: bool = signature.signature.requirement == 78 && signature.signature.parameter_count == 1 && signature.signature.parameter_types[0] == record_type
             && signature.result_type == |psi|::TY_UNIT && stale_signature.signature.requirement == 0;
@@ -1295,7 +1299,7 @@ machine native_provider_record_writeback(
             @mutable memory,
             @mutable environment
         );
-        require_true(signature_checked && suspended.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER
+        require_true(locator_checked && signature_checked && suspended.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER
             && request.cid == 3 && stable_request && refused_without_allocation && completed.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE
             && replayed == |phost|::CHK_HOST_DENIED && second_request.cid == 4 && returned.host_err == |phost|::CHK_HOST_OK && wrong_size.status == |phost|::CHK_HOST_DENIED
             && copied.status == |phost|::CHK_HOST_OK && copied.guest_address == 0 && observed[0] == 97 && observed[7] == 104 && observed[8] == 65
