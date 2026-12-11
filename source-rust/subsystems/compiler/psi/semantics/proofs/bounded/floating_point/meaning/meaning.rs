@@ -518,23 +518,33 @@ impl Normalization {
         while let Some(id) = self.pending.pop_front() {
             self.queued[id] = false;
             self.spend(1)?;
-            let key = canonical_key_in(&mut self.parents, &self.values[id]);
-            if key != self.active_keys[id] {
+            let key_changed = match &self.active_keys[id] {
+                Value::Application { operands, .. } => {
+                    operands.iter().any(|operand| match operand {
+                        Operand::Meaning(source) => root_in(&mut self.parents, *source) != *source,
+                        Operand::Format(_) | Operand::Integer(_) => false,
+                    })
+                }
+                _ => continue,
+            };
+            if key_changed {
+                let key = canonical_key_in(&mut self.parents, &self.values[id]);
                 self.remove_key_if_owner(id);
-                self.active_keys[id] = key.clone();
+                self.active_keys[id] = key;
                 if let Some(other) = self.insert_key_or_existing(id) {
                     self.join(id, other)?;
                 }
             }
-            let Value::Application {
-                contract,
-                format,
-                operands,
-            } = key
-            else {
-                continue;
+            let (contract, format) = match &self.active_keys[id] {
+                Value::Application {
+                    contract, format, ..
+                } => (*contract, *format),
+                _ => continue,
             };
             if contract == self.catalog.multiply_then_add {
+                let Value::Application { operands, .. } = &self.active_keys[id] else {
+                    unreachable!();
+                };
                 let [
                     Operand::Format(target),
                     Operand::Meaning(left),
@@ -546,37 +556,42 @@ impl Normalization {
                         "multiply_then_add has a different semantic signature",
                     ));
                 };
+                let (target, left, right, addend) = (*target, *left, *right, *addend);
                 // Definitional identity from numeric_values.md:
                 // multiply_then_add(a, b, c) = round(round(a * b) + c).
                 let product = self.intern(Value::Application {
                     contract: self.catalog.multiply,
-                    format: *target,
+                    format: target,
                     operands: vec![
-                        Operand::Format(*target),
-                        Operand::Meaning(*left),
-                        Operand::Meaning(*right),
+                        Operand::Format(target),
+                        Operand::Meaning(left),
+                        Operand::Meaning(right),
                     ],
                 })?;
                 let sum = self.intern(Value::Application {
                     contract: self.catalog.add,
-                    format: *target,
+                    format: target,
                     operands: vec![
-                        Operand::Format(*target),
+                        Operand::Format(target),
                         Operand::Meaning(product),
-                        Operand::Meaning(*addend),
+                        Operand::Meaning(addend),
                     ],
                 })?;
                 self.join(id, sum)?;
             }
             if contract == self.catalog.convert {
+                let Value::Application { operands, .. } = &self.active_keys[id] else {
+                    unreachable!();
+                };
                 let [Operand::Format(target), Operand::Meaning(source)] = operands.as_slice()
                 else {
                     return Err(FloatMeaningNormalizationError::Malformed(
                         "conversion has a different semantic signature",
                     ));
                 };
-                let source_format = self.values[*source].format();
-                if source_format.can_exactly_widen_to(*target) && self.represented[*source] {
+                let (target, source) = (*target, *source);
+                let source_format = self.values[source].format();
+                if source_format.can_exactly_widen_to(target) && self.represented[source] {
                     // Generate the inverse semantic application, not a future
                     // runtime result. Cancellation holds for every meaning of
                     // the authenticated narrower format, including specials.
@@ -585,34 +600,48 @@ impl Normalization {
                         format: source_format,
                         operands: vec![Operand::Format(source_format), Operand::Meaning(id)],
                     })?;
-                    self.join(inverse, *source)?;
+                    self.join(inverse, source)?;
                 }
             }
-            arguments.clear();
-            let mut closed = true;
-            for operand in &operands {
-                arguments.push(match operand {
-                    Operand::Format(format) => FloatSemanticOperand::Format(format_record(*format)),
-                    Operand::Meaning(source) => {
-                        let source = self.root(*source);
-                        let Some(value) = self.literals[source] else {
-                            closed = false;
-                            break;
-                        };
-                        FloatSemanticOperand::Meaning(meaning(value))
-                    }
-                    Operand::Integer(source) => {
-                        let Some((_, value)) = source.integer_value() else {
-                            closed = false;
-                            break;
-                        };
-                        FloatSemanticOperand::Integer(crate::big_integer_literal(
-                            IntegerMathLiteral::from_integer_value(value),
-                        ))
-                    }
-                });
-            }
+            let closed = match &self.active_keys[id] {
+                Value::Application { operands, .. } => {
+                    operands.iter().all(|operand| match operand {
+                        Operand::Format(_) => true,
+                        Operand::Meaning(source) => {
+                            let root = root_in(&mut self.parents, *source);
+                            self.literals[root].is_some()
+                        }
+                        Operand::Integer(source) => source.integer_value().is_some(),
+                    })
+                }
+                _ => false,
+            };
             if closed {
+                arguments.clear();
+                let Value::Application { operands, .. } = &self.active_keys[id] else {
+                    unreachable!();
+                };
+                for operand in operands {
+                    arguments.push(match operand {
+                        Operand::Format(format) => {
+                            FloatSemanticOperand::Format(format_record(*format))
+                        }
+                        Operand::Meaning(source) => {
+                            let root = root_in(&mut self.parents, *source);
+                            let value =
+                                self.literals[root].expect("closed meaning operand has literal");
+                            FloatSemanticOperand::Meaning(meaning(value))
+                        }
+                        Operand::Integer(source) => {
+                            let (_, value) = source
+                                .integer_value()
+                                .expect("closed integer operand has value");
+                            FloatSemanticOperand::Integer(crate::big_integer_literal(
+                                IntegerMathLiteral::from_integer_value(value),
+                            ))
+                        }
+                    });
+                }
                 let operation = FloatSemanticOperation::for_contract_identity(&contract).ok_or(
                     FloatMeaningNormalizationError::Malformed(
                         "application lost its exact semantic catalog contract",

@@ -1,0 +1,581 @@
+/*
+psi/semantics/proofs/bounded/float_integer_conversion/float_integer_conversion.omg:
+1:1 Omega port of:
+- `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/integer_conversion/integer_conversion.rs`
+  (exact integer-to-float precision/exponent checks, closed IEEE float-to-integer
+  exactness rejecting -0.0/NaN/Inf/fractional/out-of-range, and finite nonzero
+  literal equality eligibility).
+- `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/comparison/model.rs`
+  (5-bit sign:1 / exponent:2 / fraction:2 independent IEEE float comparison oracle,
+  f32/f64 bit embedding, 6-relation comparison table, and 4 positive-order chains).
+*/
+
+public const FMT_BINARY32: u8 = 0u8;
+public const FMT_BINARY64: u8 = 1u8;
+
+public const CLASS_FINITE: u8 = 0u8;
+public const CLASS_INF: u8 = 1u8;
+public const CLASS_NAN: u8 = 2u8;
+
+public const CMP_EQ: u8 = 0u8;
+public const CMP_NE: u8 = 1u8;
+public const CMP_LT: u8 = 2u8;
+public const CMP_LE: u8 = 3u8;
+public const CMP_GT: u8 = 4u8;
+public const CMP_GE: u8 = 5u8;
+
+public data IntegerCarrier [copy] {
+    is_signed: bool;
+    bits: u32;
+}
+
+public data MiniFloatClass [copy] {
+    kind: u8;
+    quarters: i8;
+    negative: bool;
+    quiet: bool;
+    payload: u8;
+}
+
+public data MiniFloatValue [copy] {
+    encoding: u8;
+    class: MiniFloatClass;
+    f32_bits: u32;
+    f64_bits: u64;
+}
+
+public data MiniRelations [copy] {
+    equal: bool;
+    not_equal: bool;
+    less: bool;
+    less_or_equal: bool;
+    greater: bool;
+    greater_or_equal: bool;
+}
+
+public data ChainCheck [copy] {
+    left_strict: bool;
+    right_strict: bool;
+    conclusion_strict: bool;
+    left_holds: bool;
+    right_holds: bool;
+    conclusion_holds: bool;
+}
+
+machine bit_length_u64_loop(
+    v: u64,
+    bits: u32,
+    fuel: u32
+) -> u32
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || v == 0u64 {
+        true -> bits,
+        _ -> bit_length_u64_loop(v >> 1u64, bits +% 1u32, fuel - 1u32)
+    }
+}
+
+machine trailing_zeros_u64_loop(
+    v: u64,
+    tz: u32,
+    fuel: u32
+) -> u32
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || (v & 1u64) != 0u64 {
+        true -> tz,
+        _ -> trailing_zeros_u64_loop(v >> 1u64, tz +% 1u32, fuel - 1u32)
+    }
+}
+
+public machine bit_length_u64(
+    v: u64
+) -> u32
+    reaches none
+{
+    bit_length_u64_loop(v, 0u32, 64u32)
+}
+
+public machine trailing_zeros_u64(
+    v: u64
+) -> u32
+    reaches none
+{
+    match v == 0u64 {
+        true -> 64u32,
+        _ -> trailing_zeros_u64_loop(v, 0u32, 64u32)
+    }
+}
+
+// 1:1 with `integer_conversion.rs::integer_magnitude_exact`
+public machine integer_magnitude_exact(
+    magnitude: u64,
+    precision: u32,
+    maximum_exponent: u32
+) -> bool
+    reaches none
+{
+    match magnitude == 0u64 {
+        true -> true,
+        _ -> {
+            let bits: u32 = bit_length_u64(magnitude);
+            let tz: u32 = trailing_zeros_u64(magnitude);
+            match bits >= 1u32 && bits >= tz {
+                true -> (bits - tz) <= precision && (bits - 1u32) <= maximum_exponent,
+                _ -> false
+            }
+        }
+    }
+}
+
+// 1:1 with `integer_conversion.rs::check_integer_float_exact`
+public machine check_integer_float_exact(
+    carrier: IntegerCarrier,
+    is_literal: bool,
+    lit_magnitude: u64,
+    target_format: u8
+) -> bool
+    reaches none
+{
+    match carrier.bits < 1u32 || carrier.bits > 64u32 {
+        true -> false,
+        _ -> {
+            let precision: u32 = match target_format {
+                0u8 -> 24u32,
+                1u8 -> 53u32,
+                _ -> 0u32
+            };
+            let max_exp: u32 = match target_format {
+                0u8 -> 127u32,
+                1u8 -> 1023u32,
+                _ -> 0u32
+            };
+            match precision == 0u32 {
+                true -> false,
+                _ -> {
+                    let sign_bit: u32 = match carrier.is_signed {
+                        true -> 1u32,
+                        _ -> 0u32
+                    };
+                    let all_values: bool = (carrier.bits - sign_bit) <= precision && (carrier.bits - 1u32) <= max_exp;
+                    match all_values {
+                        true -> true,
+                        _ ->
+                            match is_literal {
+                                true -> integer_magnitude_exact(lit_magnitude, precision, max_exp),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check whether an exact signed magnitude fits in `carrier`.
+machine carrier_admits_signed_mag(
+    carrier: IntegerCarrier,
+    negative: bool,
+    magnitude: u64
+) -> bool
+    reaches none
+{
+    match carrier.bits < 1u32 || carrier.bits > 64u32 {
+        true -> false,
+        _ ->
+            match carrier.is_signed {
+                false ->
+                    match negative && magnitude > 0u64 {
+                        true -> false,
+                        _ ->
+                            match carrier.bits == 64u32 {
+                                true -> true,
+                                _ -> {
+                                    let max_u: u64 = (1u64 << (carrier.bits as u64)) - 1u64;
+                                    magnitude <= max_u
+                                }
+                            }
+                    },
+                _ -> {
+                    let half_shift: u64 = (carrier.bits - 1u32) as u64;
+                    let min_mag: u64 = 1u64 << half_shift;
+                    let max_mag: u64 = min_mag - 1u64;
+                    match negative {
+                        true -> magnitude <= min_mag,
+                        _ -> magnitude <= max_mag
+                    }
+                }
+            }
+    }
+}
+
+machine pow2_u64(
+    s: u64
+) -> u64
+    reaches none
+    requires s < 64u64
+{
+    1u64 << s
+}
+
+// 1:1 with `integer_conversion.rs::closed_with_endpoint_budget` for `IeeeFloatIntegerExact`
+// Decodes raw IEEE-754 binary32/binary64 bits with zero host FP arithmetic:
+// rejects NaN, Inf, -0.0, fractional values, and out-of-range values.
+public machine closed_ieee_float_integer_exact(
+    format: u8,
+    raw_bits: u64,
+    target: IntegerCarrier
+) -> bool
+    reaches none
+{
+    match format {
+        0u8 -> {
+            let bits32: u64 = raw_bits & 4294967295u64;
+            let neg: bool = (bits32 >> 31u64) != 0u64;
+            let exp: u64 = (bits32 >> 23u64) & 255u64;
+            let frac: u64 = bits32 & 8388607u64;
+            match exp == 255u64 {
+                true -> false,
+                _ ->
+                    match exp == 0u64 {
+                        true ->
+                            match frac == 0u64 {
+                                true -> !neg,
+                                _ -> false
+                            },
+                        _ ->
+                            match exp < 127u64 {
+                                true -> false,
+                                _ -> {
+                                    let unbiased: u64 = exp - 127u64;
+                                    match unbiased > 63u64 {
+                                        true -> false,
+                                        _ -> {
+                                            let sig: u64 = 8388608u64 | frac;
+                                            match unbiased < 23u64 {
+                                                true -> {
+                                                    let drop: u64 = 23u64 - unbiased;
+                                                    let mask: u64 = (1u64 << drop) - 1u64;
+                                                    match (sig & mask) != 0u64 {
+                                                        true -> false,
+                                                        _ -> carrier_admits_signed_mag(target, neg, sig >> drop)
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let shift_l: u64 = unbiased - 23u64;
+                                                    match shift_l <= 40u64 {
+                                                        true -> {
+                                                            let pow2: u64 = pow2_u64(shift_l);
+                                                            let mag: u64 = sig *% pow2;
+                                                            carrier_admits_signed_mag(target, neg, mag)
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        1u8 -> {
+            let neg: bool = (raw_bits >> 63u64) != 0u64;
+            let exp: u64 = (raw_bits >> 52u64) & 2047u64;
+            let frac: u64 = raw_bits & 4503599627370495u64;
+            match exp == 2047u64 {
+                true -> false,
+                _ ->
+                    match exp == 0u64 {
+                        true ->
+                            match frac == 0u64 {
+                                true -> !neg,
+                                _ -> false
+                            },
+                        _ ->
+                            match exp < 1023u64 {
+                                true -> false,
+                                _ -> {
+                                    let unbiased: u64 = exp - 1023u64;
+                                    match unbiased > 63u64 {
+                                        true -> false,
+                                        _ -> {
+                                            let sig: u64 = 4503599627370496u64 | frac;
+                                            match unbiased < 52u64 {
+                                                true -> {
+                                                    let drop: u64 = 52u64 - unbiased;
+                                                    let mask: u64 = (1u64 << drop) - 1u64;
+                                                    match (sig & mask) != 0u64 {
+                                                        true -> false,
+                                                        _ -> carrier_admits_signed_mag(target, neg, sig >> drop)
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let shift_l: u64 = unbiased - 52u64;
+                                                    match shift_l <= 11u64 {
+                                                        true -> {
+                                                            let pow2: u64 = pow2_u64(shift_l);
+                                                            let mag: u64 = sig *% pow2;
+                                                            carrier_admits_signed_mag(target, neg, mag)
+                                                        },
+                                                        _ -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+// 1:1 with `integer_conversion.rs::finite_literal_equality`:
+// IEEE equality transports float-source semantic goals ONLY at finite nonzero literals
+// (zeros have two encodings +0/-0, NaNs are unordered, Infs have no integer value).
+public machine ieee_bits_is_finite_nonzero(
+    format: u8,
+    raw_bits: u64
+) -> bool
+    reaches none
+{
+    match format {
+        0u8 -> {
+            let bits32: u64 = raw_bits & 4294967295u64;
+            let exp: u64 = (bits32 >> 23u64) & 255u64;
+            let frac: u64 = bits32 & 8388607u64;
+            exp < 255u64 && (exp != 0u64 || frac != 0u64)
+        },
+        1u8 -> {
+            let exp: u64 = (raw_bits >> 52u64) & 2047u64;
+            let frac: u64 = raw_bits & 4503599627370495u64;
+            exp < 2047u64 && (exp != 0u64 || frac != 0u64)
+        },
+        _ -> false
+    }
+}
+
+// ============================================================================
+// 5-bit IEEE mini-float oracle (1:1 with `comparison/model.rs`)
+// sign:1 / exponent:2 / fraction:2, bias = 1, finite values are multiples of 1/4
+// ============================================================================
+
+machine embed_mini_bits(
+    negative: bool,
+    exponent: u8,
+    fraction: u8,
+    exponent_bits: u64,
+    fraction_bits: u64
+) -> u64
+    reaches none
+    requires exponent_bits >= 2u64
+        && exponent_bits <= 11u64
+        && fraction_bits >= 2u64
+        && fraction_bits <= 52u64
+        && exponent_bits + fraction_bits <= 63u64
+        && exponent <= 3u8
+        && fraction <= 3u8
+{
+    let sign_bit: u64 = match negative {
+        true -> 1u64 << (exponent_bits + fraction_bits),
+        _ -> 0u64
+    };
+    let max_exp: u64 = (1u64 << exponent_bits) - 1u64;
+    match exponent == 3u8 {
+        true -> sign_bit | (max_exp << fraction_bits) | ((fraction as u64) << (fraction_bits - 2u64)),
+        _ -> {
+            let mag: u64 = match exponent == 0u8 {
+                true -> fraction as u64,
+                _ -> (4u64 + (fraction as u64)) << ((exponent - 1u8) as u64)
+            };
+            match mag == 0u64 {
+                true -> sign_bit,
+                _ -> {
+                    let bl: u32 = bit_length_u64(mag);
+                    let leading: u64 = match bl >= 1u32 && bl <= 6u32 {
+                        true -> (bl - 1u32) as u64,
+                        _ -> 0u64
+                    };
+                    let bias: u64 = (1u64 << (exponent_bits - 1u64)) - 1u64;
+                    let ieee_exp: u64 = match bias >= 2u64 && bias <= 2047u64 {
+                        true -> (bias - 2u64) + leading,
+                        _ -> 0u64
+                    };
+                    let lead_pow: u64 = pow2_u64(leading);
+                    let rem_frac: u64 = match mag >= lead_pow {
+                        true -> mag - lead_pow,
+                        _ -> 0u64
+                    };
+                    let frac_shift: u64 = match fraction_bits >= leading {
+                        true -> fraction_bits - leading,
+                        _ -> 0u64
+                    };
+                    let ieee_frac: u64 = rem_frac *% pow2_u64(frac_shift);
+                    sign_bit | (ieee_exp *% pow2_u64(fraction_bits)) | ieee_frac
+                }
+            }
+        }
+    }
+}
+
+public machine mini_value_from_encoding(
+    encoding: u8
+) -> MiniFloatValue
+    reaches none
+    requires encoding < 32u8
+{
+    let negative: bool = (encoding & 16u8) != 0u8;
+    let exponent: u8 = (encoding >> 2u8) & 3u8;
+    let fraction: u8 = encoding & 3u8;
+    let cls: MiniFloatClass = match exponent == 3u8 {
+        true ->
+            match fraction == 0u8 {
+                true -> MiniFloatClass {
+                        kind: CLASS_INF,
+                        quarters: 0i8,
+                        negative: negative,
+                        quiet: false,
+                        payload: 0u8
+                    },
+                _ -> MiniFloatClass {
+                        kind: CLASS_NAN,
+                        quarters: 0i8,
+                        negative: negative,
+                        quiet: (fraction & 2u8) != 0u8,
+                        payload: fraction & 1u8
+                    }
+            },
+        _ -> {
+            let mag: u8 = match exponent == 0u8 {
+                true -> fraction,
+                _ -> (4u8 + fraction) << (exponent - 1u8)
+            };
+            let q: i8 = match negative {
+                true -> 0i8 - (mag as i8),
+                _ -> mag as i8
+            };
+            MiniFloatClass {
+                kind: CLASS_FINITE,
+                quarters: q,
+                negative: negative,
+                quiet: false,
+                payload: 0u8
+            }
+        }
+    };
+    let f32_u64: u64 = embed_mini_bits(negative, exponent, fraction, 8u64, 23u64);
+    let f64_u64: u64 = embed_mini_bits(negative, exponent, fraction, 11u64, 52u64);
+    MiniFloatValue {
+        encoding: encoding,
+        class: cls,
+        f32_bits: (f32_u64 & 4294967295u64) as u32,
+        f64_bits: f64_u64
+    }
+}
+
+// Returns: 0=unordered (NaN), 1=Less, 2=Equal, 3=Greater
+machine compare_class_ord(
+    left: MiniFloatClass,
+    right: MiniFloatClass
+) -> u8
+    reaches none
+{
+    match left.kind == 2u8 || right.kind == 2u8 {
+        true -> 0u8,
+        _ ->
+            match left.kind == 0u8 && right.kind == 0u8 {
+                true ->
+                    match left.quarters < right.quarters {
+                        true -> 1u8,
+                        _ ->
+                            match left.quarters == right.quarters {
+                                true -> 2u8,
+                                _ -> 3u8
+                            }
+                    },
+                _ ->
+                    match left.kind == 1u8 && right.kind == 1u8 {
+                        true ->
+                            match left.negative == right.negative {
+                                true -> 2u8,
+                                _ ->
+                                    match left.negative {
+                                        true -> 1u8,
+                                        _ -> 3u8
+                                    }
+                            },
+                        _ ->
+                            match left.kind == 1u8 {
+                                true ->
+                                    match left.negative {
+                                        true -> 1u8,
+                                        _ -> 3u8
+                                    },
+                                _ ->
+                                    match right.negative {
+                                        true -> 3u8,
+                                        _ -> 1u8
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine mini_compare(
+    left: MiniFloatClass,
+    right: MiniFloatClass
+) -> MiniRelations
+    reaches none
+{
+    let ord: u8 = compare_class_ord(left, right);
+    let eq: bool = ord == 2u8;
+    let lt: bool = ord == 1u8;
+    let gt: bool = ord == 3u8;
+    MiniRelations {
+        equal: eq,
+        not_equal: !eq,
+        less: lt,
+        less_or_equal: lt || eq,
+        greater: gt,
+        greater_or_equal: gt || eq
+    }
+}
+
+public machine check_ordered_chain(
+    ab: MiniRelations,
+    bc: MiniRelations,
+    ac: MiniRelations,
+    left_strict: bool,
+    right_strict: bool
+) -> ChainCheck
+    reaches none
+{
+    let concl_strict: bool = left_strict || right_strict;
+    let l_holds: bool = match left_strict {
+        true -> ab.less,
+        _ -> ab.less_or_equal
+    };
+    let r_holds: bool = match right_strict {
+        true -> bc.less,
+        _ -> bc.less_or_equal
+    };
+    let c_holds: bool = match concl_strict {
+        true -> ac.less,
+        _ -> ac.less_or_equal
+    };
+    ChainCheck {
+        left_strict: left_strict,
+        right_strict: right_strict,
+        conclusion_strict: concl_strict,
+        left_holds: l_holds,
+        right_holds: r_holds,
+        conclusion_holds: c_holds
+    }
+}

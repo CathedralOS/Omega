@@ -1,0 +1,8 @@
+use float_integer_conversion_test.omg as fictest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_float_integer_conversion" };
+    _ = builder.tests.group::<|fictest|::FloatIntegerConversionTests::run>();
+}
