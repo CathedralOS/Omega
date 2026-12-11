@@ -29,8 +29,7 @@ pub(crate) struct WitnessInputs<'scope> {
     pub(crate) purpose: source_provenance::DependencyScope,
     pub(crate) outcome_subjects: Option<&'scope [Option<PackageKeyIdentity>]>,
     pub(crate) callee_summaries: Option<&'scope CalleeSummaries>,
-    pub(crate) selected_boundary_providers:
-        Option<&'scope arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>>,
+    pub(crate) selected_boundary_providers: Option<&'scope crate::read::SelectedBoundaryProviders>,
     pub(crate) parallel_machines: bool,
 }
 

@@ -470,7 +470,7 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
-    record_applications: arena::HandleKeyMap<
+    record_applications: FlatIndexMap<
         (
             usize,
             Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
@@ -480,7 +480,7 @@ pub(crate) struct Program<'t> {
     /// Validated closed generic record applications `(data_ptr, executable_storage)`
     /// under an empty `source_scope`, caching `(template_symbol, substitutions)` so
     /// repeated `record_at` calls skip redundant O(F) member re-validation.
-    validated_record_applications: arena::HandleKeyMap<
+    validated_record_applications: FlatIndexMap<
         (usize, bool),
         (
             SymbolHandle,
@@ -491,12 +491,12 @@ pub(crate) struct Program<'t> {
         ),
     >,
     /// Machine rows indexed by `SymbolHandle::arena_index()` for O(1) lookup.
-    machines_by_symbol: arena::HandleKeyMap<usize, Vec<MachineId>>,
-    closed_machines_by_symbol: arena::HandleKeyMap<usize, MachineId>,
+    machines_by_symbol: FlatIndexMap<usize, Vec<MachineId>>,
+    closed_machines_by_symbol: FlatIndexMap<usize, MachineId>,
     /// Structural records indexed by `source.declaration.arena_index()`.
-    records_by_declaration: arena::HandleKeyMap<usize, Vec<StructuralTypeId>>,
+    records_by_declaration: FlatIndexMap<usize, Vec<StructuralTypeId>>,
     /// Structural records indexed by `RecordType::identity`.
-    records_by_identity: arena::HandleKeyMap<String, Vec<StructuralTypeId>>,
+    records_by_identity: FlatIndexMap<String, Vec<StructuralTypeId>>,
     /// Synthetic `StorageShape::PrimitiveScalar` records.
     primitive_scalar_records: Vec<(
         semantic_vocabulary::ScalarType,
@@ -547,11 +547,11 @@ pub(crate) struct Program<'t> {
     /// the empty tuple (`regions`).
     region_tuples: Vec<Vec<regions::Region>>,
     /// Index of non-empty interned `region_tuples` for O(1) deduplication.
-    region_tuple_index: arena::HandleKeyMap<Vec<regions::Region>, crate::body::Regions>,
+    region_tuple_index: FlatIndexMap<Vec<regions::Region>, crate::body::Regions>,
     /// The text identities of `regions::Region::Fixed`, by position.
     fixed_regions: Vec<String>,
     /// Index of interned `fixed_regions` for O(1) deduplication.
-    fixed_region_index: arena::HandleKeyMap<String, regions::Region>,
+    fixed_region_index: FlatIndexMap<String, regions::Region>,
     /// Region variables, their resolved regions, and enclosing loan bounds.
     region_variables: Vec<regions::RegionVariable>,
     /// What an elided lifetime stands for where a type is being read.
@@ -565,7 +565,7 @@ pub(crate) struct Program<'t> {
     )>,
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
-    elided_lifetimes: arena::HandleKeyMap<usize, usize>,
+    elided_lifetimes: FlatIndexMap<usize, usize>,
     /// Expected type passed from `expression` to calls or literals, consumed before
     /// reading nested subexpressions (`regions`).
     expected: Option<ValueType>,
@@ -604,7 +604,7 @@ pub(crate) struct Program<'t> {
     /// Unique realizing machine symbol for each boundary requirement with one
     /// unambiguous fused Build-selected provider across this compilation's
     /// provider selections (`None` marks ambiguity or independent composition).
-    pub(crate) selected_boundary_providers: arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
+    pub(crate) selected_boundary_providers: SelectedBoundaryProviders,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` when collecting all read refusals across a compilation
     /// (`elaborate_source_for`); `None` stops at the first refusal.
@@ -1097,5 +1097,171 @@ fn symbol_kind(kind: SymbolKind) -> &'static str {
         SymbolKind::TypeAlias => "type alias",
     }
 }
+
+pub(crate) type SelectedBoundaryProviders = FlatIndexMap<(u32, u32), Option<SymbolHandle>>;
+
+/// Flat open-addressed hash table using linear probing and `arena::BuildIndexHasher`.
+#[derive(Clone)]
+pub(crate) struct FlatIndexMap<K, V> {
+    entries: Vec<(K, V)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<K, V> Default for FlatIndexMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+pub(crate) struct FlatIndexEntry<'a, K, V> {
+    map: &'a mut FlatIndexMap<K, V>,
+    key: K,
+    slot: usize,
+    existing: Option<usize>,
+}
+
+impl<'a, K: Eq + std::hash::Hash, V> FlatIndexEntry<'a, K, V> {
+    pub(crate) fn and_modify<F: FnOnce(&mut V)>(self, f: F) -> Self {
+        if let Some(index) = self.existing {
+            f(&mut self.map.entries[index].1);
+        }
+        self
+    }
+
+    pub(crate) fn or_insert(self, value: V) -> &'a mut V {
+        match self.existing {
+            Some(index) => &mut self.map.entries[index].1,
+            None => {
+                let index = self.map.entries.len();
+                self.map.entries.push((self.key, value));
+                self.map.slots[self.slot] = Some(index);
+                &mut self.map.entries[index].1
+            }
+        }
+    }
+
+    pub(crate) fn or_default(self) -> &'a mut V
+    where
+        V: Default,
+    {
+        self.or_insert(V::default())
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V> FlatIndexMap<K, V> {
+    fn hash_key<Q: ?Sized + std::hash::Hash>(key: &Q) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let target = if self.slots.is_empty() {
+            8
+        } else {
+            self.slots.len() * 2
+        };
+        let mut next = vec![None; target];
+        let mask = target - 1;
+        for (index, (key, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_key(key) & mask;
+            while next[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            next[slot] = Some(index);
+        }
+        self.slots = next;
+    }
+
+    fn probe<Q: ?Sized + Eq + std::hash::Hash>(&self, key: &Q) -> Option<usize>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.entries[index].0.borrow() == key => return Some(index),
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn get<Q: ?Sized + Eq + std::hash::Hash>(&self, key: &Q) -> Option<&V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.probe(key).map(|index| &self.entries[index].1)
+    }
+
+    pub(crate) fn get_mut<Q: ?Sized + Eq + std::hash::Hash>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.probe(key).map(|index| &mut self.entries[index].1)
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.slots.is_empty() || (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(&key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.entries[index].0 == key => {
+                    return Some(std::mem::replace(&mut self.entries[index].1, value));
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    let index = self.entries.len();
+                    self.entries.push((key, value));
+                    self.slots[slot] = Some(index);
+                    return None;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn entry(&mut self, key: K) -> FlatIndexEntry<'_, K, V> {
+        if self.slots.is_empty() || (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(&key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.entries[index].0 == key => {
+                    return FlatIndexEntry {
+                        map: self,
+                        key,
+                        slot,
+                        existing: Some(index),
+                    };
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    return FlatIndexEntry {
+                        map: self,
+                        key,
+                        slot,
+                        existing: None,
+                    };
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -345,7 +345,7 @@ struct ReadClosure<'source> {
     specializations: arena::IdTable<semantic_vocabulary::MachineId, Option<SymbolHandle>>,
     selection_witnesses: Vec<(usize, usize)>,
     callee_summaries: crate::CalleeSummaries,
-    selected_boundary_providers: arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
+    selected_boundary_providers: crate::read::SelectedBoundaryProviders,
 }
 
 pub(crate) enum MutableStubMode<'a> {
@@ -926,7 +926,7 @@ fn prepare_witnesses<'source>(
     template_contracts: &crate::declare::TemplateCommitments,
     callee_summaries: &crate::CalleeSummaries,
     mutable_stubs: MutableStubMode<'_>,
-    selected_boundary_providers: &arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
+    selected_boundary_providers: &crate::read::SelectedBoundaryProviders,
     captures: &crate::SharedReading,
     purpose: source_provenance::DependencyScope,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
