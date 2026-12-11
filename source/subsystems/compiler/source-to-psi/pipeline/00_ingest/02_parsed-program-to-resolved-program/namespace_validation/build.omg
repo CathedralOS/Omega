@@ -1,0 +1,8 @@
+use namespace_validation_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_namespace_validation" };
+    _ = builder.tests.group::<|namespace_validation_test|::Stage02NamespaceValidationTests::run>();
+}

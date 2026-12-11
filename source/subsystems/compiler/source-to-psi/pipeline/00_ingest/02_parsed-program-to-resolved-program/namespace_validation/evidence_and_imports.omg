@@ -1,0 +1,320 @@
+// Stage 02 machine entry selection, file-import filtering, and evidence
+// requirement-namespace alignment.
+// Mirrors file_imports.rs and requirement_namespaces.rs in 02_syntax-trees-to-symbol-resolved-trees.
+
+public const EVIDENCE_ABSENT: u32 = 4294967295u32;
+
+public const EVIDENCE_ALIGN_OK: u32 = 0u32;
+public const EVIDENCE_ALIGN_DISAGREES: u32 = 1u32;
+public const EVIDENCE_ALIGN_NOT_A_CHILD: u32 = 2u32;
+
+public const BINDER_CHILD_KIND_OTHER: u32 = 0u32;
+public const BINDER_CHILD_KIND_STATE: u32 = 1u32;
+
+public data MachineStateNameRow [copy] {
+    state_symbol: u32;
+    state_name_hash: u64;
+}
+
+public data EvidenceTraitNode [copy] {
+    requirement_start: u32;
+    requirement_count: u32;
+    refines_trait_index: u32;
+    parent_edge_start: u32;
+    parent_edge_count: u32;
+}
+
+public data EvidenceRequirementRow [copy] {
+    requirement_symbol: u32;
+    name_hash: u64;
+}
+
+public data BinderChildRow [copy] {
+    child_symbol: u32;
+    child_kind: u32;
+    child_name_hash: u64;
+}
+
+public data EvidenceAlignmentResult [copy] {
+    status: u32;
+    public_requirement_symbol: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Mirrors file_imports.rs::select_machine_entry:
+// a state matching the machine's leaf name takes precedence over `"entry"`.
+public machine select_machine_entry_state(
+    states: @[MachineStateNameRow],
+    machine_leaf_name_hash: u64,
+    implicit_entry_name_hash: u64
+) -> u32
+    terminates?
+{
+    scan_states(states, 0u64, machine_leaf_name_hash, implicit_entry_name_hash, EVIDENCE_ABSENT)
+
+    machine scan_states(
+        state_table: @[MachineStateNameRow],
+        state_index: u64,
+        leaf_hash: u64,
+        entry_hash: u64,
+        fallback_entry_symbol: u32
+    ) -> u32
+        terminates?
+    {
+        transition state_index >= state_table.length {
+            true -> fallback_entry_symbol,
+            false -> {
+                let row: MachineStateNameRow = state_table[state_index];
+                transition row.state_name_hash == leaf_hash {
+                    true -> row.state_symbol,
+                    false -> {
+                        let next_fallback: u32 = match fallback_entry_symbol == EVIDENCE_ABSENT && row.state_name_hash == entry_hash {
+                            true -> row.state_symbol,
+                            false -> fallback_entry_symbol
+                        };
+                        scan_states(state_table, state_index +% 1u64, leaf_hash, entry_hash, next_fallback)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors file_imports.rs::NamespaceDeclarations::record_import + register filter.
+public machine should_register_file_import(
+    has_non_product_qualifier: bool,
+    has_code_qualifier: bool,
+    is_build_dependency_scope: bool
+) -> bool {
+    has_non_product_qualifier && (has_code_qualifier || !is_build_dependency_scope)
+}
+
+// Mirrors requirement_namespaces.rs::collect_requirements using iterative DFS
+// with a dense visited bitmap so diamond trait inheritance visits each trait once
+// in declaration order.
+public machine collect_evidence_requirements(
+    root_trait_index: u32,
+    traits: @[EvidenceTraitNode],
+    requirements: @[EvidenceRequirementRow],
+    parent_trait_indices: @[u32],
+    visited_traits: @mutable [u64],
+    work_stack: @mutable [u32],
+    ordered_out: @mutable [EvidenceRequirementRow]
+) -> u32
+    terminates?
+{
+    clear_bitmap(visited_traits, 0u64);
+    transition work_stack.length == 0u64 {
+        true -> 0u32,
+        false -> {
+            work_stack[0u64] = root_trait_index;
+            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, ordered_out, 0u64);
+            clamp_u64_to_u32(count)
+        }
+    }
+
+    machine clear_bitmap(
+        bitmap: @mutable [u64],
+        word_index: u64
+    )
+        terminates?
+    {
+        transition word_index >= bitmap.length {
+            true -> {
+            },
+            false -> {
+                bitmap[word_index] = 0u64;
+                clear_bitmap(bitmap, word_index +% 1u64)
+            }
+        }
+    }
+
+    machine append_requirements(
+        source: @[EvidenceRequirementRow],
+        source_index: u64,
+        source_end: u64,
+        destination: @mutable [EvidenceRequirementRow],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition source_index >= source_end || source_index >= source.length {
+            true -> written_count,
+            false -> {
+                let next_written: u64 = match written_count < destination.length {
+                    true -> {
+                        destination[written_count] = source[source_index];
+                        written_count +% 1u64
+                    },
+                    false -> written_count
+                };
+                append_requirements(source, source_index +% 1u64, source_end, destination, next_written)
+            }
+        }
+    }
+
+    machine push_parents_reverse(
+        parent_edges: @[u32],
+        edge_start: u64,
+        remaining_count: u64,
+        stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition remaining_count == 0u64 {
+            true -> stack_depth,
+            false -> {
+                let offset: u64 = remaining_count - 1u64;
+                let edge_slot: u64 = edge_start +% offset;
+                let next_depth: u64 = match edge_slot < parent_edges.length && stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = parent_edges[edge_slot];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_parents_reverse(parent_edges, edge_start, offset, stack, next_depth)
+            }
+        }
+    }
+
+    machine depth_first_collect(
+        trait_table: @[EvidenceTraitNode],
+        requirement_table: @[EvidenceRequirementRow],
+        parent_edges: @[u32],
+        visited: @mutable [u64],
+        stack: @mutable [u32],
+        stack_depth: u64,
+        output: @mutable [EvidenceRequirementRow],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> written_count,
+            false -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                transition top_slot >= stack.length {
+                    true -> written_count,
+                    false -> {
+                        let trait_index: u32 = stack[top_slot];
+                        let trait_slot: u64 = trait_index as u64;
+                        transition trait_index == EVIDENCE_ABSENT || trait_slot >= trait_table.length {
+                            true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count),
+                            false -> {
+                                let word_index: u64 = trait_slot >> 6u64;
+                                let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
+                                let already_visited: bool = match word_index >= visited.length {
+                                    true -> true,
+                                    false -> (visited[word_index] & bit_mask) != 0u64
+                                };
+                                transition already_visited {
+                                    true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count),
+                                    false -> {
+                                        visited[word_index] = visited[word_index] | bit_mask;
+                                        let node: EvidenceTraitNode = trait_table[trait_slot];
+                                        let requirement_start: u64 = node.requirement_start as u64;
+                                        let requirement_end: u64 = requirement_start +% (node.requirement_count as u64);
+                                        let next_written: u64 = append_requirements(
+                                            requirement_table,
+                                            requirement_start,
+                                            requirement_end,
+                                            output,
+                                            written_count
+                                        );
+                                        // Push requires in reverse, then refines last so refines pops first (exact pre-order).
+                                        let after_requires: u64 = push_parents_reverse(
+                                            parent_edges,
+                                            node.parent_edge_start as u64,
+                                            node.parent_edge_count as u64,
+                                            stack,
+                                            top_slot
+                                        );
+                                        let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT && after_requires < stack.length {
+                                            true -> {
+                                                stack[after_requires] = node.refines_trait_index;
+                                                after_requires +% 1u64
+                                            },
+                                            false -> after_requires
+                                        };
+                                        depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, next_depth, output, next_written)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors requirement_namespaces.rs::evidence_requirement child alignment check
+// in a single pass without allocating a temporary Vec of child handles.
+public machine align_evidence_child_to_requirement(
+    binder_children: @[BinderChildRow],
+    ordered_requirements: @[EvidenceRequirementRow],
+    requirement_count: u64,
+    target_child_symbol: u32
+) -> EvidenceAlignmentResult
+    terminates?
+{
+    transition binder_children.length != requirement_count || requirement_count > ordered_requirements.length {
+        true -> EvidenceAlignmentResult {
+                status: EVIDENCE_ALIGN_DISAGREES,
+                public_requirement_symbol: EVIDENCE_ABSENT
+            },
+        false -> scan_alignment(binder_children, ordered_requirements, 0u64, requirement_count, target_child_symbol, EVIDENCE_ABSENT)
+    }
+
+    machine scan_alignment(
+        children: @[BinderChildRow],
+        requirements: @[EvidenceRequirementRow],
+        member_index: u64,
+        member_total: u64,
+        target_symbol: u32,
+        matched_requirement: u32
+    ) -> EvidenceAlignmentResult
+        terminates?
+    {
+        transition member_index >= member_total || member_index >= children.length || member_index >= requirements.length {
+            true ->
+                match matched_requirement != EVIDENCE_ABSENT {
+                    true -> EvidenceAlignmentResult {
+                            status: EVIDENCE_ALIGN_OK,
+                            public_requirement_symbol: matched_requirement
+                        },
+                    false -> EvidenceAlignmentResult {
+                            status: EVIDENCE_ALIGN_NOT_A_CHILD,
+                            public_requirement_symbol: EVIDENCE_ABSENT
+                        }
+                },
+            false -> {
+                let child: BinderChildRow = children[member_index];
+                let requirement: EvidenceRequirementRow = requirements[member_index];
+                transition child.child_kind != BINDER_CHILD_KIND_STATE || child.child_name_hash != requirement.name_hash {
+                    true -> EvidenceAlignmentResult {
+                            status: EVIDENCE_ALIGN_DISAGREES,
+                            public_requirement_symbol: EVIDENCE_ABSENT
+                        },
+                    false -> {
+                        let next_matched: u32 = match matched_requirement == EVIDENCE_ABSENT && child.child_symbol == target_symbol {
+                            true -> requirement.requirement_symbol,
+                            false -> matched_requirement
+                        };
+                        scan_alignment(children, requirements, member_index +% 1u64, member_total, target_symbol, next_matched)
+                    }
+                }
+            }
+        }
+    }
+}

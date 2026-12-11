@@ -22,6 +22,8 @@ pub(in crate::names) fn install_evidence(
     symbols: &mut SymbolTable,
     pending: PendingEvidence,
 ) {
+    let mut visited = arena::HandleSet::<symbols::Symbol>::new();
+    let mut requirements = Vec::new();
     for (binder, trait_name) in pending {
         let select = |name: &DiagnosticName| {
             let symbol =
@@ -31,12 +33,13 @@ pub(in crate::names) fn install_evidence(
         let Ok(declaration) = select(&trait_name) else {
             continue;
         };
-        let mut requirements = Vec::new();
+        visited.clear();
+        requirements.clear();
         if collect_requirements(
             program,
             declaration,
             &mut |parent| select(&parent.name),
-            &mut Vec::new(),
+            &mut visited,
             &mut requirements,
         )
         .is_err()
@@ -119,94 +122,49 @@ pub(crate) fn evidence_requirement(
         );
     }
     let declaration = exact_trait(program, bound.trait_symbol)?;
+    let mut visited = arena::HandleSet::<symbols::Symbol>::new();
     let mut requirements = Vec::new();
     collect_requirements(
         program,
         declaration,
         &mut |reference| exact_trait(program, reference.symbol),
-        &mut Vec::new(),
+        &mut visited,
         &mut requirements,
     )?;
-    let children = program
+    let mut children = program
         .symbols
         .child_handles(binder)
-        .ok_or("constant evidence binder lost its requirement children")?
-        .collect::<Vec<_>>();
-    if children.len() != requirements.len()
-        || children
-            .iter()
-            .zip(&requirements)
-            .any(|(child, requirement)| {
-                program.symbols.get(*child).kind != SymbolKind::State
-                    || program.symbols.name(*child) != requirement.name.as_str()
-            })
-    {
+        .ok_or("constant evidence binder lost its requirement children")?;
+    let mut target_ordinal = None;
+    for (ordinal, requirement) in requirements.iter().enumerate() {
+        let Some(child) = children.next() else {
+            return Err(
+                "constant evidence namespace disagrees with its declared requirements".into(),
+            );
+        };
+        if program.symbols.get(child).kind != SymbolKind::State
+            || program.symbols.name(child) != requirement.name.as_str()
+        {
+            return Err(
+                "constant evidence namespace disagrees with its declared requirements".into(),
+            );
+        }
+        if child == target && target_ordinal.is_none() {
+            target_ordinal = Some(ordinal);
+        }
+    }
+    if children.next().is_some() {
         return Err("constant evidence namespace disagrees with its declared requirements".into());
     }
-    let ordinal = children
-        .iter()
-        .position(|child| *child == target)
-        .ok_or("constant evidence requirement is not an exact binder child")?;
+    let ordinal =
+        target_ordinal.ok_or("constant evidence requirement is not an exact binder child")?;
     Ok(Some(requirements[ordinal]))
 }
 
-// Original authored calls can outlive root selection. Their exact retained
-// owner and bound metadata remain readable without making them live again.
-fn retained_declaration_conformance_bounds(
-    program: &SymbolResolvedTrees,
-    owner: SymbolHandle,
-) -> Result<Option<&[GenericConformanceBound]>, String> {
-    let roots = program
-        .machines
-        .retained_records()
-        .map(|declaration| {
-            (
-                declaration.symbol,
-                declaration.conformance_bounds.as_slice(),
-            )
-        })
-        .chain(program.traits.retained_records().map(|declaration| {
-            (
-                declaration.symbol,
-                declaration.conformance_bounds.as_slice(),
-            )
-        }))
-        .chain(
-            program
-                .data_definitions
-                .retained_records()
-                .map(|declaration| {
-                    (
-                        declaration.symbol,
-                        declaration.conformance_bounds.as_slice(),
-                    )
-                }),
-        )
-        .chain(program.type_aliases.retained_records().map(|declaration| {
-            (
-                declaration.symbol,
-                declaration.conformance_bounds.as_slice(),
-            )
-        }))
-        .chain(
-            program
-                .traits
-                .retained_records()
-                .flat_map(|declaration| program.trait_machine_signatures(declaration.machines))
-                .map(|signature| (signature.symbol, signature.conformance_bounds.as_slice())),
-        )
-        .chain(
-            resolved_declarations(program)
-                .data_type_parameters
-                .iter()
-                .filter_map(|(_, parameter)| {
-                    parameter.kind.contract_signature().map(|signature| {
-                        (parameter.symbol, signature.conformance_bounds.as_slice())
-                    })
-                }),
-        );
-    let mut matching = roots.filter(|(symbol, _)| owner.is_valid() && *symbol == owner);
-    let Some((_, bounds)) = matching.next() else {
+fn single_matching_bounds<'program>(
+    mut matching: impl Iterator<Item = &'program [GenericConformanceBound]>,
+) -> Result<Option<&'program [GenericConformanceBound]>, String> {
+    let Some(bounds) = matching.next() else {
         return Ok(None);
     };
     if matching.next().is_some() {
@@ -215,6 +173,68 @@ fn retained_declaration_conformance_bounds(
         );
     }
     Ok(Some(bounds))
+}
+
+// Original authored calls can outlive root selection. Their exact retained
+// owner and bound metadata remain readable without making them live again.
+fn retained_declaration_conformance_bounds(
+    program: &SymbolResolvedTrees,
+    owner: SymbolHandle,
+) -> Result<Option<&[GenericConformanceBound]>, String> {
+    if !owner.is_valid() {
+        return Ok(None);
+    }
+    match program.symbols.get(owner).kind {
+        SymbolKind::Machine | SymbolKind::Operator => single_matching_bounds(
+            program
+                .machines
+                .retained_records()
+                .filter(|declaration| declaration.symbol == owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+        ),
+        SymbolKind::Trait => single_matching_bounds(
+            program
+                .traits
+                .retained_records()
+                .filter(|declaration| declaration.symbol == owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+        ),
+        SymbolKind::Data => single_matching_bounds(
+            program
+                .data_definitions
+                .retained_records()
+                .filter(|declaration| declaration.symbol == owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+        ),
+        SymbolKind::TypeAlias => single_matching_bounds(
+            program
+                .type_aliases
+                .retained_records()
+                .filter(|declaration| declaration.symbol == owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+        ),
+        SymbolKind::State => single_matching_bounds(
+            program
+                .traits
+                .retained_records()
+                .flat_map(|declaration| program.trait_machine_signatures(declaration.machines))
+                .filter(|signature| signature.symbol == owner)
+                .map(|signature| signature.conformance_bounds.as_slice()),
+        ),
+        _ => single_matching_bounds(
+            resolved_declarations(program)
+                .data_type_parameters
+                .iter()
+                .filter_map(|(_, parameter)| {
+                    (parameter.symbol == owner).then(|| {
+                        parameter
+                            .kind
+                            .contract_signature()
+                            .map(|signature| signature.conformance_bounds.as_slice())
+                    })?
+                }),
+        ),
+    }
 }
 
 fn exact_trait(
@@ -240,16 +260,12 @@ fn collect_requirements<'program, Error>(
     resolve_parent: &mut impl FnMut(
         &crate::source_resolved::trait_definition::TraitRequirement,
     ) -> Result<&'program TraitDefinition, Error>,
-    visited: &mut Vec<&'program TraitDefinition>,
+    visited: &mut arena::HandleSet<symbols::Symbol>,
     output: &mut Vec<&'program StateSignature>,
 ) -> Result<(), Error> {
-    if visited
-        .iter()
-        .any(|known| std::ptr::eq(*known, declaration))
-    {
+    if !visited.insert(declaration.symbol) {
         return Ok(());
     }
-    visited.push(declaration);
     output.extend(program.trait_machine_signatures(declaration.machines));
     for reference in declaration
         .refines

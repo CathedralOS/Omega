@@ -53,12 +53,7 @@ fn attached_owner(program: &SymbolResolvedTrees, carrier: &TypeReference) -> Opt
         TypeReference::Generic(application) => application.base_symbol,
         _ => return None,
     };
-    (symbol.is_valid()
-        && program
-            .data_definitions
-            .iter()
-            .any(|definition| definition.symbol == symbol))
-    .then_some(symbol)
+    (symbol.is_valid() && program.data_definition_by_symbol(symbol).is_some()).then_some(symbol)
 }
 
 pub(crate) fn reject_member_collisions(
@@ -66,6 +61,7 @@ pub(crate) fn reject_member_collisions(
 ) -> Result<(), Vec<Diagnostic>> {
     let selected = |symbol| program.symbols.symbol_source_is_selected(symbol);
     let mut members = Vec::new();
+    let mut nested_candidates = Vec::new();
     for definition in program
         .data_definitions
         .iter()
@@ -81,31 +77,40 @@ pub(crate) fn reject_member_collisions(
                 });
             }
         }
+        // The parser names a nested declaration `Owner::Name` beside its owner
+        // in the same file; the member is its last segment.
+        if let Some((owner_path, name)) = definition.name.as_str().rsplit_once("::") {
+            nested_candidates.push((owner_path, name, definition.name.source_span()));
+        }
     }
-    // The parser names a nested declaration `Owner::Name` beside its owner
-    // in the same file; the member is its last segment.
-    for nested in program
-        .data_definitions
-        .iter()
-        .filter(|definition| selected(definition.symbol))
-    {
-        let path = nested.name.as_str();
-        let Some((owner_path, name)) = path.rsplit_once("::") else {
-            continue;
-        };
-        let span = nested.name.source_span();
-        let Some(owner) = program.data_definitions.iter().find(|owner| {
-            owner.name.as_str() == owner_path
-                && owner.name.source_span().source_id == span.source_id
-        }) else {
-            continue;
-        };
-        members.push(Member {
-            owner: owner.symbol,
-            name,
-            kind: MemberKind::NestedData,
-            span,
-        });
+    if !nested_candidates.is_empty() {
+        let mut data_owners = program
+            .data_definitions
+            .iter()
+            .map(|owner| {
+                (
+                    owner.name.source_span().source_id.0,
+                    owner.name.as_str(),
+                    owner.symbol,
+                )
+            })
+            .collect::<Vec<_>>();
+        data_owners.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+        for (owner_path, name, span) in nested_candidates {
+            let key = (span.source_id.0, owner_path);
+            let owner_index = data_owners.partition_point(|entry| (entry.0, entry.1) < key);
+            if let Some(&(source_id, candidate_path, owner_symbol)) = data_owners.get(owner_index)
+                && source_id == span.source_id.0
+                && candidate_path == owner_path
+            {
+                members.push(Member {
+                    owner: owner_symbol,
+                    name,
+                    kind: MemberKind::NestedData,
+                    span,
+                });
+            }
+        }
     }
     for domain in program
         .domain_definitions
