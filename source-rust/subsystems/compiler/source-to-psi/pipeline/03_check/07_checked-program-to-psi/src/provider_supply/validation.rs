@@ -227,6 +227,23 @@ pub(crate) fn is_direct_compiler_primitive(
     })
 }
 
+/// Collect all compiler-generated accessor boundaries from `access_view_plans`
+/// once into a dense bitset so loops over boundary declarations check membership
+/// in O(1) instead of rescanning every plan, field, and operation.
+pub(crate) fn generated_accessor_boundaries(
+    module: &TerminalModule,
+) -> arena::IdSet<semantic_vocabulary::BoundaryMachineId> {
+    let mut accessor_boundaries = arena::IdSet::new();
+    for plan in &module.access.access_view_plans {
+        for field in &plan.fields {
+            for operation in &field.operations {
+                accessor_boundaries.insert(operation.boundary);
+            }
+        }
+    }
+    accessor_boundaries
+}
+
 /// Compiler-generated accessor boundaries belong to `access_view_plans` rather
 /// than an external provider trait slot.
 pub(crate) fn is_generated_accessor_boundary(

@@ -185,9 +185,13 @@ impl SourcePublication {
             ));
         };
         let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+        let mut seen_demand_roots = arena::IdSet::new();
+        for &machine in &demand_roots {
+            seen_demand_roots.insert(machine);
+        }
         for &symbol in &self.roster()?.exported_machines {
             if let Some(machine) = accepted.machine_of(symbol)
-                && !demand_roots.contains(&machine)
+                && seen_demand_roots.insert(machine)
             {
                 demand_roots.push(machine);
             }
@@ -271,7 +275,7 @@ impl AcceptedTerminalSource {
             .iter()
             .filter(|supply| supply.selection.target.canonical_name() == target)
         {
-            let mut supplied = Vec::new();
+            let mut supplied_sources = arena::HandleSet::new();
             // Logical closure returns distinct boundaries in declaration order.
             for &boundary in reached {
                 let Some(source) = self.closure().elaboration().boundaries.get(boundary) else {
@@ -285,13 +289,12 @@ impl AcceptedTerminalSource {
                         continue;
                     }
                 };
-                if supplied.contains(source) {
+                if !supplied_sources.insert(*source) {
                     bindings.push(Err(
                         "Build native binding has competing exact boundary occurrences".into(),
                     ));
                     continue;
                 }
-                supplied.push(*source);
                 let callable = self
                     .module()
                     .boundary_machine(boundary)
