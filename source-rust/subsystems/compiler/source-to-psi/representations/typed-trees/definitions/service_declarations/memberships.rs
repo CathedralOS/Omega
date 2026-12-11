@@ -35,6 +35,13 @@ impl<'program> ServiceMemberships<'program> {
             .signature_contracts
             .span(contracts)
             .ok_or("method membership contract span does not resolve")?;
+        let (substitutions, starts) = scope.map_or((&[][..], &[][..]), |scope| {
+            (
+                scope.substitutions.as_slice(),
+                scope.substitution_scope_starts.as_slice(),
+            )
+        });
+        let mut sources = None;
         let mut memberships = Vec::new();
         for contract in contracts {
             if !matches!(
@@ -65,16 +72,16 @@ impl<'program> ServiceMemberships<'program> {
                 if !definition.requires_result_membership() {
                     continue;
                 }
-                let sources = program
-                    .symbols
-                    .toolchain_source_identities()
-                    .map_err(|_| "method membership lost its exact toolchain source identities")?;
-                let (substitutions, starts) = scope.map_or((&[][..], &[][..]), |scope| {
-                    (
-                        scope.substitutions.as_slice(),
-                        scope.substitution_scope_starts.as_slice(),
-                    )
-                });
+                let sources = match sources {
+                    Some(sources) => sources,
+                    None => {
+                        let resolved = program.symbols.toolchain_source_identities().map_err(
+                            |_| "method membership lost its exact toolchain source identities",
+                        )?;
+                        sources = Some(resolved);
+                        resolved
+                    }
+                };
                 let domain = program.runtime_membership_domain_identity(
                     membership,
                     sources,
@@ -103,8 +110,10 @@ impl<'program> ServiceMemberships<'program> {
                 });
             }
         }
-        memberships.sort();
-        memberships.dedup();
+        if memberships.len() > 1 {
+            memberships.sort();
+            memberships.dedup();
+        }
         Ok(memberships)
     }
 
@@ -124,7 +133,9 @@ impl<'program> ServiceMemberships<'program> {
                 ExpressionNode::Name(name)
                     if name.reserved_result_of.is_valid() && name.reserved_result_of == owner =>
                 {
-                    reversed.reverse();
+                    if reversed.len() > 1 {
+                        reversed.reverse();
+                    }
                     return Ok((ServiceMembershipSubject::NormalResult, reversed));
                 }
                 ExpressionNode::Name(name)
@@ -141,7 +152,9 @@ impl<'program> ServiceMemberships<'program> {
                         })
                         .and_then(|position| u32::try_from(position).ok())
                         .ok_or("routed membership does not select an exact formal")?;
-                    reversed.reverse();
+                    if reversed.len() > 1 {
+                        reversed.reverse();
+                    }
                     return Ok((ServiceMembershipSubject::Input(position), reversed));
                 }
                 ExpressionNode::Member(member) => {

@@ -1,0 +1,162 @@
+/*
+    Boundary retained-custody validation and standard calling vocabulary
+    interface checks (`trait_definition/retained_custody.rs`,
+    `declarations/calling_vocabulary.rs`).
+*/
+
+public const CUSTODY_OK: u32 = 4294967295u32;
+
+public const BINDER_OTHER: u8 = 0u8;
+public const BINDER_IMPL: u8 = 1u8;
+public const BINDER_CONST: u8 = 2u8;
+
+public data CustodyInputRow [copy] {
+    borrowed: bool;
+    lifetime_mask: u64;
+    content_domain_mask: u64;
+}
+
+public data CustodyOutputRow [copy] {
+    domain_bit: u64;
+    is_reference: bool;
+    lifetime_mask: u64;
+}
+
+machine find_first_borrowed_content_input_loop(
+    inputs: @[CustodyInputRow],
+    idx: u64
+) -> u64
+    requires idx <= inputs.length
+    ensures result <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> inputs.length,
+        false -> {
+            let row: CustodyInputRow = inputs[idx];
+            match row.borrowed && row.content_domain_mask != 0u64 {
+                true -> idx,
+                false -> find_first_borrowed_content_input_loop(inputs, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine owned_input_carries_domain_loop(
+    inputs: @[CustodyInputRow],
+    domain_bit: u64,
+    idx: u64
+) -> bool
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> false,
+        false -> {
+            let row: CustodyInputRow = inputs[idx];
+            match !row.borrowed && ((row.content_domain_mask & domain_bit) != 0u64) {
+                true -> true,
+                false -> owned_input_carries_domain_loop(inputs, domain_bit, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine borrowed_input_shares_lifetime_loop(
+    inputs: @[CustodyInputRow],
+    output_lifetimes: u64,
+    idx: u64
+) -> bool
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx == inputs.length {
+        true -> false,
+        false -> {
+            let row: CustodyInputRow = inputs[idx];
+            match row.borrowed && ((row.lifetime_mask & output_lifetimes) != 0u64) {
+                true -> true,
+                false -> borrowed_input_shares_lifetime_loop(inputs, output_lifetimes, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_outputs_loop(
+    inputs: @[CustodyInputRow],
+    outputs: @[CustodyOutputRow],
+    source_idx: u32,
+    idx: u64
+) -> u32
+    requires idx <= outputs.length
+    terminates by outputs.length - idx
+{
+    match idx == outputs.length {
+        true -> CUSTODY_OK,
+        false -> {
+            let out: CustodyOutputRow = outputs[idx];
+            let allowed: bool = out.is_reference || owned_input_carries_domain_loop(inputs, out.domain_bit, 0u64) || (out.lifetime_mask != 0u64
+                && borrowed_input_shares_lifetime_loop(inputs, out.lifetime_mask, 0u64));
+            match allowed {
+                true -> check_outputs_loop(inputs, outputs, source_idx, idx + 1u64),
+                false -> source_idx
+            }
+        }
+    }
+}
+
+public machine check_requirement_retained_custody(
+    inputs: @[CustodyInputRow],
+    outputs: @[CustodyOutputRow]
+) -> u32
+    requires inputs.length <= 4294967294u64
+{
+    let src: u64 = find_first_borrowed_content_input_loop(inputs, 0u64);
+    match src == inputs.length {
+        // Fast path: no borrowed content-bearing input exists.
+        true -> CUSTODY_OK,
+        false -> check_outputs_loop(inputs, outputs, src as u32, 0u64)
+    }
+}
+
+public data CallingVocabularyCandidate [copy] {
+    calling_source_id: u32;
+    policy_source_id: u32;
+    calling_is_boundary: bool;
+    calling_has_refines: bool;
+    policy_is_boundary: bool;
+    policy_has_refines: bool;
+    calling_type_param_count: u32;
+    calling_binder_kind: u8;
+    calling_bound_matches_policy: bool;
+    calling_has_no_bounds: bool;
+    calling_const_targets_policy: bool;
+    calling_sig_count: u32;
+    policy_type_param_count: u32;
+    policy_plan_count: u32;
+    plan_param_count: u32;
+    plan_type_param_count: u32;
+    plan_native_cb_count: u32;
+    plan_param_is_const: bool;
+    plan_param_is_relevant: bool;
+    param_data_same_source: bool;
+    return_data_same_source: bool;
+}
+
+public machine has_standard_calling_interface(
+    cand: CallingVocabularyCandidate
+) -> bool {
+    let valid_headers: bool = cand.calling_source_id == cand.policy_source_id && !cand.calling_is_boundary && !cand.calling_has_refines && !cand.policy_is_boundary
+        && !cand.policy_has_refines && cand.calling_type_param_count == 1u32 && cand.calling_sig_count == 0u32 && cand.policy_type_param_count == 0u32;
+    let valid_binder: bool = match cand.calling_binder_kind == BINDER_IMPL {
+        true -> cand.calling_bound_matches_policy,
+        false ->
+            match cand.calling_binder_kind == BINDER_CONST {
+                true -> cand.calling_has_no_bounds && cand.calling_const_targets_policy,
+                false -> false
+            }
+    };
+    let valid_plan: bool = cand.policy_plan_count == 1u32 && cand.plan_param_count == 1u32 && cand.plan_type_param_count == 0u32 && cand.plan_native_cb_count == 0u32
+        && !cand.plan_param_is_const && cand.plan_param_is_relevant && cand.param_data_same_source && cand.return_data_same_source;
+    valid_headers && valid_binder && valid_plan
+}

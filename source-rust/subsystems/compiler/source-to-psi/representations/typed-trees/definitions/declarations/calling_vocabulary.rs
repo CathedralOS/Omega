@@ -2,12 +2,13 @@ use crate::source_state::TypedTrees;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::trait_definition::TraitDefinition;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
-use symbols::SymbolHandle;
+use source_text::SourceId;
 
 pub fn standard_calling_vocabularies(
     program: &TypedTrees,
 ) -> Vec<(&TraitDefinition, &TraitDefinition)> {
-    let mut per_file: Vec<(usize, Option<&TraitDefinition>, Option<&TraitDefinition>)> = Vec::new();
+    let mut per_file: Vec<(SourceId, Option<&TraitDefinition>, Option<&TraitDefinition>)> =
+        Vec::new();
     for definition in program.traits().iter() {
         if definition.is_boundary || definition.refines.is_some() {
             continue;
@@ -24,10 +25,10 @@ pub fn standard_calling_vocabularies(
         else {
             continue;
         };
-        let entry = match per_file.binary_search_by_key(&file.source_id.0, |&(id, _, _)| id) {
+        let entry = match per_file.binary_search_by_key(&file.source_id.0, |&(id, _, _)| id.0) {
             Ok(index) => &mut per_file[index],
             Err(index) => {
-                per_file.insert(index, (file.source_id.0, None, None));
+                per_file.insert(index, (file.source_id, None, None));
                 &mut per_file[index]
             }
         };
@@ -37,11 +38,15 @@ pub fn standard_calling_vocabularies(
             entry.2 = Some(definition);
         }
     }
+    if per_file.is_empty() {
+        return Vec::new();
+    }
     per_file
         .into_iter()
-        .filter_map(|(_, calling, policy)| match (calling, policy) {
+        .filter_map(|(source_id, calling, policy)| match (calling, policy) {
             (Some(calling), Some(policy)) => {
-                has_calling_interface(program, calling, policy).then_some((calling, policy))
+                has_calling_interface(program, source_id, calling, policy)
+                    .then_some((calling, policy))
             }
             _ => None,
         })
@@ -50,6 +55,7 @@ pub fn standard_calling_vocabularies(
 
 fn has_calling_interface(
     program: &TypedTrees,
+    source_id: SourceId,
     calling: &TraitDefinition,
     policy: &TraitDefinition,
 ) -> bool {
@@ -103,21 +109,16 @@ fn has_calling_interface(
         && signature.relevance == language_core::BindingRelevance::Relevant
         && is_calling_interface_data(
             program,
-            policy.symbol,
+            source_id,
             signature.type_reference,
             "BoundarySignature",
         )
-        && is_calling_interface_data(
-            program,
-            policy.symbol,
-            plan.return_type,
-            "BoundaryPlanResult",
-        )
+        && is_calling_interface_data(program, source_id, plan.return_type, "BoundaryPlanResult")
 }
 
 fn is_calling_interface_data(
     program: &TypedTrees,
-    owner: SymbolHandle,
+    owner_source_id: SourceId,
     type_reference: TypeReferenceHandle,
     name: &str,
 ) -> bool {
@@ -129,13 +130,10 @@ fn is_calling_interface_data(
     let Some(definition) = program.unique_data_definition_by_symbol(*symbol) else {
         return false;
     };
-    let declaring_source = |symbol| {
-        program
-            .symbols
-            .symbol_source_span(symbol)
-            .and_then(|span| program.symbols.source_file(span))
-            .map(|source| source.source_id)
-    };
     definition.name.as_str() == name
-        && declaring_source(owner).is_some_and(|owner| declaring_source(*symbol) == Some(owner))
+        && program
+            .symbols
+            .symbol_source_span(*symbol)
+            .and_then(|span| program.symbols.source_file(span))
+            .is_some_and(|source| source.source_id == owner_source_id)
 }

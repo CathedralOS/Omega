@@ -1,0 +1,184 @@
+use service_memberships.omg as sm;
+use retained_custody_and_calling.omg as rc;
+
+public trait MembershipsCustodyAndCallingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_service_membership_subject_paths_and_routing()
+    satisfies MembershipsCustodyAndCallingTests::run
+    crashes? Trap
+{
+    // Formals: [erased sym 10, live sym 11 (pos 0), live sym 12 (pos 1)]
+    let formals: [|sm|::FormalRow; 3] = [
+        |sm|::FormalRow { symbol: 10u32, is_erased: true },
+        |sm|::FormalRow { symbol: 11u32, is_erased: false },
+        |sm|::FormalRow { symbol: 12u32, is_erased: false }
+    ];
+    // Exprs:
+    // 0: NameLocal(sym=12) -> live formal pos 1
+    // 1: Member(recv=0, field=50, variant case=60)
+    // 2: Indexed(coll=1, closed_index=3)
+    // 3: NameResult(owner=99)
+    let exprs: [|sm|::MembershipExprNode; 4] = [
+        |sm|::MembershipExprNode {
+            tag: |sm|::EXPR_NAME_LOCAL,
+            symbol: 12u32,
+            receiver_or_collection: |sm|::INVALID_ID,
+            field_identity: |sm|::INVALID_ID,
+            has_variant_case: false,
+            case_identity: |sm|::INVALID_ID,
+            has_closed_index: false,
+            closed_index: 0u64,
+            has_static_app: false
+        },
+        |sm|::MembershipExprNode {
+            tag: |sm|::EXPR_MEMBER,
+            symbol: 0u32,
+            receiver_or_collection: 0u32,
+            field_identity: 50u32,
+            has_variant_case: true,
+            case_identity: 60u32,
+            has_closed_index: false,
+            closed_index: 0u64,
+            has_static_app: false
+        },
+        |sm|::MembershipExprNode {
+            tag: |sm|::EXPR_INDEXED,
+            symbol: 0u32,
+            receiver_or_collection: 1u32,
+            field_identity: |sm|::INVALID_ID,
+            has_variant_case: false,
+            case_identity: |sm|::INVALID_ID,
+            has_closed_index: true,
+            closed_index: 3u64,
+            has_static_app: false
+        },
+        |sm|::MembershipExprNode {
+            tag: |sm|::EXPR_NAME_RESULT,
+            symbol: 99u32,
+            receiver_or_collection: |sm|::INVALID_ID,
+            field_identity: |sm|::INVALID_ID,
+            has_variant_case: false,
+            case_identity: |sm|::INVALID_ID,
+            has_closed_index: false,
+            closed_index: 0u64,
+            has_static_app: false
+        }
+    ];
+    let z: |sm|::ProjectionStep = |sm|::ProjectionStep { kind: 0u8, id_or_index: 0u64 };
+    mutable path: [|sm|::ProjectionStep; 4] = [z, z, z, z];
+
+    // Reversed from bottom-up climb: [Case(60), Field(50), FixedIndex(3)] on Input(1).
+    let r: |sm|::SubjectPathResult = |sm|::resolve_membership_subject_path(@exprs[..], 99u32, @formals[..], 2u32, @mutable path[..]);
+    require_true(r.ok && r.subject_kind == |sm|::SUBJ_INPUT && r.input_position == 1u32 && r.path_len == 3u64);
+    require_true(path[0u64].kind == |sm|::PROJ_CASE && path[0u64].id_or_index == 60u64);
+    require_true(path[1u64].kind == |sm|::PROJ_FIELD && path[1u64].id_or_index == 50u64);
+    require_true(path[2u64].kind == |sm|::PROJ_FIXED_INDEX && path[2u64].id_or_index == 3u64);
+
+    // Routing rules.
+    require_true(|sm|::route_membership_subject(|sm|::CONTRACT_REQUIRES, |sm|::SUBJ_INPUT) == |sm|::SUBJ_INPUT);
+    require_true(|sm|::route_membership_subject(|sm|::CONTRACT_ENSURES, |sm|::SUBJ_INPUT) == |sm|::SUBJ_NORMAL_INPUT);
+    require_true(|sm|::route_membership_subject(|sm|::CONTRACT_ENSURES, |sm|::SUBJ_NORMAL_RESULT) == |sm|::SUBJ_NORMAL_RESULT);
+    require_true(|sm|::route_membership_subject(|sm|::CONTRACT_REQUIRES, |sm|::SUBJ_NORMAL_RESULT) == |sm|::SUBJ_INVALID);
+
+    let r_res: |sm|::SubjectPathResult = |sm|::resolve_membership_subject_path(@exprs[..], 99u32, @formals[..], 3u32, @mutable path[..]);
+    require_true(r_res.ok && r_res.subject_kind == |sm|::SUBJ_NORMAL_RESULT && r_res.path_len == 0u64);
+}
+
+public machine test_retained_custody_and_calling_vocabulary()
+    satisfies MembershipsCustodyAndCallingTests::run
+    crashes? Trap
+{
+    // Borrowed input 0 carries domain bit 1 with lifetime bit 2; output has domain bit 1.
+    let inputs_borrowed_only: [|rc|::CustodyInputRow; 1] = [|rc|::CustodyInputRow { borrowed: true, lifetime_mask: 2u64, content_domain_mask: 1u64 }];
+    let out_owned_no_lt: [|rc|::CustodyOutputRow; 1] = [|rc|::CustodyOutputRow { domain_bit: 1u64, is_reference: false, lifetime_mask: 0u64 }];
+    // Owned result without lifetime -> rejected, blames input 0.
+    require_true(|rc|::check_requirement_retained_custody(@inputs_borrowed_only[..], @out_owned_no_lt[..]) == 0u32);
+
+    // Owned result carrying matching lifetime bit 2 -> allowed.
+    let out_tied_lt: [|rc|::CustodyOutputRow; 1] = [|rc|::CustodyOutputRow { domain_bit: 1u64, is_reference: false, lifetime_mask: 2u64 }];
+    require_true(|rc|::check_requirement_retained_custody(@inputs_borrowed_only[..], @out_tied_lt[..]) == |rc|::CUSTODY_OK);
+
+    // Owned input carrying domain bit 1 also allows owned result.
+    let inputs_with_owned: [|rc|::CustodyInputRow; 2] = [
+        |rc|::CustodyInputRow {
+            borrowed: true,
+            lifetime_mask: 2u64,
+            content_domain_mask: 1u64
+        },
+        |rc|::CustodyInputRow {
+            borrowed: false,
+            lifetime_mask: 0u64,
+            content_domain_mask: 1u64
+        }
+    ];
+    require_true(|rc|::check_requirement_retained_custody(@inputs_with_owned[..], @out_owned_no_lt[..]) == |rc|::CUSTODY_OK);
+
+    // Standard Calling / CallingPolicy pair check.
+    let valid_impl_calling: |rc|::CallingVocabularyCandidate = |rc|::CallingVocabularyCandidate {
+        calling_source_id: 7u32,
+        policy_source_id: 7u32,
+        calling_is_boundary: false,
+        calling_has_refines: false,
+        policy_is_boundary: false,
+        policy_has_refines: false,
+        calling_type_param_count: 1u32,
+        calling_binder_kind: |rc|::BINDER_IMPL,
+        calling_bound_matches_policy: true,
+        calling_has_no_bounds: false,
+        calling_const_targets_policy: false,
+        calling_sig_count: 0u32,
+        policy_type_param_count: 0u32,
+        policy_plan_count: 1u32,
+        plan_param_count: 1u32,
+        plan_type_param_count: 0u32,
+        plan_native_cb_count: 0u32,
+        plan_param_is_const: false,
+        plan_param_is_relevant: true,
+        param_data_same_source: true,
+        return_data_same_source: true
+    };
+    require_true(|rc|::has_standard_calling_interface(valid_impl_calling));
+
+    let cross_file_calling: |rc|::CallingVocabularyCandidate = |rc|::CallingVocabularyCandidate {
+        calling_source_id: 7u32,
+        policy_source_id: 8u32,
+        calling_is_boundary: false,
+        calling_has_refines: false,
+        policy_is_boundary: false,
+        policy_has_refines: false,
+        calling_type_param_count: 1u32,
+        calling_binder_kind: |rc|::BINDER_IMPL,
+        calling_bound_matches_policy: true,
+        calling_has_no_bounds: false,
+        calling_const_targets_policy: false,
+        calling_sig_count: 0u32,
+        policy_type_param_count: 0u32,
+        policy_plan_count: 1u32,
+        plan_param_count: 1u32,
+        plan_type_param_count: 0u32,
+        plan_native_cb_count: 0u32,
+        plan_param_is_const: false,
+        plan_param_is_relevant: true,
+        param_data_same_source: true,
+        return_data_same_source: true
+    };
+    require_true(!|rc|::has_standard_calling_interface(cross_file_calling));
+}
