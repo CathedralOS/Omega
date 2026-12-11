@@ -33,7 +33,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
         && !file_qualified_head
         && input
             .first_punctuation()
-            .is_some_and(|p| p != PunctuationKind::Semicolon)
+            .is_some_and(|punctuation| punctuation != PunctuationKind::Semicolon)
     {
         let (spelling, input) = parse_operator_spelling(input)?;
         (Some(spelling), input)

@@ -177,7 +177,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         input = input.take_keyword(KeywordKind::Machine, "machine")?;
         let spelling = if input
             .first_punctuation()
-            .is_some_and(|p| p != PunctuationKind::Semicolon)
+            .is_some_and(|punctuation| punctuation != PunctuationKind::Semicolon)
         {
             let (spelling, rest) = parse_operator_spelling(input)?;
             input = rest;
