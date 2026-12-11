@@ -121,17 +121,17 @@ impl<T> HandleSet<T> {
         match &self.storage {
             Storage::Inline { items, len } => items[..*len as usize].contains(handle),
             Storage::Spilled { items, buckets } => {
-                let mask = buckets.len() - 1;
-                let mut slot = hash_handle(*handle) & mask;
+                let bucket_mask = buckets.len() - 1;
+                let mut bucket_index = hash_handle(*handle) & bucket_mask;
                 loop {
-                    let entry = buckets[slot];
-                    if entry == 0 {
+                    let encoded_item_index = buckets[bucket_index];
+                    if encoded_item_index == 0 {
                         return false;
                     }
-                    if items[(entry - 1) as usize] == *handle {
+                    if items[(encoded_item_index - 1) as usize] == *handle {
                         return true;
                     }
-                    slot = (slot + 1) & mask;
+                    bucket_index = (bucket_index + 1) & bucket_mask;
                 }
             }
         }
@@ -174,30 +174,30 @@ impl<T> HandleSet<T> {
         match &mut self.storage {
             Storage::Inline { items, len } => {
                 let count = *len as usize;
-                let mut kept = 0usize;
-                for position in 0..count {
-                    let handle = items[position];
+                let mut retained_handle_count = 0usize;
+                for handle_index in 0..count {
+                    let handle = items[handle_index];
                     if predicate(&handle) {
-                        items[kept] = handle;
-                        kept += 1;
+                        items[retained_handle_count] = handle;
+                        retained_handle_count += 1;
                     }
                 }
-                *len = kept as u8;
+                *len = retained_handle_count as u8;
             }
             Storage::Spilled { items, buckets } => {
-                let original_len = items.len();
+                let original_handle_count = items.len();
                 items.retain(predicate);
-                if items.len() == original_len {
+                if items.len() == original_handle_count {
                     return;
                 }
                 buckets.fill(0);
-                let mask = buckets.len() - 1;
-                for (position, &handle) in items.iter().enumerate() {
-                    let mut slot = hash_handle(handle) & mask;
-                    while buckets[slot] != 0 {
-                        slot = (slot + 1) & mask;
+                let bucket_mask = buckets.len() - 1;
+                for (handle_index, &handle) in items.iter().enumerate() {
+                    let mut bucket_index = hash_handle(handle) & bucket_mask;
+                    while buckets[bucket_index] != 0 {
+                        bucket_index = (bucket_index + 1) & bucket_mask;
                     }
-                    buckets[slot] = (position + 1) as u32;
+                    buckets[bucket_index] = (handle_index + 1) as u32;
                 }
             }
         }
@@ -230,21 +230,21 @@ impl<T> HandleSet<T> {
         let bucket_count = ((count + 1) * 2).next_power_of_two();
         let mut items = Vec::with_capacity(count + 1);
         let mut buckets = vec![0u32; bucket_count];
-        let mask = bucket_count - 1;
+        let bucket_mask = bucket_count - 1;
         for handle in inline[..count].iter().copied() {
             items.push(handle);
-            let mut slot = hash_handle(handle) & mask;
-            while buckets[slot] != 0 {
-                slot = (slot + 1) & mask;
+            let mut bucket_index = hash_handle(handle) & bucket_mask;
+            while buckets[bucket_index] != 0 {
+                bucket_index = (bucket_index + 1) & bucket_mask;
             }
-            buckets[slot] = items.len() as u32;
+            buckets[bucket_index] = items.len() as u32;
         }
         items.push(incoming);
-        let mut slot = hash_handle(incoming) & mask;
-        while buckets[slot] != 0 {
-            slot = (slot + 1) & mask;
+        let mut bucket_index = hash_handle(incoming) & bucket_mask;
+        while buckets[bucket_index] != 0 {
+            bucket_index = (bucket_index + 1) & bucket_mask;
         }
-        buckets[slot] = items.len() as u32;
+        buckets[bucket_index] = items.len() as u32;
         self.storage = Storage::Spilled { items, buckets };
     }
 
@@ -257,34 +257,34 @@ impl<T> HandleSet<T> {
         if (items.len() + 1) * 2 > buckets.len() {
             Self::grow_buckets(items, buckets);
         }
-        let mask = buckets.len() - 1;
-        let mut slot = hash_handle(handle) & mask;
+        let bucket_mask = buckets.len() - 1;
+        let mut bucket_index = hash_handle(handle) & bucket_mask;
         loop {
-            let entry = buckets[slot];
-            if entry == 0 {
+            let encoded_item_index = buckets[bucket_index];
+            if encoded_item_index == 0 {
                 items.push(handle);
-                buckets[slot] = items.len() as u32;
+                buckets[bucket_index] = items.len() as u32;
                 return true;
             }
-            if items[(entry - 1) as usize] == handle {
+            if items[(encoded_item_index - 1) as usize] == handle {
                 return false;
             }
-            slot = (slot + 1) & mask;
+            bucket_index = (bucket_index + 1) & bucket_mask;
         }
     }
 
     #[cold]
     fn grow_buckets(items: &[Handle<T>], buckets: &mut Vec<u32>) {
-        let new_len = (buckets.len() * 2).max(64);
+        let new_bucket_count = (buckets.len() * 2).max(64);
         buckets.clear();
-        buckets.resize(new_len, 0);
-        let mask = new_len - 1;
-        for (position, &handle) in items.iter().enumerate() {
-            let mut slot = hash_handle(handle) & mask;
-            while buckets[slot] != 0 {
-                slot = (slot + 1) & mask;
+        buckets.resize(new_bucket_count, 0);
+        let bucket_mask = new_bucket_count - 1;
+        for (handle_index, &handle) in items.iter().enumerate() {
+            let mut bucket_index = hash_handle(handle) & bucket_mask;
+            while buckets[bucket_index] != 0 {
+                bucket_index = (bucket_index + 1) & bucket_mask;
             }
-            buckets[slot] = (position + 1) as u32;
+            buckets[bucket_index] = (handle_index + 1) as u32;
         }
     }
 }
