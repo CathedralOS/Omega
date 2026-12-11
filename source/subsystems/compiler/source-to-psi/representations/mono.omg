@@ -941,7 +941,7 @@ machine tws_step_resolve(
                     _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, inner_s)
                 },
             !(semi < inner_e && ee > es && ne > ns) -> |mcor|::tws_fail(mono, stk, 0, inner_s),
-            !cv.ok || cv.val > 1048576 -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
+            !cv.ok || cv.val == 0 || cv.val > 1048576 -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, ns),
             |mcor|::tws_push(stk, pf) && ee >= es -> |mcor|::tws_set_res(stk, es, ee - es, cur_s),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, inner_s)
         }

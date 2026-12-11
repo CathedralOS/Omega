@@ -109,88 +109,6 @@ machine resolve_signature_type(
     }
 }
 
-// An empty array borrow has a descriptor and an element type, but no indexable elements.
-machine empty_shared_array_elem(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    start: u64,
-    len: u64
-) -> u16
-    terminates?
-{
-    transition start <= src.length && len <= src.length - start && len >= 5 {
-        true -> check_span(src, prog, mono, start, start + len),
-        _ -> |psi|::TY_NONE
-    }
-    machine check_span(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        start: u64,
-        end: u64
-    ) -> u16
-        requires start <= end, end <= src.length
-        terminates?
-    {
-        let at: u64 = |mcor|::trim_start(src, start, end);
-        let last: u64 = |mcor|::trim_end(src, at, end);
-        transition at < last && last <= src.length && src[at] == 64 {
-            true -> find_array(src, prog, mono, at + 1, last),
-            _ -> |psi|::TY_NONE
-        }
-    }
-    machine find_array(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        start: u64,
-        end: u64
-    ) -> u16
-        requires start <= end, end <= src.length
-        terminates?
-    {
-        let lb: u64 = |mcor|::trim_start(src, start, end);
-        transition lb < end && end - lb >= 4 && lb + 1 <= end - 1 && src[lb] == 91 && src[end - 1] == 93 {
-            true -> resolve_elem(src, prog, mono, lb + 1, end - 1),
-            _ -> |psi|::TY_NONE
-        }
-    }
-    machine resolve_elem(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        start: u64,
-        end: u64
-    ) -> u16
-        requires start <= end, end <= src.length
-        terminates?
-    {
-        let semi: u64 = |mcor|::find_top_byte(src, start, end, 59);
-        let elem_start: u64 = |mcor|::trim_start(src, start, semi);
-        let sub: |mcor|::TypeSubst = mono.cur_subst;
-        let saved_fid: u64 = prog.mods.active_fid;
-        let authored_fid: u64 = |lali|::find_file_id_for_pos(prog, start);
-        prog.mods.active_fid = match authored_fid > 0 {
-            true -> authored_fid,
-            _ -> saved_fid
-        };
-        let semi_next: u64 = match semi < end {
-            true -> semi + 1,
-            _ -> end
-        };
-        let extent: |mcor|::ConstEvalRes = match elem_start < semi && semi < end && semi_next <= end {
-            true -> |mcor|::eval_const_u64(src, prog, semi_next, end - semi_next, @sub),
-            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-        };
-        prog.mods.active_fid = saved_fid;
-        transition extent.ok && extent.val == 0 && elem_start < semi && semi < end {
-            true -> resolve_signature_type(src, prog, mono, elem_start, semi - elem_start).type_id,
-            _ -> |psi|::TY_NONE
-        }
-    }
-}
-
 machine seed_params(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -276,7 +194,10 @@ machine seed_params(
         let p: |ptab|::Param = prog.params[slot];
         let is_er_p: bool = (prog.param_flags[slot] & |arena|::PARAM_ERASED) != 0;
         let empty_elem: u16 = match !is_er_p {
-            true -> empty_shared_array_elem(src, prog, mono, p.type_start, p.type_len),
+            true -> {
+                let substitution: |mcor|::TypeSubst = mono.cur_subst;
+                |llfp|::empty_shared_array_elem(src, prog, mono, @substitution, p.type_start, p.type_len)
+            },
             _ -> |psi|::TY_NONE
         };
         transition empty_elem != |psi|::TY_NONE && idx < 254 {

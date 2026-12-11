@@ -850,7 +850,7 @@ machine infer_array_shape(
                 let p: |psi|::Place = ir.places[pid];
                 let direct: bool = |psi|::strip_domains(prog, p.type_id) == |psi|::TY_ARRAY;
                 // One is also the placeholder count used by lowering for an unresolved borrowed array.
-                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count > 1 && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW);
+                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count != 1 && (inst.op == |psi|::OP_READ || inst.op == |psi|::OP_REBORROW);
                 match direct || forwarded {
                     true -> fixed_array_shape(p.elem_type, p.field_count),
                     _ -> 0
@@ -5189,7 +5189,21 @@ machine lower_one_call_arg(
         _ -> {
         }
     };
-    let pti: |lcor|::ParamTypeInfo = |llfp|::resolve_param_type_info(src, prog, mono, first_p, arg_idx, callee_subst);
+    let empty_element: u16 = match first_p > 0 && first_p < |arena|::MAX_PARAMS && arg_idx < |arena|::MAX_PARAMS - first_p {
+        true -> {
+            let parameter: |ptab|::Param = prog.params[first_p + arg_idx];
+            |llfp|::empty_shared_array_elem(src, prog, mono, callee_subst, parameter.type_start, parameter.type_len)
+        },
+        _ -> |psi|::TY_NONE
+    };
+    let pti: |lcor|::ParamTypeInfo = match empty_element != |psi|::TY_NONE {
+        true -> |lcor|::ParamTypeInfo {
+                type_id: |psi|::TY_BORROW,
+                elem_type: |psi|::TY_ARRAY,
+                is_mut: 0
+            },
+        _ -> |llfp|::resolve_param_type_info(src, prog, mono, first_p, arg_idx, callee_subst)
+    };
     prog.mods.active_fid = saved_fid;
     let is_er_p: bool = first_p < |arena|::MAX_PARAMS && arg_idx < |arena|::MAX_PARAMS && first_p + arg_idx < |arena|::MAX_PARAMS && (prog.param_flags[first_p + arg_idx] & |arena|::PARAM_ERASED) != 0;
     let old_em: u8 = ir.erased_mode;
@@ -5268,7 +5282,18 @@ machine lower_one_call_arg(
         res2.val_id,
         ir
     );
+    let element_carrier: u16 = |psi|::strip_domains(prog, empty_element);
+    // A scalar's Psi ID identifies its exact element type. Composite and
+    // reference element shapes require additional type information.
+    let scalar_element: bool = element_carrier == |psi|::TY_BOOL || element_carrier == |psi|::TY_ADDRESS || |psi|::int_bit_width(element_carrier) > 0
+        || |psi|::is_float_type(element_carrier);
+    let empty_extent_ok: bool = empty_element == |psi|::TY_NONE || res2.val_id == 0 || (scalar_element && res2.type_id == |psi|::TY_BORROW && infer_array_shape(
+        prog,
+        ir,
+        res2.val_id
+    ) == fixed_array_shape(empty_element, 0));
     transition {
+        !empty_extent_ok -> |lcor|::err_expr_d(ir, 141, pos),
         first_p > 0 && res2.val_id > 0 && !arr_len_ok -> |lcor|::err_expr_d(ir, 141, pos),
         first_p > 0 && res2.val_id > 0 && (!|lcor|::arg_domain_matches(prog, res2, eff_pti.type_id, eff_pti.elem_type, ir) || !|lcor|::arr_elem_domain_matches(src, prog, res2, callee_fid, first_p, arg_idx, eff_pti.type_id, eff_pti.elem_type, ir)) -> {
             _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
