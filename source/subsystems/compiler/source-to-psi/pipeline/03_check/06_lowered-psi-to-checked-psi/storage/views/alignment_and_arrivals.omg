@@ -1,0 +1,425 @@
+// Stage 06 structural alignment goals, view element arrival walk, and field shapes.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/structure/alignment.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/structure/arrivals.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/structure/shapes.rs
+
+use view_cells.omg as vc;
+
+public const X86_FXSAVE_ALIGNMENT: u64 = 16u64;
+
+// Alignment goal result kind
+public const ALIGN_GOAL_PROVEN_CONST: u64 = 0u64;
+public const ALIGN_GOAL_KNOWN_TERM: u64 = 1u64;
+public const ALIGN_GOAL_BACKED_TERM: u64 = 2u64;
+public const ALIGN_GOAL_ACTUAL_TERM: u64 = 3u64;
+public const ALIGN_GOAL_FALLBACK_ONE: u64 = 4u64;
+
+// alignment_at_call result
+public const ALIGN_CALL_OK: u64 = 0u64;
+public const ALIGN_CALL_ERR_OWNED_FORMAL: u64 = 1u64;
+public const ALIGN_CALL_ERR_CARRIER_MISMATCH: u64 = 2u64;
+public const ALIGN_CALL_ERR_UNSTABLE_PATH: u64 = 3u64;
+public const ALIGN_CALL_ERR_CAP_MISMATCH: u64 = 4u64;
+
+// StructuralPlaceKind
+public const PLACE_OP_RESULT: u64 = 0u64;
+public const PLACE_BLOCK_PARAM: u64 = 1u64;
+public const PLACE_OTHER: u64 = 2u64;
+
+// OperationKind for view element arrival walk
+public const VIEW_OP_OTHER: u64 = 0u64;
+public const VIEW_OP_ESTABLISH_WHOLE: u64 = 1u64;
+public const VIEW_OP_SUBSLICE: u64 = 2u64;
+public const VIEW_OP_LEAF_COPY: u64 = 3u64;
+public const VIEW_OP_CASE_LEAF_COPY: u64 = 4u64;
+
+// StructuralFieldType kinds (shapes.rs::field_shape)
+public const FIELD_ATOMIC: u64 = 0u64;
+public const FIELD_SCALAR: u64 = 1u64;
+public const FIELD_ERASED_SCALAR: u64 = 2u64;
+public const FIELD_BOUNDED_INT: u64 = 3u64;
+public const FIELD_REFINED_SCALAR: u64 = 4u64;
+public const FIELD_IEEE_FLOAT: u64 = 5u64;
+public const FIELD_STRUCTURAL: u64 = 6u64;
+public const FIELD_STORED_VIEW: u64 = 7u64;
+public const FIELD_BYTE_SEQ: u64 = 8u64;
+public const FIELD_ERASED_NON_SCALAR: u64 = 9u64;
+
+// Shape kinds
+public const SHAPE_INVALID: u64 = 0u64;
+public const SHAPE_ATOMIC: u64 = 1u64;
+public const SHAPE_SCALAR: u64 = 2u64;
+public const SHAPE_TYPED: u64 = 3u64;
+public const SHAPE_VIEW: u64 = 4u64;
+
+// ---------------------------------------------------------------------------
+// Alignment goal and call-site alignment checks (alignment.rs)
+// ---------------------------------------------------------------------------
+
+public data FxStateAlignmentInput [copy] {
+    has_single_backed_place: bool;
+    has_canonical_static_path: bool;
+    bound_minimum: u64;
+    layout_minimum: u64;
+    has_known_alignment_term: bool;
+    has_backed_alignment_term: bool;
+    has_actual_alignment_term: bool;
+}
+
+public data FxStateAlignmentGoal [copy] {
+    goal_kind: u64;
+    proven_alignment: u64;
+}
+
+// 1:1 port of `alignment.rs::fx_state_buffer_alignment_goal`.
+public machine resolve_fx_state_alignment_goal(
+    input: FxStateAlignmentInput
+) -> FxStateAlignmentGoal {
+    match input.has_single_backed_place {
+        true -> {
+            let min_align: u64 = match input.bound_minimum >= input.layout_minimum {
+                true -> input.bound_minimum,
+                false -> input.layout_minimum
+            };
+            match input.has_canonical_static_path && min_align >= X86_FXSAVE_ALIGNMENT {
+                true -> FxStateAlignmentGoal {
+                        goal_kind: ALIGN_GOAL_PROVEN_CONST,
+                        proven_alignment: min_align
+                    },
+                false ->
+                    match input.has_canonical_static_path && input.has_known_alignment_term {
+                        true -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_KNOWN_TERM, proven_alignment: 0u64 },
+                        false ->
+                            match input.has_backed_alignment_term {
+                                true -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_BACKED_TERM, proven_alignment: 0u64 },
+                                false ->
+                                    match input.has_actual_alignment_term {
+                                        true -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_ACTUAL_TERM, proven_alignment: 0u64 },
+                                        false -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_FALLBACK_ONE, proven_alignment: 1u64 }
+                                    }
+                            }
+                    }
+            }
+        },
+        false ->
+            match input.has_actual_alignment_term {
+                true -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_ACTUAL_TERM, proven_alignment: 0u64 },
+                false -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_FALLBACK_ONE, proven_alignment: 1u64 }
+            }
+    }
+}
+
+public data AlignmentAtCallInput [copy] {
+    formal_access: u64;
+    actual_shape_kind: u64;
+    actual_type_id: u64;
+    formal_type_id: u64;
+    reads_as_lent_view: bool;
+    formal_is_matching_primitive_scalar: bool;
+    has_observed_path: bool;
+    actual_has_segments: bool;
+    has_actual_cap: bool;
+    actual_cap: u64;
+    has_formal_cap: bool;
+    formal_cap: u64;
+}
+
+// 1:1 port of `alignment.rs::alignment_at_call`.
+public machine check_alignment_at_call(
+    input: AlignmentAtCallInput
+) -> u64 {
+    match input.formal_access == |vc|::ACCESS_OWNED {
+        true -> ALIGN_CALL_ERR_OWNED_FORMAL,
+        false -> {
+            let same_type: bool = match input.actual_shape_kind == SHAPE_TYPED {
+                true -> input.actual_type_id == input.formal_type_id || input.reads_as_lent_view,
+                false -> input.actual_shape_kind == SHAPE_SCALAR && input.formal_is_matching_primitive_scalar
+            };
+            match same_type {
+                false -> ALIGN_CALL_ERR_CARRIER_MISMATCH,
+                true ->
+                    match input.has_observed_path {
+                        false -> ALIGN_CALL_ERR_UNSTABLE_PATH,
+                        true ->
+                            match input.actual_has_segments {
+                                false -> ALIGN_CALL_OK,
+                                true ->
+                                    match input.has_actual_cap && input.has_formal_cap && input.actual_cap == input.formal_cap {
+                                        true -> ALIGN_CALL_OK,
+                                        false -> ALIGN_CALL_ERR_CAP_MISMATCH
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Borrowed arrival and view element arrival DFS (arrivals.rs)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `arrivals.rs::is_borrowed_arrival`.
+public machine is_borrowed_arrival_param(
+    is_block_param: bool,
+    param_place_matches: bool,
+    param_access: u64,
+    param_type_is_descriptor: bool
+) -> bool {
+    is_block_param && param_place_matches && param_access != |vc|::ACCESS_OWNED && !param_type_is_descriptor
+}
+
+public data ArrivalPlaceNode [copy] {
+    has_element_view_type: bool;
+    element_type_id: u64;
+    has_segments: bool;
+    root_kind: u64;
+    // For PLACE_BLOCK_PARAM: slice into `incoming_edges` CSR table.
+    incoming_start: u64;
+    incoming_count: u64;
+    // For PLACE_OP_RESULT: producer op kind and source node index.
+    op_kind: u64;
+    op_source_node: u64;
+}
+
+machine zero_bool_buf(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= buf.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            buf[idx] = false;
+            zero_bool_buf(buf, count, idx + 1u64)
+        },
+        false -> idx
+    }
+}
+
+machine push_incoming_edges(
+    incoming_edges: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    node_count: u64,
+    worklist: @mutable [u64],
+    work_len: u64
+) -> u64
+    requires start <= incoming_edges.length
+    requires count <= incoming_edges.length - start
+    requires offset <= count
+    requires work_len <= worklist.length
+    ensures result <= worklist.length
+    terminates?
+{
+    match offset < count {
+        false -> work_len,
+        true -> {
+            let next_node: u64 = incoming_edges[start + offset];
+            match next_node < node_count && work_len < worklist.length {
+                true -> {
+                    worklist[work_len] = next_node;
+                    push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, worklist, work_len + 1u64)
+                },
+                false -> push_incoming_edges(incoming_edges, start, count, offset + 1u64, node_count, worklist, work_len)
+            }
+        }
+    }
+}
+
+machine view_arrival_dfs_step(
+    nodes: @[ArrivalPlaceNode],
+    node_count: u64,
+    incoming_edges: @[u64],
+    target_element: u64,
+    seen: @mutable [bool],
+    worklist: @mutable [u64],
+    work_len: u64,
+    entered: bool,
+    steps_left: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires node_count <= seen.length
+    requires work_len <= worklist.length
+    terminates?
+{
+    match work_len == 0u64 {
+        true -> entered,
+        false ->
+            match steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    let top_pos: u64 = work_len - 1u64;
+                    let cur_idx: u64 = worklist[top_pos];
+                    match cur_idx < node_count {
+                        false -> false,
+                        true ->
+                            match seen[cur_idx] {
+                                true ->
+                                    view_arrival_dfs_step(
+                                        nodes,
+                                        node_count,
+                                        incoming_edges,
+                                        target_element,
+                                        seen,
+                                        worklist,
+                                        top_pos,
+                                        entered,
+                                        steps_left - 1u64
+                                    ),
+                                false -> {
+                                    seen[cur_idx] = true;
+                                    let node: ArrivalPlaceNode = nodes[cur_idx];
+                                    match node.has_element_view_type {
+                                        false -> false,
+                                        true ->
+                                            match node.element_type_id == target_element {
+                                                true ->
+                                                    view_arrival_dfs_step(
+                                                        nodes,
+                                                        node_count,
+                                                        incoming_edges,
+                                                        target_element,
+                                                        seen,
+                                                        worklist,
+                                                        top_pos,
+                                                        true,
+                                                        steps_left - 1u64
+                                                    ),
+                                                false ->
+                                                    match node.has_segments {
+                                                        true -> false,
+                                                        false ->
+                                                            match node.root_kind == PLACE_BLOCK_PARAM {
+                                                                true ->
+                                                                    match node.incoming_start <= incoming_edges.length && node.incoming_count <= incoming_edges.length - node.incoming_start {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let pushed: u64 = push_incoming_edges(
+                                                                                incoming_edges,
+                                                                                node.incoming_start,
+                                                                                node.incoming_count,
+                                                                                0u64,
+                                                                                node_count,
+                                                                                worklist,
+                                                                                top_pos
+                                                                            );
+                                                                            view_arrival_dfs_step(
+                                                                                nodes,
+                                                                                node_count,
+                                                                                incoming_edges,
+                                                                                target_element,
+                                                                                seen,
+                                                                                worklist,
+                                                                                pushed,
+                                                                                entered,
+                                                                                steps_left - 1u64
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match node.root_kind == PLACE_OP_RESULT {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let valid_op: bool = node.op_kind == VIEW_OP_ESTABLISH_WHOLE || node.op_kind == VIEW_OP_SUBSLICE
+                                                                                || node.op_kind == VIEW_OP_LEAF_COPY || node.op_kind == VIEW_OP_CASE_LEAF_COPY;
+                                                                            match valid_op && node.op_source_node < node_count {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let src: ArrivalPlaceNode = nodes[node.op_source_node];
+                                                                                    match src.has_element_view_type && src.element_type_id == node.element_type_id {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            worklist[top_pos] = node.op_source_node;
+                                                                                            view_arrival_dfs_step(
+                                                                                                nodes,
+                                                                                                node_count,
+                                                                                                incoming_edges,
+                                                                                                target_element,
+                                                                                                seen,
+                                                                                                worklist,
+                                                                                                top_pos + 1u64,
+                                                                                                entered,
+                                                                                                steps_left - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `arrivals.rs::view_arrives_with_element`.
+// Cycles alone (where `entered` never becomes true) return `false`.
+public machine view_arrives_with_element(
+    has_nominal_calls: bool,
+    start_node: u64,
+    target_element: u64,
+    nodes: @[ArrivalPlaceNode],
+    node_count: u64,
+    incoming_edges: @[u64],
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires node_count <= nodes.length
+    requires node_count <= seen.length
+    requires worklist.length >= 1u64
+    terminates?
+{
+    match has_nominal_calls && start_node < node_count {
+        false -> false,
+        true -> {
+            let _z: u64 = zero_bool_buf(seen, node_count, 0u64);
+            worklist[0u64] = start_node;
+            view_arrival_dfs_step(nodes, node_count, incoming_edges, target_element, seen, worklist, 1u64, false, 1000u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Field shape classification (shapes.rs::field_shape)
+// ---------------------------------------------------------------------------
+
+public machine field_shape_of(
+    field_kind: u64,
+    atomic_supported: bool
+) -> u64 {
+    match field_kind == FIELD_ATOMIC {
+        true ->
+            match atomic_supported {
+                true -> SHAPE_ATOMIC,
+                false -> SHAPE_INVALID
+            },
+        false ->
+            match field_kind == FIELD_SCALAR || field_kind == FIELD_ERASED_SCALAR || field_kind == FIELD_BOUNDED_INT || field_kind == FIELD_REFINED_SCALAR
+                    || field_kind == FIELD_IEEE_FLOAT {
+                true -> SHAPE_SCALAR,
+                false ->
+                    match field_kind == FIELD_STRUCTURAL {
+                        true -> SHAPE_TYPED,
+                        false ->
+                            match field_kind == FIELD_STORED_VIEW {
+                                true -> SHAPE_VIEW,
+                                false -> SHAPE_INVALID
+                            }
+                    }
+            }
+    }
+}
