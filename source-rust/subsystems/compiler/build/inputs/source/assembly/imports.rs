@@ -53,11 +53,12 @@ pub(super) fn load_provider_sources(
     if providers.is_empty() {
         return Ok(());
     }
-    let mut queued = std::collections::HashSet::new();
+    let mut queued: Vec<PathBuf> = Vec::new();
     loop {
         let mut added = false;
         for path in providers.required_source_paths(&storage.sources)? {
-            if queued.insert(path.clone()) {
+            if let Err(slot) = queued.binary_search(&path) {
+                queued.insert(slot, path.clone());
                 imports.seed(path, source_provenance::DependencyScope::Build);
                 added = true;
             }
@@ -94,7 +95,8 @@ pub(super) fn load_source_frontiers(
             SourceRouting::Query(inputs) => inputs.validate_frontier(frontier, source_storage)?,
             _ => frontier,
         };
-        imports.enqueue(source_storage.operator_family_sources_for_frontier(&frontier, catalogue)?)?;
+        imports
+            .enqueue(source_storage.operator_family_sources_for_frontier(&frontier, catalogue)?)?;
         let loaded = crate::source::source_loading::load_source_files(
             frontier,
             &source_storage.filesystem,
