@@ -6,7 +6,6 @@ use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::types::{
     FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
-use arena::HandleKeyMap;
 use diagnostics::Diagnostic;
 use language_core::Multiplicity;
 use language_core::core_vocabulary::{CoreVocabulary, ExtentDomain};
@@ -24,11 +23,112 @@ enum Storage {
 
 type Bindings = [(SymbolHandle, Storage)];
 
+const EMPTY_BUCKET: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct CompletedEntry {
+    symbol: SymbolHandle,
+    start: u32,
+    len: u32,
+    usage: Storage,
+}
+
+#[derive(Default)]
+struct CompletedTable {
+    storage_pool: Vec<Storage>,
+    entries: Vec<CompletedEntry>,
+    buckets: Vec<u32>,
+}
+
+impl CompletedTable {
+    #[inline]
+    fn hash_key(symbol: SymbolHandle, args: &[Storage]) -> u64 {
+        let mut h = ((symbol.arena_index() as u64) << 32) | (symbol.generation() as u64);
+        h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for &arg in args {
+            h = (h ^ (arg as u64).wrapping_add(1)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        }
+        h ^ (h >> 31)
+    }
+
+    fn get(&self, symbol: SymbolHandle, args: &[Storage]) -> Option<Storage> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (Self::hash_key(symbol, args) as usize) & mask;
+        loop {
+            let idx = self.buckets[slot];
+            if idx == EMPTY_BUCKET {
+                return None;
+            }
+            let entry = self.entries[idx as usize];
+            if entry.symbol == symbol && entry.len as usize == args.len() {
+                let start = entry.start as usize;
+                if &self.storage_pool[start..start + args.len()] == args {
+                    return Some(entry.usage);
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn grow(&mut self, min_entries: usize) {
+        let new_cap = (min_entries * 2).next_power_of_two().max(8);
+        self.buckets.clear();
+        self.buckets.resize(new_cap, EMPTY_BUCKET);
+        let mask = new_cap - 1;
+        for (i, entry) in self.entries.iter().enumerate() {
+            let start = entry.start as usize;
+            let slice = &self.storage_pool[start..start + entry.len as usize];
+            let mut slot = (Self::hash_key(entry.symbol, slice) as usize) & mask;
+            while self.buckets[slot] != EMPTY_BUCKET {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = i as u32;
+        }
+    }
+
+    fn insert(&mut self, symbol: SymbolHandle, args: &[Storage], usage: Storage) {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow(self.entries.len() + 1);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (Self::hash_key(symbol, args) as usize) & mask;
+        loop {
+            let idx = self.buckets[slot];
+            if idx == EMPTY_BUCKET {
+                let start = self.storage_pool.len() as u32;
+                let len = args.len() as u32;
+                self.storage_pool.extend_from_slice(args);
+                let new_idx = self.entries.len() as u32;
+                self.entries.push(CompletedEntry {
+                    symbol,
+                    start,
+                    len,
+                    usage,
+                });
+                self.buckets[slot] = new_idx;
+                return;
+            }
+            let entry = &mut self.entries[idx as usize];
+            if entry.symbol == symbol && entry.len as usize == args.len() {
+                let start = entry.start as usize;
+                if &self.storage_pool[start..start + args.len()] == args {
+                    entry.usage = usage;
+                    return;
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Traversal {
     active: Vec<SymbolHandle>,
     recursive_edges: usize,
-    completed: HandleKeyMap<(SymbolHandle, Vec<Storage>), Storage>,
+    completed: CompletedTable,
 }
 
 pub(crate) fn validate_in_cohort(program: &TypedTrees, first: usize) -> Result<(), Diagnostic> {
@@ -177,7 +277,7 @@ fn storage(
                 .iter()
                 .map(|arg| storage(program, *arg, bound, visiting))
                 .collect();
-            application_storage(program, *base_symbol, args, visiting)
+            application_storage(program, *base_symbol, &args, visiting)
         }
         TypeReferenceNode::ConstExpression(expr) => {
             constant_storage(program, *expr, bound, visiting)
@@ -188,7 +288,7 @@ fn storage(
 fn application_storage(
     program: &TypedTrees,
     base_symbol: SymbolHandle,
-    args: Vec<Storage>,
+    args: &[Storage],
     visiting: &mut Traversal,
 ) -> Storage {
     use Storage::*;
@@ -197,9 +297,8 @@ fn application_storage(
     }
     // A recursive inline occurrence has no finite layout. A surrounding
     // reference still forms a uniform address to a sized nominal type.
-    let key = (base_symbol, args);
-    if let Some(usage) = visiting.completed.get(&key) {
-        return *usage;
+    if let Some(usage) = visiting.completed.get(base_symbol, args) {
+        return usage;
     }
     if visiting.active.contains(&base_symbol) {
         visiting.recursive_edges += 1;
@@ -209,12 +308,12 @@ fn application_storage(
         return Invalid;
     };
     let formals = program.data_type_parameters(data);
-    if formals.len() != key.1.len() {
+    if formals.len() != args.len() {
         return Invalid;
     }
     let actuals: Vec<_> = formals
         .iter()
-        .zip(&key.1)
+        .zip(args)
         .map(|(p, use_)| (p.symbol, *use_))
         .collect();
     let recursive_edges = visiting.recursive_edges;
@@ -229,7 +328,7 @@ fn application_storage(
     // Results reached through an unfinished outer declaration depend on
     // which recursive edge was cut. Only complete subtrees are reusable.
     if visiting.recursive_edges == recursive_edges {
-        visiting.completed.insert(key, usage);
+        visiting.completed.insert(base_symbol, args, usage);
     }
     usage
 }
