@@ -37,40 +37,96 @@ machine keys_equal(
     a: SourceAdmitKey,
     b: SourceAdmitKey
 ) -> bool {
-    a.bundle_package == b.bundle_package && a.origin == b.origin && a.package_identity == b.package_identity && a.stratum == b.stratum && a.path_id == b.path_id
-        && a.root_id == b.root_id && a.content_digest == b.content_digest
+    a.content_digest == b.content_digest && a.bundle_package == b.bundle_package && a.origin == b.origin && a.stratum == b.stratum && a.package_identity == b.package_identity
+        && a.path_id == b.path_id && a.root_id == b.root_id
 }
 
-machine find_cached(
-    cache: @[VerifiedEntry],
-    cache_len: u64,
-    key: SourceAdmitKey
-) -> u64 {
-    let bound: u64 = match cache_len <= cache.length {
-        true -> cache_len,
-        false -> cache.length
-    };
-    walk(cache, bound, key, bound)
+machine key_less(
+    a: SourceAdmitKey,
+    b: SourceAdmitKey
+) -> bool {
+    match a.content_digest != b.content_digest {
+        true -> a.content_digest < b.content_digest,
+        false ->
+            match a.bundle_package != b.bundle_package {
+                true -> a.bundle_package < b.bundle_package,
+                false ->
+                    match a.origin != b.origin {
+                        true -> a.origin < b.origin,
+                        false ->
+                            match a.stratum != b.stratum {
+                                true -> a.stratum < b.stratum,
+                                false ->
+                                    match a.package_identity != b.package_identity {
+                                        true -> a.package_identity < b.package_identity,
+                                        false ->
+                                            match a.path_id != b.path_id {
+                                                true -> a.path_id < b.path_id,
+                                                false -> a.root_id < b.root_id
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
 
-    machine walk(
-        cache: @[VerifiedEntry],
-        bound: u64,
-        key: SourceAdmitKey,
-        remaining: u64
-    ) -> u64
-        requires bound <= cache.length
-        requires remaining <= bound
-        terminates by remaining
-    {
-        transition remaining > 0u64 {
-            false -> bound,
-            true -> {
-                let idx: u64 = bound - remaining;
-                match keys_equal(cache[idx].key, key) {
-                    true -> idx,
-                    false -> walk(cache, bound, key, remaining - 1u64)
+data CacheSearch [copy] {
+    found: bool;
+    slot: u64;
+}
+
+machine find_cached_bsearch(
+    cache: @[VerifiedEntry],
+    bound: u64,
+    key: SourceAdmitKey,
+    low: u64,
+    high: u64,
+    remaining: u64
+) -> CacheSearch
+    requires bound <= cache.length
+    requires high <= bound
+    requires low <= high
+    ensures result.slot <= bound
+    ensures !result.found || result.slot < bound
+    terminates by remaining
+{
+    transition low < high && remaining > 0u64 {
+        false -> CacheSearch { found: false, slot: low },
+        true -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            transition low <= mid && mid < high {
+                false -> CacheSearch { found: false, slot: low },
+                true -> {
+                    let mid_key: SourceAdmitKey = cache[mid].key;
+                    match keys_equal(mid_key, key) {
+                        true -> CacheSearch { found: true, slot: mid },
+                        false ->
+                            match key_less(mid_key, key) {
+                                true -> find_cached_bsearch(cache, bound, key, mid + 1u64, high, remaining - 1u64),
+                                false -> find_cached_bsearch(cache, bound, key, low, mid, remaining - 1u64)
+                            }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine shift_cache_right(
+    cache: @mutable [VerifiedEntry],
+    target_slot: u64,
+    cursor: u64
+) -> u64
+    requires cursor < cache.length
+    requires target_slot <= cursor
+    terminates by cursor - target_slot
+{
+    transition cursor > target_slot {
+        false -> target_slot,
+        true -> {
+            cache[cursor] = cache[cursor - 1u64];
+            shift_cache_right(cache, target_slot, cursor - 1u64)
         }
     }
 }
@@ -85,10 +141,10 @@ public machine admit_retained_source_indexed(
         true -> cache_len,
         false -> cache.length
     };
-    let hit: u64 = find_cached(@cache[..], bound, key);
-    match hit < bound {
+    let search: CacheSearch = find_cached_bsearch(@cache[..], bound, key, 0u64, bound, bound);
+    match search.found {
         true -> {
-            let e: VerifiedEntry = cache[hit];
+            let e: VerifiedEntry = cache[search.slot];
             AdmitResult {
                 status: 1u8,
                 admitted_path_id: e.admitted_path_id,
@@ -109,7 +165,7 @@ public machine admit_retained_source_indexed(
                         true -> 0u8,
                         false -> 2u8
                     };
-                    match bound < cache.length {
+                    transition bound < cache.length {
                         false -> AdmitResult {
                                 status: 3u8,
                                 admitted_path_id: key.path_id,
@@ -117,16 +173,31 @@ public machine admit_retained_source_indexed(
                                 new_cache_len: bound
                             },
                         true -> {
-                            cache[bound] = VerifiedEntry {
+                            let entry: VerifiedEntry = VerifiedEntry {
                                 key: key,
                                 admitted_path_id: key.path_id,
                                 admitted_stratum: next_stratum
                             };
-                            AdmitResult {
-                                status: 0u8,
-                                admitted_path_id: key.path_id,
-                                admitted_stratum: next_stratum,
-                                new_cache_len: bound + 1u64
+                            transition search.slot == bound {
+                                true -> {
+                                    cache[bound] = entry;
+                                    AdmitResult {
+                                        status: 0u8,
+                                        admitted_path_id: key.path_id,
+                                        admitted_stratum: next_stratum,
+                                        new_cache_len: bound + 1u64
+                                    }
+                                },
+                                false -> {
+                                    let _shifted: u64 = shift_cache_right(cache, search.slot, bound);
+                                    cache[search.slot] = entry;
+                                    AdmitResult {
+                                        status: 0u8,
+                                        admitted_path_id: key.path_id,
+                                        admitted_stratum: next_stratum,
+                                        new_cache_len: bound + 1u64
+                                    }
+                                }
                             }
                         }
                     }
