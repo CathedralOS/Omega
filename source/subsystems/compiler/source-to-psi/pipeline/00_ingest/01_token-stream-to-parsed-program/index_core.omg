@@ -1204,8 +1204,13 @@ public machine find_contract_end_ex(
         terminates?
     {
         let k: u16 = ts.tokens[cur].kind;
-        let is_clause_kw: bool = is_header_clause_kw(k);
-        let is_ev_brace: bool = k == |lex|::TOK_LBRACE && cur > 0 && tok_kind(ts, cur - 1) == |lex|::TOK_ARROW;
+        let previous_kind: u16 = match cur > 0 {
+            true -> tok_kind(ts, cur - 1),
+            _ -> |lex|::TOK_EOF
+        };
+        let is_callable_projection: bool = previous_kind == |lex|::TOK_COLON2 && (k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES);
+        let is_clause_kw: bool = is_header_clause_kw(k) && !is_callable_projection;
+        let is_ev_brace: bool = k == |lex|::TOK_LBRACE && previous_kind == |lex|::TOK_ARROW;
         transition {
             depth == 0 && is_ev_brace -> walk(ts, cur + 1, 1, allow_semi),
             depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_LBRACE || is_clause_kw) -> cur,
