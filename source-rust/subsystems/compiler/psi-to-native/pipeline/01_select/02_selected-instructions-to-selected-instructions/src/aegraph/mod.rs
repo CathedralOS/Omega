@@ -9,6 +9,9 @@
     64-bit scalar expression regions separated by barriers (memory accesses,
     calls, branches, traps, flag-defining/flag-reading ops, multi-def or
     fixed/tied operand instructions, and boundary settlements).
+  - With `region-lookback`, tries folding the preceding region's final pure producer into its consumers
+    across independent loads and address operations (`visibility.rs`). The
+    intervening instructions never enter the graph.
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
     `ProvedValueRanges` intervals for 64-bit single-def entry parameters and
     single-def constant definitions, runs target-aware algebraic and
@@ -34,6 +37,7 @@ mod known_bits;
 #[cfg(test)]
 mod region_benchmarks;
 pub(crate) mod rewrites;
+mod visibility;
 
 use operation_evidence::value_ranges::MachineValueRanges;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -320,6 +324,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
         // Allocate `new_block_insts` lazily on the first rewritten region so
         // unchanged blocks incur zero instruction clones or Vec allocations.
         let mut new_block_insts: Option<Vec<SelectedInstruction>> = None;
+        let mut previous_end = 0;
         let mut i = first_pure;
 
         while i < block_len {
@@ -407,24 +412,100 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 None
             };
 
-            if let Some(rewritten) = optimize_pure_region(
+            let mut solve =
+                |input: &[SelectedInstruction],
+                 instruction_id: &mut u32,
+                 register_id: &mut u32,
+                 registers: &mut Vec<VirtualRegister>,
+                 #[cfg(feature = "dag-profile")] trace: bool| {
+                    optimize_pure_region(
+                        input,
+                        known_flags,
+                        vreg_cap,
+                        &total_uses,
+                        &known_consts,
+                        &entry_ranges,
+                        &is_vec128,
+                        &emit_rows,
+                        model,
+                        gpr64_class,
+                        instruction_id,
+                        register_id,
+                        registers,
+                        scratch,
+                        #[cfg(feature = "dag-profile")]
+                        trace.then_some(&mut profile),
+                    )
+                };
+            // Charge the fallback after local optimization. A fold must save
+            // a real instruction even if the local plan already simplified.
+            let mut trial_instruction = next_inst_id;
+            let mut trial_register = next_vreg_id;
+            let register_start = new_scratch_vregs.len();
+            let mut selected = solve(
                 region_slice,
-                known_flags,
-                vreg_cap,
-                &total_uses,
-                &known_consts,
-                &entry_ranges,
-                &is_vec128,
-                &emit_rows,
-                model,
-                gpr64_class,
                 &mut next_inst_id,
                 &mut next_vreg_id,
                 &mut new_scratch_vregs,
-                scratch,
                 #[cfg(feature = "dag-profile")]
-                &mut profile,
-            ) {
+                true,
+            );
+            if cfg!(feature = "region-lookback")
+                && !region_has_select
+                && let Some(position) = visibility::foldable_tail(
+                    &function.blocks[block_idx].instructions,
+                    previous_end,
+                    start,
+                    region_slice,
+                    new_block_insts.as_deref(),
+                    &def_count,
+                    &total_uses,
+                    &is_edge_transfer_arg,
+                    &live_implicit,
+                    &protected_foreign_ops,
+                )
+            {
+                let instructions = &function.blocks[block_idx].instructions;
+                let mut combined = Vec::with_capacity(region_slice.len() + 1);
+                combined.push(instructions[position].clone());
+                combined.extend_from_slice(region_slice);
+                let mut trial_registers = Vec::new();
+                let (local_count, local_saving) = selected
+                    .as_ref()
+                    .map_or((region_slice.len(), 0), |(plan, saved)| {
+                        (plan.len(), *saved)
+                    });
+                if let Some((folded, saving)) = solve(
+                    &combined,
+                    &mut trial_instruction,
+                    &mut trial_register,
+                    &mut trial_registers,
+                    #[cfg(feature = "dag-profile")]
+                    false,
+                ) && folded.len() <= local_count
+                    && saving >= local_saving
+                    && trial_register <= next_vreg_id
+                {
+                    // Commit only the winner. The original producer is removed
+                    // from the prefix, leaving every separator where it was.
+                    let prefix =
+                        new_block_insts.get_or_insert_with(|| instructions[..start].to_vec());
+                    prefix.remove(prefix.len() - (start - position));
+                    new_scratch_vregs.truncate(register_start);
+                    new_scratch_vregs.extend(trial_registers);
+                    next_inst_id = trial_instruction;
+                    next_vreg_id = trial_register;
+                    #[cfg(feature = "dag-profile")]
+                    eprintln!(
+                        "DAG fold {:?} {}",
+                        instructions[position].kind,
+                        local_count + 1 - folded.len()
+                    );
+                    selected = Some((folded, saving));
+                }
+            }
+            previous_end = end;
+            if let Some((rewritten, _)) = selected {
                 #[cfg(feature = "dag-profile")]
                 {
                     profile.emitted += 1;
@@ -464,7 +545,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut 0,
                 &mut Vec::new(),
                 &mut RegionScratch::new(vreg_cap),
-                &mut profile,
+                Some(&mut profile),
             );
         }
         if let Some(insts) = new_block_insts {
@@ -1196,8 +1277,8 @@ fn optimize_pure_region(
     next_vreg_id: &mut u32,
     new_scratch_vregs: &mut Vec<VirtualRegister>,
     scratch: &mut RegionScratch,
-    #[cfg(feature = "dag-profile")] profile: &mut dag_profile::Block,
-) -> Option<Vec<SelectedInstruction>> {
+    #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
+) -> Option<(Vec<SelectedInstruction>, i64)> {
     scratch.reset_touched();
 
     // Count uses internal to this region so we know which defs are live-out.
@@ -1718,7 +1799,9 @@ fn optimize_pure_region(
     let dp = DpExtraction::solve_roots(&eg, model, &scratch.root_classes);
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
     #[cfg(feature = "dag-profile")]
-    if profile.record(&eg, model, &scratch.root_classes, &dp, &schedule) {
+    if let Some(profile) = profile
+        && profile.record(&eg, model, &scratch.root_classes, &dp, &schedule)
+    {
         return None;
     }
 
@@ -2008,7 +2091,11 @@ fn optimize_pure_region(
         emitted.push(copy_inst);
     }
 
-    Some(emitted)
+    let extra = emitted.len().saturating_sub(total_new_insts);
+    Some((
+        emitted,
+        i64::from(baseline_cycles) - i64::from(new_cycles) - extra as i64,
+    ))
 }
 
 /// Measures peak live registers inside the original instruction sequence of a pure region.
@@ -3867,7 +3954,7 @@ mod tests {
     }
 
     #[test]
-    fn aegraph_never_reorders_or_fuses_across_load_barrier() {
+    fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
         let keys = env.selected_keys();
@@ -3919,18 +4006,30 @@ mod tests {
             },
         ];
 
-        let (mut func, env, keys, gpr64) =
-            build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
-        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
-        assert!(
-            !changed,
-            "pure regions split by Load64 barrier must remain untouched"
-        );
-        assert_eq!(
-            func.blocks[0].instructions[1].kind,
-            SelectedInstructionKind::Load64 { byte_offset: 0 }
-        );
-        selected_instructions::verify_selected_function_invariants(&func).unwrap();
+        for load_base in [0, 1] {
+            let mut body = insts.clone();
+            body[1].operands[0].virtual_register = VirtualRegisterId(load_base);
+            let load = body[1].clone();
+            let (mut function, environment, keys, class) =
+                build_single_block_fn(target, 1, 3, body, VirtualRegisterId(3));
+            optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+            let output = &function.blocks[0].instructions;
+            if load_base == 0 && cfg!(feature = "region-lookback") {
+                assert_eq!(output.len(), 2);
+                assert_eq!(output[0], load);
+                assert_eq!(
+                    output[1].kind,
+                    SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 }
+                );
+                assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(2));
+                assert_eq!(output[1].operands[1].virtual_register, VirtualRegisterId(0));
+            } else {
+                assert_eq!(output.len(), 3);
+                assert_eq!(output[0], insts[0]);
+                assert_eq!(output[1], load);
+            }
+            selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        }
     }
 
     #[test]

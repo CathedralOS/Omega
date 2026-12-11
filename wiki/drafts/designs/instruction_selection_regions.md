@@ -1,8 +1,8 @@
 # What instruction selection misses at region boundaries
 
-Prism often computes a sum once and uses it across a boundary. Moving the boundary in a controlled example left the instruction count unchanged. Separating a shift or copy cost an extra instruction. **Investigate specific lost folds and redundant copies before widening the [dynamic programming search](dag_instruction_selection.md).** Keep the safety boundaries in place.
+Prism often computes a sum once and uses it across a boundary. Moving the boundary in a controlled example left the instruction count unchanged. Separating a shift or copy cost an extra instruction. The [opt-in lookback](#implemented-lookback-on-2026-12-11) now recovers those instructions without moving loads. The [runtime comparison](#windows-x64-runtime) found no clear speedup. This gives little reason to widen the [dynamic programming search](dag_instruction_selection.md) further.
 
-The inputs are the Squalr scanner harness (`7bca9ab7b97`), Prism codec harness (`bb030746276`) and the Omega compiler CLI at `bd4ae415fd15b`, built with the instrumented Rust driver on Windows on 2026-12-11. These measure selection while compiling the harnesses and the whole self-hosting application. They do not measure application runtime or the compiler compiling itself a second time. Arm is a macOS cross-build. The traces precede the final rebase.
+The original trace inputs were the Squalr scanner harness (`7bca9ab7b97`), Prism codec harness (`bb030746276`) and the Omega compiler CLI at `bd4ae415fd15b`, built with the instrumented Rust driver on Windows on 2026-12-11. These measure selection while compiling the harnesses and the whole self-hosting application. They do not measure application runtime or the compiler compiling itself a second time. Arm is a macOS cross-build. The traces precede the final rebase.
 
 ## How often can the selector choose a better plan inside a region?
 
@@ -58,6 +58,8 @@ Score both sides as summed node latency plus one per unavoidable output copy (ex
 Across the six runs, the joined graphs saved 25,980 latency units but required 10,029 more output copies. Counting copies cuts the apparent saving to 15,951 units out of 762,706 (2.09%). The 10,582 cheaper blocks were 7.8% of the 135,915 replays. This pooled result mostly reflects the compiler.
 
 ## Reproduce the synthetic cases
+
+The table below records the original local-only selector. Run the same commands on the new selector to compare with the [fold results](#implemented-lookback-on-2026-12-11).
 
 The [paired benchmark](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/region_benchmarks.rs) runs the real function optimizer on selected instructions. Move the independent separator before the producer so it can be optimized with its eligible consumers. Both variants use the separator's result and compute the same value.
 
@@ -117,3 +119,87 @@ Group rows beginning with `DAG ` by their second field. Every row counts a compi
 | `fanout` | Producer kind and distinct consumer counts in categories 0, 1 and 2, for producers used by at least two instructions. |
 | `excluded` | First matching diagnostic category and instruction kind. The categories summarize properties of excluded instructions. |
 | `joined` | Split work, split copies, joined work, joined copies. Compare the first pair's sum with the second pair's sum. |
+| `fold` | Producer kind and number of instructions eliminated compared with local selection. Available with the lookback change. |
+
+## Implemented lookback on 2026-12-11
+
+An independent load prevented the selector from folding a shift computed just before it into an add just after it. The optional `region-lookback` feature is disabled by default. The [visibility check](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/visibility.rs) now lets the consumer compare an extra plan. It includes the last instruction in the preceding pure region and keeps all intervening instructions out of the graph.
+
+```text
+offset = index << 2
+word   = load64(pointer)
+return word + offset
+```
+
+The load keeps its ID, operands and position relative to other memory operations. Arm can emit a load followed by a shifted add. If the load uses `offset` as its address, the shift must stay. The [tests](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/region_benchmarks.rs) also keep a shared definition live when a later region needs it.
+
+The producer must be an unchanged, eligible scalar copy, constant, shift, mask, zero extension or wrapping arithmetic instruction. All uses must be in the consumer region. Inputs must have one definition and cannot be edge arguments. Only specific scalar loads, address operations and immediate bitwise operations may intervene. The check excludes calls, stores, flag dependencies, constrained operands and edge transfers. Existing emission checks still protect live implicit registers. The winner must emit fewer instructions than the two local plans combined, with no increase in modeled latency or new scratch registers. A failed trial discards its tentative IDs and registers. No work moves across blocks.
+
+The diagnostics still describe the original partition. A `DAG fold` row identifies the absorbed instruction kind and the reduction in selected instructions relative to the local plans. Downstream rewrites, register allocation and encoding can erase that difference.
+
+On both targets the separated copy and shift cases fell from three to two selected instructions, and the indexed case fell from six to five. This matches the counts with the producer and consumer together. The six-use Prism cases stayed at 9 and 114 instructions. The Arm immediate XOR case stayed at 8.
+
+### Cost of the extra search
+
+For each separated input, I reran the release benchmark with the feature off and on after rebasing onto `c21ae224cab32`. Each entry is median selector time in microseconds per function over 11 batches of 256. Both models ran on the same Windows host.
+
+| Separated case | x64 off | x64 on | Arm off | Arm on |
+| --- | ---: | ---: | ---: | ---: |
+| Copies | 6.12 | 7.60 | 5.94 | 7.55 |
+| Shift | 6.05 | 8.37 | 4.63 | 8.07 |
+| Indexed | 8.46 | 11.20 | 8.75 | 10.84 |
+| Sum × 1 | 6.74 | 10.06 | 5.70 | 8.40 |
+| Sum × 16 | 26.41 | 51.91 | 25.18 | 47.97 |
+| Immediate XOR | — | — | 5.53 | 8.28 |
+
+The long case nearly doubled in cost because the trial solves the consumer region twice. This is a local cost on an intentionally eligible input. The fraction of whole-build time spent here remains unmeasured. Keep the feature off by default until a cheaper test can predict useful folds and a benefit survives code generation.
+
+### What survived code generation
+
+Across the two pinned application harnesses, 82 accepted folds removed 90 selected instructions. Both Squalr builds saved one instruction per fold (2 x64 and 7 Arm). Prism saved 31 instructions from 31 folds on x64 and 50 from 42 folds on Arm. Of the 82 folds, 42 absorbed a wrapping multiply. The Windows app hashes for both variants matched between the instrumented study revision and the current test revision.
+
+The final section sizes measured with `llvm-readobj --sections` tell a different story. These are the unrounded PE `.text` virtual size and Mach-O `__text` size in bytes, including padding. Arm was cross-compiled only.
+
+| Build | Local regions | With lookback | Change |
+| --- | ---: | ---: | ---: |
+| Squalr x64 | 95,774 | 95,774 | 0 |
+| Squalr Arm | 71,744 | 71,744 | 0 |
+| Prism x64 | 764,258 | 764,274 | +16 |
+| Prism Arm | 584,812 | 584,828 | +16 |
+| Compiler x64 | 13,893,320 | 13,893,448 | +128 |
+| Compiler Arm | 11,000,556 | 11,000,476 | -80 |
+
+Squalr x64 was byte-identical. Prism x64 had 171,900 disassembled instructions on each side after filtering out `nop*` and `int3`. Using the same filter, the x64 compiler went from 2,838,144 to 2,838,148 instructions. These are static counts, including cold paths. Smaller selection plans did not reliably yield smaller code.
+
+### Windows x64 runtime
+
+**No demonstrated speedup.** The two byte-identical Squalr binaries differed by 1.5% in the timing harness. Prism's medians differed by 0.1% and the compiler's ranges overlapped (624–735 ms and 613–690 ms).
+
+| Workload | Local regions, median ms | With lookback, median ms | Change |
+| --- | ---: | ---: | ---: |
+| Squalr, six scanner cases | 255.73 | 252.00 | −1.5% |
+| Prism, five codec cases | 1,579.48 | 1,581.24 | +0.1% |
+| Omega-built compiler, 280 project checks | 639 | 634 | −0.8% |
+
+On an i9-12900K, I discarded an initial run that overlapped builds. One identical Squalr case varied by 18%. After builds finished, I pinned the harnesses to logical CPU 2 and ran six rounds in baseline, candidate, candidate, baseline order. Each column is the median of 12 sums of kernel times per application. Work and checksums agreed throughout.
+
+Squalr ran all six defaults. Prism used the `prism_v1` 1080p image and ten-second 48 kHz stereo inputs with `png_enc 10`, `png_dec 20`, `webp_dec 5`, `jpeg_dec 10` and `flac_enc 10`. Decoding the encoded PNG and FLAC with FFmpeg reproduced the originals. PNG and WebP decodes matched the raw input.
+
+For the compiler, sort the `build.omg` paths under `samples/programs/{algorithms,arithmetic,basics}`, excluding paths containing `invalid` or `negative`. Both compilers produced identical diagnostics on the 46 projects, accepting 28 and rejecting 18. Repeat the 28 accepted paths ten times per `batch-check` invocation. After one warmup per binary, alternate the order for 12 measurements per binary. These are process wall times including launch and the timeout wrapper. All 280 checks passed each time. This measures the generated compiler running checks. It excludes Rust compilation and a full compiler rebuild.
+
+### Repeat the comparison
+
+Keep a separate copy of each driver and use fresh output directories with the same manifests as in the [trace instructions](#reproduce-the-application-traces). For fold counts add `selected-instructions-to-selected-instructions/dag-profile` to the enabled features. Leave tracing off for timings.
+
+```text
+mbx build --release -p omega
+mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/region-lookback
+mbx test --release -p selected-instructions-to-selected-instructions --lib time_region_boundaries -- --nocapture
+mbx test --release -p selected-instructions-to-selected-instructions --lib --features region-lookback time_region_boundaries -- --nocapture
+```
+
+The measurements used the Rust compiler at `2033e8dcc054c` and the same revision with the lookback enabled, before the final rebase and feature gate.
+
+The pinned app harnesses need explicit CPU guarantees after the CPU policy change in [#13017](https://github.com/CathedralOS/Omega/pull/13017). For both Windows builds add `use {omega}/language/core/hardware/x86_64.omg as x86;` and set slots 0 through 5 of `builder.cpu_features.windows_x86_64` to individual `Guaranteed` entries for `Avx2`, `Fma`, `Sse4_2`, `Pclmulqdq`, `Ssse3` and `Sse4_1` on a host providing them. The [policy fixture](../../../source-rust/application/tests/fixtures/cpu_features/positive/mixed_policies/build.omg) shows the syntax. Only the scratch manifests changed.
+
+The x86-specific calls in both pinned harnesses fail source checking on current Arm targets. The Arm app comparison therefore uses the original `bd4ae415fd15b` study inputs and driver with and without the selector change. It measures cross-compiled output only. Both compiler targets used `2033e8dcc054c` as their baseline.
