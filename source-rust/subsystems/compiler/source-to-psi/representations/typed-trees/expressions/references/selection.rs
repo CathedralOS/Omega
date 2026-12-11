@@ -119,13 +119,16 @@ impl DeclarationSelection {
             } else {
                 declarations.push(symbol);
             }
-            let start = calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
-            pending.extend(
-                calls[start..]
-                    .iter()
-                    .take_while(|(requirement, _)| *requirement == symbol)
-                    .map(|(_, instance)| *instance),
-            );
+            if !calls.is_empty() {
+                let start =
+                    calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+                pending.extend(
+                    calls[start..]
+                        .iter()
+                        .take_while(|(requirement, _)| *requirement == symbol)
+                        .map(|(_, instance)| *instance),
+                );
+            }
         }
         Ok(Self::from_symbols(declarations))
     }
@@ -141,41 +144,44 @@ impl DeclarationSelection {
     }
 
     pub fn intersect(&self, other: &Self) -> Self {
-        if other.excluded {
-            if self.excluded {
-                let mut result = self.clone();
-                result.symbols.extend(other.symbols.iter().copied());
-                result
-                    .symbols
-                    .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-                result.symbols.dedup();
-                return result;
-            }
-            return other.intersect(self);
+        match (self.excluded, other.excluded) {
+            (true, true) => Self {
+                excluded: true,
+                symbols: sorted_symbol_union(&self.symbols, &other.symbols),
+            },
+            (true, false) => Self {
+                excluded: false,
+                symbols: sorted_symbol_difference(&other.symbols, &self.symbols),
+            },
+            (false, true) => Self {
+                excluded: false,
+                symbols: sorted_symbol_difference(&self.symbols, &other.symbols),
+            },
+            (false, false) => Self {
+                excluded: false,
+                symbols: sorted_symbol_intersection(&self.symbols, &other.symbols),
+            },
         }
-        let mut result = other.clone();
-        result.symbols.retain(|symbol| self.contains(*symbol));
-        result
     }
 
     pub fn excluding(&self, other: &Self) -> Self {
-        if other.excluded {
-            let mut complement = other.clone();
-            complement.excluded = false;
-            return self.intersect(&complement);
-        }
-        if self.excluded {
-            let mut result = self.clone();
-            result.symbols.extend(other.symbols.iter().copied());
-            result
-                .symbols
-                .sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-            result.symbols.dedup();
-            result
-        } else {
-            let mut result = self.clone();
-            result.symbols.retain(|symbol| !other.contains(*symbol));
-            result
+        match (self.excluded, other.excluded) {
+            (true, true) => Self {
+                excluded: false,
+                symbols: sorted_symbol_difference(&other.symbols, &self.symbols),
+            },
+            (false, true) => Self {
+                excluded: false,
+                symbols: sorted_symbol_intersection(&self.symbols, &other.symbols),
+            },
+            (true, false) => Self {
+                excluded: true,
+                symbols: sorted_symbol_union(&self.symbols, &other.symbols),
+            },
+            (false, false) => Self {
+                excluded: false,
+                symbols: sorted_symbol_difference(&self.symbols, &other.symbols),
+            },
         }
     }
 
@@ -193,6 +199,80 @@ impl DeclarationSelection {
             _ => {}
         }
     }
+}
+
+fn sorted_symbol_union(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
+    use std::cmp::Ordering;
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        let l = left[i];
+        let r = right[j];
+        match constant_key(l).cmp(&constant_key(r)) {
+            Ordering::Less => {
+                out.push(l);
+                i += 1;
+            }
+            Ordering::Greater => {
+                out.push(r);
+                j += 1;
+            }
+            Ordering::Equal => {
+                out.push(l);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&left[i..]);
+    out.extend_from_slice(&right[j..]);
+    out
+}
+
+fn sorted_symbol_intersection(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
+    use std::cmp::Ordering;
+    let mut out = Vec::with_capacity(left.len().min(right.len()));
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        let l = left[i];
+        let r = right[j];
+        match constant_key(l).cmp(&constant_key(r)) {
+            Ordering::Less => i += 1,
+            Ordering::Greater => j += 1,
+            Ordering::Equal => {
+                out.push(l);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out
+}
+
+fn sorted_symbol_difference(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
+    use std::cmp::Ordering;
+    if right.is_empty() {
+        return left.to_vec();
+    }
+    let mut out = Vec::with_capacity(left.len());
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        let l = left[i];
+        let r = right[j];
+        match constant_key(l).cmp(&constant_key(r)) {
+            Ordering::Less => {
+                out.push(l);
+                i += 1;
+            }
+            Ordering::Greater => j += 1,
+            Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&left[i..]);
+    out
 }
 
 pub fn collect_selected_program_references(
@@ -585,13 +665,16 @@ impl ComputationDependencyRows {
             } else {
                 declarations.push(symbol);
             }
-            let start = calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
-            pending.extend(
-                calls[start..]
-                    .iter()
-                    .take_while(|(requirement, _)| *requirement == symbol)
-                    .map(|(_, instance)| *instance),
-            );
+            if !calls.is_empty() {
+                let start =
+                    calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+                pending.extend(
+                    calls[start..]
+                        .iter()
+                        .take_while(|(requirement, _)| *requirement == symbol)
+                        .map(|(_, instance)| *instance),
+                );
+            }
         }
         Ok(DeclarationSelection::from_symbols(declarations))
     }
