@@ -1,6 +1,7 @@
 // Functional tests for `pm_review_evidence_membership_and_acceptance`.
 
 use review_evidence_membership_and_acceptance.omg as ma;
+use flat_declaration_uniqueness.omg as du;
 
 public data Bufs {
     digest: [u8; 32];
@@ -158,4 +159,43 @@ machine test_permission_acceptance_comparison(
         @mutable bufs.scratch_acc[..]
     );
     require_true(comp_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && comp_res.unaccepted_components == 1);
+}
+
+machine test_flat_declaration_uniqueness_and_membership(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
+    crashes? Trap
+{
+    mutable scratch: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Positive 1: strictly ascending requirements take O(N) fast path.
+    let asc: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let r_asc: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@asc[..], @mutable scratch[..]);
+    require_true(r_asc.status == |du|::DECL_OK && r_asc.fast_path);
+
+    // Positive 2: unsorted unique requirements pass via flat sort fallback.
+    let uns: [u64; 4] = [40u64, 10u64, 30u64, 20u64];
+    let r_uns: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@uns[..], @mutable scratch[..]);
+    require_true(r_uns.status == |du|::DECL_OK && !r_uns.fast_path);
+
+    // Negative 1: non-adjacent duplicate in unsorted list rejected.
+    let dup: [u64; 5] = [40u64, 10u64, 30u64, 20u64, 40u64];
+    let r_dup: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@dup[..], @mutable scratch[..]);
+    require_true(r_dup.status == |du|::DECL_ERR_DUPLICATE && !r_dup.fast_path);
+
+    // Build flat sorted declaring-trait membership table from unsorted requirements.
+    mutable sorted_decl: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let was_sorted: bool = |du|::build_sorted_requirement_table(@uns[..], @mutable sorted_decl[..]);
+    require_true(!was_sorted);
+    require_true(sorted_decl[0u64] == 10u64 && sorted_decl[1u64] == 20u64 && sorted_decl[2u64] == 30u64 && sorted_decl[3u64] == 40u64);
+
+    // Positive 3: all evidence requirements present in declaring trait -> DECL_OK.
+    let ev_ok: [u64; 3] = [30u64, 10u64, 40u64];
+    require_true(|du|::verify_evidence_requirements_present(@ev_ok[..], @sorted_decl[..], 4u64) == |du|::DECL_OK);
+
+    // Negative 2: missing evidence requirement -> DECL_ERR_MISSING.
+    let ev_miss: [u64; 3] = [30u64, 99u64, 40u64];
+    require_true(|du|::verify_evidence_requirements_present(@ev_miss[..], @sorted_decl[..], 4u64) == |du|::DECL_ERR_MISSING);
+    require_true(bufs.budget.depth == 0u64);
 }
