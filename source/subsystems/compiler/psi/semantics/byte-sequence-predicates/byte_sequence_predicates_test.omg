@@ -3,15 +3,13 @@ use scalar_constants.omg as sc;
 
 public trait PsiSemanticsByteSequencePredicatesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine test_predicate_implication_requirement_and_join()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
-    terminates?
 {
     // ASCII (2) implies UTF-8 (4), so requiring UTF-8 when ASCII holds yields 0 missing.
     let ok_imp: bool = |bps|::set_implies(2u64, 4u64) && !|bps|::set_implies(4u64, 2u64) && |bps|::byte_predicate_requirement_missing(4u64, 2u64) == 0u64
@@ -47,7 +44,6 @@ machine test_predicate_implication_requirement_and_join()
 machine test_byte_qualification_strict_order_and_theory()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
-    terminates?
 {
     let d0: |bps|::DomainRow = |bps|::DomainRow {
         id: 10u64,
@@ -108,7 +104,6 @@ machine test_byte_qualification_strict_order_and_theory()
 machine test_scalar_constants_contiguous_fast_path_and_cycles()
     satisfies PsiSemanticsByteSequencePredicatesTests::run
     crashes? Trap
-    terminates?
 {
     // Contiguous IDs 10..=14:
     // 10 = Lit(7), 11 = Lit(7), 12 = Incoming(10, 11) -> 7,

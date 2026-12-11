@@ -2,8 +2,7 @@ use declared_results.omg as dr;
 
 public trait DeclaredResultsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

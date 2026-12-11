@@ -5,8 +5,7 @@ use default_integer_layouts.omg as dil;
 
 public trait DefaultIntegerLayoutsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -44,7 +43,6 @@ machine check_case(
 public machine test_only_closed_host_widths_have_default_storage()
     satisfies DefaultIntegerLayoutsTests::run
     crashes? Trap
-    terminates?
 {
     // Out-of-range widths fail closed.
     require_true(!|dil|::standalone_integer_geometry(0u16).present);

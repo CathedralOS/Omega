@@ -2,15 +2,13 @@ use callable_values_terminal.omg as cvt;
 
 public trait CallableValuesTerminalTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_reached_invocation_row_validation()
     satisfies CallableValuesTerminalTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cvt|::validate_reached_invocation_row(true, false, |cvt|::REACH_TARGET_OPAQUE, false, false, false) == |cvt|::REACH_ROW_ERR_MISSING_BOUNDARY);
     assert_true(|cvt|::validate_reached_invocation_row(false, false, |cvt|::REACH_TARGET_OPAQUE, false, false, false) == |cvt|::REACH_ROW_ERR_OPAQUE_NO_BOUNDARY);
@@ -38,7 +35,6 @@ public machine test_reached_invocation_row_validation()
 public machine test_operation_invocation_classification()
     satisfies CallableValuesTerminalTests::run
     crashes? Trap
-    terminates?
 {
     let call_s: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_CALL);
     assert_true(call_s.target_kind == |cvt|::INV_TARGET_MACHINE && call_s.has_scalars && !call_s.has_structurals);
@@ -59,7 +55,6 @@ public machine test_operation_invocation_classification()
 public machine test_scalar_def_and_cleanup_verification()
     satisfies CallableValuesTerminalTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_SELECT_MACHINE, false, true, false, 0u64) == |cvt|::CALLABLE_DEF_CONSTRUCTED);
     assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_PRIMITIVE_READ, true, true, false, 0u64) == |cvt|::CALLABLE_DEF_OPENED_STORED);

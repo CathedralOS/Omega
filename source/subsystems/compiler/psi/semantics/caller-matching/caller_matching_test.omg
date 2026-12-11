@@ -2,8 +2,7 @@ use caller_matching.omg as cm;
 
 public trait CallerMatchingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

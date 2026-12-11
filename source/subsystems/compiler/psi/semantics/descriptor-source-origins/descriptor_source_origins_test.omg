@@ -2,15 +2,13 @@ use descriptor_source_origins.omg as dso;
 
 public trait DescriptorSourceOriginsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_read_stages_and_selected_input_ref()
     satisfies DescriptorSourceOriginsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
         prepared_ok: true,
@@ -99,7 +96,6 @@ public machine test_read_stages_and_selected_input_ref()
 public machine test_incoming_origins_export_and_substitution()
     satisfies DescriptorSourceOriginsTests::run
     crashes? Trap
-    terminates?
 {
     let origins_ok: [|dso|::IncomingOriginSpec; 3] = [
         |dso|::IncomingOriginSpec {

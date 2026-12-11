@@ -2,15 +2,13 @@ use descriptor_results_core.omg as drc;
 
 public trait DescriptorResultsCoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_access_flat_map_and_owner_validation()
     satisfies DescriptorResultsCoreTests::run
     crashes? Trap
-    terminates?
 {
     // 1. descriptor_value_access_decl rules.
     assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_NONE, |drc|::MULT_COPYABLE) == |drc|::ACCESS_SHARED);
@@ -73,7 +70,6 @@ public machine test_access_flat_map_and_owner_validation()
 public machine test_result_slot_longest_prefix_and_independent_storage()
     satisfies DescriptorResultsCoreTests::run
     crashes? Trap
-    terminates?
 {
     // Pool holds: [1] at 0..1, [1, 2] at 1..3, [1, 3] at 3..5, query [1, 2, 9] at 5..8, query [1, 4] at 8..10.
     let pool: [u64; 10] = [1u64, 1u64, 2u64, 1u64, 3u64, 1u64, 2u64, 9u64, 1u64, 4u64];

@@ -2,8 +2,7 @@ use closed_reach.omg as cr;
 
 public trait ClosedReachTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

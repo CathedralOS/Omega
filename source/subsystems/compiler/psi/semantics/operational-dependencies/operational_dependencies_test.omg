@@ -2,8 +2,7 @@ use operational_dependencies.omg as od;
 
 public trait OperationalDependenciesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

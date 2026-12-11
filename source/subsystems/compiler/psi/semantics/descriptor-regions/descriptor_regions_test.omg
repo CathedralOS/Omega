@@ -2,8 +2,7 @@ use descriptor_regions.omg as dr;
 
 public trait DescriptorRegionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

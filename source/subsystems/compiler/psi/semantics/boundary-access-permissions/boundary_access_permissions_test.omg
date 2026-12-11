@@ -4,8 +4,7 @@ use isolated_exposure_and_tables.omg as iet;
 
 public trait BoundaryAccessPermissionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_non_address_scalar_and_inline_data()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|bar|::non_address_scalar(0u64));
     assert_true(|bar|::non_address_scalar(1u64));
@@ -99,7 +97,6 @@ public machine test_non_address_scalar_and_inline_data()
 public machine test_closed_boundary_arg_access_and_witness_root()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
-    terminates?
 {
     // SharedBorrow of read-only borrowed byte sequence => Read (0) + is_borrowed_byte_view.
     let c1: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(2u64, 2u64, false);
@@ -147,7 +144,6 @@ public machine test_closed_boundary_arg_access_and_witness_root()
 public machine test_policy_requirement_matching_and_entry_routing()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable pref: [|opc|::PathSeg; 1];
     pref[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
@@ -187,7 +183,6 @@ public machine test_policy_requirement_matching_and_entry_routing()
 public machine test_isolated_exposure_visit_table_and_private_helpers()
     satisfies BoundaryAccessPermissionsTests::run
     crashes? Trap
-    terminates?
 {
     // Flow graph: 1 -> 2 -> 4 (cycle 4 -> 2), disjoint node 3.
     mutable edges: [|iet|::FlowEdge; 3];

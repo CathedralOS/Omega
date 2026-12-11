@@ -2,15 +2,13 @@ use callable_values_core_and_validation.omg as cv;
 
 public trait CallableValuesCoreAndValidationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_body_tables_primary_invocation_and_bindings()
     satisfies CallableValuesCoreAndValidationTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Sorted SSA value table lookup & entry_parameter idempotency.
     let values: [|cv|::ValueRow; 3] = [
@@ -124,7 +121,6 @@ public machine test_body_tables_primary_invocation_and_bindings()
 public machine test_actuals_cleanup_overlap_and_storage_contract()
     satisfies CallableValuesCoreAndValidationTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|cv|::validate_occurrence_header(4u64, 4u64, 2u64, 2u64) == |cv|::ERR_OK);
     assert_true(|cv|::validate_occurrence_header(4u64, 5u64, 2u64, 2u64) == |cv|::ERR_OCCURRENCE_MISMATCH);

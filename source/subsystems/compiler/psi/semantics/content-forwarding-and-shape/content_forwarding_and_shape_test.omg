@@ -3,8 +3,7 @@ use content_shape_and_memberships.omg as shape;
 
 public trait ContentForwardingAndShapeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_forwarding_projection_and_call_input()
     satisfies ContentForwardingAndShapeTests::run
     crashes? Trap
-    terminates?
 {
     // Reversed equation: Current on left, Entry on right — still normalizes cleanly.
     let law: |fwd|::ContentLaw = |fwd|::ContentLaw {
@@ -123,7 +121,6 @@ public machine test_forwarding_projection_and_call_input()
 public machine test_contract_disjoint_operands_and_rosters()
     satisfies ContentForwardingAndShapeTests::run
     crashes? Trap
-    terminates?
 {
     let src: |shape|::OperandArg = |shape|::OperandArg {
         place: 1u64,
@@ -179,7 +176,6 @@ public machine test_contract_disjoint_operands_and_rosters()
 public machine test_result_memberships_and_claim_terms()
     satisfies ContentForwardingAndShapeTests::run
     crashes? Trap
-    terminates?
 {
     mutable single_bind: [|shape|::ClaimBindingRow; 1];
     single_bind[0u64] = |shape|::ClaimBindingRow {

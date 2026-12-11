@@ -2,8 +2,7 @@ use callable_envelopes.omg as ce;
 
 public trait CallableEnvelopesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

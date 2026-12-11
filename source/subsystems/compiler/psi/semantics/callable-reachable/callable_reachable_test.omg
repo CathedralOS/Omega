@@ -2,8 +2,7 @@ use callable_reachable.omg as cr;
 
 public trait CallableReachableTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

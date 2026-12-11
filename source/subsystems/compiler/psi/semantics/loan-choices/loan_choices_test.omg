@@ -2,8 +2,7 @@ use loan_choices.omg as lc;
 
 public trait LoanChoicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

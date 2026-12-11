@@ -2,8 +2,7 @@ use live_positions.omg;
 
 public trait PsiSemanticsDescriptorLivePositionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -3,8 +3,7 @@ use quotient_operations_and_catalog.omg as qops;
 
 public trait ContentQuotientOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -62,7 +61,6 @@ machine mk_op(
 public machine test_whole_and_scalar_origins_through_cfg_and_copies()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable params: [|origins|::StructuralParam; 1];
     params[0u64] = |origins|::StructuralParam {
@@ -164,7 +162,6 @@ public machine test_whole_and_scalar_origins_through_cfg_and_copies()
 public machine test_quotient_copy_adaptation_licenses()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable params: [|origins|::StructuralParam; 2];
     params[0u64] = |origins|::StructuralParam {
@@ -336,7 +333,6 @@ public machine test_quotient_copy_adaptation_licenses()
 public machine test_validate_quotient_operation_and_catalog()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable pub_params: [|origins|::StructuralParam; 2];
     pub_params[0u64] = |origins|::StructuralParam {

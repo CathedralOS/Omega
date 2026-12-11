@@ -2,8 +2,7 @@ use activation_demand.omg as ad;
 
 public trait ActivationDemandTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

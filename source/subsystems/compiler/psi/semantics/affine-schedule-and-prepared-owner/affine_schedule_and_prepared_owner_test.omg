@@ -3,15 +3,13 @@ use prepared_owner_invocation.omg as poi;
 
 public trait AffineScheduleAndPreparedOwnerTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -36,7 +34,6 @@ machine empty_action(
 public machine test_affine_schedule_verification_and_claim_routing()
     satisfies AffineScheduleAndPreparedOwnerTests::run
     crashes? Trap
-    terminates?
 {
     let a0: |ast|::CleanupActionRow = empty_action();
     // Places 0..4:
@@ -181,7 +178,6 @@ public machine test_affine_schedule_verification_and_claim_routing()
 public machine test_transfer_source_membership_validation()
     satisfies AffineScheduleAndPreparedOwnerTests::run
     crashes? Trap
-    terminates?
 {
     // Leaf copy with 0 result domains passes immediately even if carrier differs
     let copy_empty: |ast|::TransferSpec = |ast|::TransferSpec {
@@ -260,7 +256,6 @@ public machine test_transfer_source_membership_validation()
 public machine test_prepared_owner_invocation_planning()
     satisfies AffineScheduleAndPreparedOwnerTests::run
     crashes? Trap
-    terminates?
 {
     // Prepare with worker result inventory -> PrepareWorker target, hidden len 3, retains all debts {0, 1}
     let p_prep: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_PREPARE, 2u64, false, true);

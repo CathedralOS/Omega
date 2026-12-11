@@ -4,8 +4,7 @@ use loc_set_and_arrivals.omg as lsa;
 
 public trait DescriptorLifetimesTransportTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_loc_set_and_arrivals()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap
-    terminates?
 {
     let e: |lsa|::LocSet128 = |lsa|::loc_set_empty();
     let r1: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(e, 3u64);
@@ -98,7 +96,6 @@ public machine test_loc_set_and_arrivals()
 public machine test_authority_transport_may_vs_must()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap
-    terminates?
 {
     // Locations: 0 = (p1, whole), 1 = (p1, field 1), 2 = (p2, whole), 3 = (p3, whole)
     let locs: |at|::LocTable4 = |at|::LocTable4 {
@@ -141,7 +138,6 @@ public machine test_authority_transport_may_vs_must()
 public machine test_occurrence_key_and_backward_liveness()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap
-    terminates?
 {
     let k: u64 = |at|::occ_key(12u64, 5u64);
     assert_true((k & 4294967295u64) == 12u64);
@@ -163,7 +159,6 @@ public machine test_occurrence_key_and_backward_liveness()
 public machine test_flat_transport_loc_table_overflow_and_captures()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap
-    terminates?
 {
     mutable locs: |fio|::FlatTransportLocTable;
     let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 0u64 };

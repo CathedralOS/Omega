@@ -3,8 +3,7 @@ use control_graph.omg as cg;
 
 public trait ControlGraphTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

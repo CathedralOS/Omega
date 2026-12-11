@@ -2,8 +2,7 @@ use native_borrows.omg as nb;
 
 public trait NativeBorrowsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

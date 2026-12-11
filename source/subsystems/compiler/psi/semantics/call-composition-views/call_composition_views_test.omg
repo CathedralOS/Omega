@@ -2,15 +2,13 @@ use call_composition_views.omg as ccv;
 
 public trait CallCompositionViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_fixed_byte_view_windows_and_loans()
     satisfies CallCompositionViewsTests::run
     crashes? Trap
-    terminates?
 {
     let u8_arr_16: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
         type_id: 1u32,
@@ -161,7 +158,6 @@ public machine test_fixed_byte_view_windows_and_loans()
 public machine test_element_array_and_bounded_byte_owner()
     satisfies CallCompositionViewsTests::run
     crashes? Trap
-    terminates?
 {
     let elem_view: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
         type_id: 10u32,

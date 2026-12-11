@@ -2,8 +2,7 @@ use membership_validation.omg as mv;
 
 public trait MembershipValidationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

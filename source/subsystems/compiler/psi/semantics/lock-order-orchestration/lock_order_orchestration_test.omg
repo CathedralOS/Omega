@@ -2,15 +2,13 @@ use lock_order_orchestration.omg as loo;
 
 public trait LockOrderOrchestrationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_execution_order_gate_and_worker_composition()
     satisfies LockOrderOrchestrationTests::run
     crashes? Trap
-    terminates?
 {
     let no_fail: |loo|::Failure = |loo|::failure_none();
     let summary_clean: |loo|::ExecutionOrderSummary = |loo|::ExecutionOrderSummary {
@@ -194,7 +191,6 @@ public machine test_execution_order_gate_and_worker_composition()
 public machine test_interrupt_preemption_and_concurrent_lock_order()
     satisfies LockOrderOrchestrationTests::run
     crashes? Trap
-    terminates?
 {
     let no_fail: |loo|::Failure = |loo|::failure_none();
     let lock_a: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 1u64 };

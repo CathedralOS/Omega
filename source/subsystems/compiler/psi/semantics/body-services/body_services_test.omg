@@ -2,8 +2,7 @@ use body_services.omg as bs;
 
 public trait BodyServicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
