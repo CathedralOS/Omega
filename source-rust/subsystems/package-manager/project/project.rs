@@ -131,11 +131,8 @@ pub fn resolve_build_sources(
     for index in 0..host.settled.len() {
         host.ensure_live_settled(index)?;
     }
-    let mut builds: Vec<_> = host
-        .settled
-        .into_iter()
-        .map(|dependency| dependency.build)
-        .collect();
+    let mut builds = Vec::with_capacity(host.settled.len() + 1);
+    builds.extend(host.settled.into_iter().map(|dependency| dependency.build));
     builds.push(root);
     Ok(ResolvedPackageProject {
         sources: project.sources,
@@ -164,7 +161,10 @@ impl ExecutedBuild {
         &mut self,
         settled: &[SettledSource],
     ) -> Result<Vec<CatalogInput>, PackageCommandError> {
-        let mut inputs = Vec::new();
+        let result = self.stage.source_result()?;
+        let demanded = result.demanded_sources();
+        let prep_count: usize = self.preparations.iter().map(|(_, deps)| deps.len()).sum();
+        let mut inputs = Vec::with_capacity(prep_count + demanded.len());
         for (ordinal, (successor, dependencies)) in self.preparations.iter().enumerate() {
             for dependency in dependencies {
                 let selected = &dependency.prepared;
@@ -190,46 +190,49 @@ impl ExecutedBuild {
                 });
             }
         }
-        let result = self.stage.source_result()?;
-        let issued =
-            crate::declarations::dependencies::read::DependencyProjections::from_executed_requests(
-                result.requests(),
-            )?;
-        for demand in result.demanded_sources() {
-            let prepared_request_index = self
-                .requests
-                .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| *key)
-                .map_err(|_| {
-                    "workspace member demanded a dependency that was never prepared".to_owned()
-                })?;
-            let request = &self.requests[prepared_request_index].1;
-            let provider = &settled[request.settled];
-            if provider.declaration.identity() != demand.package {
-                return Err("workspace catalog demanded another dependency instance"
-                    .to_owned()
-                    .into());
+        if !demanded.is_empty() {
+            let issued =
+                crate::declarations::dependencies::read::DependencyProjections::from_executed_requests(
+                    result.requests(),
+                )?;
+            for demand in demanded {
+                let prepared_request_index = self
+                    .requests
+                    .binary_search_by_key(&(demand.purpose, demand.request_ordinal), |(key, _)| {
+                        *key
+                    })
+                    .map_err(|_| {
+                        "workspace member demanded a dependency that was never prepared".to_owned()
+                    })?;
+                let request = &self.requests[prepared_request_index].1;
+                let provider = &settled[request.settled];
+                if provider.declaration.identity() != demand.package {
+                    return Err("workspace catalog demanded another dependency instance"
+                        .to_owned()
+                        .into());
+                }
+                let registration = issued
+                    .requests(demand.purpose)
+                    .get(demand.request_ordinal)
+                    .ok_or("catalog provider has no issued request".to_owned())?;
+                inputs.push(CatalogInput {
+                    preparation: None,
+                    purpose: demand.purpose,
+                    ordinal: demand.request_ordinal,
+                    request: registration.clone(),
+                    graph: Arc::new(
+                        provider
+                            .graph
+                            .as_ref()
+                            .ok_or_else(|| {
+                                PackageCommandError::from(
+                                    "settled dependency lost its resolved source graph".to_owned(),
+                                )
+                            })?
+                            .rooted_at(&provider.declaration, &request.acquisition)?,
+                    ),
+                });
             }
-            let registration = issued
-                .requests(demand.purpose)
-                .get(demand.request_ordinal)
-                .ok_or("catalog provider has no issued request".to_owned())?;
-            inputs.push(CatalogInput {
-                preparation: None,
-                purpose: demand.purpose,
-                ordinal: demand.request_ordinal,
-                request: registration.clone(),
-                graph: Arc::new(
-                    provider
-                        .graph
-                        .as_ref()
-                        .ok_or_else(|| {
-                            PackageCommandError::from(
-                                "settled dependency lost its resolved source graph".to_owned(),
-                            )
-                        })?
-                        .rooted_at(&provider.declaration, &request.acquisition)?,
-                ),
-            });
         }
         Ok(inputs)
     }
@@ -450,7 +453,7 @@ impl SourceHost<'_, '_> {
         let members = self
             .acquisitions
             .workspace_members(workspace, declaration, inputs)?;
-        let mut observations = Vec::new();
+        let mut observations = Vec::with_capacity(members.sources().size_hint().0);
         for source in members.sources() {
             let mut member = self.member_or_execute(
                 source,
@@ -836,8 +839,10 @@ fn open_products_with(
             open_timings.add_completed(OPEN_ACQUIRE_ROOT, started.elapsed().as_micros());
         }
         let mut canonical_targets = profiles.to_vec();
-        canonical_targets.sort_unstable_by_key(|target| target.target_name());
-        canonical_targets.dedup();
+        if canonical_targets.len() > 1 {
+            canonical_targets.sort_unstable_by_key(|target| target.target_name());
+            canonical_targets.dedup();
+        }
         let mut host = SourceHost {
             staged,
             check_log: match purpose {
@@ -993,7 +998,7 @@ fn open_products_with(
         }
         let step = timings.then(std::time::Instant::now);
         let root = resolved.root.settle_dependency(resolved.inputs)?;
-        let mut owed = Vec::new();
+        let mut owed = Vec::with_capacity(decisions.len());
         let products = decisions
             .into_iter()
             .map(|(target, decision)| {

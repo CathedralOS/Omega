@@ -1,0 +1,179 @@
+// Functional tests for `pm_project_orchestration_and_lock_target`.
+
+use project_orchestration_and_lock_target.omg as po;
+
+public data Bufs {
+    builds: [|po|::SettledBuildTag; 3];
+    profiles: [u64; 4];
+    canon_targets: [u64; 4];
+    catalogs: [|po|::CatalogDependencyTag; 2];
+    roster: [|po|::RosterOccurrence; 2];
+    occurrences: [|po|::LockOccurrenceRow; 2];
+    source_ids: [u64; 3];
+    lock_targets: [|po|::LockTargetSummary; 3];
+}
+
+public trait ProjectOrchestrationAndLockTargetTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_project_orchestration_checks(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectOrchestrationAndLockTargetTests::run
+    crashes? Trap
+{
+    bufs.builds[0] = |po|::SettledBuildTag { root_id: 1, source_inputs_id: 100 };
+    bufs.builds[1] = |po|::SettledBuildTag { root_id: 2, source_inputs_id: 200 };
+    bufs.builds[2] = |po|::SettledBuildTag { root_id: 2, source_inputs_id: 200 };
+
+    let m1: |po|::BuildMatchResult = |po|::find_unique_settled_build(@bufs.builds[..], 1, 100);
+    require_true(m1.status == |po|::BUILD_MATCH_OK && m1.index == 0);
+    let m2: |po|::BuildMatchResult = |po|::find_unique_settled_build(@bufs.builds[..], 2, 200);
+    require_true(m2.status == |po|::BUILD_MATCH_MULTIPLE);
+    let m3: |po|::BuildMatchResult = |po|::find_unique_settled_build(@bufs.builds[..], 9, 999);
+    require_true(m3.status == |po|::BUILD_MATCH_NONE);
+
+    // Declaration kind & open purpose gating
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_CHECK, |po|::DECL_WORKSPACE) == |po|::ROOT_DECL_OK_CATALOG);
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_MEMBER, |po|::DECL_WORKSPACE) == |po|::ROOT_DECL_ERR_MEMBER_CATALOG);
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_PRODUCT, |po|::DECL_WORKSPACE) == |po|::ROOT_DECL_ERR_PRODUCT_CATALOG);
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_MEMBER, |po|::DECL_NONE) == |po|::ROOT_DECL_ERR_MEMBER_ANONYMOUS);
+    require_true(|po|::admit_root_declaration_kind(|po|::OPEN_PRODUCT, |po|::DECL_PACKAGE) == |po|::ROOT_DECL_OK_PRODUCT);
+
+    require_true(|po|::can_open_shared_product(false, 0, true));
+    require_true(!|po|::can_open_shared_product(true, 0, true));
+    require_true(!|po|::can_open_shared_product(false, 1, true));
+
+    // Canonical target deduplication (including <= 1 fast path)
+    bufs.profiles[0] = 30;
+    let one: u64 = |po|::canonicalize_target_profiles(@bufs.profiles[0..1], @mutable bufs.canon_targets[..]);
+    require_true(one == 1 && bufs.canon_targets[0] == 30);
+
+    bufs.profiles[0] = 30;
+    bufs.profiles[1] = 10;
+    bufs.profiles[2] = 30;
+    bufs.profiles[3] = 20;
+    let three: u64 = |po|::canonicalize_target_profiles(@bufs.profiles[..], @mutable bufs.canon_targets[..]);
+    require_true(three == 3);
+    require_true(bufs.canon_targets[0] == 10 && bufs.canon_targets[1] == 20 && bufs.canon_targets[2] == 30);
+}
+
+machine test_lock_target_and_package_lock_validation(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectOrchestrationAndLockTargetTests::run
+    crashes? Trap
+{
+    bufs.catalogs[0] = |po|::CatalogDependencyTag { is_member: true, has_preparation: false };
+    bufs.catalogs[1] = |po|::CatalogDependencyTag { is_member: true, has_preparation: false };
+
+    bufs.source_ids[0] = 10;
+    bufs.source_ids[1] = 20;
+    bufs.source_ids[2] = 30;
+
+    bufs.roster[0] = |po|::RosterOccurrence { package_id: 10, purpose: |po|::PURPOSE_PRODUCT };
+    bufs.roster[1] = |po|::RosterOccurrence { package_id: 20, purpose: |po|::PURPOSE_BUILD };
+
+    bufs.occurrences[0] = |po|::LockOccurrenceRow {
+        package_id: 10,
+        purpose: |po|::PURPOSE_PRODUCT,
+        target_id: 5,
+        has_exec_profile: true,
+        exec_profile_id: 1,
+        semantic_binding_pkg_id: 30,
+        has_semantic_binding: true
+    };
+    bufs.occurrences[1] = |po|::LockOccurrenceRow {
+        package_id: 20,
+        purpose: |po|::PURPOSE_BUILD,
+        target_id: 1,
+        has_exec_profile: true,
+        exec_profile_id: 1,
+        semantic_binding_pkg_id: 0,
+        has_semantic_binding: false
+    };
+
+    require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 999, 999) == |po|::LOCK_OK);
+
+    // Decision fingerprint mismatch rejected
+    require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 998, 999) == |po|::LOCK_ERR_DECISION_SOURCE_MISMATCH);
+
+    // Semantic binding package outside source closure rejected
+    bufs.occurrences[0].semantic_binding_pkg_id = 77;
+    require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 999, 999) == |po|::LOCK_ERR_SOURCE_COVERAGE);
+    bufs.occurrences[0].semantic_binding_pkg_id = 30;
+
+    // Workspace root catalog observer rejected
+    bufs.catalogs[1].is_member = false;
+    require_true(|po|::validate_lock_target(@bufs.catalogs[..], @bufs.roster[..], @bufs.occurrences[..], @bufs.source_ids[..], 5, 999, 999) == |po|::LOCK_ERR_WORKSPACE_ROOT_INPUT);
+
+    // PackageLock multi-target validation & binary search
+    let limits: |po|::LockLimits = |po|::LockLimits {
+        max_targets: 4,
+        max_packages: 10,
+        max_requests: 20,
+        max_decisions: 10
+    };
+    bufs.lock_targets[0] = |po|::LockTargetSummary {
+        target_id: 1,
+        source_graph_id: 42,
+        package_count: 3,
+        authored_and_dep_requests: 4,
+        decision_count: 2
+    };
+    bufs.lock_targets[1] = |po|::LockTargetSummary {
+        target_id: 2,
+        source_graph_id: 42,
+        package_count: 3,
+        authored_and_dep_requests: 4,
+        decision_count: 2
+    };
+    bufs.lock_targets[2] = |po|::LockTargetSummary {
+        target_id: 5,
+        source_graph_id: 42,
+        package_count: 3,
+        authored_and_dep_requests: 4,
+        decision_count: 2
+    };
+    require_true(|po|::validate_package_lock(@bufs.lock_targets[..], limits) == |po|::LOCK_OK);
+
+    let lk: |po|::LookupResult = |po|::find_lock_target(@bufs.lock_targets[..], 5);
+    require_true(lk.found && lk.index == 2);
+    require_true(!|po|::find_lock_target(@bufs.lock_targets[..], 4).found);
+
+    // Source graph mismatch between targets rejected
+    bufs.lock_targets[2].source_graph_id = 99;
+    require_true(|po|::validate_package_lock(@bufs.lock_targets[..], limits) == |po|::LOCK_ERR_SOURCE_GRAPH_MISMATCH);
+    bufs.lock_targets[2].source_graph_id = 42;
+
+    // Non-ascending target order rejected
+    bufs.lock_targets[2].target_id = 2;
+    require_true(|po|::validate_package_lock(@bufs.lock_targets[..], limits) == |po|::LOCK_ERR_TARGET_ORDER);
+}

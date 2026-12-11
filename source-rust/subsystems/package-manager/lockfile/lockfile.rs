@@ -52,14 +52,38 @@ impl PackageLockTarget {
         let mut associations = Vec::new();
         crate::reserve!(occurrences, reviews.reviews().len(), Error);
         crate::reserve!(associations, reviews.reviews().len(), Error);
-        for package in source.packages() {
-            for purpose in DependencyPurpose::ALL {
-                if let Some(review) = reviews.review_occurrence(package.key(), purpose) {
-                    occurrences.push(PackagePolicyOccurrence::from_review(
-                        review,
-                        compiler_identity,
-                    )?);
-                    associations.push((review.checked_context(), review.policy()));
+        let review_list = reviews.reviews();
+        if review_list.len() > 8 {
+            let mut indexed = Vec::new();
+            crate::reserve!(indexed, review_list.len(), Error);
+            for (index, review) in review_list.iter().enumerate() {
+                indexed.push(((review.key(), review.checked_context().purpose()), index));
+            }
+            indexed.sort_unstable_by_key(|&(key, _)| key);
+            for package in source.packages() {
+                for purpose in DependencyPurpose::ALL {
+                    if let Ok(pos) =
+                        indexed.binary_search_by_key(&(package.key(), purpose), |&(key, _)| key)
+                    {
+                        let review = &review_list[indexed[pos].1];
+                        occurrences.push(PackagePolicyOccurrence::from_review(
+                            review,
+                            compiler_identity,
+                        )?);
+                        associations.push((review.checked_context(), review.policy()));
+                    }
+                }
+            }
+        } else {
+            for package in source.packages() {
+                for purpose in DependencyPurpose::ALL {
+                    if let Some(review) = reviews.review_occurrence(package.key(), purpose) {
+                        occurrences.push(PackagePolicyOccurrence::from_review(
+                            review,
+                            compiler_identity,
+                        )?);
+                        associations.push((review.checked_context(), review.policy()));
+                    }
                 }
             }
         }
@@ -214,9 +238,11 @@ impl PackageLock {
         if self.targets.len() > limits.maximum_targets {
             return Err(Error::CountLimitExceeded);
         }
-        if self.targets.windows(2).any(|pair| {
-            pair[0].target().identity().as_str() >= pair[1].target().identity().as_str()
-        }) {
+        if self.targets.len() > 1
+            && self.targets.windows(2).any(|pair| {
+                pair[0].target().identity().as_str() >= pair[1].target().identity().as_str()
+            })
+        {
             return Err(Error::TargetOrder);
         }
         let mut packages = 0usize;
