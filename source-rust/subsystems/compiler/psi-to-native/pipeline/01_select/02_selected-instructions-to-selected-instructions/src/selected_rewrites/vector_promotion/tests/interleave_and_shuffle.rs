@@ -2235,7 +2235,7 @@ fn aarch64_does_not_coalesce_unaligned_external_stores_above_255() {
 #[test]
 fn x86_masked_table_indices_require_a_low_nibble_in_every_lane() {
     let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_x86_64())
+        register_environment::baseline_target_register_environment(NativeTarget::macos_x64())
             .unwrap();
     let keys = env.selected_keys();
     let and_key = keys.packed_bit_and_u8x16_reg.unwrap();
