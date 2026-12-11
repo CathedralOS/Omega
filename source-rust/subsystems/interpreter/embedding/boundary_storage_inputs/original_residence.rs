@@ -55,15 +55,15 @@ fn capture_byte_view(
                 "mutable original byte array lacks its owner qualification preservation",
             ));
         }
-        let mut values = Vec::new();
-        let mut endpoints = Vec::new();
+        let entry_bytes = binding.entry_bytes();
+        let mut values = Vec::with_capacity(window.length);
+        let mut endpoints = Vec::with_capacity(window.length);
         for index in window.offset..end {
-            let endpoint = PrimitiveStorageEndpoint::ArrayElement {
-                array: window.array.clone(),
-                index,
-            };
             let storage = PrimitiveStorage {
-                endpoint: endpoint.clone(),
+                endpoint: PrimitiveStorageEndpoint::ArrayElement {
+                    array: window.array.clone(),
+                    index,
+                },
                 encoding: None,
             };
             if binding.access == StructuralAccess::MutableBorrow {
@@ -74,11 +74,11 @@ fn capture_byte_view(
                 .map_err(|error| {
                     error.in_argument_preparation("capture original byte-array cell")
                 })?;
-            if scalar_byte(&value.value)? != binding.entry_bytes()[index - window.offset] {
+            if scalar_byte(&value.value)? != entry_bytes[index - window.offset] {
                 return Err(malformed());
             }
             values.push(value);
-            endpoints.push(endpoint);
+            endpoints.push(storage.endpoint);
         }
         let request = execution.original_storage_request(
             &original,
@@ -200,7 +200,9 @@ impl BoundaryStorageInputs {
         if !original {
             return Ok(());
         }
-        let mut captures = Vec::new();
+        let mut captures = Vec::with_capacity(
+            self.scalars.bindings.len() + self.structural.len() + self.byte_views.len(),
+        );
         let mut scalar_storages = Vec::with_capacity(self.scalars.bindings.len());
         for binding in &self.scalars.bindings {
             let storage = original_scalar_storage(execution, &binding.storage)?;
@@ -258,14 +260,14 @@ impl BoundaryStorageInputs {
                     .map_err(|error| error.in_argument_preparation("capture original byte view"))?,
             );
         }
-        let owners = captures
-            .iter()
-            .map(|capture| capture.owner.clone())
-            .collect::<Vec<_>>();
-        let (requests, endpoints): (Vec<_>, Vec<_>) = captures
-            .into_iter()
-            .map(|capture| (capture.request, capture.endpoints))
-            .unzip();
+        let mut owners = Vec::with_capacity(captures.len());
+        let mut requests = Vec::with_capacity(captures.len());
+        let mut endpoints = Vec::with_capacity(captures.len());
+        for capture in captures {
+            owners.push(capture.owner);
+            requests.push(capture.request);
+            endpoints.push(capture.endpoints);
+        }
         let returned = handler
             .prepare_original_storage(boundary, &requests)
             .map_err(TerminalInterpretError::ResidentStorage)?;
@@ -286,6 +288,17 @@ impl BoundaryStorageInputs {
                 if !endpoints.is_empty() || request.access != StructuralAccess::SharedBorrow {
                     return Err(malformed());
                 }
+                let owner = if request.values.is_empty() {
+                    None
+                } else {
+                    Some(
+                        self.byte_views
+                            .iter()
+                            .find(|binding| binding.argument_index == request.argument_index)
+                            .ok_or(malformed())?
+                            .raw_bytes()?,
+                    )
+                };
                 for (value, backing) in request.values.iter().zip(&backings) {
                     ScalarCell::resident(value.value.clone(), backing.clone())?;
                     let [Path::FixedIndex(index)] = value.path.as_slice() else {
@@ -295,12 +308,7 @@ impl BoundaryStorageInputs {
                         request.root.namespace,
                         usize::try_from(*index).map_err(|_| malformed())?,
                     );
-                    let owner = self
-                        .byte_views
-                        .iter()
-                        .find(|binding| binding.argument_index == request.argument_index)
-                        .ok_or(malformed())?
-                        .raw_bytes()?;
+                    let owner = owner.ok_or(malformed())?;
                     if let Some(cell) = execution
                         .original_byte_cells
                         .get(&key)
@@ -602,21 +610,20 @@ impl TerminalExecution<'_> {
         if let Some(ArrayCell::Frame { home, index }) = self.array_cell(storage)? {
             let (depth, place, _) = home.scalar_array_frame();
             let length = self.frame_array(depth, place).ok_or(malformed())?.len();
-            return (0..length)
-                .filter(|cell| *cell != index)
-                .map(|cell| {
-                    self.original_scalar(
-                        original,
-                        &PrimitiveStorage {
-                            endpoint: PrimitiveStorageEndpoint::OwnedArrayElement {
-                                home,
-                                index: cell,
-                            },
-                            encoding: None,
-                        },
-                    )
-                })
-                .collect();
+            let mut allocation_scalars = Vec::with_capacity(length.saturating_sub(1));
+            for cell in 0..length {
+                if cell == index {
+                    continue;
+                }
+                allocation_scalars.push(self.original_scalar(
+                    original,
+                    &PrimitiveStorage {
+                        endpoint: PrimitiveStorageEndpoint::OwnedArrayElement { home, index: cell },
+                        encoding: None,
+                    },
+                )?);
+            }
+            return Ok(allocation_scalars);
         }
         let leaves = crate::storage::structural_storage::contents::describe(
             self,
@@ -741,29 +748,28 @@ impl TerminalExecution<'_> {
         referent: Vec<Path>,
         values: Vec<TerminalOriginalScalarValue>,
     ) -> Result<TerminalOriginalStorageRequest, TerminalInterpretError> {
+        let original_place = StructuralRuntimePlace::from(original);
+        let root = self
+            .original_storage_roots
+            .get(&original_place)
+            .map(|allocation| allocation.root);
         if self.component_borrowed_addresses.contains_key(
-            &crate::storage::storage_addresses::ScalarStorageAddressKey::Scalar(
-                StructuralRuntimePlace::from(original),
-            ),
+            &crate::storage::storage_addresses::ScalarStorageAddressKey::Scalar(original_place),
         ) {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "component scalar loan requires original allocation geometry for storage export",
             ));
         }
         Ok(TerminalOriginalStorageRequest {
-            root: self
-                .original_storage_roots
-                .get(&StructuralRuntimePlace::from(original))
-                .map(|allocation| allocation.root)
-                .unwrap_or(TerminalOriginalStorageRoot {
-                    artifact: self.program.identity.semantic(),
-                    namespace: self.local_structural_identities.exposure_namespace.ok_or(
-                        TerminalInterpretError::UnsupportedSemanticVariant(
-                            "original storage occurrence namespaces exhausted",
-                        ),
-                    )?,
-                    allocation: original.opaque_identity,
-                }),
+            root: root.unwrap_or(TerminalOriginalStorageRoot {
+                artifact: self.program.identity.semantic(),
+                namespace: self.local_structural_identities.exposure_namespace.ok_or(
+                    TerminalInterpretError::UnsupportedSemanticVariant(
+                        "original storage occurrence namespaces exhausted",
+                    ),
+                )?,
+                allocation: original.opaque_identity,
+            }),
             structural_type: original.structural_type,
             argument_index,
             referent,
@@ -966,7 +972,7 @@ fn capture_graph(
         .collect::<Result<Vec<_>, _>>()?;
     let mut request =
         execution.original_storage_request(&original, argument_index, access, path, values)?;
-    request.argument_path = argument_path.clone();
+    request.argument_path = argument_path;
     request.view_type = referent.structural_type;
     {
         request.scalar_projection = Some(
@@ -1006,14 +1012,16 @@ fn capture_graph(
             &leaf.path,
         )
         .ok_or(malformed())?;
-        let mut full = source_path.to_vec();
+        let mut full = Vec::with_capacity(source_path.len() + relative.len() + 1);
+        full.extend_from_slice(source_path);
         full.extend_from_slice(&relative);
         full.push(StructuralPathSegment::Referent);
         let child = execution.resolve_live_projection(source, &full, child_access)?;
         if child.structural_type != child_type {
             return Err(malformed());
         }
-        let mut child_path = argument_path.clone();
+        let mut child_path = Vec::with_capacity(request.argument_path.len() + leaf.path.len() + 1);
+        child_path.extend_from_slice(&request.argument_path);
         child_path.extend_from_slice(&leaf.path);
         child_path.push(Path::Referent);
         let target = capture_graph(
@@ -1031,7 +1039,8 @@ fn capture_graph(
             active,
             captures,
         )?;
-        let mut slot = request.referent.clone();
+        let mut slot = Vec::with_capacity(request.referent.len() + leaf.path.len());
+        slot.extend_from_slice(&request.referent);
         slot.extend_from_slice(&leaf.path);
         request.references.push(TerminalOriginalReferenceValue {
             path: slot,

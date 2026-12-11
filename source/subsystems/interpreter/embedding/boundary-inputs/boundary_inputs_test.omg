@@ -4,6 +4,7 @@ use byte_views_and_structural_buffers.omg as bvsb;
 use reference_outputs_and_storage_buffers.omg as rosb;
 use case_membership_and_host_atoms.omg as cmha;
 use byte_arrays_and_storage.omg as bas;
+use original_residence.omg as orig;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -655,4 +656,124 @@ public machine test_byte_arrays_admission_and_frame_window_bounds()
     let window_ok: |bas|::FrameWindowResult = |bas|::compute_frame_byte_array_window(@steps[..], 8u64, 96u64);
     require_true(window_ok.status == |bas|::BYTE_ARRAY_OK && window_ok.start_offset == 48u64 && window_ok.end_offset == 56u64);
     require_true(|bas|::compute_frame_byte_array_window(@steps[..], 8u64, 55u64).status == |bas|::BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS);
+}
+
+public machine test_original_residence_capture_roots_and_graph_edges()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Byte-view array-window & raw byte-view capture validation.
+    let valid_window: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {
+        is_whole_u8_array: true,
+        window_offset: 4u64,
+        window_length: 8u64,
+        stored_array_length: 16u64,
+        entry_bytes_length: 8u64,
+        access: |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        owner_qualifications_covered: true
+    };
+    require_true(|orig|::validate_byte_view_array_window_capture(valid_window) == |orig|::RESIDENCE_OK);
+
+    let uncovered_mutable: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {
+        is_whole_u8_array: true,
+        window_offset: 4u64,
+        window_length: 8u64,
+        stored_array_length: 16u64,
+        entry_bytes_length: 8u64,
+        access: |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        owner_qualifications_covered: false
+    };
+    require_true(|orig|::validate_byte_view_array_window_capture(uncovered_mutable) == |orig|::RESIDENCE_ERR_QUALIFICATION_UNPRESERVED);
+
+    let valid_raw: |orig|::RawByteViewSpec = |orig|::RawByteViewSpec {
+        has_allocation_identity: true,
+        access: |orig|::RESIDENCE_ACCESS_SHARED_BORROW,
+        offset: 2u64,
+        byte_length: 6u64,
+        allocation_extent: 8u64
+    };
+    require_true(|orig|::validate_raw_byte_view_capture(valid_raw) == |orig|::RESIDENCE_OK);
+
+    let mutable_raw: |orig|::RawByteViewSpec = |orig|::RawByteViewSpec {
+        has_allocation_identity: true,
+        access: |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        offset: 2u64,
+        byte_length: 6u64,
+        allocation_extent: 8u64
+    };
+    require_true(|orig|::validate_raw_byte_view_capture(mutable_raw) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 2. Raw byte-view resident response validation.
+    let valid_cells: [|orig|::RawResidentCellObservation; 2] = [
+        |orig|::RawResidentCellObservation {
+            path_is_single_fixed_index: true,
+            already_registered: false,
+            owner_shares_backing: true,
+            backing_pointer_matches: true
+        },
+        |orig|::RawResidentCellObservation {
+            path_is_single_fixed_index: true,
+            already_registered: true,
+            owner_shares_backing: true,
+            backing_pointer_matches: true
+        }
+    ];
+    require_true(|orig|::validate_raw_byte_view_resident_response(2u64, 2u64, 0u64, |orig|::RESIDENCE_ACCESS_SHARED_BORROW, true, @valid_cells[..]) == |orig|::RESIDENCE_OK);
+
+    let mismatched_cells: [|orig|::RawResidentCellObservation; 1] = [|orig|::RawResidentCellObservation { path_is_single_fixed_index: true, already_registered: true, owner_shares_backing: true, backing_pointer_matches: false }];
+    require_true(|orig|::validate_raw_byte_view_resident_response(1u64, 1u64, 0u64, |orig|::RESIDENCE_ACCESS_SHARED_BORROW, true, @mismatched_cells[..]) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 3. Shortest enclosing original-root selection & consistency checks.
+    // Segments: [1, 2, 3] at 0..3; root 0 has [1, 2] (0..2), root 1 has [1] (0..1).
+    let path_segments: [u32; 3] = [1u32, 2u32, 3u32];
+    let roots: [|orig|::OriginalStorageRootEntry; 2] = [
+        |orig|::OriginalStorageRootEntry {
+            opaque_identity: 99u64,
+            path_start_index: 0u64,
+            path_length: 2u64,
+            structural_type_id: 10u64,
+            namespace_id: 1u64,
+            allocation_id: 99u64
+        },
+        |orig|::OriginalStorageRootEntry {
+            opaque_identity: 99u64,
+            path_start_index: 0u64,
+            path_length: 1u64,
+            structural_type_id: 11u64,
+            namespace_id: 1u64,
+            allocation_id: 99u64
+        }
+    ];
+    let selected: |orig|::RootSelectionResult = |orig|::select_shortest_enclosing_original_root(@path_segments[..], @roots[..], 2u64, 99u64, 0u64, 3u64);
+    require_true(selected.found && selected.selected_entry_index == 1u64 && selected.selected_path_length == 1u64);
+
+    require_true(|orig|::validate_original_root_consistency(true, 1u64, 99u64, 11u64, 1u64, 99u64, 11u64, false) == |orig|::RESIDENCE_OK);
+    require_true(|orig|::validate_original_root_consistency(true, 1u64, 99u64, 11u64, 1u64, 99u64, 12u64, false) == |orig|::RESIDENCE_ERR_MALFORMED);
+    require_true(|orig|::validate_original_root_consistency(false, 0u64, 0u64, 0u64, 1u64, 99u64, 11u64, true) == |orig|::RESIDENCE_ERR_COMPONENT_LOAN_DENIED);
+
+    // 4. Scalar encoding check & capture-graph reference edge attenuation + cycle detection.
+    require_true(|orig|::validate_original_scalar_encoding(true, 8u32, 8u32, true, 8u32) == |orig|::RESIDENCE_OK);
+    require_true(|orig|::validate_original_scalar_encoding(true, 8u32, 16u32, true, 16u32) == |orig|::RESIDENCE_ERR_CODEC_MISMATCH);
+    require_true(|orig|::validate_original_scalar_encoding(true, 8u32, 8u32, true, 16u32) == |orig|::RESIDENCE_ERR_CODEC_MISMATCH);
+
+    let active_types: [u64; 2] = [10u64, 20u64];
+    let attenuated: |orig|::ReferenceGraphEdgeOutcome = |orig|::validate_capture_graph_reference_edge(
+        @active_types[..],
+        2u64,
+        30u64,
+        |orig|::RESIDENCE_ACCESS_SHARED_BORROW,
+        |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        true
+    );
+    require_true(attenuated.status == |orig|::RESIDENCE_OK && attenuated.effective_child_access == |orig|::RESIDENCE_ACCESS_SHARED_BORROW);
+    let cyclic: |orig|::ReferenceGraphEdgeOutcome = |orig|::validate_capture_graph_reference_edge(
+        @active_types[..],
+        2u64,
+        20u64,
+        |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+        true
+    );
+    require_true(cyclic.status == |orig|::RESIDENCE_ERR_CYCLIC_GRAPH);
 }

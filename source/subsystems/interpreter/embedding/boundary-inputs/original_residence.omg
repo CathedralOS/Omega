@@ -1,0 +1,370 @@
+// Omega port of `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/original_residence.rs`.
+// Mirrors original byte-view window and raw-allocation capture validation, raw-view
+// resident response checks, shortest enclosing original-root selection, root allocation
+// consistency, scalar codec checks, and acyclic reference-graph edge attenuation.
+
+public const RESIDENCE_OK: u32 = 0u32;
+public const RESIDENCE_ERR_MALFORMED: u32 = 1u32;
+public const RESIDENCE_ERR_UNSUPPORTED_GEOMETRY: u32 = 2u32;
+public const RESIDENCE_ERR_QUALIFICATION_UNPRESERVED: u32 = 3u32;
+public const RESIDENCE_ERR_IDENTITY_EXHAUSTED: u32 = 4u32;
+public const RESIDENCE_ERR_CODEC_MISMATCH: u32 = 5u32;
+public const RESIDENCE_ERR_CYCLIC_GRAPH: u32 = 6u32;
+public const RESIDENCE_ERR_COMPONENT_LOAN_DENIED: u32 = 7u32;
+
+public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public const RESIDENCE_ACCESS_OWNED: u32 = 0u32;
+public const RESIDENCE_ACCESS_SHARED_BORROW: u32 = 1u32;
+public const RESIDENCE_ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const RESIDENCE_ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public data ByteViewArrayWindowSpec [copy] {
+    is_whole_u8_array: bool;
+    window_offset: u64;
+    window_length: u64;
+    stored_array_length: u64;
+    entry_bytes_length: u64;
+    access: u32;
+    owner_qualifications_covered: bool;
+}
+
+public data RawByteViewSpec [copy] {
+    has_allocation_identity: bool;
+    access: u32;
+    offset: u64;
+    byte_length: u64;
+    allocation_extent: u64;
+}
+
+public data RawResidentCellObservation [copy] {
+    path_is_single_fixed_index: bool;
+    already_registered: bool;
+    owner_shares_backing: bool;
+    backing_pointer_matches: bool;
+}
+
+public data OriginalStorageRootEntry [copy] {
+    opaque_identity: u64;
+    path_start_index: u64;
+    path_length: u64;
+    structural_type_id: u64;
+    namespace_id: u64;
+    allocation_id: u64;
+}
+
+public data RootSelectionResult [copy] {
+    found: bool;
+    selected_entry_index: u64;
+    selected_path_length: u64;
+}
+
+public data ReferenceGraphEdgeOutcome [copy] {
+    status: u32;
+    effective_child_access: u32;
+}
+
+public machine validate_byte_view_array_window_capture(
+    spec: ByteViewArrayWindowSpec
+) -> u32 {
+    match spec.is_whole_u8_array {
+        false -> RESIDENCE_ERR_UNSUPPORTED_GEOMETRY,
+        true ->
+            match spec.window_length > U64_MAXIMUM - spec.window_offset {
+                true -> RESIDENCE_ERR_MALFORMED,
+                false -> {
+                    let window_end: u64 = spec.window_offset + spec.window_length;
+                    match window_end > spec.stored_array_length || spec.window_length != spec.entry_bytes_length {
+                        true -> RESIDENCE_ERR_MALFORMED,
+                        false ->
+                            match spec.access == RESIDENCE_ACCESS_MUTABLE_BORROW && !spec.owner_qualifications_covered {
+                                true -> RESIDENCE_ERR_QUALIFICATION_UNPRESERVED,
+                                false -> RESIDENCE_OK
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_raw_byte_view_capture(
+    spec: RawByteViewSpec
+) -> u32 {
+    match spec.has_allocation_identity {
+        false -> RESIDENCE_ERR_IDENTITY_EXHAUSTED,
+        true ->
+            match spec.access != RESIDENCE_ACCESS_SHARED_BORROW {
+                true -> RESIDENCE_ERR_MALFORMED,
+                false ->
+                    match spec.byte_length > U64_MAXIMUM - spec.offset {
+                        true -> RESIDENCE_ERR_MALFORMED,
+                        false ->
+                            match spec.offset + spec.byte_length > spec.allocation_extent {
+                                true -> RESIDENCE_ERR_MALFORMED,
+                                false -> RESIDENCE_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_raw_resident_cells(
+    cells: @[RawResidentCellObservation],
+    cell_index: u64,
+    cell_count: u64
+) -> u32
+    requires cell_index <= cell_count
+    terminates by cell_count - cell_index
+{
+    match cell_index == cell_count {
+        true -> RESIDENCE_OK,
+        false ->
+            match cell_index >= cells.length {
+                true -> RESIDENCE_ERR_MALFORMED,
+                false -> {
+                    let cell: RawResidentCellObservation = cells[cell_index];
+                    match !cell.path_is_single_fixed_index || (cell.already_registered && (!cell.owner_shares_backing || !cell.backing_pointer_matches)) {
+                        true -> RESIDENCE_ERR_MALFORMED,
+                        false -> scan_raw_resident_cells(cells, cell_index + 1u64, cell_count)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_raw_byte_view_resident_response(
+    values_count: u64,
+    backings_count: u64,
+    endpoints_count: u64,
+    access: u32,
+    owner_found: bool,
+    cells: @[RawResidentCellObservation]
+) -> u32 {
+    match backings_count != values_count || endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW || !owner_found || values_count > cells.length {
+        true -> RESIDENCE_ERR_MALFORMED,
+        false -> scan_raw_resident_cells(cells, 0u64, values_count)
+    }
+}
+
+machine segments_match_prefix(
+    segments: @[u32],
+    prefix_start_index: u64,
+    target_start_index: u64,
+    compared_count: u64,
+    prefix_length: u64
+) -> bool
+    requires compared_count <= prefix_length
+    terminates by prefix_length - compared_count
+{
+    match compared_count == prefix_length {
+        true -> true,
+        false ->
+            match compared_count > U64_MAXIMUM - prefix_start_index || compared_count > U64_MAXIMUM - target_start_index {
+                true -> false,
+                false -> {
+                    let prefix_position: u64 = prefix_start_index + compared_count;
+                    let target_position: u64 = target_start_index + compared_count;
+                    match prefix_position >= segments.length || target_position >= segments.length {
+                        true -> false,
+                        false ->
+                            match segments[prefix_position] == segments[target_position] {
+                                false -> false,
+                                true -> segments_match_prefix(segments, prefix_start_index, target_start_index, compared_count + 1u64, prefix_length)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine scan_enclosing_original_roots(
+    segments: @[u32],
+    roots: @[OriginalStorageRootEntry],
+    entry_index: u64,
+    root_count: u64,
+    source_opaque_identity: u64,
+    source_path_start_index: u64,
+    source_path_length: u64,
+    best_found: bool,
+    best_entry_index: u64,
+    best_path_length: u64
+) -> RootSelectionResult
+    requires entry_index <= root_count
+    terminates by root_count - entry_index
+{
+    match entry_index == root_count || entry_index >= roots.length {
+        true -> RootSelectionResult {
+                found: best_found,
+                selected_entry_index: best_entry_index,
+                selected_path_length: best_path_length
+            },
+        false -> {
+            let entry: OriginalStorageRootEntry = roots[entry_index];
+            let matches_source: bool = entry.opaque_identity == source_opaque_identity && entry.path_length <= source_path_length && segments_match_prefix(
+                segments,
+                entry.path_start_index,
+                source_path_start_index,
+                0u64,
+                entry.path_length
+            );
+            let improves_best: bool = matches_source && (!best_found || entry.path_length < best_path_length);
+            match improves_best {
+                true ->
+                    scan_enclosing_original_roots(
+                        segments,
+                        roots,
+                        entry_index + 1u64,
+                        root_count,
+                        source_opaque_identity,
+                        source_path_start_index,
+                        source_path_length,
+                        true,
+                        entry_index,
+                        entry.path_length
+                    ),
+                false ->
+                    scan_enclosing_original_roots(
+                        segments,
+                        roots,
+                        entry_index + 1u64,
+                        root_count,
+                        source_opaque_identity,
+                        source_path_start_index,
+                        source_path_length,
+                        best_found,
+                        best_entry_index,
+                        best_path_length
+                    )
+            }
+        }
+    }
+}
+
+public machine select_shortest_enclosing_original_root(
+    segments: @[u32],
+    roots: @[OriginalStorageRootEntry],
+    root_count: u64,
+    source_opaque_identity: u64,
+    source_path_start_index: u64,
+    source_path_length: u64
+) -> RootSelectionResult {
+    match root_count <= roots.length {
+        false -> RootSelectionResult {
+                found: false,
+                selected_entry_index: 0u64,
+                selected_path_length: 0u64
+            },
+        true ->
+            scan_enclosing_original_roots(
+                segments,
+                roots,
+                0u64,
+                root_count,
+                source_opaque_identity,
+                source_path_start_index,
+                source_path_length,
+                false,
+                0u64,
+                0u64
+            )
+    }
+}
+
+public machine validate_original_root_consistency(
+    has_previous_root: bool,
+    previous_namespace_id: u64,
+    previous_allocation_id: u64,
+    previous_structural_type_id: u64,
+    next_namespace_id: u64,
+    next_allocation_id: u64,
+    next_structural_type_id: u64,
+    is_component_borrowed_address: bool
+) -> u32 {
+    match is_component_borrowed_address {
+        true -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
+        false ->
+            match !has_previous_root || (previous_namespace_id == next_namespace_id && previous_allocation_id == next_allocation_id && previous_structural_type_id == next_structural_type_id) {
+                true -> RESIDENCE_OK,
+                false -> RESIDENCE_ERR_MALFORMED
+            }
+    }
+}
+
+public machine validate_original_scalar_encoding(
+    has_encoding: bool,
+    encoding_view_type_id: u32,
+    encoding_source_type_id: u32,
+    is_array_backed: bool,
+    cell_scalar_type_id: u32
+) -> u32 {
+    match !has_encoding {
+        true -> RESIDENCE_OK,
+        false ->
+            match encoding_view_type_id != encoding_source_type_id {
+                true -> RESIDENCE_ERR_CODEC_MISMATCH,
+                false ->
+                    match is_array_backed && encoding_source_type_id != cell_scalar_type_id {
+                        true -> RESIDENCE_ERR_CODEC_MISMATCH,
+                        false -> RESIDENCE_OK
+                    }
+            }
+    }
+}
+
+machine active_types_contain(
+    active_type_ids: @[u64],
+    active_index: u64,
+    active_count: u64,
+    candidate_type_id: u64
+) -> bool
+    requires active_index <= active_count
+    terminates by active_count - active_index
+{
+    match active_index == active_count || active_index >= active_type_ids.length {
+        true -> false,
+        false ->
+            match active_type_ids[active_index] == candidate_type_id {
+                true -> true,
+                false -> active_types_contain(active_type_ids, active_index + 1u64, active_count, candidate_type_id)
+            }
+    }
+}
+
+public machine validate_capture_graph_reference_edge(
+    active_type_ids: @[u64],
+    active_count: u64,
+    child_referent_type_id: u64,
+    parent_access: u32,
+    declared_child_access: u32,
+    resolved_child_type_matches: bool
+) -> ReferenceGraphEdgeOutcome {
+    match active_count > active_type_ids.length {
+        true -> ReferenceGraphEdgeOutcome {
+                status: RESIDENCE_ERR_MALFORMED,
+                effective_child_access: RESIDENCE_ACCESS_SHARED_BORROW
+            },
+        false ->
+            match active_types_contain(active_type_ids, 0u64, active_count, child_referent_type_id) {
+                true -> ReferenceGraphEdgeOutcome {
+                        status: RESIDENCE_ERR_CYCLIC_GRAPH,
+                        effective_child_access: RESIDENCE_ACCESS_SHARED_BORROW
+                    },
+                false -> {
+                    let effective_access: u32 = match parent_access == RESIDENCE_ACCESS_SHARED_BORROW {
+                        true -> RESIDENCE_ACCESS_SHARED_BORROW,
+                        false -> declared_child_access
+                    };
+                    match (effective_access == RESIDENCE_ACCESS_SHARED_BORROW || effective_access == RESIDENCE_ACCESS_MUTABLE_BORROW) && resolved_child_type_matches {
+                        true -> ReferenceGraphEdgeOutcome {
+                                status: RESIDENCE_OK,
+                                effective_child_access: effective_access
+                            },
+                        false -> ReferenceGraphEdgeOutcome {
+                                status: RESIDENCE_ERR_MALFORMED,
+                                effective_child_access: effective_access
+                            }
+                    }
+                }
+            }
+    }
+}
