@@ -262,6 +262,30 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
     return wire, manifest
 
 
+def reported_source_locations(wire, manifest, offset):
+    """Locate an arena byte in the verified packet, including either file at a boundary."""
+    arena_start = len(wire) - struct.unpack_from('<I', wire, 32)[0]
+    locations = []
+    tables = [('Product', manifest['units'], 'start', 'end'),
+              ('Build', manifest.get('build_units', []), 'source_start', 'source_end')]
+    for kind, rows, start_key, end_key in tables:
+        for row in rows:
+            start, end = row[start_key], row[end_key]
+            if not start <= offset <= end:
+                continue
+            path = row['path']
+            if kind == 'Build':
+                path = manifest['packages'][row['supplier']]['root'] + '/' + path
+            prefix = wire[arena_start + start:arena_start + offset]
+            locations.append({
+                'kind': kind, 'ordinal': row['id'], 'path': path, 'sha256': row['sha256'],
+                'byte': offset - start, 'line': prefix.count(b'\n') + 1,
+                'byte_column': len(prefix) - prefix.rfind(b'\n'),
+                'end_of_file': offset == end, 'wire_offset': arena_start + offset,
+            })
+    return locations
+
+
 def epsilon_tape(observation):
     """Extract stdout only when the Epsilon construction entry exited zero."""
     if len(observation) < 5 or observation[0] != 0:
@@ -273,6 +297,13 @@ def epsilon_tape(observation):
     if code in (1, 2, 3) and len(observation) == 9:
         outcome['source_offset'] = int.from_bytes(observation[5:], 'little')
     return b'', outcome
+
+
+def construction_observation(observation, wire, manifest):
+    tape, outcome = epsilon_tape(observation)
+    if 'source_offset' in outcome:
+        outcome['reported_source_locations'] = reported_source_locations(wire, manifest, outcome['source_offset'])
+    return tape, outcome
 
 
 def stamp_constructor(tape, executable):
@@ -327,7 +358,7 @@ def main():
         result = subprocess.run([str(runner)], input=wire, capture_output=True, check=False)
     if args.epsilon_compiler:
         producer_kind = 'epsilon-executable'
-        tape, outcome = epsilon_tape(result.stdout)
+        tape, outcome = construction_observation(result.stdout, wire, manifest)
     else:
         producer_kind = 'alpha-tape' if args.compiler_tape else 'executable'
         tape, outcome = result.stdout, {}

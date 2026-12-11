@@ -193,7 +193,7 @@ def main():
             status, observation = run(producer, request, "build-omega-1")
             if report["stages"][-1]["runner_sha256"] != producer_hash:
                 raise ValueError("first-generation runner changed after capture")
-            first, outcome = constructor["epsilon_tape"](observation)
+            first, outcome = constructor["construction_observation"](observation, packet, manifest)
             report["stages"][-1].update(outcome)
             if status != 0 or not first or outcome.get("epsilon_exit") != 0:
                 raise ValueError(f"Epsilon construction failed with process exit {status}, guest {outcome}")
