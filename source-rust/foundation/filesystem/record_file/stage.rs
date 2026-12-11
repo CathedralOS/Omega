@@ -72,7 +72,11 @@ pub(super) fn prepare(
         bytes,
         limits,
     )?;
-    root.verify_regular(&staged_record.file_name, &staged_record.file)?;
+    root.verify_regular(
+        &staged_record.file_name,
+        &staged_record.file,
+        &staged_record.display_path,
+    )?;
     Ok(staged_record)
 }
 
@@ -96,7 +100,7 @@ pub(super) fn replace(
     staged_record.removed = true;
 
     let replacement_verification = (|| {
-        root.verify_regular(destination_file_name, &staged_record.file)?;
+        root.verify_regular(destination_file_name, &staged_record.file, display_path)?;
         synchronize_directory(&root.directory, &root.display_path)?;
         if !same_staging_directory {
             synchronize_directory(
@@ -108,18 +112,31 @@ pub(super) fn replace(
             )?;
         }
         verify_exact_file_bytes(&mut staged_record.file, display_path, bytes, limits)?;
-        root.verify_regular(destination_file_name, &staged_record.file)
+        root.verify_regular(destination_file_name, &staged_record.file, display_path)
     })();
 
     replacement_verification.map_err(unconfirmed_at(display_path))
+}
+
+fn push_u64_decimal(output: &mut String, mut value: u64) {
+    let mut digits = [0_u8; 20];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let slice = std::str::from_utf8(&digits[start..]).expect("ASCII decimal digits");
+    output.push_str(slice);
 }
 
 fn create_exclusive_capability_stage(
     directory: &CapabilityDirectory,
     display_directory: &Path,
 ) -> Result<PendingCapabilityRecord, RecordFileError> {
-    use std::fmt::Write as _;
-
     let directory = io_at(directory.try_clone(), display_directory)?;
     let mut options = CapabilityOpenOptions::new();
     options
@@ -129,17 +146,15 @@ fn create_exclusive_capability_stage(
         .follow(FollowSymlinks::No);
     #[cfg(unix)]
     options.mode(0o600);
-    let mut stage_name_buffer = String::with_capacity(48);
-    let _ = write!(
-        &mut stage_name_buffer,
-        ".omega-record-stage-{}-",
-        process::id()
-    );
+    let mut stage_name_buffer = String::with_capacity(64);
+    stage_name_buffer.push_str(".omega-record-stage-");
+    push_u64_decimal(&mut stage_name_buffer, u64::from(process::id()));
+    stage_name_buffer.push('-');
     let prefix_length = stage_name_buffer.len();
     for _ in 0..MAXIMUM_STAGE_ATTEMPTS {
         let stage_id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
         stage_name_buffer.truncate(prefix_length);
-        let _ = write!(&mut stage_name_buffer, "{stage_id}");
+        push_u64_decimal(&mut stage_name_buffer, stage_id);
         match directory.open_with(stage_name_buffer.as_str(), &options) {
             Ok(file) => {
                 let file_name = OsString::from(stage_name_buffer);
