@@ -1142,27 +1142,30 @@ pub(super) fn compute_all_ratchet_counts(
         .clamp(1, 8);
     let chunk_size = all_rs.len().div_ceil(workers).max(1);
 
-    let (rs_results, contract_res) = std::thread::scope(|s| {
+    let (rust_scan_results, contract_counts_result) = std::thread::scope(|s| {
         let contract_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
             let mut status_counts = BTreeMap::new();
             for path in &contracts {
                 let text = fs::read_to_string(path)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
-                let c = count_status_phrases(&text);
-                if c > 0
+                let status_phrase_count = count_status_phrases(&text);
+                if status_phrase_count > 0
                     && let Ok(rel) = path.strip_prefix(root)
                 {
-                    status_counts.insert(rel.to_string_lossy().replace('\\', "/"), c);
+                    status_counts.insert(
+                        rel.to_string_lossy().replace('\\', "/"),
+                        status_phrase_count,
+                    );
                 }
             }
             Ok(status_counts)
         });
 
-        let mut rs_handles = Vec::new();
+        let mut rust_scan_handles = Vec::new();
         for chunk in all_rs.chunks(chunk_size) {
-            rs_handles.push(s.spawn(move || {
-                let mut local_maps: [BTreeMap<String, usize>; 7] = Default::default();
-                let mut local_interior = Vec::new();
+            rust_scan_handles.push(s.spawn(move || {
+                let mut worker_counts: [BTreeMap<String, usize>; 7] = Default::default();
+                let mut worker_interior_violations = Vec::new();
                 for path in chunk {
                     let text = fs::read_to_string(path)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -1174,7 +1177,7 @@ pub(super) fn compute_all_ratchet_counts(
 
                     let reads = count_source_reads(&text);
                     if reads > 0 {
-                        local_maps[0].insert(rel.clone(), reads);
+                        worker_counts[0].insert(rel.clone(), reads);
                     }
 
                     if CHECKING_STATE_ROOTS.iter().any(|d| path_under_dir(&rel, d))
@@ -1184,7 +1187,7 @@ pub(super) fn compute_all_ratchet_counts(
                     {
                         for token in CHECKING_STATE_FORBIDDEN {
                             if text.contains(token) {
-                                local_interior.push(format!(
+                                worker_interior_violations.push(format!(
                                     "{rel}: contains `{token}`. Checking holds no hidden mutable state (immutable_checking_input.rs): pass the state explicitly"
                                 ));
                             }
@@ -1195,55 +1198,55 @@ pub(super) fn compute_all_ratchet_counts(
                         let clean = product_text(&text);
                         let dense = count_dense_id_maps_clean(&clean, semantic_ids);
                         if dense > 0 {
-                            local_maps[2].insert(rel.clone(), dense);
+                            worker_counts[2].insert(rel.clone(), dense);
                         }
                         let cache = count_cache_state_clean(&clean);
                         if cache > 0 {
-                            local_maps[3].insert(rel.clone(), cache);
+                            worker_counts[3].insert(rel.clone(), cache);
                         }
                         if PLACE_TRANSPORT_ROOTS.iter().any(|d| path_under_dir(&rel, d)) {
                             let pt = count_place_transport_clean(&clean);
                             if pt > 0 {
-                                local_maps[4].insert(rel.clone(), pt);
+                                worker_counts[4].insert(rel.clone(), pt);
                             }
                         }
                         if path_under_dir(&rel, CLAUSE_READER_ROOT) {
-                            let cr = count_clause_term_readers_clean(&clean);
-                            *local_maps[5]
+                            let clause_reader_count = count_clause_term_readers_clean(&clean);
+                            *worker_counts[5]
                                 .entry(CLAUSE_READER_ROOT.to_owned())
-                                .or_default() += cr;
+                                .or_default() += clause_reader_count;
                         }
                     }
                 }
-                Ok::<_, String>((local_maps, local_interior))
+                Ok::<_, String>((worker_counts, worker_interior_violations))
             }));
         }
 
-        let mut rs_out = Vec::with_capacity(rs_handles.len());
-        for h in rs_handles {
-            rs_out.push(h.join().expect("ratchet worker thread panicked"));
+        let mut rust_scan_results = Vec::with_capacity(rust_scan_handles.len());
+        for scan_handle in rust_scan_handles {
+            rust_scan_results.push(scan_handle.join().expect("ratchet worker thread panicked"));
         }
-        let contract_out = contract_handle
+        let contract_counts_result = contract_handle
             .join()
             .expect("contract ratchet thread panicked");
-        (rs_out, contract_out)
+        (rust_scan_results, contract_counts_result)
     });
 
     let mut all_counts: [BTreeMap<String, usize>; 7] = Default::default();
-    all_counts[1] = contract_res?;
+    all_counts[1] = contract_counts_result?;
     all_counts[6].insert(RUST_ROOT.to_owned(), crate_count);
 
-    for res in rs_results {
-        let (local_maps, local_interior) = res?;
+    for scan_result in rust_scan_results {
+        let (worker_counts, worker_interior_violations) = scan_result?;
         for ratchet_index in [0, 2, 3, 4] {
-            all_counts[ratchet_index].extend(local_maps[ratchet_index].clone());
+            all_counts[ratchet_index].extend(worker_counts[ratchet_index].clone());
         }
-        if let Some(&cr) = local_maps[5].get(CLAUSE_READER_ROOT) {
+        if let Some(&clause_reader_count) = worker_counts[5].get(CLAUSE_READER_ROOT) {
             *all_counts[5]
                 .entry(CLAUSE_READER_ROOT.to_owned())
-                .or_default() += cr;
+                .or_default() += clause_reader_count;
         }
-        interior_violations.extend(local_interior);
+        interior_violations.extend(worker_interior_violations);
     }
     interior_violations.sort();
 
@@ -1272,7 +1275,7 @@ pub(super) fn compute_ratchet_counts(
     for path in files {
         let text =
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let c = match index {
+        let match_count = match index {
             0 => count_source_reads(&text),
             1 => count_status_phrases(&text),
             2 => count_dense_id_maps(&text, semantic_ids),
@@ -1282,11 +1285,11 @@ pub(super) fn compute_ratchet_counts(
             _ => 0,
         };
         if index == 5 {
-            *counts.entry(CLAUSE_READER_ROOT.to_owned()).or_default() += c;
-        } else if c > 0
+            *counts.entry(CLAUSE_READER_ROOT.to_owned()).or_default() += match_count;
+        } else if match_count > 0
             && let Ok(rel) = path.strip_prefix(root)
         {
-            counts.insert(rel.to_string_lossy().replace('\\', "/"), c);
+            counts.insert(rel.to_string_lossy().replace('\\', "/"), match_count);
         }
     }
     Ok(counts)
