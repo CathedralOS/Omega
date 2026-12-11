@@ -387,6 +387,7 @@ impl TypedReferences for Capture<'_> {
         // alternative's read chose. Each is a question of this occurrence.
         if runtime.is_none()
             && designation.is_none()
+            && self.completed_operators.has_calls()
             && row.target()
                 == AuthoredDeclarationSelectionTarget::LateBound(
                     AuthoredDeclarationSelectionLateBinding::CheckedCall,
@@ -396,7 +397,7 @@ impl TypedReferences for Capture<'_> {
             let selected = self
                 .completed_operators
                 .calls(self.owner, scope.expression, occurrence);
-            if !selected.is_empty() {
+            if selected.len() > 0 {
                 for symbol in selected {
                     let Some(target) = self.target(symbol) else {
                         return;
@@ -617,12 +618,15 @@ impl TypedReferences for Capture<'_> {
     }
 }
 
-impl Capture<'_> {
+impl<'a> Capture<'a> {
     /// The machines this form's reads selected for the call now being
     /// walked, when its generic template left the call open. `None` for any
     /// other symbol, so a missing target elsewhere still reaches admission.
-    fn completed_open_call(&self, symbol: SymbolHandle) -> Option<Vec<SymbolHandle>> {
-        if symbol.is_valid() {
+    fn completed_open_call(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<impl ExactSizeIterator<Item = SymbolHandle> + 'a> {
+        if symbol.is_valid() || !self.completed_operators.has_calls() {
             return None;
         }
         let scope = self.expressions.last()?;
@@ -638,7 +642,7 @@ impl Capture<'_> {
             scope.expression,
             call.authored_call_selection?,
         );
-        (!selected.is_empty()).then_some(selected)
+        (selected.len() > 0).then_some(selected)
     }
 }
 
@@ -658,21 +662,21 @@ impl Capture<'_> {
         if !refines {
             return false;
         }
-        let spans = self
-            .typed
-            .state_signature_contracts(signature)
-            .iter()
-            .map(|contract| (contract.kind.clone(), contract.keyword_source_span))
-            .collect::<Vec<_>>();
-        if spans.is_empty() || spans.iter().any(|(_, span)| span.is_none()) {
+        let contracts = self.typed.state_signature_contracts(signature);
+        if contracts.is_empty()
+            || contracts
+                .iter()
+                .any(|contract| contract.keyword_source_span.is_none())
+        {
             return false;
         }
         self.signature_views.iter().any(|view| {
             view.symbol != signature.symbol && {
                 let carried = self.typed.state_signature_contracts(view);
-                spans.iter().all(|(kind, span)| {
+                contracts.iter().all(|expected| {
                     carried.iter().any(|contract| {
-                        &contract.kind == kind && contract.keyword_source_span == *span
+                        contract.kind == expected.kind
+                            && contract.keyword_source_span == expected.keyword_source_span
                     })
                 })
             }
