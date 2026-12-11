@@ -24,7 +24,7 @@ public machine record_val_alias(
         requires dst > 0, dst < 1024, src_v > 0, src_v < 1024
         terminates?
     {
-        let root: u64 = follow_alias(cs, src_v, 0);
+        let root: u64 = value_alias_origin(cs, src_v);
         match root > 0 && root < 1024 && root != dst && cs.val_alias[dst] == 0 {
             true -> {
                 cs.val_alias[dst] = root as u16;
@@ -40,18 +40,39 @@ public machine record_val_alias(
             }
         };
     }
+}
+
+public machine value_alias_origin(
+    cs: @|cst|::CheckState,
+    value: u64
+) -> u64
+    terminates?
+{
+    follow_alias(cs, value, 0)
     machine follow_alias(
         cs: @|cst|::CheckState,
         cur: u64,
         d: u64
     ) -> u64
-        requires cur > 0, cur < 1024
         terminates?
     {
-        let nxt: u64 = cs.val_alias[cur] as u64;
-        transition nxt > 0 && nxt < 1024 && nxt != cur && d < 8 {
-            true -> follow_alias(cs, nxt, d + 1),
+        transition cur > 0 && cur < |psi|::MAX_VALS && d < 8 {
+            true -> step(cs, cur, d),
             _ -> cur
+        }
+    }
+    machine step(
+        cs: @|cst|::CheckState,
+        current: u64,
+        depth: u64
+    ) -> u64
+        requires current < |psi|::MAX_VALS, depth < 8
+        terminates?
+    {
+        let source: u64 = cs.val_alias[current] as u64;
+        transition source > 0 && source < |psi|::MAX_VALS && source != current {
+            true -> follow_alias(cs, source, depth + 1),
+            _ -> current
         }
     }
 }
@@ -339,37 +360,11 @@ machine canon_read_val(
 ) -> u64
     terminates?
 {
-    let v1: u64 = follow_alias(cs, v, 0);
+    let v1: u64 = value_alias_origin(cs, v);
     let v2: u64 = canon_place(ir, cs, v1);
     transition v2 != v1 {
-        true -> follow_alias(cs, v2, 0),
+        true -> value_alias_origin(cs, v2),
         _ -> v2
-    }
-    machine follow_alias(
-        cs: @|cst|::CheckState,
-        cur: u64,
-        d: u64
-    ) -> u64
-        terminates?
-    {
-        transition cur > 0 && cur < 1024 && d < 8 {
-            true -> step_a(cs, cur, d),
-            _ -> cur
-        }
-    }
-    machine step_a(
-        cs: @|cst|::CheckState,
-        cur: u64,
-        d: u64
-    ) -> u64
-        requires cur < 1024, d < 8
-        terminates?
-    {
-        let nxt: u64 = cs.val_alias[cur] as u64;
-        transition nxt > 0 && nxt < 1024 && nxt != cur {
-            true -> follow_alias(cs, nxt, d + 1),
-            _ -> cur
-        }
     }
     machine canon_place(
         ir: @|psi|::TerminalMachine,
@@ -4629,49 +4624,37 @@ public machine vals_struct_equiv(
         let deref_recast_ok: bool = ia.op == |psi|::OP_DEREF_READ && ib.op == |psi|::OP_DEREF_READ && ia.type_id == ib.type_id && same_recast_deref_src(
             ir,
             cs,
-            ia.arg0,
-            ib.arg0
+            ia,
+            ib
         );
         dir_ok || swp_ok || fcvt_ok || fld_ok || cp_ok || deref_recast_ok
     }
     machine same_recast_deref_src(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
-        pa: u64,
-        pb: u64
+        left_read: |psi|::Inst,
+        right_read: |psi|::Inst
     ) -> bool
         terminates?
     {
-        let ra: u64 = recast_root_place(ir, cs, pa);
-        let rb: u64 = recast_root_place(ir, cs, pb);
-        ra > 0 && ra == rb && ra < |psi|::MAX_PLACES && cs.place_ver[ra] == 0
+        let ra: u64 = recast_root_place(ir, cs, left_read);
+        let rb: u64 = recast_root_place(ir, cs, right_read);
+        ra > 0 && ra == rb && ra < |psi|::MAX_PLACES && ir.places[ra].kind == |psi|::PLACE_PARAM && ir.places[ra].mutable_flag == 0 && cs.place_ver[ra] == 0
         machine recast_root_place(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
-            vpid: u64
+            read: |psi|::Inst
         ) -> u64
             terminates?
         {
-            let sl: u64 = match vpid > 0 && vpid < |psi|::MAX_PLACES {
-                true -> |cint|::place_slot(ir, vpid),
-                _ -> 0
-            };
-            let rv: u64 = match sl > 0 && sl < |psi|::MAX_PLACES {
-                true -> cs.place_val[sl],
-                _ -> 0
-            };
-            let rdi: u64 = match rv > 0 && rv < |psi|::MAX_VALS {
-                true -> ir.vals[rv].def_inst,
-                _ -> 0
-            };
-            let bv: u64 = match rdi > 0 && rdi < |psi|::MAX_INSTS && ir.insts[rdi].op == |psi|::OP_RECAST {
+            let read_index: u64 = |psi|::defining_inst(ir, read.dst, |psi|::MAX_INSTS);
+            let descriptor: u64 = |cint|::shared_view_binding(ir, cs, read.arg0, read_index);
+            let rdi: u64 = |psi|::defining_inst(ir, descriptor, read_index);
+            let bv: u64 = match rdi > 0 && rdi < |psi|::MAX_INSTS && ir.insts[rdi].op == |psi|::OP_RECAST && ir.insts[rdi].imm == |psi|::ACCESS_SHARED {
                 true -> ir.insts[rdi].arg0,
                 _ -> 0
             };
-            let bdi: u64 = match bv > 0 && bv < |psi|::MAX_VALS {
-                true -> ir.vals[bv].def_inst,
-                _ -> 0
-            };
+            let bdi: u64 = |psi|::defining_inst(ir, bv, rdi);
             match bdi > 0 && bdi < |psi|::MAX_INSTS && ir.insts[bdi].op == |psi|::OP_BORROW {
                 true -> ir.insts[bdi].arg0,
                 _ -> 0

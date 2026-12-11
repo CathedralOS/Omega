@@ -1350,15 +1350,25 @@ public machine check_store_inst(
         };
         let vlid: u8 = cs.val_loan_id[vid];
         let is_erased_store: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        match !is_erased_store && vlid > 0 && (vlid as u64) < 32 {
+        let shared_recast: bool = bty == |psi|::TY_BORROW && sdi > 0 && sdi < |psi|::MAX_INSTS && ir.insts[sdi].op == |psi|::OP_RECAST && ir.insts[sdi].imm == |psi|::ACCESS_SHARED;
+        match vlid > 0 && vlid < 32 {
             true -> {
-                bind_loan(pid, vlid as u64, cs);
-                match cs.val_recast_hi[vid] > cs.val_recast_lo[vid] {
+                let loan: u64 = vlid as u64;
+                let erased_temporary: bool = shared_recast && p.kind == |psi|::PLACE_LOCAL && p.name_len == 0 && (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0
+                    && cs.loan_carrier[loan] == 0 && is_fresh_proof_loan(ir, sdi, loan, cs);
+                match !is_erased_store || erased_temporary {
                     true -> {
-                        cs.loan_byte_lo[vlid as u64] = cs.val_recast_lo[vid];
-                        cs.loan_byte_hi[vlid as u64] = cs.val_recast_hi[vid];
+                        bind_loan(pid, loan, cs);
+                        match cs.val_recast_hi[vid] > cs.val_recast_lo[vid] {
+                            true -> {
+                                cs.loan_byte_lo[loan] = cs.val_recast_lo[vid];
+                                cs.loan_byte_hi[loan] = cs.val_recast_hi[vid];
+                            },
+                            _ -> remember_full_slice_extent(prog, ir, sdi, loan, cs)
+                        };
                     },
-                    _ -> remember_full_slice_extent(prog, ir, sdi, vlid as u64, cs)
+                    _ -> {
+                    }
                 };
             },
             _ -> {
@@ -1586,6 +1596,22 @@ public machine check_store_inst(
             true -> (projection.imm & 4294967295),
             _ -> |cint|::U64_MAX
         }
+    }
+
+    machine is_fresh_proof_loan(
+        ir: @|psi|::TerminalMachine,
+        recast: u64,
+        loan: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires loan < 32
+        terminates?
+    {
+        let source: u64 = cs.loan_val[loan] as u64;
+        let definition: u64 = |psi|::defining_inst(ir, source, recast);
+        recast > 0 && recast < |psi|::MAX_INSTS && ir.insts[recast].arg0 == source && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8)
+            && definition > 0 && definition < |psi|::MAX_INSTS && (ir.inst_flags[definition] & |psi|::INST_ERASED) != 0 && (ir.insts[definition].op == |psi|::OP_BORROW
+            || ir.insts[definition].op == |psi|::OP_BORROW_FIELD || ir.insts[definition].op == |psi|::OP_REBORROW)
     }
 
     machine bind_loan(

@@ -3490,10 +3490,9 @@ public machine refine_shared_scalar_view(
         terminates?
     {
         let target: u16 = |psi|::strip_domains(prog, ty);
-        let slot: u64 = |cint|::place_slot(ir, pid);
         let loan: u64 = cs.place_loan_id[pid] as u64;
-        let ptr: u64 = match slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 {
-            true -> cs.place_val[slot],
+        let ptr: u64 = match loan > 0 && loan < 32 {
+            true -> |cint|::shared_view_binding(ir, cs, pid, idx),
             _ -> 0
         };
         transition loan > 0 && loan < 32 && |psi|::int_bit_width(target) > 0 {
@@ -3535,17 +3534,13 @@ public machine refine_shared_scalar_view(
         requires loan < 32, dst < |psi|::MAX_VALS
         terminates?
     {
-        let pid: u64 = ins.arg0;
-        // The initializing store advances a local from version zero to one.
-        let stable: bool = ins.op == |psi|::OP_READ && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL && ir.places[pid].type_id == |psi|::TY_BORROW
-            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 1;
-        let slot: u64 = match stable && pid < |psi|::MAX_PLACES {
-            true -> |cint|::place_slot(ir, pid),
+        let source: u64 = match ins.op == |psi|::OP_READ {
+            true -> |cint|::shared_view_binding(ir, cs, ins.arg0, def),
             _ -> 0
         };
         transition {
             ins.op == |psi|::OP_RECAST -> view_loan(prog, ir, ins, def, loan, dst, target, cs),
-            slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 -> follow_shared_view(prog, ir, cs.place_val[slot], def, loan, dst, target, cs),
+            source > 0 -> follow_shared_view(prog, ir, source, def, loan, dst, target, cs),
             _ -> {
             }
         }
@@ -4393,7 +4388,54 @@ public machine check_divmod_inst(
         requires k > 0
         terminates?
     {
-        cmr_d2(ir, cs, v, k, idx)
+        let residue: |cint|::SmOpt = cmr_d2(ir, cs, v, k, idx);
+        transition residue.ok || cs.rel_le_count == 0 {
+            true -> residue,
+            _ -> equal_value_residue(ir, cs, |crel|::value_alias_origin(cs, v), k, idx, 0)
+        }
+        machine equal_value_residue(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            value: u64,
+            modulus: u64,
+            before: u64,
+            relation_index: u64
+        ) -> |cint|::SmOpt
+            requires modulus > 0
+            terminates?
+        {
+            transition relation_index < cs.rel_le_count && relation_index < 32 {
+                true -> check_equality(ir, cs, value, modulus, before, relation_index),
+                _ -> |cint|::SmOpt { .. }
+            }
+        }
+        machine check_equality(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            value: u64,
+            modulus: u64,
+            before: u64,
+            relation_index: u64
+        ) -> |cint|::SmOpt
+            requires modulus > 0, relation_index < 32
+            terminates?
+        {
+            let lower: u64 = cs.rel_le_lhs[relation_index];
+            let upper: u64 = cs.rel_le_rhs[relation_index];
+            let residue: |cint|::SmOpt = match lower > 0 && lower < |psi|::MAX_VALS && upper > 0 && upper < |psi|::MAX_VALS && lower != upper
+                    && |cint|::is_interval_int_ty(ir.vals[lower].type_id) && |cint|::is_interval_int_ty(ir.vals[upper].type_id) && |psi|::defining_inst(
+                    ir,
+                    upper,
+                    before
+                ) > 0 && |crel|::value_alias_origin(cs, lower) == value && |crel|::has_rel_le_direct(ir, cs, upper, lower) {
+                true -> cmr_d2_base(ir, cs, upper, modulus, before),
+                _ -> |cint|::SmOpt { .. }
+            };
+            transition residue.ok {
+                true -> residue,
+                _ -> equal_value_residue(ir, cs, value, modulus, before, relation_index + 1)
+            }
+        }
         machine peel_nn(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
