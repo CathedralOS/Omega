@@ -742,6 +742,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             BitcastI16x16ToU8x32 => writer.u8(74),
             CastU64x2ToU8x16 => writer.u8(76),
             CastU8x16ToU64x2 => writer.u8(77),
+            LowHalfI16x16 => writer.u8(78),
+            HighHalfI16x16 => writer.u8(79),
+            LowHalfI32x8 => writer.u8(80),
+            HighHalfI32x8 => writer.u8(81),
         }
         Ok(())
     }
@@ -982,6 +986,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             74 => BitcastI16x16ToU8x32,
             76 => CastU64x2ToU8x16,
             77 => CastU8x16ToU64x2,
+            78 => LowHalfI16x16,
+            79 => HighHalfI16x16,
+            80 => LowHalfI32x8,
+            81 => HighHalfI32x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

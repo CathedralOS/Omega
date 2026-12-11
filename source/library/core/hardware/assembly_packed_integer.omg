@@ -1493,6 +1493,30 @@ public machine vextracti128_high_u8x32<'input>(
 ) -> [u8; 16]
     reaches none;
 
+// The low 128-bit lane: source[0..8].
+public machine vextracti128_low_i16x16<'input>(
+    source: @'input[i16; 16]
+) -> [i16; 8]
+    reaches none;
+
+// The high 128-bit lane: source[8..16].
+public machine vextracti128_high_i16x16<'input>(
+    source: @'input[i16; 16]
+) -> [i16; 8]
+    reaches none;
+
+// The low 128-bit lane: source[0..4].
+public machine vextracti128_low_i32x8<'input>(
+    source: @'input[i32; 8]
+) -> [i32; 4]
+    reaches none;
+
+// The high 128-bit lane: source[4..8].
+public machine vextracti128_high_i32x8<'input>(
+    source: @'input[i32; 8]
+) -> [i32; 4]
+    reaches none;
+
 // Unsigned 16-bit lane compare greater-or-equal (`cmhs.8h`): 0xFFFF when left[i] >= right[i], else 0.
 public machine vpcmpgeuw<'left, 'right>(
     left: @'left[u16; 8],

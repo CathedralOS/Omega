@@ -563,6 +563,18 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::HighHalfU8x32 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::HighHalfU8x32,
             ),
+            PackedIntegerPrimitive::LowHalfI16x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LowHalfI16x16,
+            ),
+            PackedIntegerPrimitive::HighHalfI16x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::HighHalfI16x16,
+            ),
+            PackedIntegerPrimitive::LowHalfI32x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::LowHalfI32x8,
+            ),
+            PackedIntegerPrimitive::HighHalfI32x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::HighHalfI32x8,
+            ),
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

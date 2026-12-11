@@ -344,6 +344,10 @@ pub(super) fn packed_instruction_primitive(
                 }
                 PackedIntegerUnaryOperation::LowHalfU8x32 => P::LowHalfU8x32,
                 PackedIntegerUnaryOperation::HighHalfU8x32 => P::HighHalfU8x32,
+                PackedIntegerUnaryOperation::LowHalfI16x16 => P::LowHalfI16x16,
+                PackedIntegerUnaryOperation::HighHalfI16x16 => P::HighHalfI16x16,
+                PackedIntegerUnaryOperation::LowHalfI32x8 => P::LowHalfI32x8,
+                PackedIntegerUnaryOperation::HighHalfI32x8 => P::HighHalfI32x8,
                 PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. } => {
                     P::ShiftRightLogicalI32x8
                 }
@@ -1366,6 +1370,10 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::LowHalfU8x32
                 | PackedIntegerUnaryOperation::HighHalfU8x32
+                | PackedIntegerUnaryOperation::LowHalfI16x16
+                | PackedIntegerUnaryOperation::HighHalfI16x16
+                | PackedIntegerUnaryOperation::LowHalfI32x8
+                | PackedIntegerUnaryOperation::HighHalfI32x8
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
                 | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32

@@ -527,7 +527,11 @@ impl TerminalExecution<'_> {
                     | Un::WidenLowInLanesU8x32ToI16x16
                     | Un::WidenHighInLanesU8x32ToI16x16
                     | Un::LowHalfU8x32
-                    | Un::HighHalfU8x32),
+                    | Un::HighHalfU8x32
+                    | Un::LowHalfI16x16
+                    | Un::HighHalfI16x16
+                    | Un::LowHalfI32x8
+                    | Un::HighHalfI32x8),
                 source,
             } => Some(self.execute_packed_int256_unary(result, *op, source)),
             _ => None,
@@ -1262,6 +1266,36 @@ impl TerminalExecution<'_> {
                     .map(|&raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
                         value: IntegerValue::Unsigned(u128::from(raw as u8)),
+                    })
+                    .collect()
+            }
+            LowHalfI16x16 | HighHalfI16x16 => {
+                let src: [i64; 16] = self.packed_input_i64_lanes(source, input_check)?;
+                let start = if matches!(op, LowHalfI16x16) {
+                    0usize
+                } else {
+                    8usize
+                };
+                src[start..(start + 8)]
+                    .iter()
+                    .map(|&raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(raw as i16)),
+                    })
+                    .collect()
+            }
+            LowHalfI32x8 | HighHalfI32x8 => {
+                let src: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                let start = if matches!(op, LowHalfI32x8) {
+                    0usize
+                } else {
+                    4usize
+                };
+                src[start..(start + 4)]
+                    .iter()
+                    .map(|&raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(raw as i32)),
                     })
                     .collect()
             }

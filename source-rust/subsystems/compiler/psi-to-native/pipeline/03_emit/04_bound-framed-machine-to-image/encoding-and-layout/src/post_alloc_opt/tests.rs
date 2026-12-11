@@ -1554,3 +1554,47 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
         "expected Rule C not to fold when %rax is live in taken successor"
     );
 }
+
+#[test]
+fn x86_peephole_elides_dead_mov_r32_self_after_zero_extending_32bit_write() {
+    // 1. Positive: `movzbl (%rdi), %eax; mov %eax, %eax` -> `movzbl (%rdi), %eax`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x0f, 0xb6, 0x07], // movzbl (%rdi), %eax
+        &[0x89, 0xc0],       // mov %eax, %eax (dead!)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f1.bytes, vec![0x0f, 0xb6, 0x07]);
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Positive: `addl %r9d, %r8d; mov %r8d, %r8d` -> `addl %r9d, %r8d`.
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x45, 0x01, 0xc8], // addl %r9d, %r8d
+        &[0x45, 0x89, 0xc0], // mov %r8d, %r8d (dead!)
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f2.bytes, vec![0x45, 0x01, 0xc8]);
+
+    // 3. Negative: 64-bit `addq %rcx, %rax; mov %eax, %eax` -> MUST KEEP `mov %eax, %eax` (truncates upper 32 bits!).
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x48, 0x01, 0xc8], // addq %rcx, %rax
+        &[0x89, 0xc0],       // mov %eax, %eax (NOT dead!)
+    ]);
+    let f3_before = f3.bytes.clone();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f3.bytes, f3_before);
+
+    // 4. Negative: `movsbl (%rdi), %eax; mov %eax, %eax` -> MUST KEEP `mov %eax, %eax` (`movsbl` sign-extends to 32 bits? Wait: `movsbl` to `eax` DOES zero-extend bits 32..63, whereas `movsbq` sign-extends bits 32..63! We conservatively reject `movsbl`/`movsbq`!).
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x48, 0x0f, 0xbe, 0x07], // movsbq (%rdi), %rax
+        &[0x89, 0xc0],             // mov %eax, %eax (NOT dead!)
+    ]);
+    let f4_before = f4.bytes.clone();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f4.bytes, f4_before);
+}

@@ -3157,6 +3157,10 @@ fn packed_unary_lanes(
         | WidenHighInLanesU8x32ToI16x16
         | LowHalfU8x32
         | HighHalfU8x32
+        | LowHalfI16x16
+        | HighHalfI16x16
+        | LowHalfI32x8
+        | HighHalfI32x8
         | ShiftRightLogicalI32x8 { .. }
         | LoadLeI32x8
         | BitcastI32x8ToU8x32

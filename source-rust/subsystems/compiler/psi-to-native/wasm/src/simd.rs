@@ -697,7 +697,9 @@ pub fn emit_packed_integer_unary(
                 ]);
             }
         }
-        PackedIntegerUnaryOperation::LowHalfU8x32 => {
+        PackedIntegerUnaryOperation::LowHalfU8x32
+        | PackedIntegerUnaryOperation::LowHalfI16x16
+        | PackedIntegerUnaryOperation::LowHalfI32x8 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),
@@ -705,7 +707,9 @@ pub fn emit_packed_integer_unary(
                 v128_store(0),
             ]);
         }
-        PackedIntegerUnaryOperation::HighHalfU8x32 => {
+        PackedIntegerUnaryOperation::HighHalfU8x32
+        | PackedIntegerUnaryOperation::HighHalfI16x16
+        | PackedIntegerUnaryOperation::HighHalfI32x8 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),

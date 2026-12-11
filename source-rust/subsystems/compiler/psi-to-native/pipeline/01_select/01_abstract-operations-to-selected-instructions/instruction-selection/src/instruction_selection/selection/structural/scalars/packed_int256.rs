@@ -81,7 +81,11 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Un::WidenLowInLanesU8x32ToI16x16
                 | Un::WidenHighInLanesU8x32ToI16x16
                 | Un::LowHalfU8x32
-                | Un::HighHalfU8x32,
+                | Un::HighHalfU8x32
+                | Un::LowHalfI16x16
+                | Un::HighHalfI16x16
+                | Un::LowHalfI32x8
+                | Un::HighHalfI32x8,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerTernary {
             operation: Tern::SdotAddI8x32ToI32x8
@@ -171,7 +175,11 @@ pub(super) fn emit_int256(
                 Un::WidenLowInLanesU8x32ToI16x16
                 | Un::WidenHighInLanesU8x32ToI16x16
                 | Un::LowHalfU8x32
-                | Un::HighHalfU8x32 => 32,
+                | Un::HighHalfU8x32
+                | Un::LowHalfI16x16
+                | Un::HighHalfI16x16
+                | Un::LowHalfI32x8
+                | Un::HighHalfI32x8 => 32,
                 _ => unreachable!("handled by packed_integer"),
             };
             (
@@ -236,7 +244,12 @@ pub(super) fn emit_int256(
     let half_result = matches!(
         row.kind,
         LegalizedScalarInstructionKind::PackedIntegerUnary {
-            operation: Un::LowHalfU8x32 | Un::HighHalfU8x32,
+            operation: Un::LowHalfU8x32
+                | Un::HighHalfU8x32
+                | Un::LowHalfI16x16
+                | Un::HighHalfI16x16
+                | Un::LowHalfI32x8
+                | Un::HighHalfI32x8,
             ..
         } | LegalizedScalarInstructionKind::PackedFloatUnary {
             operation: Float::ConvertF32x8ToF16x8,
@@ -579,21 +592,28 @@ pub(super) fn emit_int256(
                 out
             }
             LegalizedScalarInstructionKind::PackedIntegerUnary {
-                operation: op @ (Un::LowHalfU8x32 | Un::HighHalfU8x32),
+                operation:
+                    op @ (Un::LowHalfU8x32
+                    | Un::HighHalfU8x32
+                    | Un::LowHalfI16x16
+                    | Un::HighHalfI16x16
+                    | Un::LowHalfI32x8
+                    | Un::HighHalfI32x8),
                 ..
             } => {
                 let store128 = keys.packed_store_128.ok_or_else(invalid)?;
-                let (reg_kind, sem) = if matches!(op, Un::LowHalfU8x32) {
-                    (
-                        SelectedInstructionKind::PackedExtractLow128Of256Reg,
-                        MachineSemanticKind::PackedExtractLow128Of256Reg,
-                    )
-                } else {
-                    (
-                        SelectedInstructionKind::PackedExtractHigh128Of256Reg,
-                        MachineSemanticKind::PackedExtractHigh128Of256Reg,
-                    )
-                };
+                let (reg_kind, sem) =
+                    if matches!(op, Un::LowHalfU8x32 | Un::LowHalfI16x16 | Un::LowHalfI32x8) {
+                        (
+                            SelectedInstructionKind::PackedExtractLow128Of256Reg,
+                            MachineSemanticKind::PackedExtractLow128Of256Reg,
+                        )
+                    } else {
+                        (
+                            SelectedInstructionKind::PackedExtractHigh128Of256Reg,
+                            MachineSemanticKind::PackedExtractHigh128Of256Reg,
+                        )
+                    };
                 let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
                 let vsrc = emit_load256(0)?;
                 let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
@@ -1651,8 +1671,16 @@ fn emit_integer_chunks_128(
                     emit_store128(builder, vout, half)?;
                 }
             }
-            Un::LowHalfU8x32 | Un::HighHalfU8x32 => {
-                let src_off = if matches!(operation, Un::LowHalfU8x32) {
+            Un::LowHalfU8x32
+            | Un::HighHalfU8x32
+            | Un::LowHalfI16x16
+            | Un::HighHalfI16x16
+            | Un::LowHalfI32x8
+            | Un::HighHalfI32x8 => {
+                let src_off = if matches!(
+                    operation,
+                    Un::LowHalfU8x32 | Un::LowHalfI16x16 | Un::LowHalfI32x8
+                ) {
                     0u32
                 } else {
                     16u32

@@ -1329,6 +1329,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrI16x16
             | PackedIntegerPrimitive::ShiftLeftI16x16
             | PackedIntegerPrimitive::BitcastI16x16ToU8x32
+            | PackedIntegerPrimitive::LowHalfI16x16
+            | PackedIntegerPrimitive::HighHalfI16x16
             | PackedIntegerPrimitive::CmpGtI16x16
             | PackedIntegerPrimitive::BitAndI16x16
             | PackedIntegerPrimitive::BitAndNotI16x16
@@ -1349,6 +1351,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ShiftRightLogicalI32x8
             | PackedIntegerPrimitive::PermuteVarI32x8
             | PackedIntegerPrimitive::BitcastI32x8ToU8x32
+            | PackedIntegerPrimitive::LowHalfI32x8
+            | PackedIntegerPrimitive::HighHalfI32x8
             | PackedIntegerPrimitive::ConvertI32x8ToF32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddU8x32
             | PackedIntegerPrimitive::WrappingSubU8x32
@@ -1609,7 +1613,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::LoadLeI32x4
             | PackedIntegerPrimitive::CastU32x4ToI32x4
             | PackedIntegerPrimitive::SdotAddI8x16ToI32x4
-            | PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => (i32_atom, 4),
+            | PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4
+            | PackedIntegerPrimitive::LowHalfI32x8
+            | PackedIntegerPrimitive::HighHalfI32x8 => (i32_atom, 4),
             PackedIntegerPrimitive::SdotAddI8x32ToI32x8
             | PackedIntegerPrimitive::UsdotAddU8I8x32ToI32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::UsdotAddU8I8x64ToI32x16 => (i32_atom, 16),

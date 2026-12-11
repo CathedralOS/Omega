@@ -1418,6 +1418,10 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::LowHalfU8x32
                 | PackedIntegerUnaryOperation::HighHalfU8x32
+                | PackedIntegerUnaryOperation::LowHalfI16x16
+                | PackedIntegerUnaryOperation::HighHalfI16x16
+                | PackedIntegerUnaryOperation::LowHalfI32x8
+                | PackedIntegerUnaryOperation::HighHalfI32x8
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
                 | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32

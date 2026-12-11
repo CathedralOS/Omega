@@ -357,6 +357,10 @@ pub const fn packed_primitive_features(
         | P::WidenHighInLanesU8x32ToI16x16
         | P::LowHalfU8x32
         | P::HighHalfU8x32
+        | P::LowHalfI16x16
+        | P::HighHalfI16x16
+        | P::LowHalfI32x8
+        | P::HighHalfI32x8
         | P::WrappingMulI16x16
         | P::MulHighI16x16
         | P::MulHighRoundScaleI16x16

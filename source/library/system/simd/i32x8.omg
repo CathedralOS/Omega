@@ -7,28 +7,22 @@ use simd/simd.omg;
 
 public machine low(
     input: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            input.values[0],
-            input.values[1],
-            input.values[2],
-            input.values[3]
-        ]
-    }
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [i32; 4];
+    asm { vextracti128_low_i32x8 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine high(
     input: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 4> {
-    |simd|::Lanes {
-        values: [
-            input.values[4],
-            input.values[5],
-            input.values[6],
-            input.values[7]
-        ]
-    }
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [i32; 4];
+    asm { vextracti128_high_i32x8 values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine from_halves(

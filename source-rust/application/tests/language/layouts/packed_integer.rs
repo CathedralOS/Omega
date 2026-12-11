@@ -7258,6 +7258,12 @@ public machine main() crashes? Trap terminates? {
     let whi: |simd|::Lanes<i16, 16> = |u8x32|::widen_high_in_lanes(@joined);
     let lane_lo: |simd|::Lanes<u8, 16> = |u8x32|::low_lane(@joined);
     let lane_hi: |simd|::Lanes<u8, 16> = |u8x32|::high_lane(@joined);
+    let u8_lo: |simd|::Lanes<u8, 16> = |u8x32|::low(@joined);
+    let u8_hi: |simd|::Lanes<u8, 16> = |u8x32|::high(@joined);
+    let i16_lo: |simd|::Lanes<i16, 8> = |i16x16|::low(@bpair);
+    let i16_hi: |simd|::Lanes<i16, 8> = |i16x16|::high(@bpair);
+    let i32_lo: |simd|::Lanes<i32, 4> = |i32x8|::low(@add32);
+    let i32_hi: |simd|::Lanes<i32, 4> = |i32x8|::high(@add32);
     let bytes8: [u8; 8] = [0u8, 1u8, 127u8, 128u8, 200u8, 255u8, 42u8, 13u8];
     let wide32_u8: |simd|::Lanes<i32, 8> = |i32x8|::widen_u8x8(@bytes8);
     let ublo: |simd|::Lanes<u8, 32> = |u8x32|::unpack_low_bytes_in_lanes(@ua, @ub);
@@ -7380,6 +7386,14 @@ public machine main() crashes? Trap terminates? {
         && whi.values[8] == 208i16 && whi.values[15] == 255i16
         && lane_lo.values[0] == 0u8 && lane_lo.values[15] == 15u8
         && lane_hi.values[0] == 200u8 && lane_hi.values[15] == 255u8
+        && u8_lo.values[0] == 0u8 && u8_lo.values[15] == 15u8
+        && u8_hi.values[0] == 200u8 && u8_hi.values[15] == 255u8
+        && i16_lo.values[0] == 1i16 && i16_lo.values[3] == -4i16
+        && i16_lo.values[7] == -4i16
+        && i16_hi.values[0] == 5i16 && i16_hi.values[3] == -32768i16
+        && i16_hi.values[7] == -32768i16
+        && i32_lo.values[0] == 125i32 && i32_lo.values[1] == -150i32
+        && i32_hi.values[0] == 1003i32 && i32_hi.values[3] == -32770i32
         && udlo32.values[0] == 100i32 && udlo32.values[1] == 25i32
         && udlo32.values[2] == -200i32 && udlo32.values[3] == 50i32
         && udlo32.values[4] == 1000i32 && udlo32.values[5] == 3i32

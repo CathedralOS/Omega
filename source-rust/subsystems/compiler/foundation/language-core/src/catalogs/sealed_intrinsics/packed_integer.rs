@@ -222,6 +222,10 @@ pub enum PackedIntegerPrimitive {
     WidenHighInLanesU8x32ToI16x16,
     LowHalfU8x32,
     HighHalfU8x32,
+    LowHalfI16x16,
+    HighHalfI16x16,
+    LowHalfI32x8,
+    HighHalfI32x8,
     CmpGeU16x8,
     CmpGtU16x8,
     SubHalvingU16x8,
@@ -333,7 +337,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 308] = [
+    pub const ALL: [Self; 312] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -553,6 +557,10 @@ impl PackedIntegerPrimitive {
         Self::WidenHighInLanesU8x32ToI16x16,
         Self::LowHalfU8x32,
         Self::HighHalfU8x32,
+        Self::LowHalfI16x16,
+        Self::HighHalfI16x16,
+        Self::LowHalfI32x8,
+        Self::HighHalfI32x8,
         Self::CmpGeU16x8,
         Self::CmpGtU16x8,
         Self::SubHalvingU16x8,
@@ -867,6 +875,10 @@ impl PackedIntegerPrimitive {
             Self::WidenHighInLanesU8x32ToI16x16 => "vpunpckhbw_zero_u8x32",
             Self::LowHalfU8x32 => "vextracti128_low_u8x32",
             Self::HighHalfU8x32 => "vextracti128_high_u8x32",
+            Self::LowHalfI16x16 => "vextracti128_low_i16x16",
+            Self::HighHalfI16x16 => "vextracti128_high_i16x16",
+            Self::LowHalfI32x8 => "vextracti128_low_i32x8",
+            Self::HighHalfI32x8 => "vextracti128_high_i32x8",
             Self::CmpGeU16x8 => "vpcmpgeuw",
             Self::CmpGtU16x8 => "vpcmpgtuw",
             Self::SubHalvingU16x8 => "vuhsubw",
@@ -1221,6 +1233,10 @@ impl PackedIntegerPrimitive {
             | Self::WidenHighInLanesU8x32ToI16x16
             | Self::LowHalfU8x32
             | Self::HighHalfU8x32
+            | Self::LowHalfI16x16
+            | Self::HighHalfI16x16
+            | Self::LowHalfI32x8
+            | Self::HighHalfI32x8
             | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
             | Self::ReduceAddU8x16
             | Self::ReduceMinU8x16

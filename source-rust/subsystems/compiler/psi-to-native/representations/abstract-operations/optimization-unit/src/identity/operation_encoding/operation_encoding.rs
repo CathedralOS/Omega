@@ -320,6 +320,10 @@ field!(
         semantic_vocabulary::PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => bytes.u8(74),
         semantic_vocabulary::PackedIntegerUnaryOperation::CastU64x2ToU8x16 => bytes.u8(76),
         semantic_vocabulary::PackedIntegerUnaryOperation::CastU8x16ToU64x2 => bytes.u8(77),
+        semantic_vocabulary::PackedIntegerUnaryOperation::LowHalfI16x16 => bytes.u8(78),
+        semantic_vocabulary::PackedIntegerUnaryOperation::HighHalfI16x16 => bytes.u8(79),
+        semantic_vocabulary::PackedIntegerUnaryOperation::LowHalfI32x8 => bytes.u8(80),
+        semantic_vocabulary::PackedIntegerUnaryOperation::HighHalfI32x8 => bytes.u8(81),
     }
     }
 );
