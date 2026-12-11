@@ -1,0 +1,137 @@
+use build_recheck.omg;
+use product_queries.omg;
+
+public trait BuildPlanningSourceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_build_recheck_eligibility_slot_and_settlement()
+    satisfies BuildPlanningSourceTests::run
+    crashes? Trap
+    terminates?
+{
+    let toolchain_only: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true }];
+    require_true(!|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, false, @toolchain_only[..], 1u64));
+    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK, false, @toolchain_only[..], 1u64));
+    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, true, @toolchain_only[..], 1u64));
+
+    let user_read: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: false }];
+    require_true(|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, false, @user_read[..], 1u64));
+
+    let join_waiting: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(|build_recheck|::RECHECK_SLOT_WAITING);
+    require_true(join_waiting.next_state == |build_recheck|::RECHECK_SLOT_SPENT && join_waiting.action == |build_recheck|::RECHECK_ACTION_RUN_INLINE);
+
+    let worker_after_inline: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_claim_for_worker(join_waiting.next_state);
+    require_true(worker_after_inline.action == |build_recheck|::RECHECK_ACTION_NONE);
+
+    let join_panic: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(|build_recheck|::RECHECK_SLOT_FINISHED_PANIC);
+    require_true(join_panic.next_state == |build_recheck|::RECHECK_SLOT_SPENT && join_panic.action == |build_recheck|::RECHECK_ACTION_RESUME_PANIC);
+
+    require_true(|build_recheck|::recheck_slot_drop(|build_recheck|::RECHECK_SLOT_WAITING) == |build_recheck|::RECHECK_SLOT_SPENT);
+    require_true(|build_recheck|::recheck_slot_drop(|build_recheck|::RECHECK_SLOT_RUNNING) == |build_recheck|::RECHECK_SLOT_RUNNING);
+
+    let settled_ok: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(
+        true,
+        42u64,
+        true,
+        42u64,
+        true,
+        |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
+    );
+    require_true(settled_ok.status == |build_recheck|::SETTLE_RECHECK_OK && settled_ok.next_subject_validation == |build_recheck|::SUBJECT_VALIDATION_CHECKED);
+
+    let wrong_product: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(
+        true,
+        42u64,
+        true,
+        99u64,
+        true,
+        |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
+    );
+    require_true(wrong_product.status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
+}
+
+public machine test_product_query_dependencies_and_frontiers()
+    satisfies BuildPlanningSourceTests::run
+    crashes? Trap
+    terminates?
+{
+    let requests: [|product_queries|::IssuedProductDependencySummary; 3] = [
+        |product_queries|::IssuedProductDependencySummary {
+            is_product_dependency: true,
+            has_explicit_alias: false,
+            explicit_alias_hash: 0u64
+        },
+        |product_queries|::IssuedProductDependencySummary {
+            is_product_dependency: false,
+            has_explicit_alias: false,
+            explicit_alias_hash: 0u64
+        },
+        |product_queries|::IssuedProductDependencySummary {
+            is_product_dependency: true,
+            has_explicit_alias: true,
+            explicit_alias_hash: 888u64
+        }
+    ];
+    let dependencies: [|product_queries|::SuppliedQueryDependencySummary; 2] = [
+        |product_queries|::SuppliedQueryDependencySummary {
+            root_package_identity: 100u64,
+            declared_package_name_hash: 500u64,
+            dependency_alias_hash: 500u64,
+            has_generated_handoff: false
+        },
+        |product_queries|::SuppliedQueryDependencySummary {
+            root_package_identity: 200u64,
+            declared_package_name_hash: 600u64,
+            dependency_alias_hash: 888u64,
+            has_generated_handoff: false
+        }
+    ];
+    mutable selected_packages: [u64; 2] = [0u64, 0u64];
+    let status: u8 = |product_queries|::validate_product_query_dependencies(@requests[..], 3u64, @dependencies[..], 2u64, @mutable selected_packages[..]);
+    require_true(status == |product_queries|::QUERY_DEPENDENCY_OK);
+    require_true(selected_packages[0u64] == 100u64 && selected_packages[1u64] == 200u64);
+
+    let missing_issued: u8 = |product_queries|::validate_product_query_dependencies(
+        @requests[..],
+        3u64,
+        @dependencies[..],
+        1u64,
+        @mutable selected_packages[..]
+    );
+    require_true(missing_issued == |product_queries|::QUERY_DEPENDENCY_MISSING_ISSUED);
+
+    let frontiers: [|product_queries|::QueryFrontierKey; 2] = [
+        |product_queries|::QueryFrontierKey { base_inputs_digest: 11u64, frontier_digest: 22u64 },
+        |product_queries|::QueryFrontierKey { base_inputs_digest: 33u64, frontier_digest: 44u64 }
+    ];
+    require_true(|product_queries|::find_matching_frontier_index(
+        @frontiers[..],
+        2u64,
+        |product_queries|::QueryFrontierKey { base_inputs_digest: 33u64, frontier_digest: 44u64 },
+        0u64
+    ) == 1u64);
+    require_true(|product_queries|::find_matching_frontier_index(
+        @frontiers[..],
+        2u64,
+        |product_queries|::QueryFrontierKey { base_inputs_digest: 33u64, frontier_digest: 99u64 },
+        0u64
+    ) == 2u64);
+}

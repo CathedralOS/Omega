@@ -1,0 +1,166 @@
+// Build recheck eligibility, slot state machine, and token-verified settlement.
+// Mirrors `source-rust/subsystems/compiler/build/planning/source/build_recheck.rs` 1:1.
+
+public const SUBJECT_VALIDATION_ENTRY_ONLY: u8 = 0u8;
+public const SUBJECT_VALIDATION_NEEDS_OWNER_CHECK: u8 = 1u8;
+public const SUBJECT_VALIDATION_CHECKED: u8 = 2u8;
+
+public const RECHECK_SLOT_WAITING: u8 = 0u8;
+public const RECHECK_SLOT_RUNNING: u8 = 1u8;
+public const RECHECK_SLOT_FINISHED_OK: u8 = 2u8;
+public const RECHECK_SLOT_FINISHED_PANIC: u8 = 3u8;
+public const RECHECK_SLOT_SPENT: u8 = 4u8;
+
+public const RECHECK_ACTION_NONE: u8 = 0u8;
+public const RECHECK_ACTION_RUN_INLINE: u8 = 1u8;
+public const RECHECK_ACTION_WAIT_WORKER: u8 = 2u8;
+public const RECHECK_ACTION_TAKE_RESULT: u8 = 3u8;
+public const RECHECK_ACTION_RESUME_PANIC: u8 = 4u8;
+
+public const SETTLE_RECHECK_OK: u8 = 0u8;
+public const SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT: u8 = 1u8;
+public const SETTLE_RECHECK_FAILED: u8 = 2u8;
+
+public data ConstantReadSummary [copy] {
+    has_declaration: bool;
+    origin_is_toolchain: bool;
+}
+
+public data RecheckSlotTransition [copy] {
+    next_state: u8;
+    action: u8;
+}
+
+public data SettleRecheckOutcome [copy] {
+    status: u8;
+    next_subject_validation: u8;
+}
+
+machine reads_any_non_toolchain_constant(
+    reads: @[ConstantReadSummary],
+    read_count: u64,
+    read_index: u64
+) -> bool
+    requires read_count <= reads.length
+    requires read_index <= read_count
+    terminates by read_count - read_index
+{
+    match read_index < read_count {
+        true -> {
+            let entry: ConstantReadSummary = reads[read_index];
+            match !entry.has_declaration || !entry.origin_is_toolchain {
+                true -> true,
+                false -> reads_any_non_toolchain_constant(reads, read_count, read_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine product_owes_build_recheck(
+    subject_validation: u8,
+    folded_under_providers: bool,
+    constant_reads: @[ConstantReadSummary],
+    read_count: u64
+) -> bool
+    requires read_count <= constant_reads.length
+{
+    match subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK || folded_under_providers {
+        true -> true,
+        false -> reads_any_non_toolchain_constant(constant_reads, read_count, 0u64)
+    }
+}
+
+public machine recheck_slot_claim_for_worker(
+    current_state: u8
+) -> RecheckSlotTransition {
+    match current_state == RECHECK_SLOT_WAITING {
+        true -> RecheckSlotTransition {
+                next_state: RECHECK_SLOT_RUNNING,
+                action: RECHECK_ACTION_RUN_INLINE
+            },
+        false -> RecheckSlotTransition { next_state: current_state, action: RECHECK_ACTION_NONE }
+    }
+}
+
+public machine recheck_slot_join(
+    current_state: u8
+) -> RecheckSlotTransition {
+    match current_state == RECHECK_SLOT_WAITING {
+        true -> RecheckSlotTransition {
+                next_state: RECHECK_SLOT_SPENT,
+                action: RECHECK_ACTION_RUN_INLINE
+            },
+        false ->
+            match current_state == RECHECK_SLOT_RUNNING {
+                true -> RecheckSlotTransition {
+                        next_state: RECHECK_SLOT_RUNNING,
+                        action: RECHECK_ACTION_WAIT_WORKER
+                    },
+                false ->
+                    match current_state == RECHECK_SLOT_FINISHED_OK {
+                        true -> RecheckSlotTransition {
+                                next_state: RECHECK_SLOT_SPENT,
+                                action: RECHECK_ACTION_TAKE_RESULT
+                            },
+                        false ->
+                            match current_state == RECHECK_SLOT_FINISHED_PANIC {
+                                true -> RecheckSlotTransition {
+                                        next_state: RECHECK_SLOT_SPENT,
+                                        action: RECHECK_ACTION_RESUME_PANIC
+                                    },
+                                false -> RecheckSlotTransition { next_state: RECHECK_SLOT_SPENT, action: RECHECK_ACTION_NONE }
+                            }
+                    }
+            }
+    }
+}
+
+public machine recheck_slot_drop(
+    current_state: u8
+) -> u8 {
+    match current_state == RECHECK_SLOT_WAITING {
+        true -> RECHECK_SLOT_SPENT,
+        false -> current_state
+    }
+}
+
+public machine settle_product_recheck(
+    has_owed_token: bool,
+    owed_product_token: u64,
+    has_checked_result: bool,
+    checked_product_token: u64,
+    checked_succeeded: bool,
+    current_subject_validation: u8
+) -> SettleRecheckOutcome {
+    match !has_owed_token {
+        true -> SettleRecheckOutcome {
+                status: SETTLE_RECHECK_OK,
+                next_subject_validation: current_subject_validation
+            },
+        false ->
+            match !has_checked_result || owed_product_token != checked_product_token {
+                true -> SettleRecheckOutcome {
+                        status: SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT,
+                        next_subject_validation: current_subject_validation
+                    },
+                false ->
+                    match !checked_succeeded {
+                        true -> SettleRecheckOutcome {
+                                status: SETTLE_RECHECK_FAILED,
+                                next_subject_validation: current_subject_validation
+                            },
+                        false -> {
+                            let next_validation: u8 = match current_subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK {
+                                true -> SUBJECT_VALIDATION_CHECKED,
+                                false -> current_subject_validation
+                            };
+                            SettleRecheckOutcome {
+                                status: SETTLE_RECHECK_OK,
+                                next_subject_validation: next_validation
+                            }
+                        }
+                    }
+            }
+    }
+}

@@ -1,0 +1,163 @@
+// Build planning Product query dependency binding and frontier reuse.
+// Mirrors `source-rust/subsystems/compiler/build/planning/source/product_queries.rs` 1:1.
+
+public const QUERY_DEPENDENCY_OK: u8 = 0u8;
+public const QUERY_DEPENDENCY_UNREGISTERED: u8 = 1u8;
+public const QUERY_DEPENDENCY_MISMATCHED_ALIAS_OR_GENERATED: u8 = 2u8;
+public const QUERY_DEPENDENCY_MISSING_ISSUED: u8 = 3u8;
+
+public data IssuedProductDependencySummary [copy] {
+    is_product_dependency: bool;
+    has_explicit_alias: bool;
+    explicit_alias_hash: u64;
+}
+
+public data SuppliedQueryDependencySummary [copy] {
+    root_package_identity: u64;
+    declared_package_name_hash: u64;
+    dependency_alias_hash: u64;
+    has_generated_handoff: bool;
+}
+
+public data QueryFrontierKey [copy] {
+    base_inputs_digest: u64;
+    frontier_digest: u64;
+}
+
+public data QueryInputFrontierBinding [copy] {
+    inputs_digest: u64;
+    frontier_index: u64;
+}
+
+machine find_next_product_request(
+    requests: @[IssuedProductDependencySummary],
+    request_count: u64,
+    request_index: u64
+) -> u64
+    requires request_count <= requests.length
+    requires request_index <= request_count
+    ensures result <= request_count
+    terminates by request_count - request_index
+{
+    match request_index < request_count {
+        true ->
+            match requests[request_index].is_product_dependency {
+                true -> request_index,
+                false -> find_next_product_request(requests, request_count, request_index + 1u64)
+            },
+        false -> request_count
+    }
+}
+
+machine validate_query_dependencies_step(
+    requests: @[IssuedProductDependencySummary],
+    request_count: u64,
+    request_cursor: u64,
+    dependencies: @[SuppliedQueryDependencySummary],
+    dependency_count: u64,
+    dependency_index: u64,
+    selected_packages_out: @mutable [u64]
+) -> u8
+    requires request_count <= requests.length
+    requires request_cursor <= request_count
+    requires dependency_count <= dependencies.length
+    requires dependency_index <= dependency_count
+    requires dependency_count <= selected_packages_out.length
+    terminates by dependency_count - dependency_index
+{
+    match dependency_index < dependency_count {
+        true -> {
+            let found_request_index: u64 = find_next_product_request(requests, request_count, request_cursor);
+            match found_request_index < request_count {
+                false -> QUERY_DEPENDENCY_UNREGISTERED,
+                true -> {
+                    let issued: IssuedProductDependencySummary = requests[found_request_index];
+                    let supplied: SuppliedQueryDependencySummary = dependencies[dependency_index];
+                    let expected_alias_hash: u64 = match issued.has_explicit_alias {
+                        true -> issued.explicit_alias_hash,
+                        false -> supplied.declared_package_name_hash
+                    };
+                    match expected_alias_hash != supplied.dependency_alias_hash || supplied.has_generated_handoff {
+                        true -> QUERY_DEPENDENCY_MISMATCHED_ALIAS_OR_GENERATED,
+                        false -> {
+                            selected_packages_out[dependency_index] = supplied.root_package_identity;
+                            validate_query_dependencies_step(
+                                requests,
+                                request_count,
+                                found_request_index + 1u64,
+                                dependencies,
+                                dependency_count,
+                                dependency_index + 1u64,
+                                selected_packages_out
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let extra_request_index: u64 = find_next_product_request(requests, request_count, request_cursor);
+            match extra_request_index < request_count {
+                true -> QUERY_DEPENDENCY_MISSING_ISSUED,
+                false -> QUERY_DEPENDENCY_OK
+            }
+        }
+    }
+}
+
+public machine validate_product_query_dependencies(
+    requests: @[IssuedProductDependencySummary],
+    request_count: u64,
+    dependencies: @[SuppliedQueryDependencySummary],
+    dependency_count: u64,
+    selected_packages_out: @mutable [u64]
+) -> u8
+    requires request_count <= requests.length
+    requires dependency_count <= dependencies.length
+    requires dependency_count <= selected_packages_out.length
+{
+    validate_query_dependencies_step(requests, request_count, 0u64, dependencies, dependency_count, 0u64, selected_packages_out)
+}
+
+public machine find_query_input_frontier(
+    bindings: @[QueryInputFrontierBinding],
+    binding_count: u64,
+    target_inputs_digest: u64,
+    binding_index: u64
+) -> u64
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index
+{
+    match binding_index < binding_count {
+        true ->
+            match bindings[binding_index].inputs_digest == target_inputs_digest {
+                true -> bindings[binding_index].frontier_index,
+                false -> find_query_input_frontier(bindings, binding_count, target_inputs_digest, binding_index + 1u64)
+            },
+        false -> binding_count
+    }
+}
+
+public machine find_matching_frontier_index(
+    frontiers: @[QueryFrontierKey],
+    frontier_count: u64,
+    target_key: QueryFrontierKey,
+    frontier_index: u64
+) -> u64
+    requires frontier_count <= frontiers.length
+    requires frontier_index <= frontier_count
+    ensures result <= frontier_count
+    terminates by frontier_count - frontier_index
+{
+    match frontier_index < frontier_count {
+        true -> {
+            let entry: QueryFrontierKey = frontiers[frontier_index];
+            match entry.base_inputs_digest == target_key.base_inputs_digest && entry.frontier_digest == target_key.frontier_digest {
+                true -> frontier_index,
+                false -> find_matching_frontier_index(frontiers, frontier_count, target_key, frontier_index + 1u64)
+            }
+        },
+        false -> frontier_count
+    }
+}
