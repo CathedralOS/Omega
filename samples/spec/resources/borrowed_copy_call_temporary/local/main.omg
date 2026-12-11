@@ -1,0 +1,32 @@
+// Expected exit: 0
+data Cell [copy] {
+    code: u64;
+}
+
+machine make_cell(
+) -> Cell {
+    Cell { code: 29 }
+}
+machine read(
+    cell: @Cell
+) -> u64 {
+    cell.code
+}
+
+machine main()
+    crashes? Trap
+{
+    let constructed: u64 = read(@Cell { code: 7 });
+    let returned: u64 = read(@make_cell());
+    transition constructed == 7 && returned == 29 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

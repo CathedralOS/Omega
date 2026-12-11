@@ -542,7 +542,7 @@ public machine retire_expression_locals(
         let cleanup: u64 = |psi|::type_cleanup_decl(prog, place.type_id);
         let need_cleanup: bool = place.kind == |psi|::PLACE_LOCAL && place.name_len > 0 && ir.place_consumed[pid] == 0 && cleanup > 0 && cleanup != ir.decl_id;
         let ok: bool = match need_cleanup {
-            true -> emit_cleanup(src, prog, pid, place.type_id, cleanup, pos, ir),
+            true -> retire_owned_place(src, prog, pid, place.type_id, cleanup, pos, ir),
             _ -> true
         };
         transition ok {
@@ -552,7 +552,7 @@ public machine retire_expression_locals(
     }
 }
 
-machine emit_cleanup(
+machine retire_owned_place(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     pid: u64,
@@ -565,12 +565,26 @@ machine emit_cleanup(
     terminates?
 {
     let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, ty, pid, |psi|::FIELD_WHOLE, 0, pos, ir);
-    let arg: u64 = match value > 0 {
-        true -> |psi|::push_call_arg(ir, value, pos),
-        _ -> 0
+    let ok: bool = match {
+        value == 0 -> false,
+        cleanup == 0 -> true,
+        _ -> {
+            let arg: u64 = |psi|::push_call_arg(ir, value, pos);
+            arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir) && |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_CALL,
+                    type_id: |psi|::TY_UNIT,
+                    arg0: cleanup,
+                    arg1: arg,
+                    imm: 1,
+                    src_tok: pos,
+                    ..
+                },
+                pos
+            ) > 0
+        }
     };
-    let ok: bool = arg > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cleanup, arg, 0, pos, ir)
-        && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, arg0: cleanup, arg1: arg, imm: 1, src_tok: pos,.. }, pos) > 0;
     match ok {
         true -> {
             ir.place_consumed[pid] = 1;
@@ -615,8 +629,8 @@ public machine borrow_call_temporary(
     let tail: u16 = |lcor|::tok_kind(ts, path.next_tok);
     let end_argument: bool = tail == |lex|::TOK_COMMA || tail == |lex|::TOK_RPAREN;
     transition value.val_id > 0 && ir.erased_mode == 0 && path.ok && path.owner_did == did && path.type_id == pointee && direct && end_argument
-            && (!dot || value.type_id == carrier) && |psi|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && cleanup > 0 && cleanup != ir.decl_id
-            && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 {
+            && (!dot || value.type_id == carrier) && |psi|::is_data_type(carrier) && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
+            && ((cleanup > 0 && cleanup != ir.decl_id) || (cleanup == 0 && prog.decls[did].copy_kind == |arena|::COPY_COPY)) {
         true -> materialize(src, prog, value, path, dot, did, pos, ir),
         _ -> |lcor|::err_expr_d(ir, 125, pos)
     }
@@ -716,7 +730,7 @@ machine retire_call_temporaries(
                 true -> {
                     let ty: u16 = ir.places[owner].type_id;
                     let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
-                    scalar_result && cleanup > 0 && ir.place_consumed[owner] == 0 && emit_cleanup(src, prog, owner, ty, cleanup, pos, ir)
+                    scalar_result && ir.place_consumed[owner] == 0 && retire_owned_place(src, prog, owner, ty, cleanup, pos, ir)
                 },
                 _ -> true
             };

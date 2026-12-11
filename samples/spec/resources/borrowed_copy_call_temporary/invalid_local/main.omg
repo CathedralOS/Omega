@@ -1,0 +1,21 @@
+data Cell [copy] {
+    code: u64;
+}
+
+machine make_cell(
+) -> Cell {
+    Cell { code: 29 }
+}
+machine identity<'view>(
+    cell: @'view Cell
+) -> @'view Cell {
+    cell
+}
+
+machine escape<'view>(
+) -> @'view Cell {
+    identity(@make_cell())
+}
+
+machine main() {
+}
