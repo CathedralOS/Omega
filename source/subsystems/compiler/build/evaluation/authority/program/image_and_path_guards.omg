@@ -200,7 +200,6 @@ public machine require_windows_pe_image(
 public machine validate_safe_relative_path(
     raw: @[u8]
 ) -> u8
-    terminates?
     reaches none
 {
     match raw.length == 0u64 {

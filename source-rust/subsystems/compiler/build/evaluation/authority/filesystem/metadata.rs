@@ -282,7 +282,7 @@ impl CanonicalFilesystemMetadataIndex {
             _ => return Err(CanonicalFilesystemMetadataIndexError::MissingRootDirectory),
         }
         let mut last_verified_parent: Option<&[u8]> = None;
-        for (path, _) in canonical_rows.iter().skip(1) {
+        for (row_index, (path, _)) in canonical_rows.iter().enumerate().skip(1) {
             let Some(separator) = path.iter().rposition(|byte| *byte == b'/') else {
                 // Top-level entries have root `""` as parent, already verified as Directory above.
                 continue;
@@ -291,7 +291,7 @@ impl CanonicalFilesystemMetadataIndex {
             if last_verified_parent == Some(parent) {
                 continue;
             }
-            match canonical_rows
+            match canonical_rows[..row_index]
                 .binary_search_by(|(existing, _)| existing.as_slice().cmp(parent))
                 .ok()
                 .map(|slot| canonical_rows[slot].1)
@@ -324,6 +324,18 @@ impl CanonicalFilesystemMetadataIndex {
 
     pub const fn source_content_commitment(&self) -> &[u8; 32] {
         &self.source_content_commitment
+    }
+
+    pub const fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn row_entries(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&[u8], CanonicalFilesystemMetadataRowKind)> + '_ {
+        self.rows
+            .iter()
+            .map(|(relative_path, kind)| (relative_path.as_slice(), *kind))
     }
 
     pub fn rows(&self) -> impl ExactSizeIterator<Item = CanonicalFilesystemMetadataRow> + '_ {

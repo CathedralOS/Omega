@@ -65,9 +65,7 @@ public const OP_ERRNO: u16 = 50;
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> scan(a, b, 0),
         _ -> false
@@ -76,16 +74,16 @@ public machine bytes_eq(
     machine scan(
         x: @[u8],
         y: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires x.length == y.length
-        requires i <= x.length
-        terminates?
+        requires byte_index <= x.length
+        terminates by x.length - byte_index
     {
-        transition i < x.length {
+        transition byte_index < x.length {
             true ->
-                match x[i] == y[i] {
-                    true -> scan(x, y, i + 1),
+                match x[byte_index] == y[byte_index] {
+                    true -> scan(x, y, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -95,9 +93,7 @@ public machine bytes_eq(
 
 public machine operation_result_kind(
     op_tag: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     match op_tag {
         4u16 -> RESULT_I64,
         5u16 -> RESULT_I64,
@@ -117,9 +113,7 @@ public machine operation_result_kind(
 
 public machine operation_from_canonical_name(
     name: @[u8]
-) -> u16
-    terminates?
-{
+) -> u16 {
     match name.length {
         4 -> match_len4(name),
         5 -> match_len5(name),
@@ -145,9 +139,7 @@ public machine operation_from_canonical_name(
 
     machine match_len4(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 4] = "open";
         let o2: [u8; 4] = "read";
         let o3: [u8; 4] = "seek";
@@ -172,9 +164,7 @@ public machine operation_from_canonical_name(
 
     machine match_len5(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 5] = "write";
         let o2: [u8; 5] = "close";
         let o3: [u8; 5] = "errno";
@@ -194,9 +184,7 @@ public machine operation_from_canonical_name(
 
     machine match_len6(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 6] = "create";
         let o2: [u8; 6] = "remove";
         let o3: [u8; 6] = "rename";
@@ -216,9 +204,7 @@ public machine operation_from_canonical_name(
 
     machine match_len7(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 7] = "read_at";
         let o2: [u8; 7] = "open_at";
         let o3: [u8; 7] = "symlink";
@@ -243,9 +229,7 @@ public machine operation_from_canonical_name(
 
     machine match_len8(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 8] = "write_at";
         let o2: [u8; 8] = "read_dir";
         match bytes_eq(s, @o1[..]) {
@@ -260,9 +244,7 @@ public machine operation_from_canonical_name(
 
     machine match_len9(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 9] = "unlink_at";
         let o2: [u8; 9] = "hard_link";
         let o3: [u8; 9] = "read_link";
@@ -302,9 +284,7 @@ public machine operation_from_canonical_name(
 
     machine match_len10(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 10] = "create_dir";
         let o2: [u8; 10] = "remove_dir";
         let o3: [u8; 10] = "find_first";
@@ -329,9 +309,7 @@ public machine operation_from_canonical_name(
 
     machine match_len11(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 11] = "open_create";
         let o2: [u8; 11] = "unlock_file";
         let o3: [u8; 11] = "remove_name";
@@ -351,9 +329,7 @@ public machine operation_from_canonical_name(
 
     machine match_len12(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 12] = "canonicalize";
         let o2: [u8; 12] = "close_handle";
         let o3: [u8; 12] = "lock_file_ex";
@@ -378,9 +354,7 @@ public machine operation_from_canonical_name(
 
     machine match_len13(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 13] = "get_osfhandle";
         let o2: [u8; 13] = "set_file_time";
         let o3: [u8; 13] = "read_metadata";
@@ -400,9 +374,7 @@ public machine operation_from_canonical_name(
 
     machine match_len14(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 14] = "get_last_error";
         let o2: [u8; 14] = "set_file_times";
         match bytes_eq(s, @o1[..]) {
@@ -417,9 +389,7 @@ public machine operation_from_canonical_name(
 
     machine match_len15(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 15] = "create_dir_name";
         let o2: [u8; 15] = "set_permissions";
         let o3: [u8; 15] = "remove_dir_name";
@@ -439,9 +409,7 @@ public machine operation_from_canonical_name(
 
     machine match_len16(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 16] = "create_hard_link";
         let o2: [u8; 16] = "open_path_handle";
         match bytes_eq(s, @o1[..]) {
@@ -456,9 +424,7 @@ public machine operation_from_canonical_name(
 
     machine match_len17(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 17] = "change_file_owner";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CHANGE_FILE_OWNER,
@@ -468,9 +434,7 @@ public machine operation_from_canonical_name(
 
     machine match_len18(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 18] = "read_file_metadata";
         match bytes_eq(s, @o1[..]) {
             true -> OP_READ_FILE_METADATA,
@@ -480,9 +444,7 @@ public machine operation_from_canonical_name(
 
     machine match_len20(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 20] = "set_file_permissions";
         match bytes_eq(s, @o1[..]) {
             true -> OP_SET_FILE_PERMISSIONS,
@@ -492,9 +454,7 @@ public machine operation_from_canonical_name(
 
     machine match_len21(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 21] = "read_symlink_metadata";
         match bytes_eq(s, @o1[..]) {
             true -> OP_READ_SYMLINK_METADATA,
@@ -504,9 +464,7 @@ public machine operation_from_canonical_name(
 
     machine match_len22(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 22] = "change_owner_no_follow";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CHANGE_OWNER_NO_FOLLOW,
@@ -516,9 +474,7 @@ public machine operation_from_canonical_name(
 
     machine match_len25(
         s: @[u8]
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         let o1: [u8; 25] = "final_path_name_by_handle";
         match bytes_eq(s, @o1[..]) {
             true -> OP_FINAL_PATH_NAME_BY_HANDLE,
@@ -532,9 +488,7 @@ public machine push_framed(
     out: @mutable [u8],
     pos: u64,
     bytes: @[u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
     match w1.ok {
         true -> |cb|::write_bytes(out, w1.next_pos, bytes),
