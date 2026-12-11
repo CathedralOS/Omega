@@ -175,16 +175,16 @@ machine sort_packages_inner(
 machine sort_packages_loop(
     pkgs: @mutable [ResolvedPackageEntry; 16],
     i: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires i <= 16u64
+    terminates by 16u64 - i
 {
-    transition (rem > 0u64 && i < count && i < 16u64) {
+    transition (i < count && i < 16u64) {
         true -> {
             let key: ResolvedPackageEntry = pkgs[i];
             let _: u64 = sort_packages_inner(pkgs, i, key);
-            sort_packages_loop(pkgs, i + 1u64, count, rem - 1u64)
+            sort_packages_loop(pkgs, i + 1u64, count)
         },
         false -> {
             0u64
@@ -232,16 +232,16 @@ machine sort_deps_inner(
 machine sort_deps_loop(
     deps: @mutable [ResolvedDepRequestEntry; 16],
     i: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires i <= 16u64
+    terminates by 16u64 - i
 {
-    transition (rem > 0u64 && i < count && i < 16u64) {
+    transition (i < count && i < 16u64) {
         true -> {
             let key: ResolvedDepRequestEntry = deps[i];
             let _: u64 = sort_deps_inner(deps, i, key);
-            sort_deps_loop(deps, i + 1u64, count, rem - 1u64)
+            sort_deps_loop(deps, i + 1u64, count)
         },
         false -> {
             0u64
@@ -255,12 +255,12 @@ machine project_custody_loop(
     projs_out: @mutable [u64; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     hash_acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let cur: ResolvedPackageEntry = pkgs[idx];
             let tag_mix: u64 = (cur.custody_tag & 0xFFFFu64) * 31u64;
@@ -276,14 +276,14 @@ machine project_custody_loop(
                         false -> {
                             navs_out[idx] = cur.nav_kind;
                             projs_out[idx] = cur.dep_projection_count;
-                            project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, rem - 1u64, next_h)
+                            project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
                         }
                     }
                 },
                 false -> {
                     navs_out[idx] = cur.nav_kind;
                     projs_out[idx] = cur.dep_projection_count;
-                    project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, rem - 1u64, next_h)
+                    project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
                 }
             }
         },
@@ -297,12 +297,12 @@ machine check_deps_loop(
     deps: @[ResolvedDepRequestEntry; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     hash_acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let cur: ResolvedDepRequestEntry = deps[idx];
             let r_mix: u64 = (cur.requester_key_id & 0xFFFFu64) * 17u64;
@@ -318,12 +318,12 @@ machine check_deps_loop(
                             0u64
                         },
                         false -> {
-                            check_deps_loop(deps, idx + 1u64, count, rem - 1u64, next_h)
+                            check_deps_loop(deps, idx + 1u64, count, next_h)
                         }
                     }
                 },
                 false -> {
-                    check_deps_loop(deps, idx + 1u64, count, rem - 1u64, next_h)
+                    check_deps_loop(deps, idx + 1u64, count, next_h)
                 }
             }
         },
@@ -382,7 +382,7 @@ machine maybe_sort_packages(
 ) -> u64 {
     transition (pkg_count > 1u64) {
         true -> {
-            let _: u64 = sort_packages_loop(pkgs, 1u64, pkg_count, 16u64);
+            let _: u64 = sort_packages_loop(pkgs, 1u64, pkg_count);
             1u64
         },
         false -> {
@@ -397,7 +397,7 @@ machine maybe_sort_deps(
 ) -> u64 {
     transition (dep_count > 1u64) {
         true -> {
-            let _: u64 = sort_deps_loop(deps, 1u64, dep_count, 16u64);
+            let _: u64 = sort_deps_loop(deps, 1u64, dep_count);
             1u64
         },
         false -> {
@@ -458,14 +458,14 @@ public machine assemble_resolved_subject(
                 },
                 false -> {
                     let pkg_sorts: u64 = maybe_sort_packages(pkgs, pkg_count);
-                    let pkg_hash: u64 = project_custody_loop(pkgs, navs_out, projs_out, 0u64, pkg_count, 16u64, 1u64);
+                    let pkg_hash: u64 = project_custody_loop(pkgs, navs_out, projs_out, 0u64, pkg_count, 1u64);
                     transition (pkg_hash == 0u64) {
                         true -> {
                             make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, pkg_count, 0u64, pkg_sorts, 0u64)
                         },
                         false -> {
                             let dep_sorts: u64 = maybe_sort_deps(deps, dep_count);
-                            let dep_hash: u64 = check_deps_loop(deps, 0u64, dep_count, 16u64, 1u64);
+                            let dep_hash: u64 = check_deps_loop(deps, 0u64, dep_count, 1u64);
                             transition (dep_hash == 0u64) {
                                 true -> {
                                     make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, pkg_count, 0u64, pkg_sorts, dep_sorts)
