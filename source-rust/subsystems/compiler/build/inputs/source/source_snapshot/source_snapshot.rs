@@ -29,7 +29,6 @@ use build_consent::filesystem_authority::{
     CanonicalFilesystemMetadataRowKind, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT,
 };
 use file_read::{hash_canonical_source_file, read_canonical_source_file};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -79,7 +78,9 @@ pub(crate) fn retained_scoped_source_input(
         Vec::with_capacity(complete.retained_entries().size_hint().0 + 1);
     available.push((&[], &root));
     available.extend(complete.retained_entries());
-    available.sort_by_key(|(path, _)| *path);
+    if !available.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        available.sort_by_key(|(path, _)| *path);
+    }
     let selected = build_consent::source_acquisition::selection::select_source_members(
         request,
         (
@@ -127,14 +128,20 @@ pub(crate) fn retained_scoped_source_input(
 fn retained_entries_input(
     entries: impl IntoIterator<Item = Result<(Vec<u8>, CapturedSourceEntry), String>>,
 ) -> Result<CapturedBuildSourceInput, String> {
-    let mut rows = BTreeMap::from([(
+    let entries = entries.into_iter();
+    let capacity_hint = entries
+        .size_hint()
+        .0
+        .min(CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT);
+    let mut rows = Vec::with_capacity(capacity_hint.saturating_add(1));
+    rows.push((
         Vec::new(),
         CapturedSourceMetadataRow {
             kind: CanonicalFilesystemMetadataRowKind::Directory,
             content_digest: None,
         },
-    )]);
-    let mut retained = Vec::new();
+    ));
+    let mut retained = Vec::with_capacity(capacity_hint);
     let mut aggregate_path_bytes = 0usize;
     let mut aggregate_content_bytes = 0u64;
     for entry in entries {
@@ -182,22 +189,20 @@ fn retained_entries_input(
             kind,
             content_digest: entry.content_digest(),
         };
-        if rows.insert(relative_path.clone(), row).is_some() {
-            return Err(format!(
-                "source snapshot contains duplicate path: {relative_path:?}"
-            ));
-        }
+        rows.push((relative_path.clone(), row));
         retained.push((relative_path, entry));
     }
-    CapturedBuildSourceInput::from_capture_rows(finish_capture_index(rows)?, retained).map_err(
-        |diagnostics| {
-            diagnostics
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ")
-        },
+    CapturedBuildSourceInput::from_capture_rows(
+        finish_capture_index(rows, "source snapshot contains duplicate path")?,
+        retained,
     )
+    .map_err(|diagnostics| {
+        diagnostics
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
 }
 
 pub(crate) fn capture_relative_path_bytes(path: &Path) -> Result<Vec<u8>, String> {
@@ -302,7 +307,7 @@ fn capture_rows<T>(
     ) -> Result<(CapturedSourceMetadataRow, T), String>,
 ) -> Result<(CanonicalFilesystemMetadataIndex, Vec<(Vec<u8>, T)>), String> {
     let mut stack = vec![(canonical_root, Vec::<u8>::new())];
-    let mut rows = BTreeMap::<Vec<u8>, CapturedSourceMetadataRow>::new();
+    let mut rows = Vec::<(Vec<u8>, CapturedSourceMetadataRow)>::new();
     let mut retained = Vec::<(Vec<u8>, T)>::new();
     let mut aggregate_path_bytes = 0usize;
     let mut aggregate_content_bytes = 0u64;
@@ -322,13 +327,16 @@ fn capture_rows<T>(
             enqueue_capture_children(
                 &path,
                 &relative_path,
-                &rows,
+                rows.len(),
                 &mut stack,
                 &mut aggregate_path_bytes,
             )?;
         }
     }
-    Ok((finish_capture_index(rows)?, retained))
+    Ok((
+        finish_capture_index(rows, "source directory scan found duplicate path")?,
+        retained,
+    ))
 }
 
 fn capture_scoped_rows<T>(
@@ -386,8 +394,8 @@ fn capture_scoped_rows<T>(
         },
         |reason| reason.to_string(),
     )?;
-    let mut rows = BTreeMap::new();
-    let mut retained = Vec::new();
+    let mut rows = Vec::with_capacity(selected.len());
+    let mut retained = Vec::with_capacity(selected.len());
     let mut aggregate_content_bytes = 0u64;
     for (relative_path, physical) in selected {
         let path = join_capture_path(&canonical_root, &relative_path)?;
@@ -401,7 +409,10 @@ fn capture_scoped_rows<T>(
             &mut row_for,
         )?;
     }
-    Ok((finish_capture_index(rows)?, retained))
+    Ok((
+        finish_capture_index(rows, "source directory scan found duplicate path")?,
+        retained,
+    ))
 }
 
 fn admit_capture_row<T>(
@@ -409,7 +420,7 @@ fn admit_capture_row<T>(
     relative_path: &[u8],
     physical: &std::fs::Metadata,
     aggregate_content_bytes: &mut u64,
-    rows: &mut BTreeMap<Vec<u8>, CapturedSourceMetadataRow>,
+    rows: &mut Vec<(Vec<u8>, CapturedSourceMetadataRow)>,
     retained: &mut Vec<(Vec<u8>, T)>,
     row_for: &mut impl FnMut(
         &Path,
@@ -423,11 +434,7 @@ fn admit_capture_row<T>(
         ));
     }
     let (captured, entry) = row_for(path, physical, aggregate_content_bytes)?;
-    if rows.insert(relative_path.to_vec(), captured).is_some() {
-        return Err(format!(
-            "source directory scan found duplicate path: {relative_path:?}"
-        ));
-    }
+    rows.push((relative_path.to_vec(), captured));
     if !relative_path.is_empty() {
         retained.push((relative_path.to_vec(), entry));
     }
@@ -437,7 +444,7 @@ fn admit_capture_row<T>(
 fn enqueue_capture_children(
     path: &Path,
     relative_path: &[u8],
-    rows: &BTreeMap<Vec<u8>, CapturedSourceMetadataRow>,
+    row_count: usize,
     stack: &mut Vec<(PathBuf, Vec<u8>)>,
     aggregate_path_bytes: &mut usize,
 ) -> Result<(), String> {
@@ -448,7 +455,7 @@ fn enqueue_capture_children(
         let child = child.map_err(|error| {
             format!("could not enumerate canonical Source metadata entry: {error}")
         })?;
-        crate::source::canonical_fs::check_metadata_row_ceiling(rows.len(), stack.len())?;
+        crate::source::canonical_fs::check_metadata_row_ceiling(row_count, stack.len())?;
         let name = os_str_bytes(&child.file_name())?;
         let mut child_relative = relative_path.to_vec();
         if !child_relative.is_empty() {
@@ -492,9 +499,24 @@ fn join_capture_path(root: &Path, relative_path: &[u8]) -> Result<PathBuf, Strin
     Ok(path)
 }
 
+fn canonicalize_capture_rows(
+    mut rows: Vec<(Vec<u8>, CapturedSourceMetadataRow)>,
+    duplicate_label: &str,
+) -> Result<Vec<(Vec<u8>, CapturedSourceMetadataRow)>, String> {
+    if !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+        if let Some(duplicate) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!("{duplicate_label}: {:?}", duplicate[0].0));
+        }
+    }
+    Ok(rows)
+}
+
 fn finish_capture_index(
-    rows: BTreeMap<Vec<u8>, CapturedSourceMetadataRow>,
+    rows: Vec<(Vec<u8>, CapturedSourceMetadataRow)>,
+    duplicate_label: &str,
 ) -> Result<CanonicalFilesystemMetadataIndex, String> {
+    let rows = canonicalize_capture_rows(rows, duplicate_label)?;
     let commitment = canonical_build_source_content_commitment(&rows)?;
     CanonicalFilesystemMetadataIndex::version_1(
         commitment,
@@ -620,7 +642,7 @@ fn charge_canonical_source_content(total: &mut u64, amount: u64) -> Result<(), S
 }
 
 fn canonical_build_source_content_commitment(
-    rows: &BTreeMap<Vec<u8>, CapturedSourceMetadataRow>,
+    rows: &[(Vec<u8>, CapturedSourceMetadataRow)],
 ) -> Result<[u8; 32], String> {
     let mut digest =
         crate::digest_encoder::DomainDigestEncoder::new(CANONICAL_BUILD_SOURCE_CONTENT_DOMAIN);
@@ -672,4 +694,106 @@ fn os_str_from_bytes(bytes: &[u8]) -> Result<std::ffi::OsString, String> {
     std::str::from_utf8(bytes)
         .map(std::ffi::OsString::from)
         .map_err(|_| "physical Source path is not portable UTF-8".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir_row() -> CapturedSourceMetadataRow {
+        CapturedSourceMetadataRow {
+            kind: CanonicalFilesystemMetadataRowKind::Directory,
+            content_digest: None,
+        }
+    }
+
+    #[test]
+    fn canonicalize_capture_rows_preserves_sorted_and_sorts_unsorted() {
+        let sorted = canonicalize_capture_rows(
+            vec![
+                (Vec::new(), dir_row()),
+                (b"a.omg".to_vec(), dir_row()),
+                (b"dir".to_vec(), dir_row()),
+                (b"dir/b.omg".to_vec(), dir_row()),
+            ],
+            "source snapshot contains duplicate path",
+        )
+        .expect("sorted rows must canonicalize cleanly");
+        let sorted_paths: Vec<&[u8]> = sorted.iter().map(|(p, _)| p.as_slice()).collect();
+        assert_eq!(
+            sorted_paths,
+            vec![
+                b"".as_slice(),
+                b"a.omg".as_slice(),
+                b"dir".as_slice(),
+                b"dir/b.omg".as_slice(),
+            ]
+        );
+
+        let unsorted = canonicalize_capture_rows(
+            vec![
+                (b"dir/b.omg".to_vec(), dir_row()),
+                (b"a.omg".to_vec(), dir_row()),
+                (Vec::new(), dir_row()),
+                (b"dir".to_vec(), dir_row()),
+            ],
+            "source directory scan found duplicate path",
+        )
+        .expect("unsorted rows must sort into canonical byte order");
+        let unsorted_paths: Vec<&[u8]> = unsorted.iter().map(|(p, _)| p.as_slice()).collect();
+        assert_eq!(unsorted_paths, sorted_paths);
+    }
+
+    #[test]
+    fn canonicalize_capture_rows_rejects_duplicate_paths_with_exact_label() {
+        let error = canonicalize_capture_rows(
+            vec![
+                (b"dir/b.omg".to_vec(), dir_row()),
+                (Vec::new(), dir_row()),
+                (b"dir/b.omg".to_vec(), dir_row()),
+            ],
+            "source snapshot contains duplicate path",
+        )
+        .expect_err("duplicate paths must be rejected");
+        assert!(
+            error.starts_with("source snapshot contains duplicate path:"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn retained_entries_input_produces_identical_commitment_regardless_of_input_order() {
+        let file_a = CapturedSourceEntry::file(b"alpha".to_vec(), false);
+        let file_b = CapturedSourceEntry::file(b"beta".to_vec(), true);
+        let ordered = retained_entries_input([
+            Ok((b"a.omg".to_vec(), file_a.clone())),
+            Ok((b"dir".to_vec(), CapturedSourceEntry::Directory)),
+            Ok((b"dir/b.omg".to_vec(), file_b.clone())),
+        ])
+        .expect("ordered entries");
+        let shuffled = retained_entries_input([
+            Ok((b"dir/b.omg".to_vec(), file_b)),
+            Ok((b"a.omg".to_vec(), file_a)),
+            Ok((b"dir".to_vec(), CapturedSourceEntry::Directory)),
+        ])
+        .expect("shuffled entries");
+        assert_eq!(
+            ordered.canonical_source_metadata(),
+            shuffled.canonical_source_metadata()
+        );
+    }
+
+    #[test]
+    fn retained_entries_input_rejects_duplicate_paths() {
+        let file = CapturedSourceEntry::file(b"same".to_vec(), false);
+        let error = retained_entries_input([
+            Ok((b"a.omg".to_vec(), file.clone())),
+            Ok((b"a.omg".to_vec(), file)),
+        ])
+        .expect_err("duplicate retained paths must fail");
+        assert!(
+            error.starts_with("source snapshot contains duplicate path:"),
+            "unexpected error: {error}"
+        );
+    }
 }
