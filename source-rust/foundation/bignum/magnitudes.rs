@@ -13,7 +13,63 @@ pub(super) fn cmp_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Orderin
     Ordering::Equal
 }
 
+pub(super) fn cmp_shifted_magnitudes(
+    left_limbs: &[u64],
+    right_limbs: &[u64],
+    right_shift_bits: usize,
+) -> Ordering {
+    if right_limbs.is_empty() {
+        return if left_limbs.is_empty() {
+            Ordering::Equal
+        } else {
+            Ordering::Greater
+        };
+    }
+    if left_limbs.is_empty() {
+        return Ordering::Less;
+    }
+    let left_bits = (left_limbs.len() - 1) * 64
+        + (64 - left_limbs[left_limbs.len() - 1].leading_zeros() as usize);
+    let right_base_bits = (right_limbs.len() - 1) * 64
+        + (64 - right_limbs[right_limbs.len() - 1].leading_zeros() as usize);
+    let Some(right_bits) = right_base_bits.checked_add(right_shift_bits) else {
+        return Ordering::Less;
+    };
+    if left_bits != right_bits {
+        return left_bits.cmp(&right_bits);
+    }
+    let word_shift = right_shift_bits / 64;
+    let bit_shift = right_shift_bits % 64;
+    for index in (0..left_limbs.len()).rev() {
+        let right_limb = if index < word_shift {
+            0
+        } else {
+            let source_index = index - word_shift;
+            let low = right_limbs
+                .get(source_index)
+                .map_or(0, |&limb| limb << bit_shift);
+            let high = if bit_shift != 0 && source_index > 0 {
+                right_limbs
+                    .get(source_index - 1)
+                    .map_or(0, |&limb| limb >> (64 - bit_shift))
+            } else {
+                0
+            };
+            low | high
+        };
+        match left_limbs[index].cmp(&right_limb) {
+            Ordering::Equal => continue,
+            unequal => return unequal,
+        }
+    }
+    Ordering::Equal
+}
+
 pub(super) fn add_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64> {
+    if let ([left], [right]) = (left_limbs, right_limbs) {
+        let (sum, overflow) = left.overflowing_add(*right);
+        return if overflow { vec![sum, 1] } else { vec![sum] };
+    }
     let (longer_limbs, shorter_limbs) = if left_limbs.len() >= right_limbs.len() {
         (left_limbs, right_limbs)
     } else {
@@ -84,6 +140,16 @@ pub(super) fn sub_magnitudes(original_limbs: &[u64], subtracted_limbs: &[u64]) -
 pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64> {
     if left_limbs.is_empty() || right_limbs.is_empty() {
         return Vec::new();
+    }
+    if let ([left], [right]) = (left_limbs, right_limbs) {
+        let product = u128::from(*left) * u128::from(*right);
+        let low = product as u64;
+        let high = (product >> 64) as u64;
+        return if high == 0 {
+            vec![low]
+        } else {
+            vec![low, high]
+        };
     }
     let (outer_limbs, inner_limbs) = if left_limbs.len() <= right_limbs.len() {
         (left_limbs, right_limbs)

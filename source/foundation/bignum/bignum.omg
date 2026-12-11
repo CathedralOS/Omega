@@ -72,9 +72,7 @@ data Mul64Pair [copy] {
 machine u64_wrap_add(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
     let sw: u64 in |numeric_policy|::Wrapping = aw + bw;
@@ -84,9 +82,7 @@ machine u64_wrap_add(
 machine u64_wrap_sub(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
     let dw: u64 in |numeric_policy|::Wrapping = aw - bw;
@@ -98,7 +94,6 @@ machine u64_wrap_shl(
     s: u64
 ) -> u64
     requires s < 64
-    terminates?
 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let rw: u64 in |numeric_policy|::Wrapping = aw << (s as u8);
@@ -109,9 +104,7 @@ machine u64_wrap_shl(
 machine u64_mul_wide(
     a: u64,
     b: u64
-) -> Mul64Pair
-    terminates?
-{
+) -> Mul64Pair {
     let a_lo: u64 = a & 4294967295u64;
     let a_hi: u64 = a >> 32;
     let b_lo: u64 = b & 4294967295u64;
@@ -134,7 +127,6 @@ machine clz64(
     x: u64
 ) -> u64
     ensures result <= 64
-    terminates?
 {
     transition x == 0 {
         true -> 64,
@@ -196,9 +188,7 @@ machine clz64(
 // --- BigInt constructors & predicates ---
 
 public machine bi_zero(
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     BigInt {
         limbs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         len: 0,
@@ -209,9 +199,7 @@ public machine bi_zero(
 }
 
 public machine bi_overflow(
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     BigInt {
         limbs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         len: 0,
@@ -223,9 +211,7 @@ public machine bi_overflow(
 
 public machine bi_from_u64(
     v: u64
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = bi_zero();
     match v != 0 {
         true -> {
@@ -239,17 +225,13 @@ public machine bi_from_u64(
 }
 
 public machine bi_one(
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     bi_from_u64(1)
 }
 
 public machine bi_from_i64(
     v: i64
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition v < 0 {
         true -> mk_neg(v),
         _ -> bi_from_u64(v as u64)
@@ -258,7 +240,6 @@ public machine bi_from_i64(
         v: i64
     ) -> BigInt
         requires v < 0
-        terminates?
     {
         let mag: u64 = match v == -9223372036854775808i64 {
             true -> 9223372036854775808u64,
@@ -284,9 +265,7 @@ public data I128Parts [copy] {
 public machine bi_from_u128_parts(
     lo: u64,
     hi: u64
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = bi_zero();
     match hi != 0 {
         true -> {
@@ -313,9 +292,7 @@ public machine bi_from_u128_parts(
 public machine bi_from_canonical_words(
     negative: bool,
     words: @[u64]
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition words.length == 0 {
         true ->
             match negative {
@@ -330,7 +307,6 @@ public machine bi_from_canonical_words(
         words: @[u64]
     ) -> BigInt
         requires words.length >= 1
-        terminates?
     {
         transition words.length > 16 {
             true -> bi_overflow(),
@@ -343,7 +319,6 @@ public machine bi_from_canonical_words(
         words: @[u64]
     ) -> BigInt
         requires words.length >= 1 && words.length <= 16
-        terminates?
     {
         let top_idx: u64 = words.length - 1;
         transition words[top_idx] == 0 {
@@ -357,7 +332,6 @@ public machine bi_from_canonical_words(
         words: @[u64]
     ) -> BigInt
         requires words.length >= 1 && words.length <= 16
-        terminates?
     {
         mutable r: BigInt = bi_zero();
         copy_words(words, @mutable r, 0);
@@ -391,9 +365,7 @@ public machine bi_from_canonical_words(
 public machine bi_to_u128_parts(
     a: BigInt,
     out: @mutable U128Parts
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.overflow == 0 && a.neg == 0 && a.len <= 2 {
         true -> {
             let lo: u64 = match a.len >= 1 {
@@ -417,9 +389,7 @@ public machine bi_to_u128_parts(
 public machine bi_to_i128_parts(
     a: BigInt,
     out: @mutable I128Parts
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.overflow == 0 && a.len <= 2 {
         true -> convert(a, out),
         _ -> {
@@ -431,9 +401,7 @@ public machine bi_to_i128_parts(
     machine convert(
         a: BigInt,
         out: @mutable I128Parts
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let lo: u64 = match a.len >= 1 {
             true -> a.limbs[0],
             _ -> 0
@@ -461,9 +429,7 @@ public machine bi_to_i128_parts(
 
 public machine bi_normalize(
     a: @mutable BigInt
-)
-    terminates?
-{
+) {
     let start: u64 = a.len as u64;
     let capped: u64 = match start <= 16 {
         true -> start,
@@ -485,7 +451,7 @@ public machine bi_normalize(
     ) -> u64
         requires n <= 16
         ensures result <= 16
-        terminates?
+        terminates by n + n + 1
     {
         transition n == 0 {
             true -> 0,
@@ -498,7 +464,7 @@ public machine bi_normalize(
     ) -> u64
         requires n >= 1, n <= 16
         ensures result <= 16
-        terminates?
+        terminates by n + n
     {
         transition a.limbs[n - 1] != 0 {
             true -> n,
@@ -509,33 +475,25 @@ public machine bi_normalize(
 
 public machine bi_is_zero(
     a: BigInt
-) -> bool
-    terminates?
-{
+) -> bool {
     a.overflow == 0 && a.len == 0
 }
 
 public machine bi_is_one(
     a: BigInt
-) -> bool
-    terminates?
-{
+) -> bool {
     a.overflow == 0 && a.neg == 0 && a.len == 1 && a.limbs[0] == 1
 }
 
 public machine bi_is_neg(
     a: BigInt
-) -> bool
-    terminates?
-{
+) -> bool {
     a.overflow == 0 && a.len > 0 && a.neg != 0
 }
 
 public machine bi_negate(
     a: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = a;
     match r.len > 0 && r.overflow == 0 {
         true -> {
@@ -552,9 +510,7 @@ public machine bi_negate(
 
 public machine bi_abs(
     a: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = a;
     r.neg = 0;
     r
@@ -562,9 +518,7 @@ public machine bi_abs(
 
 public machine bi_bit_length(
     a: BigInt
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = a.len as u64;
     transition a.overflow == 0 && n >= 1 && n <= 16 {
         true -> calc(a, n),
@@ -575,7 +529,6 @@ public machine bi_bit_length(
         n: u64
     ) -> u64
         requires n >= 1, n <= 16
-        terminates?
     {
         let top: u64 = a.limbs[n - 1];
         let lz: u64 = clz64(top);
@@ -587,9 +540,7 @@ public machine bi_bit_length(
 public machine bi_to_u64(
     a: BigInt,
     out: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.overflow == 0 && a.neg == 0 && a.len <= 1 {
         true -> {
             $out = match a.len == 1 {
@@ -608,9 +559,7 @@ public machine bi_to_u64(
 public machine bi_to_i64(
     a: BigInt,
     out: @mutable i64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.overflow == 0 && a.len <= 1 {
         true -> convert(a, out),
         _ -> {
@@ -621,9 +570,7 @@ public machine bi_to_i64(
     machine convert(
         a: BigInt,
         out: @mutable i64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition a.len == 0 {
             true -> {
                 $out = 0;
@@ -636,9 +583,7 @@ public machine bi_to_i64(
         neg: bool,
         limb: u64,
         out: @mutable i64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition neg {
             true ->
                 match limb < 9223372036854775808u64 {
@@ -678,9 +623,7 @@ public machine bi_to_i64(
 public machine bi_cmp_mag(
     a: BigInt,
     b: BigInt
-) -> u8
-    terminates?
-{
+) -> u8 {
     let la: u64 = a.len as u64;
     let lb: u64 = b.len as u64;
     transition la < lb {
@@ -692,9 +635,7 @@ public machine bi_cmp_mag(
         b: BigInt,
         la: u64,
         lb: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition la > lb {
             true -> CMP_GT,
             _ -> check_limbs(a, b, la)
@@ -704,9 +645,7 @@ public machine bi_cmp_mag(
         a: BigInt,
         b: BigInt,
         n: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition n <= 16 {
             true -> walk(a, b, n),
             _ -> CMP_EQ
@@ -718,7 +657,7 @@ public machine bi_cmp_mag(
         n: u64
     ) -> u8
         requires n <= 16
-        terminates?
+        terminates by n + n + n
     {
         transition n == 0 {
             true -> CMP_EQ,
@@ -731,7 +670,7 @@ public machine bi_cmp_mag(
         idx: u64
     ) -> u8
         requires idx < 16
-        terminates?
+        terminates by idx + idx + idx + 2
     {
         let va: u64 = a.limbs[idx];
         let vb: u64 = b.limbs[idx];
@@ -748,7 +687,7 @@ public machine bi_cmp_mag(
         vb: u64
     ) -> u8
         requires idx < 16
-        terminates?
+        terminates by idx + idx + idx + 1
     {
         transition va > vb {
             true -> CMP_GT,
@@ -760,9 +699,7 @@ public machine bi_cmp_mag(
 public machine bi_cmp(
     a: BigInt,
     b: BigInt
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition a.overflow != 0 || b.overflow != 0 {
         true -> CMP_UNORDERED,
         _ -> cmp_signs(a, b)
@@ -770,9 +707,7 @@ public machine bi_cmp(
     machine cmp_signs(
         a: BigInt,
         b: BigInt
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let an: bool = a.len > 0 && a.neg != 0;
         let bn: bool = b.len > 0 && b.neg != 0;
         transition an && !bn {
@@ -785,9 +720,7 @@ public machine bi_cmp(
         b: BigInt,
         an: bool,
         bn: bool
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition !an && bn {
             true -> CMP_GT,
             _ -> cmp_same(a, b, an)
@@ -797,9 +730,7 @@ public machine bi_cmp(
         a: BigInt,
         b: BigInt,
         both_neg: bool
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let m: u8 = bi_cmp_mag(a, b);
         transition both_neg {
             true -> flip(m),
@@ -808,9 +739,7 @@ public machine bi_cmp(
     }
     machine flip(
         m: u8
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition m {
             0 -> CMP_GT,
             2 -> CMP_LT,
@@ -822,9 +751,7 @@ public machine bi_cmp(
 public machine bi_eq(
     a: BigInt,
     b: BigInt
-) -> bool
-    terminates?
-{
+) -> bool {
     bi_cmp(a, b) == CMP_EQ
 }
 
@@ -833,9 +760,7 @@ public machine bi_eq(
 machine bi_add_mag(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = bi_zero();
     let la: u64 = match (a.len as u64) <= 16 {
         true -> a.len as u64,
@@ -872,7 +797,6 @@ machine bi_add_mag(
         c: u64
     )
         requires idx < 16
-        terminates?
     {
         r.limbs[idx] = c;
         r.len = (idx + 1) as u16;
@@ -886,7 +810,7 @@ machine bi_add_mag(
         carry: u64
     ) -> u64
         requires lim <= 16, i <= lim
-        terminates?
+        terminates by 2 * (lim - i) + 1
     {
         transition i < lim {
             true -> step(a, b, r, i, lim, carry),
@@ -902,7 +826,7 @@ machine bi_add_mag(
         carry: u64
     ) -> u64
         requires lim <= 16, i < lim
-        terminates?
+        terminates by 2 * (lim - i)
     {
         let va: u64 = match i < (a.len as u64) {
             true -> a.limbs[i],
@@ -933,9 +857,7 @@ machine bi_add_mag(
 machine bi_sub_mag(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     mutable r: BigInt = bi_zero();
     let la: u64 = match (a.len as u64) <= 16 {
         true -> a.len as u64,
@@ -955,7 +877,7 @@ machine bi_sub_mag(
         borrow: u64
     )
         requires lim <= 16, i <= lim
-        terminates?
+        terminates by 2 * (lim - i) + 1
     {
         transition i < lim {
             true -> step(a, b, r, i, lim, borrow),
@@ -972,7 +894,7 @@ machine bi_sub_mag(
         borrow: u64
     )
         requires lim <= 16, i < lim
-        terminates?
+        terminates by 2 * (lim - i)
     {
         let va: u64 = a.limbs[i];
         let vb: u64 = match i < (b.len as u64) {
@@ -1001,9 +923,7 @@ machine bi_sub_mag(
 public machine bi_add(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition a.overflow != 0 || b.overflow != 0 {
         true -> bi_overflow(),
         _ -> dispatch(a, b)
@@ -1011,9 +931,7 @@ public machine bi_add(
     machine dispatch(
         a: BigInt,
         b: BigInt
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         transition a.neg == b.neg {
             true -> {
                 mutable r: BigInt = bi_add_mag(a, b);
@@ -1032,9 +950,7 @@ public machine bi_add(
     machine diff(
         a: BigInt,
         b: BigInt
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         let c: u8 = bi_cmp_mag(a, b);
         transition c {
             1 -> bi_zero(),
@@ -1067,18 +983,14 @@ public machine bi_add(
 public machine bi_sub(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     bi_add(a, bi_negate(b))
 }
 
 public machine bi_mul(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition a.overflow != 0 || b.overflow != 0 {
         true -> bi_overflow(),
         _ -> check_zero(a, b)
@@ -1086,9 +998,7 @@ public machine bi_mul(
     machine check_zero(
         a: BigInt,
         b: BigInt
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         transition a.len == 0 || b.len == 0 {
             true -> bi_zero(),
             _ -> mul_body(a, b)
@@ -1097,9 +1007,7 @@ public machine bi_mul(
     machine mul_body(
         a: BigInt,
         b: BigInt
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         mutable r: BigInt = bi_zero();
         let la: u64 = match (a.len as u64) <= 16 {
             true -> a.len as u64,
@@ -1138,7 +1046,7 @@ public machine bi_mul(
         lb: u64
     ) -> bool
         requires la <= 16, lb <= 16, i <= la
-        terminates?
+        terminates by 2 * (la - i) + 1
     {
         transition i < la {
             true -> step_i(a, b, r, i, la, lb),
@@ -1154,7 +1062,7 @@ public machine bi_mul(
         lb: u64
     ) -> bool
         requires la <= 16, lb <= 16, i < la
-        terminates?
+        terminates by 2 * (la - i)
     {
         let ov1: bool = inner(a.limbs[i], b, r, i, 0, lb, 0);
         transition ov1 {
@@ -1172,7 +1080,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires i < 16, lb <= 16, j <= lb
-        terminates?
+        terminates by 3 * (lb - j) + 2
     {
         transition j < lb {
             true -> step_j(ai, b, r, i, j, lb, carry),
@@ -1183,12 +1091,15 @@ public machine bi_mul(
         r: @mutable BigInt,
         pos: u64,
         carry: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition carry == 0 {
             true -> false,
-            _ -> add_c(r, pos, carry)
+            _ -> {
+                transition pos < 16 {
+                    true -> add_c(r, pos, carry),
+                    _ -> true
+                }
+            }
         }
     }
     machine add_c(
@@ -1196,7 +1107,8 @@ public machine bi_mul(
         pos: u64,
         carry: u64
     ) -> bool
-        terminates?
+        requires pos <= 16
+        terminates by 2 * (16 - pos) + 1
     {
         transition pos < 16 {
             true -> do_add_c(r, pos, carry),
@@ -1209,7 +1121,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires pos < 16
-        terminates?
+        terminates by 2 * (16 - pos)
     {
         let cur: u64 = r.limbs[pos];
         let s: u64 = u64_wrap_add(cur, carry);
@@ -1229,7 +1141,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires i < 16, lb <= 16, j < lb
-        terminates?
+        terminates by 3 * (lb - j) + 1
     {
         let prod: Mul64Pair = u64_mul_wide(ai, b.limbs[j]);
         let pos: u64 = i + j;
@@ -1251,7 +1163,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires i < 16, lb <= 16, j < lb, pos < 16
-        terminates?
+        terminates by 3 * (lb - j)
     {
         let cur: u64 = r.limbs[pos];
         let s1: u64 = u64_wrap_add(cur, plo);
@@ -1277,9 +1189,7 @@ public machine bi_mul(
 public machine bi_shl_bits(
     a: BigInt,
     bits: u64
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition a.overflow != 0 {
         true -> bi_overflow(),
         _ -> check_z(a, bits)
@@ -1287,9 +1197,7 @@ public machine bi_shl_bits(
     machine check_z(
         a: BigInt,
         bits: u64
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         transition a.len == 0 || bits == 0 {
             true -> a,
             _ -> check_range(a, bits)
@@ -1298,9 +1206,7 @@ public machine bi_shl_bits(
     machine check_range(
         a: BigInt,
         bits: u64
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         let bl0: u64 = bi_bit_length(a);
         let bl: u64 = match bl0 <= 1024 {
             true -> bl0,
@@ -1316,7 +1222,6 @@ public machine bi_shl_bits(
         bits: u64
     ) -> BigInt
         requires bits <= 1024
-        terminates?
     {
         mutable r: BigInt = bi_zero();
         let ws: u64 = bits / 64;
@@ -1356,7 +1261,6 @@ public machine bi_shl_bits(
         c: u64
     )
         requires idx < 16
-        terminates?
     {
         r.limbs[idx] = c;
     }
@@ -1370,7 +1274,7 @@ public machine bi_shl_bits(
         carry: u64
     ) -> u64
         requires la <= 16, i <= la, ws <= 16, bs < 64
-        terminates?
+        terminates by 2 * (la - i) + 1
     {
         transition i < la {
             true -> step(a, r, i, la, ws, bs, carry),
@@ -1387,7 +1291,7 @@ public machine bi_shl_bits(
         carry: u64
     ) -> u64
         requires la <= 16, i < la, ws <= 16, bs < 64
-        terminates?
+        terminates by 2 * (la - i)
     {
         let limb: u64 = a.limbs[i];
         let dst: u64 = i + ws;
@@ -1413,7 +1317,6 @@ public machine bi_shl_bits(
         bs: u64
     ) -> u64
         requires bs >= 1, bs < 64
-        terminates?
     {
         limb >>((64 - bs) as u8)
     }
@@ -1422,9 +1325,7 @@ public machine bi_shl_bits(
 public machine bi_shr_bits_mag(
     a: BigInt,
     bits: u64
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition a.overflow != 0 {
         true -> bi_overflow(),
         _ -> check_z(a, bits)
@@ -1432,9 +1333,7 @@ public machine bi_shr_bits_mag(
     machine check_z(
         a: BigInt,
         bits: u64
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         transition a.len == 0 || bits == 0 {
             true -> bi_abs(a),
             _ -> do_shr(a, bits)
@@ -1443,9 +1342,7 @@ public machine bi_shr_bits_mag(
     machine do_shr(
         a: BigInt,
         bits: u64
-    ) -> BigInt
-        terminates?
-    {
+    ) -> BigInt {
         let ws: u64 = bits / 64;
         let bs: u64 = bits % 64;
         let la: u64 = match (a.len as u64) <= 16 {
@@ -1464,7 +1361,6 @@ public machine bi_shr_bits_mag(
         la: u64
     ) -> BigInt
         requires la <= 16, ws < la, bs < 64
-        terminates?
     {
         mutable r: BigInt = bi_zero();
         let cnt: u64 = la - ws;
@@ -1483,7 +1379,7 @@ public machine bi_shr_bits_mag(
         la: u64
     )
         requires la <= 16, cnt <= 16, ws < 16, i <= cnt, ws + cnt == la, bs < 64
-        terminates?
+        terminates by 2 * (cnt - i) + 1
     {
         transition i < cnt {
             true -> step(a, r, i, cnt, ws, bs, la),
@@ -1501,7 +1397,7 @@ public machine bi_shr_bits_mag(
         la: u64
     )
         requires la <= 16, cnt <= 16, ws < 16, i < cnt, ws + cnt == la, bs < 64
-        terminates?
+        terminates by 2 * (cnt - i)
     {
         let src: u64 = i + ws;
         let lo: u64 = match src < 16 {
@@ -1523,7 +1419,6 @@ public machine bi_shr_bits_mag(
         bs: u64
     ) -> u64
         requires src < 16, bs < 64
-        terminates?
     {
         a.limbs[src] >>(bs as u8)
     }
@@ -1533,7 +1428,6 @@ public machine bi_shr_bits_mag(
         bs: u64
     ) -> u64
         requires idx < 16, bs >= 1, bs < 64
-        terminates?
     {
         u64_wrap_shl(a.limbs[idx], 64 - bs)
     }
@@ -1546,7 +1440,6 @@ machine bi_get_bit(
     bit: u64
 ) -> u64
     requires bit < 1024
-    terminates?
 {
     let w: u64 = bit / 64;
     let b: u64 = bit % 64;
@@ -1560,7 +1453,6 @@ machine bi_get_bit(
         b: u64
     ) -> u64
         requires w < 16, b < 64
-        terminates?
     {
         (a.limbs[w] >>(b as u8)) & 1
     }
@@ -1571,7 +1463,6 @@ machine bi_set_bit(
     bit: u64
 )
     requires bit < 1024
-    terminates?
 {
     let w: u64 = bit / 64;
     let b: u64 = bit % 64;
@@ -1589,9 +1480,7 @@ machine bi_set_bit(
 public machine bi_div_rem(
     a: BigInt,
     b: BigInt
-) -> BigDivRem
-    terminates?
-{
+) -> BigDivRem {
     transition a.overflow != 0 || b.overflow != 0 || b.len == 0 {
         true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
         _ -> check_single(a, b)
@@ -1599,9 +1488,7 @@ public machine bi_div_rem(
     machine check_single(
         a: BigInt,
         b: BigInt
-    ) -> BigDivRem
-        terminates?
-    {
+    ) -> BigDivRem {
         transition a.len <= 1 && b.len == 1 && b.limbs[0] != 0 {
             true -> {
                 let av: u64 = match a.len == 1 {
@@ -1633,9 +1520,7 @@ public machine bi_div_rem(
     machine check_mag(
         a: BigInt,
         b: BigInt
-    ) -> BigDivRem
-        terminates?
-    {
+    ) -> BigDivRem {
         let c: u8 = bi_cmp_mag(a, b);
         transition c == CMP_LT {
             true -> BigDivRem { q: bi_zero(), r: a, ok: true },
@@ -1645,9 +1530,7 @@ public machine bi_div_rem(
     machine run_div(
         a: BigInt,
         b: BigInt
-    ) -> BigDivRem
-        terminates?
-    {
+    ) -> BigDivRem {
         let abs_a: BigInt = bi_abs(a);
         let abs_b: BigInt = bi_abs(b);
         let bits: u64 = bi_bit_length(abs_a);
@@ -1684,7 +1567,7 @@ public machine bi_div_rem(
         bit: u64
     )
         requires bit < 1024
-        terminates?
+        terminates by bit
     {
         let shifted: BigInt = bi_shl_bits($rem, 1);
         $rem = shifted;
@@ -1722,9 +1605,7 @@ public machine bi_div_rem(
 public machine bi_gcd(
     a: BigInt,
     b: BigInt
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     let aa: BigInt = bi_abs(a);
     let bb: BigInt = bi_abs(b);
     step(aa, bb, 0)
@@ -1732,7 +1613,7 @@ public machine bi_gcd(
         x: u64,
         y: u64
     ) -> u64
-        terminates?
+        terminates by y
     {
         transition y == 0 {
             true -> x,
@@ -1744,7 +1625,8 @@ public machine bi_gcd(
         y: BigInt,
         guard: u64
     ) -> BigInt
-        terminates?
+        requires guard <= 2048
+        terminates by 3 * (2048 - guard) + 2
     {
         transition y.len == 0 || guard >= 2048 {
             true -> x,
@@ -1757,7 +1639,7 @@ public machine bi_gcd(
         guard: u64
     ) -> BigInt
         requires guard < 2048
-        terminates?
+        terminates by 3 * (2048 - guard) + 1
     {
         transition x.len == 1 && y.len == 1 {
             true -> bi_from_u64(gcd_u64(x.limbs[0], y.limbs[0])),
@@ -1770,7 +1652,7 @@ public machine bi_gcd(
         guard: u64
     ) -> BigInt
         requires guard < 2048
-        terminates?
+        terminates by 3 * (2048 - guard)
     {
         let dr: BigDivRem = bi_div_rem(x, y);
         transition dr.ok {
@@ -1783,9 +1665,7 @@ public machine bi_gcd(
 // --- BigRational (276 B, gcd-reduced, preserves -0.0) ---
 
 public machine br_invalid(
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     BigRational {
         num: bi_zero(),
         den: bi_zero(),
@@ -1797,9 +1677,7 @@ public machine br_invalid(
 
 public machine br_signed_zero(
     neg: bool
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     BigRational {
         num: bi_zero(),
         den: bi_one(),
@@ -1813,17 +1691,13 @@ public machine br_signed_zero(
 }
 
 public machine br_zero(
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     br_signed_zero(false)
 }
 
 public machine br_from_bigint(
     n: BigInt
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition n.overflow != 0 {
         true -> br_invalid(),
         _ -> BigRational { num: n, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
@@ -1832,18 +1706,14 @@ public machine br_from_bigint(
 
 public machine br_from_i64(
     v: i64
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     br_from_bigint(bi_from_i64(v))
 }
 
 public machine br_new(
     num: BigInt,
     den: BigInt
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition num.overflow != 0 || den.overflow != 0 || den.len == 0 {
         true -> br_invalid(),
         _ -> reduce(num, den)
@@ -1851,9 +1721,7 @@ public machine br_new(
     machine reduce(
         num: BigInt,
         den: BigInt
-    ) -> BigRational
-        terminates?
-    {
+    ) -> BigRational {
         transition num.len == 0 {
             true -> br_zero(),
             _ -> norm_sign(num, den)
@@ -1862,9 +1730,7 @@ public machine br_new(
     machine norm_sign(
         num: BigInt,
         den: BigInt
-    ) -> BigRational
-        terminates?
-    {
+    ) -> BigRational {
         let n2: BigInt = match den.neg != 0 {
             true -> bi_negate(num),
             _ -> num
@@ -1878,9 +1744,7 @@ public machine br_new(
     machine reduce_gcd(
         n2: BigInt,
         d2: BigInt
-    ) -> BigRational
-        terminates?
-    {
+    ) -> BigRational {
         let g: BigInt = bi_gcd(n2, d2);
         transition bi_is_one(g) {
             true -> BigRational { num: n2, den: d2, neg_zero: 0, valid: 1, _pad: 0 },
@@ -1898,34 +1762,26 @@ public machine br_new(
 
 public machine br_is_zero(
     r: BigRational
-) -> bool
-    terminates?
-{
+) -> bool {
     r.valid != 0 && r.num.len == 0
 }
 
 public machine br_is_neg(
     r: BigRational
-) -> bool
-    terminates?
-{
+) -> bool {
     r.valid != 0 && (bi_is_neg(r.num) || (r.num.len == 0 && r.neg_zero != 0))
 }
 
 public machine br_is_integer(
     r: BigRational
-) -> bool
-    terminates?
-{
+) -> bool {
     r.valid != 0 && bi_is_one(r.den)
 }
 
 public machine br_to_integer_exact(
     r: BigRational,
     out: @mutable BigInt
-) -> bool
-    terminates?
-{
+) -> bool {
     transition br_is_integer(r) {
         true -> {
             $out = r.num;
@@ -1940,9 +1796,7 @@ public machine br_to_integer_exact(
 
 public machine br_truncate_to_integer(
     r: BigRational
-) -> BigInt
-    terminates?
-{
+) -> BigInt {
     transition r.valid == 0 {
         true -> bi_overflow(),
         _ -> {
@@ -1957,9 +1811,7 @@ public machine br_truncate_to_integer(
 
 public machine br_negate(
     r: BigRational
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition r.valid == 0 {
         true -> br_invalid(),
         _ -> {
@@ -1980,9 +1832,7 @@ public machine br_negate(
 public machine br_cmp(
     a: BigRational,
     b: BigRational
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition a.valid == 0 || b.valid == 0 {
         true -> CMP_UNORDERED,
         _ ->
@@ -2000,18 +1850,14 @@ public machine br_cmp(
 public machine br_eq(
     a: BigRational,
     b: BigRational
-) -> bool
-    terminates?
-{
+) -> bool {
     br_cmp(a, b) == CMP_EQ
 }
 
 public machine br_add(
     a: BigRational,
     b: BigRational
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition a.valid == 0 || b.valid == 0 {
         true -> br_invalid(),
         _ ->
@@ -2043,18 +1889,14 @@ public machine br_add(
 public machine br_sub(
     a: BigRational,
     b: BigRational
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     br_add(a, br_negate(b))
 }
 
 public machine br_mul(
     a: BigRational,
     b: BigRational
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition a.valid == 0 || b.valid == 0 {
         true -> br_invalid(),
         _ -> {
@@ -2077,9 +1919,7 @@ public machine br_mul(
 public machine br_div(
     a: BigRational,
     b: BigRational
-) -> BigRational
-    terminates?
-{
+) -> BigRational {
     transition a.valid == 0 || b.valid == 0 || b.num.len == 0 {
         true -> br_invalid(),
         _ -> {
@@ -2099,9 +1939,7 @@ public machine br_div(
 machine rounding_overflows_to_inf(
     negative: bool,
     rounding: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition rounding {
         0 -> true,
         1 -> false,
@@ -2116,9 +1954,7 @@ machine rounded_scaled_quotient(
     bin_shift: i64,
     negative: bool,
     rounding: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let s_num: BigInt = match bin_shift >= 0 {
         true -> bi_shl_bits(num, bin_shift as u64),
         _ -> num
@@ -2151,7 +1987,6 @@ machine br_floor_log2(
     den: BigInt
 ) -> i64
     ensures result >= -2048, result <= 2048
-    terminates?
 {
     let nb0: u64 = bi_bit_length(num);
     let db0: u64 = bi_bit_length(den);
@@ -2191,7 +2026,6 @@ machine br_to_ieee_bits(
     rounding: u8
 ) -> u64
     requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63
-    terminates?
 {
     let sign_shift: u64 = exp_bits + frac_bits;
     let neg: bool = br_is_neg(r);
@@ -2212,7 +2046,6 @@ machine br_to_ieee_bits(
         sign: u64
     ) -> u64
         requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-        terminates?
     {
         transition r.num.len == 0 {
             true -> sign,
@@ -2228,7 +2061,6 @@ machine br_to_ieee_bits(
         sign: u64
     ) -> u64
         requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-        terminates?
     {
         let bias_u: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
         let bias: i64 = (
@@ -2259,7 +2091,6 @@ machine br_to_ieee_bits(
         sign: u64
     ) -> u64
         requires frac_bits >= 1, frac_bits <= 52
-        terminates?
     {
         let min_norm: u64 = 1u64 << (frac_bits as u8);
         transition sig == 0 {
@@ -2284,7 +2115,6 @@ machine br_to_ieee_bits(
         sign: u64
     ) -> u64
         requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp0 >= -2048, exp0 <= 2048, bias >= 0, bias <= 1023
-        terminates?
     {
         let carry_bit: u64 = 1u64 << ((frac_bits + 1) as u8);
         let sig: u64 = match sig0 == carry_bit {
@@ -2327,35 +2157,27 @@ machine br_to_ieee_bits(
 public machine br_to_f32_bits(
     r: BigRational,
     rounding: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     (br_to_ieee_bits(r, 8, 23, rounding) & 4294967295u64) as u32
 }
 
 public machine br_to_f64_bits(
     r: BigRational,
     rounding: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     br_to_ieee_bits(r, 11, 52, rounding)
 }
 
 // --- ExactFloat (280 B) ---
 
 public machine ef_nan(
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     ExactFloat { val: br_zero(), kind: EF_NAN, neg: 0, _pad: 0 }
 }
 
 public machine ef_inf(
     neg: bool
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     ExactFloat {
         val: br_zero(),
         kind: EF_INF,
@@ -2369,9 +2191,7 @@ public machine ef_inf(
 
 public machine ef_finite(
     r: BigRational
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     transition r.valid == 0 {
         true -> ef_nan(),
         _ ->
@@ -2393,7 +2213,6 @@ machine ef_from_ieee_bits(
     frac_bits: u64
 ) -> ExactFloat
     requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63
-    terminates?
 {
     let sign_shift: u64 = exp_bits + frac_bits;
     let neg: bool = ((bits >>(sign_shift as u8)) & 1) != 0;
@@ -2419,7 +2238,6 @@ machine ef_from_ieee_bits(
         frac_bits: u64
     ) -> ExactFloat
         requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-        terminates?
     {
         transition exp_field == 0 && frac == 0 {
             true -> ef_finite(br_signed_zero(neg)),
@@ -2434,7 +2252,6 @@ machine ef_from_ieee_bits(
         frac_bits: u64
     ) -> ExactFloat
         requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-        terminates?
     {
         let bias_u: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
         let bias: i64 = (
@@ -2475,25 +2292,19 @@ machine ef_from_ieee_bits(
 
 public machine ef_from_f32_bits(
     bits: u32
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     ef_from_ieee_bits(bits as u64, 8, 23)
 }
 
 public machine ef_from_f64_bits(
     bits: u64
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     ef_from_ieee_bits(bits, 11, 52)
 }
 
 public machine ef_negate(
     a: ExactFloat
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     transition a.kind {
         2 -> ef_nan(),
         1 -> ef_inf(a.neg == 0),
@@ -2505,9 +2316,7 @@ public machine ef_add(
     a: ExactFloat,
     b: ExactFloat,
     rounding: u8
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     transition a.kind == EF_NAN || b.kind == EF_NAN {
         true -> ef_nan(),
         _ -> check_inf(a, b, rounding)
@@ -2516,9 +2325,7 @@ public machine ef_add(
         a: ExactFloat,
         b: ExactFloat,
         rounding: u8
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         transition a.kind == EF_INF && b.kind == EF_INF {
             true -> {
                 match a.neg != b.neg {
@@ -2533,9 +2340,7 @@ public machine ef_add(
         a: ExactFloat,
         b: ExactFloat,
         rounding: u8
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         transition a.kind == EF_INF {
             true -> a,
             _ -> {
@@ -2550,9 +2355,7 @@ public machine ef_add(
         a: ExactFloat,
         b: ExactFloat,
         rounding: u8
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         let sum: BigRational = br_add(a.val, b.val);
         transition br_is_zero(sum) {
             true -> {
@@ -2571,18 +2374,14 @@ public machine ef_sub(
     a: ExactFloat,
     b: ExactFloat,
     rounding: u8
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     ef_add(a, ef_negate(b), rounding)
 }
 
 public machine ef_mul(
     a: ExactFloat,
     b: ExactFloat
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     transition a.kind == EF_NAN || b.kind == EF_NAN {
         true -> ef_nan(),
         _ -> check_inf(a, b)
@@ -2590,9 +2389,7 @@ public machine ef_mul(
     machine check_inf(
         a: ExactFloat,
         b: ExactFloat
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         let neg_r: bool = a.neg != b.neg;
         transition a.kind == EF_INF {
             true -> {
@@ -2618,9 +2415,7 @@ public machine ef_mul(
 
 public machine ef_is_neg(
     a: ExactFloat
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.kind {
         2u8 -> false,
         1u8 -> a.neg != 0,
@@ -2631,9 +2426,7 @@ public machine ef_is_neg(
 public machine ef_div(
     a: ExactFloat,
     b: ExactFloat
-) -> ExactFloat
-    terminates?
-{
+) -> ExactFloat {
     transition a.kind == EF_NAN || b.kind == EF_NAN {
         true -> ef_nan(),
         _ -> check_inf(a, b)
@@ -2641,9 +2434,7 @@ public machine ef_div(
     machine check_inf(
         a: ExactFloat,
         b: ExactFloat
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         transition a.kind == EF_INF && b.kind == EF_INF {
             true -> ef_nan(),
             _ -> check_one_inf(a, b)
@@ -2652,9 +2443,7 @@ public machine ef_div(
     machine check_one_inf(
         a: ExactFloat,
         b: ExactFloat
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         let neg_r: bool = ef_is_neg(a) != ef_is_neg(b);
         transition a.kind == EF_INF {
             true -> ef_inf(neg_r),
@@ -2669,9 +2458,7 @@ public machine ef_div(
         a: ExactFloat,
         b: ExactFloat,
         neg_r: bool
-    ) -> ExactFloat
-        terminates?
-    {
+    ) -> ExactFloat {
         transition br_is_zero(b.val) {
             true ->
                 match br_is_zero(a.val) {
@@ -2686,9 +2473,7 @@ public machine ef_div(
 public machine ef_cmp_value(
     a: ExactFloat,
     b: ExactFloat
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition a.kind == EF_NAN || b.kind == EF_NAN {
         true -> CMP_UNORDERED,
         _ -> check_inf(a, b)
@@ -2696,9 +2481,7 @@ public machine ef_cmp_value(
     machine check_inf(
         a: ExactFloat,
         b: ExactFloat
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition a.kind == EF_INF && b.kind == EF_INF {
             true -> {
                 match a.neg == b.neg {
@@ -2716,9 +2499,7 @@ public machine ef_cmp_value(
     machine check_one(
         a: ExactFloat,
         b: ExactFloat
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition (a.kind == EF_INF && a.neg != 0) || (b.kind == EF_INF && b.neg == 0) {
             true -> CMP_LT,
             _ -> {
@@ -2734,18 +2515,14 @@ public machine ef_cmp_value(
 public machine ef_equal_value(
     a: ExactFloat,
     b: ExactFloat
-) -> bool
-    terminates?
-{
+) -> bool {
     ef_cmp_value(a, b) == CMP_EQ
 }
 
 public machine ef_to_f32_bits(
     a: ExactFloat,
     rounding: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition a.kind {
         2 -> 2143289344u32, // 0x7FC0_0000 canonical qNaN
         1 ->
@@ -2762,9 +2539,7 @@ public machine ef_to_f32_bits(
 public machine ef_to_f64_bits(
     a: ExactFloat,
     rounding: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition a.kind {
         2 -> 9221120237041090560u64, // 0x7FF8_0000_0000_0000 canonical qNaN
         1 ->

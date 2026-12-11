@@ -16,15 +16,13 @@ public trait BignumTests {
     machine run(
         bufs: @mutable BignumTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BignumTestFn = machine(bufs: @mutable BignumTestBufs) crashes? Trap terminates?;
+public data BignumTestFn = machine(bufs: @mutable BignumTestBufs) crashes? Trap;
 
 public machine with_bignum_bufs<const Test: BignumTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BignumTestBufs;
     Test(@mutable bufs);
@@ -52,9 +50,7 @@ machine bytes_equal(
     a: @[u8],
     a_len: u64,
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a_len <= a.length && a_len == b.length {
         true -> loop_cmp(a, b, a_len, 0),
         _ -> false
@@ -67,7 +63,7 @@ machine bytes_equal(
         i: u64
     ) -> bool
         requires len <= a.length && len <= b.length && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true ->
@@ -85,7 +81,6 @@ machine test_bigint_ring_shifts_bitwise_and_narrowing(
 )
     satisfies BignumTests::run
     crashes? Trap
-    terminates?
 {
     // Zero is signless.
     let z: |bn|::BigInt = |bn|::bi_zero();
@@ -146,7 +141,6 @@ machine test_bigint_decimal_and_radix_round_trips(
 )
     satisfies BignumTests::run
     crashes? Trap
-    terminates?
 {
     let v0: |bn|::BigInt = |bt|::bi_from_decimal("0");
     let r0: |bt|::BignumWriteResult = |bt|::bi_write_decimal(v0, @mutable bufs.out[..], 0);
@@ -177,7 +171,6 @@ machine test_rational_exact_arithmetic_and_display(
 )
     satisfies BignumTests::run
     crashes? Trap
-    terminates?
 {
     let seven: |bn|::BigRational = |bn|::br_from_i64(7);
     let two: |bn|::BigRational = |bn|::br_from_i64(2);
@@ -219,7 +212,6 @@ machine test_rational_ieee_rounding_and_exact_float(
 )
     satisfies BignumTests::run
     crashes? Trap
-    terminates?
 {
     // 0.1 + 0.2 == 0.3 exact in IEEE binary64 (0x3FD3_3333_3333_3333 = 4599075939470750515).
     let tenth: |bn|::BigRational = |bt|::br_from_decimal("0.1");
@@ -274,7 +266,6 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
 )
     satisfies BignumTests::run
     crashes? Trap
-    terminates?
 {
     // Canonical word decoding matches BigInt::from_canonical_words.
     let empty_words: [u64; 0] = [];
