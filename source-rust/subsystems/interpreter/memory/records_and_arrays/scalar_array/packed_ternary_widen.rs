@@ -455,6 +455,7 @@ impl TerminalExecution<'_> {
                     | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
                     | Bin::BroadcastPairI16x4ToI16x16
                     | Bin::ConcatPairU8x16ToU8x32
+                    | Bin::ConcatPairI16x8ToI16x16
                     | Bin::WrappingMulI16x16
                     | Bin::MulHighRoundScaleI16x16
                     | Bin::UnpackLowDwordsInLanesI32x8
@@ -925,6 +926,25 @@ impl TerminalExecution<'_> {
                     .map(|&raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
                         value: IntegerValue::Unsigned(u128::from(raw as u8)),
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => {
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
+                l.iter()
+                    .chain(r.iter())
+                    .map(|&raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(raw as i16)),
                     })
                     .collect()
             }

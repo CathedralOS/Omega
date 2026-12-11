@@ -1326,6 +1326,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedBlendHalvesI256Reg => {
             MachineSemanticKind::PackedBlendHalvesI256Reg
         }
+        SelectedInstructionKind::PackedInsertHigh128Of256Reg => {
+            MachineSemanticKind::PackedInsertHigh128Of256Reg
+        }
         SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg => {
             MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
         }

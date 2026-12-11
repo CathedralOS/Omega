@@ -280,6 +280,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
             packed_binary_256_clobber_ymm0_3_reg: Some(instruction(1055)),
             packed_unary_256_clobber_ymm0_3_reg: Some(instruction(1056)),
+            packed_insert_high_128_of_256_reg: Some(instruction(1057)),
             packed_sub_u8x16: Some(instruction(1100)),
             packed_min_u8x16: Some(instruction(1101)),
             packed_max_u8x16: Some(instruction(1102)),
@@ -1112,7 +1113,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 606] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1492,6 +1493,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = [
     (MachineAlternativeFamily::PackedExtractLow128Of256Reg, 691),
     (MachineAlternativeFamily::PackedExtractHigh128Of256Reg, 692),
     (MachineAlternativeFamily::PackedBlendHalvesI256Reg, 693),
+    (MachineAlternativeFamily::PackedInsertHigh128Of256Reg, 731),
     (MachineAlternativeFamily::PackedWidenLowInLanesU8x32Reg, 694),
     (
         MachineAlternativeFamily::PackedWidenHighInLanesU8x32Reg,

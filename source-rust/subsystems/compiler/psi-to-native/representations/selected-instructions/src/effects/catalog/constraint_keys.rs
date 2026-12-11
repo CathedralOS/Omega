@@ -944,6 +944,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg => {
                 return self.rows.packed_unary_256_clobber_ymm0_3_reg;
             }
+            MachineSemanticKind::PackedInsertHigh128Of256Reg => {
+                return self.rows.packed_insert_high_128_of_256_reg;
+            }
             MachineSemanticKind::PackedSraI16x16Reg
             | MachineSemanticKind::PackedSraI32x8Reg
             | MachineSemanticKind::PackedSrlI32x8Reg

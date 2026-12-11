@@ -1982,6 +1982,7 @@ fn encoded_effects(
         | S::PackedExtractLow128Of256Reg
         | S::PackedExtractHigh128Of256Reg
         | S::PackedBlendHalvesI256Reg
+        | S::PackedInsertHigh128Of256Reg
         | S::PackedWidenLowInLanesU8x32Reg
         | S::PackedWidenHighInLanesU8x32Reg
         | S::PackedCopy256Reg

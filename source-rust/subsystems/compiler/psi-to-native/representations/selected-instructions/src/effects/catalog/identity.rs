@@ -632,6 +632,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedCmpGtI16x16Reg => 728,
             $enum::PackedAndNotU8x32Reg => 729,
             $enum::PackedAbsDiffI16x16Reg => 730,
+            $enum::PackedInsertHigh128Of256Reg => 731,
             $enum::PackedToGpr64 => 418,
             $enum::PackedHighToGpr64 => 460,
             $enum::PackedMovemaskU8x16Reg => 606,

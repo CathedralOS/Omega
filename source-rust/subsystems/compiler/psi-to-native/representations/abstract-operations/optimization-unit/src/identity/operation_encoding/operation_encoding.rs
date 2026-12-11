@@ -532,6 +532,7 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI16x16 => bytes.u8(141),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotI16x16 => bytes.u8(142),
         semantic_vocabulary::PackedIntegerBinaryOperation::AbsDiffI16x16 => bytes.u8(143),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => bytes.u8(144),
     }
     }
 );

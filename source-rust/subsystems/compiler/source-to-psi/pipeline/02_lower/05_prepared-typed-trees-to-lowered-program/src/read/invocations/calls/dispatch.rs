@@ -521,6 +521,11 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32,
                 )
             }
+            PackedIntegerPrimitive::ConcatPairI16x8ToI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16,
+                )
+            }
             PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16,

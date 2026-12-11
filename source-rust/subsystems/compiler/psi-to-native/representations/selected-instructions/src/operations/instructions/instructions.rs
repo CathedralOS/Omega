@@ -830,6 +830,7 @@ pub enum SelectedInstructionKind {
     PackedUnpackHighQuadwordsI16x16Reg,
     PackedNarrowPairInLanesI16x16ToU8x32Reg,
     PackedBlendHalvesI256Reg,
+    PackedInsertHigh128Of256Reg,
     PackedExtractLow128Of256Reg,
     PackedExtractHigh128Of256Reg,
     PackedWidenLowInLanesU8x32Reg,
@@ -1700,6 +1701,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
             | $crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | $crate::SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | $crate::SelectedInstructionKind::PackedInsertHigh128Of256Reg
             | $crate::SelectedInstructionKind::PackedExtractLow128Of256Reg
             | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
             | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg

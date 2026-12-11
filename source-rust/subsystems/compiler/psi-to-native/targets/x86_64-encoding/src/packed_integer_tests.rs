@@ -1113,6 +1113,14 @@ fn vex256_and_vzeroupper_round_trip() {
         [0xc4, 0xe3, 0x7d, 0x19, 0xc1, 0x01]
     );
     assert_eq!(
+        encode_check(Vinserti128Hi {
+            destination_ymm: 0,
+            low_ymm: 1,
+            high_xmm: 2,
+        }),
+        [0xc4, 0xe3, 0x75, 0x38, 0xc2, 0x01]
+    );
+    assert_eq!(
         encode_check(VbroadcastssYmm {
             destination_ymm: 0,
             source_xmm: 1,
@@ -1162,6 +1170,11 @@ fn vex256_and_vzeroupper_round_trip() {
                 Vextractf128Hi {
                     destination_xmm: r0,
                     source_ymm: r1,
+                },
+                Vinserti128Hi {
+                    destination_ymm: r0,
+                    low_ymm: r1,
+                    high_xmm: r2,
                 },
                 Vhaddps {
                     destination_xmm: r0,

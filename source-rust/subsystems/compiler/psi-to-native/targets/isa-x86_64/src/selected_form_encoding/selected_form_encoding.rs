@@ -479,6 +479,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
             | SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | SelectedInstructionKind::PackedInsertHigh128Of256Reg
             | SelectedInstructionKind::PackedExtractLow128Of256Reg
             | SelectedInstructionKind::PackedExtractHigh128Of256Reg
             | SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg

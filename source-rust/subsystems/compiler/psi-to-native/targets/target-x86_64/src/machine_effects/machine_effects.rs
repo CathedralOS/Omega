@@ -685,6 +685,7 @@ fn encoded_effects(
         | Semantic::PackedUnpackHighQuadwordsI16x16Reg
         | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | Semantic::PackedBlendHalvesI256Reg
+        | Semantic::PackedInsertHigh128Of256Reg
         | Semantic::PackedMulI32x8Reg
         | Semantic::PackedMinI32x8Reg
         | Semantic::PackedMaxI32x8Reg
@@ -1295,7 +1296,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSraI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg => crate::encoder_resolved(5, Some(6)),
-        Semantic::PackedBlendHalvesI256Reg | Semantic::PackedExtractHigh128Of256Reg => {
+        Semantic::PackedBlendHalvesI256Reg
+        | Semantic::PackedInsertHigh128Of256Reg
+        | Semantic::PackedExtractHigh128Of256Reg => {
             Size::ExactBytes(6)
         }
         Semantic::PackedExtractLow128Of256Reg => crate::encoder_resolved(0, Some(5)),

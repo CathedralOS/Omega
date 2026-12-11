@@ -378,6 +378,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             BitAndI16x16 => writer.u8(141),
             BitAndNotI16x16 => writer.u8(142),
             AbsDiffI16x16 => writer.u8(143),
+            ConcatPairI16x8ToI16x16 => writer.u8(144),
         }
         Ok(())
     }
@@ -546,6 +547,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             141 => BitAndI16x16,
             142 => BitAndNotI16x16,
             143 => AbsDiffI16x16,
+            144 => ConcatPairI16x8ToI16x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

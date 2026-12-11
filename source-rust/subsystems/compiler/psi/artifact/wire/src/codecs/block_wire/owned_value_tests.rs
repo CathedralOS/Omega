@@ -300,6 +300,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(ShiftLanesU16x8),
         binary(BroadcastPairI16x4ToI16x16),
         binary(ConcatPairU8x16ToU8x32),
+        binary(ConcatPairI16x8ToI16x16),
         binary(WrappingMulI16x16),
         binary(MulHighRoundScaleI16x16),
         binary(UnpackLowDwordsInLanesI32x8),

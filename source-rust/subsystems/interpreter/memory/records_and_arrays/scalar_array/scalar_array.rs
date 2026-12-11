@@ -2889,6 +2889,7 @@ fn packed_binary_lanes(
         | ShiftLanesU16x8
         | BroadcastPairI16x4ToI16x16
         | ConcatPairU8x16ToU8x32
+        | ConcatPairI16x8ToI16x16
         | WrappingMulI16x16
         | MulHighRoundScaleI16x16
         | UnpackLowDwordsInLanesI32x8

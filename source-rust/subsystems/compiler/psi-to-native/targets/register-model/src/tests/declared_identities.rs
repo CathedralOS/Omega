@@ -403,6 +403,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_hsum_f32x8_to_f32_reg: None,
         packed_binary_256_clobber_ymm0_3_reg: None,
         packed_unary_256_clobber_ymm0_3_reg: None,
+        packed_insert_high_128_of_256_reg: None,
         packed_sub_f32x4_reg: None,
         packed_mul_f32x4_reg: None,
         packed_fma_f32x4_reg: None,
