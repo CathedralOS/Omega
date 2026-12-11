@@ -205,14 +205,11 @@ impl TypedTrees {
             .is_some_and(|(left, right)| left == right)
     }
 
-    pub fn requirement_application_matches_contract_scope<'program>(
+    pub(crate) fn closed_application_matches_contract_scope<'program>(
         &'program self,
-        requirement: SymbolHandle,
+        application: &ClosedRequirementApplication<'program>,
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
     ) -> bool {
-        let Some(application) = self.closed_requirement_application(requirement) else {
-            return false;
-        };
         let Some(declaration) = self.trait_definition_by_symbol(application.declaring_trait) else {
             return false;
         };
@@ -224,6 +221,17 @@ impl TypedTrees {
                 .trait_scope
                 .scope(self)
                 .is_some_and(|retained| self.requirement_contract_scopes_match(&retained, scope))
+    }
+
+    pub fn requirement_application_matches_contract_scope<'program>(
+        &'program self,
+        requirement: SymbolHandle,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
+    ) -> bool {
+        let Some(application) = self.closed_requirement_application(requirement) else {
+            return false;
+        };
+        self.closed_application_matches_contract_scope(&application, scope)
     }
 
     fn requirement_argument_handles_are_live(
@@ -245,16 +253,27 @@ impl TypedTrees {
         }
         let left_row = self.static_machine_application(left_application);
         let right_row = self.static_machine_application(right_application);
+        if left_row.lifetime_binding_declaration != right_row.lifetime_binding_declaration
+            || left_row.lifetime_bindings.len() != right_row.lifetime_bindings.len()
+            || left_row.bindings.len() != right_row.bindings.len()
+        {
+            return false;
+        }
+        if left_row.bindings.is_empty() && left_row.lifetime_bindings.is_empty() {
+            return true;
+        }
         let left_owner = left_row.lexical_owner;
         let right_owner = right_row.lexical_owner;
         let left_lifetimes = self.static_machine_application_lifetimes(left_application);
         let right_lifetimes = self.static_machine_application_lifetimes(right_application);
+        if left_lifetimes != right_lifetimes
+            || (!right_lifetimes.is_empty() && left_owner != right_owner)
+        {
+            return false;
+        }
         let left_bindings = self.static_machine_application_bindings(left_application);
         let right_bindings = self.static_machine_application_bindings(right_application);
-        left_row.lifetime_binding_declaration == right_row.lifetime_binding_declaration
-            && left_lifetimes == right_lifetimes
-            && (right_lifetimes.is_empty() || left_owner == right_owner)
-            && left_bindings.len() == right_bindings.len()
+        left_bindings.len() == right_bindings.len()
             && left_bindings.iter().zip(right_bindings).enumerate().all(
                 |(ordinal, (left, right))| {
                     let left_parameter = left.parameter;
@@ -483,7 +502,7 @@ impl TypedTrees {
             || scope.application_identity(self) != Some(closed.trait_application_identity)
             || scope.portable_application_identity(self)
                 != Some(closed.portable_trait_application_identity)
-            || !self.requirement_application_matches_contract_scope(instance, &scope)
+            || scope.callable_contract_key(self).is_none()
         {
             return Err("closed requirement call lost its complete declaring application");
         }
@@ -594,38 +613,42 @@ impl TypedTrees {
             .ok_or("closed requirement lost its declaring trait scope")?;
         let declaring_trait = receiving_scope.declaration.symbol;
         self.require_receiving_trait_operands(&receiving_scope)?;
-        self.require_owned_application_operands(
-            &local_arguments
+        if !local_arguments.is_empty() {
+            let local_refs: Vec<_> = local_arguments
                 .iter()
                 .map(|argument| argument.type_reference())
-                .collect::<Vec<_>>(),
-            lexical_owner,
-        )?;
+                .collect();
+            self.require_owned_application_operands(&local_refs, lexical_owner)?;
+        }
         let trait_application_identity = receiving_scope
             .application_identity(self)
             .ok_or("closed requirement has no complete declaring application identity")?;
         let portable_trait_application_identity = receiving_scope
             .portable_application_identity(self)
             .ok_or("closed requirement has no complete portable declaring application")?;
-        let portable_local_arguments = local_arguments
-            .iter()
-            .zip(&bindings)
-            .enumerate()
-            .map(|(ordinal, (argument, binding))| {
-                let parameter = self
-                    .data_type_parameter_by_symbol(binding.parameter)
-                    .ok_or("closed requirement lost its declared local parameter")?;
-                argument
-                    .portable_identity(
-                        self,
-                        &parameter.kind,
-                        &binding.value,
-                        lexical_owner,
-                        ordinal,
-                    )
-                    .ok_or("closed requirement has no complete portable local operand")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let portable_local_arguments = if local_arguments.is_empty() {
+            Vec::new()
+        } else {
+            local_arguments
+                .iter()
+                .zip(&bindings)
+                .enumerate()
+                .map(|(ordinal, (argument, binding))| {
+                    let parameter = self
+                        .data_type_parameter_by_symbol(binding.parameter)
+                        .ok_or("closed requirement lost its declared local parameter")?;
+                    argument
+                        .portable_identity(
+                            self,
+                            &parameter.kind,
+                            &binding.value,
+                            lexical_owner,
+                            ordinal,
+                        )
+                        .ok_or("closed requirement has no complete portable local operand")
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
         if let Some(existing) = self
             .closed_requirement_applications_for_template(template)
             .find(|existing| {
@@ -647,34 +670,30 @@ impl TypedTrees {
                         .all(|(left, right)| {
                             std::mem::discriminant(left) == std::mem::discriminant(right)
                         })
-                    && self.requirement_application_matches_contract_scope(
-                        existing.signature.symbol,
-                        &receiving_scope,
-                    )
+                    && existing.trait_scope.scope(self).is_some_and(|retained| {
+                        self.requirement_contract_scopes_match(&retained, &receiving_scope)
+                    })
                     && self
                         .requirement_application_bindings_match(existing.application, application)
             })
         {
             return Ok(existing.signature.symbol);
         }
-        let refinements =
-            receiving_scope.callable_refinement_clauses(self, self.symbols.name(template));
-        let mut declared = self
-            .trait_machine_signature(template)
-            .filter(|(owner, _)| owner.symbol == declaring_trait)
-            .map(|(_, signature)| signature.clone())
-            .ok_or("closed requirement lost its authored signature")?;
-        self.apply_callable_refinements(&mut declared, &refinements)?;
-        let outer_parameters = self
+        let outer_parameters_slice = self
             .trait_definition_by_symbol(declaring_trait)
-            .map(|owner| self.trait_type_parameters(owner).to_vec())
+            .map(|owner| self.trait_type_parameters(owner))
             .ok_or("closed requirement lost its declaring trait")?;
-        if outer_parameters.len() != trait_arguments.len() {
+        if outer_parameters_slice.len() != trait_arguments.len() {
             return Err("closed requirement has an incomplete trait application");
         }
-        let parameters = self.state_signature_type_parameters(&declared).to_vec();
-        if parameters.len() != bindings.len()
-            || parameters
+        let declared_ref = self
+            .trait_machine_signature(template)
+            .filter(|(owner, _)| owner.symbol == declaring_trait)
+            .map(|(_, signature)| signature)
+            .ok_or("closed requirement lost its authored signature")?;
+        let parameters_slice = self.state_signature_type_parameters(declared_ref);
+        if parameters_slice.len() != bindings.len()
+            || parameters_slice
                 .iter()
                 .zip(&bindings)
                 .any(|(parameter, binding)| parameter.symbol != binding.parameter)
@@ -683,6 +702,12 @@ impl TypedTrees {
                 "closed requirement needs exactly one binding per authored local parameter",
             );
         }
+        let outer_parameters = outer_parameters_slice.to_vec();
+        let parameters = parameters_slice.to_vec();
+        let refinements =
+            receiving_scope.callable_refinement_clauses(self, self.symbols.name(template));
+        let mut declared = declared_ref.clone();
+        self.apply_callable_refinements(&mut declared, &refinements)?;
         let instance = self.symbols.insert_generated_root_from(
             template,
             self.symbols.get(template).kind,

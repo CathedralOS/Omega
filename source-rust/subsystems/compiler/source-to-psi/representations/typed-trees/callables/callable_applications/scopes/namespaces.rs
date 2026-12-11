@@ -65,13 +65,26 @@ impl CallableApplication {
             calls.sort_unstable_by_key(|(_, receiver)| {
                 (receiver.arena_index(), receiver.generation())
             });
-        }
-        if expressions.iter().any(|handle| {
+            if expressions.iter().any(|handle| {
                 matches!(program.expression_table.expression(*handle), crate::source_state::expression::ExpressionNode::Name(path) if path.head_symbol == binder)
-                    && calls.binary_search_by_key(&(handle.arena_index(), handle.generation()), |(_, receiver)| (receiver.arena_index(), receiver.generation())).is_err()
+                    && calls
+                        .binary_search_by_key(
+                            &(handle.arena_index(), handle.generation()),
+                            |(_, receiver)| (receiver.arena_index(), receiver.generation()),
+                        )
+                        .is_err()
             }) {
                 return Err("applied namespace needs a complete qualified call");
             }
+        } else {
+            let only_receiver = calls[0].1;
+            if expressions.iter().any(|handle| {
+                *handle != only_receiver
+                    && matches!(program.expression_table.expression(*handle), crate::source_state::expression::ExpressionNode::Name(path) if path.head_symbol == binder)
+            }) {
+                return Err("applied namespace needs a complete qualified call");
+            }
+        }
         let qualifier = if selected.type_reference.is_valid() {
             selected.type_reference
         } else {
@@ -446,15 +459,20 @@ impl TypedTrees {
         let selected = self
             .conformance_by_symbol(declaration)
             .ok_or("named application lost its source declaration")?;
-        let lifetimes = selected
-            .lifetime_parameters
-            .iter()
-            .zip(lifetime_arguments)
-            .map(|(parameter, argument)| StaticMachineLifetimeBinding {
-                parameter: parameter.clone(),
-                argument: argument.clone(),
-            })
-            .collect::<Vec<_>>();
+        let lifetimes = if selected.lifetime_parameters.is_empty() || lifetime_arguments.is_empty()
+        {
+            Vec::new()
+        } else {
+            selected
+                .lifetime_parameters
+                .iter()
+                .zip(lifetime_arguments)
+                .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                    parameter: parameter.clone(),
+                    argument: argument.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
         let parameters = self
             .conformance_type_parameters(selected)
             .iter()
@@ -464,38 +482,52 @@ impl TypedTrees {
             .applied_requirement_scope(owner, call.requirement_application)
             .ok_or("named application lost its source scope")?;
         let environment = scope.environment();
-        let type_arguments = arguments
-            .iter()
-            .map(|argument| {
-                self.scoped_type_identity_in_region_scope(
-                    crate::source_state::type_identity::TypeIdentityRequest::ordinary(*argument),
-                    &[],
-                    owner,
-                )
-                .and_then(|identity| self.type_identity_text(identity))
-                .ok_or("named application lost the identity of a supplied map argument")
-            })
-            .collect::<Result<_, _>>()?;
-        let operands = arguments
-            .iter()
-            .map(|reference| {
-                let mut argument = self.static_operand_from_type_reference(*reference)?;
-                argument.type_reference = *reference;
-                Ok(argument)
-            })
-            .collect::<Result<Vec<_>, &'static str>>()?;
-        let bindings = parameters
-            .into_iter()
-            .zip(&arguments)
-            .map(|((parameter, is_const), argument)| StaticMachineBinding {
-                parameter,
-                value: if is_const {
-                    StaticMachineBindingValue::Const(*argument)
-                } else {
-                    StaticMachineBindingValue::Type(*argument)
-                },
-            })
-            .collect::<Vec<_>>();
+        let type_arguments = if arguments.is_empty() {
+            Vec::new()
+        } else {
+            arguments
+                .iter()
+                .map(|argument| {
+                    self.scoped_type_identity_in_region_scope(
+                        crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                            *argument,
+                        ),
+                        &[],
+                        owner,
+                    )
+                    .and_then(|identity| self.type_identity_text(identity))
+                    .ok_or("named application lost the identity of a supplied map argument")
+                })
+                .collect::<Result<_, _>>()?
+        };
+        let operands = if arguments.is_empty() {
+            Vec::new()
+        } else {
+            arguments
+                .iter()
+                .map(|reference| {
+                    let mut argument = self.static_operand_from_type_reference(*reference)?;
+                    argument.type_reference = *reference;
+                    Ok(argument)
+                })
+                .collect::<Result<Vec<_>, &'static str>>()?
+        };
+        let bindings = if parameters.is_empty() {
+            Vec::new()
+        } else {
+            parameters
+                .into_iter()
+                .zip(&arguments)
+                .map(|((parameter, is_const), argument)| StaticMachineBinding {
+                    parameter,
+                    value: if is_const {
+                        StaticMachineBindingValue::Const(*argument)
+                    } else {
+                        StaticMachineBindingValue::Type(*argument)
+                    },
+                })
+                .collect::<Vec<_>>()
+        };
         let scope = environment.retain(self)?;
         let name = crate::source_state::name::Identifier::generated(self.symbols.name(declaration));
         let application =
@@ -515,10 +547,14 @@ impl TypedTrees {
             trait_scope: scope,
             callable_application: application,
             arguments: operands.into_boxed_slice(),
-            lifetime_arguments: lifetimes
-                .iter()
-                .map(|binding| binding.argument.as_str().to_owned())
-                .collect(),
+            lifetime_arguments: if lifetimes.is_empty() {
+                Vec::new()
+            } else {
+                lifetimes
+                    .iter()
+                    .map(|binding| binding.argument.as_str().to_owned())
+                    .collect()
+            },
             type_arguments,
             const_arguments: Vec::new(),
             machine_arguments: Vec::new(),
@@ -542,23 +578,33 @@ impl TypedTrees {
             .scope(self)
             .ok_or("implementation application lost its exact trait receiver")?;
         record.trait_definition = scope.declaration.symbol;
-        record.trait_arguments = self
-            .trait_type_parameters(scope.declaration)
-            .iter()
-            .map(|parameter| {
-                self.normalized_type_identity_text(scope.parameter_argument(self, parameter.symbol))
-            })
-            .collect();
-        record.rows = declaration
-            .rows
-            .iter()
-            .map(|row| crate::source_state::ClosedConformanceRowIdentity {
-                declaring_trait: row.declaring_trait,
-                requirement: row.requirement,
-                realization_machine: row.realization_machine,
-                realization_state: row.realization_state,
-            })
-            .collect();
+        let trait_params = self.trait_type_parameters(scope.declaration);
+        record.trait_arguments = if trait_params.is_empty() {
+            Vec::new()
+        } else {
+            trait_params
+                .iter()
+                .map(|parameter| {
+                    self.normalized_type_identity_text(
+                        scope.parameter_argument(self, parameter.symbol),
+                    )
+                })
+                .collect()
+        };
+        record.rows = if declaration.rows.is_empty() {
+            Vec::new()
+        } else {
+            declaration
+                .rows
+                .iter()
+                .map(|row| crate::source_state::ClosedConformanceRowIdentity {
+                    declaring_trait: row.declaring_trait,
+                    requirement: row.requirement,
+                    realization_machine: row.realization_machine,
+                    realization_state: row.realization_state,
+                })
+                .collect()
+        };
         record.seal_encoding(encoding);
         Ok(record)
     }
@@ -653,7 +699,7 @@ impl TypedTrees {
             .declaring_scope(self, row.declaring_trait)
             .ok_or("named public view lost its declaring trait scope")?;
         if let Some(closed) = closed {
-            if !self.requirement_application_matches_contract_scope(requirement, &scope) {
+            if !self.closed_application_matches_contract_scope(&closed, &scope) {
                 return Err("named public view disagrees with its selected trait application");
             }
             // The call names this closed signature, including its clause

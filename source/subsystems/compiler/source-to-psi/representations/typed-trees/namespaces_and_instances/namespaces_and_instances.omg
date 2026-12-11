@@ -1,0 +1,263 @@
+// Pure-Omega port of typed-trees namespace qualification completeness,
+// unique conformance requirement-row lookup, closed requirement call
+// authentication, and closed requirement instance deduplication.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/scopes/namespaces.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/requirements/instances.rs`
+
+public const INVALID_SYM: u32 = 0u32;
+
+public const ROW_NONE: u8 = 0u8;
+public const ROW_UNIQUE: u8 = 1u8;
+public const ROW_AMBIGUOUS: u8 = 2u8;
+
+public const LOCAL_ARG_STATIC: u8 = 0u8;
+public const LOCAL_ARG_RUNTIME_VALUE: u8 = 1u8;
+
+public data ConformanceRowEntry [copy] {
+    declaring_trait: u32;
+    requirement: u32;
+    realization_machine: u32;
+    realization_state: u32;
+    owns_realization: bool;
+}
+
+public data ConformanceRowLookup [copy] {
+    status: u8;
+    index: u64;
+}
+
+public data ClosedRequirementCallPacket [copy] {
+    instance_valid: bool;
+    application_valid: bool;
+    prepared_application_valid: bool;
+    owners_valid: bool;
+    registration_matches_template: bool;
+    binding_decl_matches_template: bool;
+    has_unsupported_features: bool;
+    has_proof_binding: bool;
+    all_handles_live: bool;
+    scope_matches_owner_and_identity: bool;
+    contract_key_present: bool;
+    param_count: u64;
+    arg_count: u64;
+    binding_count: u64;
+    prepared_binding_count: u64;
+    local_arg_count: u64;
+    portable_local_arg_count: u64;
+    all_bindings_match_arguments_and_identities: bool;
+    same_application: bool;
+    cross_application_bindings_match: bool;
+}
+
+public data ClosedInstanceSummary [copy] {
+    instance_symbol: u32;
+    declaring_trait: u32;
+    template: u32;
+    trait_application_identity: u64;
+    portable_trait_application_identity: u64;
+    local_arg_count: u64;
+    local_arg_hash: u64;
+    contract_scope_key: u64;
+    bindings_hash: u64;
+}
+
+// 1:1 port of `CallableApplication::namespace_symbols` completeness check:
+// requires at least one qualified call receiver and rejects any bare `Name`
+// occurrence whose handle is not among `call_receivers`.
+public machine verify_namespace_calls_complete(
+    call_receivers: @[u64],
+    binder_name_occurrences: @[u64]
+) -> bool
+    reaches none
+{
+    match call_receivers.length == 0u64 {
+        true -> false,
+        false -> check_occurrences(call_receivers, binder_name_occurrences, 0u64)
+    }
+
+    machine contains_u64(
+        haystack: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= haystack.length
+        reaches none
+        terminates by haystack.length - idx
+    {
+        match idx < haystack.length {
+            false -> false,
+            true ->
+                match haystack[idx] == needle {
+                    true -> true,
+                    false -> contains_u64(haystack, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_occurrences(
+        receivers: @[u64],
+        names: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= names.length
+        reaches none
+        terminates by names.length - idx
+    {
+        match idx < names.length {
+            false -> true,
+            true ->
+                match contains_u64(receivers, names[idx], 0u64) {
+                    false -> false,
+                    true -> check_occurrences(receivers, names, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of unique requirement-row selection in `implementation_namespace_symbols`
+// and `named_conformance_member_at`: fails closed on 0 or >1 matching rows.
+public machine select_unique_conformance_row(
+    rows: @[ConformanceRowEntry],
+    declaring_trait: u32,
+    requirement: u32,
+    require_trait_match: bool
+) -> ConformanceRowLookup
+    reaches none
+{
+    scan(rows, declaring_trait, requirement, require_trait_match, 0u64, false, 0u64)
+
+    machine scan(
+        rs: @[ConformanceRowEntry],
+        dt: u32,
+        req: u32,
+        check_trait: bool,
+        idx: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> ConformanceRowLookup
+        requires idx <= rs.length
+        reaches none
+        terminates by rs.length - idx
+    {
+        match idx < rs.length {
+            false ->
+                match found_one {
+                    true -> ConformanceRowLookup { status: ROW_UNIQUE, index: found_idx },
+                    false -> ConformanceRowLookup { status: ROW_NONE, index: 0u64 }
+                },
+            true -> {
+                let row: ConformanceRowEntry = rs[idx];
+                let trait_ok: bool = !check_trait || row.declaring_trait == dt;
+                match trait_ok && row.requirement == req {
+                    false -> scan(rs, dt, req, check_trait, idx + 1u64, found_one, found_idx),
+                    true ->
+                        match found_one {
+                            true -> ConformanceRowLookup { status: ROW_AMBIGUOUS, index: 0u64 },
+                            false -> scan(rs, dt, req, check_trait, idx + 1u64, true, idx)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the lifetime parameter non-empty & uniqueness guard in
+// `named_conformance_call_member`.
+public machine lifetime_parameters_are_valid(
+    lifetime_ids: @[u32]
+) -> bool
+    reaches none
+{
+    check_outer(lifetime_ids, 0u64)
+
+    machine has_earlier(
+        ids: @[u32],
+        limit: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires limit <= ids.length
+        requires idx <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        match idx < limit {
+            false -> false,
+            true ->
+                match ids[idx] == target {
+                    true -> true,
+                    false -> has_earlier(ids, limit, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_outer(
+        ids: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= ids.length
+        reaches none
+        terminates by ids.length - idx
+    {
+        match idx < ids.length {
+            false -> true,
+            true -> {
+                let id: u32 = ids[idx];
+                match id == INVALID_SYM || has_earlier(ids, idx, id, 0u64) {
+                    true -> false,
+                    false -> check_outer(ids, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::require_closed_requirement_call_application`.
+public machine authenticate_closed_requirement_call(
+    p: ClosedRequirementCallPacket
+) -> bool
+    reaches none
+{
+    p.instance_valid && p.application_valid && p.prepared_application_valid && p.owners_valid && p.registration_matches_template && p.binding_decl_matches_template
+        && !p.has_unsupported_features && !p.has_proof_binding && p.all_handles_live && p.scope_matches_owner_and_identity && p.contract_key_present
+        && p.param_count == p.arg_count && p.param_count == p.binding_count && p.param_count == p.prepared_binding_count && p.param_count == p.local_arg_count
+        && p.param_count == p.portable_local_arg_count && p.all_bindings_match_arguments_and_identities && (p.same_application || p.cross_application_bindings_match)
+}
+
+// 1:1 port of closed requirement instance deduplication in
+// `TypedTrees::instantiate_requirement_application`. Returns the matching
+// existing instance symbol or `INVALID_SYM` when a new instance is required.
+public machine find_matching_closed_instance(
+    existing: @[ClosedInstanceSummary],
+    query: ClosedInstanceSummary
+) -> u32
+    reaches none
+{
+    scan(existing, query, 0u64)
+
+    machine scan(
+        rows: @[ClosedInstanceSummary],
+        q: ClosedInstanceSummary,
+        idx: u64
+    ) -> u32
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> INVALID_SYM,
+            true -> {
+                let row: ClosedInstanceSummary = rows[idx];
+                let matches_row: bool = row.declaring_trait == q.declaring_trait && row.template == q.template && row.trait_application_identity == q.trait_application_identity
+                    && row.portable_trait_application_identity == q.portable_trait_application_identity && row.local_arg_count == q.local_arg_count
+                    && row.local_arg_hash == q.local_arg_hash && row.contract_scope_key == q.contract_scope_key && row.bindings_hash == q.bindings_hash;
+                match matches_row {
+                    true -> row.instance_symbol,
+                    false -> scan(rows, q, idx + 1u64)
+                }
+            }
+        }
+    }
+}
