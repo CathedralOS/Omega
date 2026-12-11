@@ -2376,12 +2376,60 @@ machine merge_cfg_state(
                     i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> cs.place_ge_val[i],
                     d_pge > 0 && d_pge_hi_i.ok && |cint|::sm_le(d_pge_hi_i.val, i_lo) -> cs.cfg.place_ge_val[idx],
                     i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> cs.place_ge_val[i],
+                    exact_add_lower_bound(ir, cs, d_pge, i_pv) -> (i_pv & 65535) as u16,
+                    exact_add_lower_bound(ir, cs, i_pge, d_pv) -> (d_pv & 65535) as u16,
                     _ -> 0
                 },
             _ -> 0
         };
         cs.cfg.place_ge_val[idx] = pge_m;
         merge_p(ir, bp, bv, cs, max_p, i + 1)
+    }
+
+    // If one edge stores the base and the other establishes base + offset as
+    // a lower bound, both edges establish the base. The offset must come
+    // from the instruction, since interval refinements can differ by edge.
+    machine exact_add_lower_bound(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        bound: u64,
+        base_value: u64
+    ) -> bool
+        terminates?
+    {
+        transition bound > 0 && bound < |psi|::MAX_VALS && base_value > 0 && base_value < |psi|::MAX_VALS {
+            true -> {
+                let definition: u64 = ir.vals[bound].def_inst;
+                transition definition > 0 && definition < |psi|::MAX_INSTS {
+                    true -> {
+                        let addition: |psi|::Inst = ir.insts[definition];
+                        addition.op == |psi|::OP_ADD_TRAP && addition.imm == |psi|::ARITH_EXACT && ((nonnegative_literal(ir, addition.arg1) && |crel|::same_leaf_source(
+                            ir,
+                            cs,
+                            addition.arg0,
+                            base_value
+                        )) || (nonnegative_literal(ir, addition.arg0) && |crel|::same_leaf_source(ir, cs, addition.arg1, base_value)))
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+
+        machine nonnegative_literal(
+            ir: @|psi|::TerminalMachine,
+            value: u64
+        ) -> bool
+            terminates?
+        {
+            transition value > 0 && value < |psi|::MAX_VALS {
+                true -> {
+                    let definition: u64 = ir.vals[value].def_inst;
+                    definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].arg0 == 0
+                },
+                _ -> false
+            }
+        }
     }
 
     machine join_place_le(
