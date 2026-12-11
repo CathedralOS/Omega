@@ -1,6 +1,7 @@
 use super::child_types;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
+#[cfg(test)]
 use std::collections::BTreeSet;
 use terminal_psi::{StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -11,12 +12,13 @@ pub fn validate_complete_claim_frontier<'a>(
     claims: impl IntoIterator<Item = &'a [Path]>,
     selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
-    let mut held = BTreeSet::new();
-    for path in claims
+    let mut held: Vec<&'a [Path]> = claims
         .into_iter()
         .filter(|path| path.starts_with(region) || region.starts_with(path))
-    {
-        if !held.insert(path) {
+        .collect();
+    if held.len() > 1 {
+        held.sort_unstable();
+        if held.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("complete value repeats a live claim path");
         }
     }
@@ -65,7 +67,9 @@ impl ClaimRoster {
         }
         let mut states = vec![ClaimState::Unknown; declarations.len()];
         for slot in 0..declarations.len() {
-            compute_claim(declarations[slot].id, declarations, &mut states)?;
+            if matches!(states[slot], ClaimState::Unknown) {
+                compute_claim(declarations[slot].id, declarations, &mut states)?;
+            }
         }
         Ok(Self {
             present: declarations
@@ -205,7 +209,7 @@ fn visit(
     current: StructuralTypeId,
     path: &mut Vec<Path>,
     region: &[Path],
-    held: &BTreeSet<&[Path]>,
+    held: &[&[Path]],
     selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
 ) -> Result<usize, &'static str> {
     let row = possible
@@ -213,11 +217,16 @@ fn visit(
         .ok_or("complete value type is absent")?;
     if row.owns_linear_claim || super::unknown_owned_claims(row) {
         return held
-            .contains(path.as_slice())
+            .binary_search(&path.as_slice())
+            .is_ok()
             .then_some(1)
             .ok_or("complete value is missing its declaration-owned claim");
     }
-    if !contains_claim(current, possible)? {
+    if !possible
+        .roster
+        .present(current)
+        .ok_or("complete value type is absent")?
+    {
         return Ok(0);
     }
     if let Some((step, tail)) = region.split_first() {
@@ -281,6 +290,9 @@ fn visit(
         let length = length
             .literal()
             .ok_or("complete value requires a closed array extent")?;
+        if length == 0 {
+            return Ok(0);
+        }
         let mut count = 0;
         path.push(Path::FixedIndex(0));
         for index in 0..length {

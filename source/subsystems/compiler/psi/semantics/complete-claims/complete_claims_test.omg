@@ -1,0 +1,162 @@
+use complete_claims.omg as cc;
+
+public trait CompleteClaimsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_claim_roster_reachability_and_cycles()
+    satisfies CompleteClaimsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 1 (Record) -> child Type 2 (Record) -> child Type 3 (owns linear claim); Type 4 (scalar, no claim).
+    let decls: [|cc|::ClaimTypeDecl; 4] = [
+        |cc|::ClaimTypeDecl {
+            type_id: 1u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 1u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 2u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_RECORD,
+            child_start: 1u64,
+            child_count: 1u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 3u64,
+            owns_linear_claim: true,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 4u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        }
+    ];
+    let children: [u64; 2] = [2u64, 3u64];
+    mutable states: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable stack: [|cc|::RosterFrame; 4] = [
+        |cc|::RosterFrame { slot: 0u64, next_child: 0u64, found_claim: false },
+        |cc|::RosterFrame { slot: 0u64, next_child: 0u64, found_claim: false },
+        |cc|::RosterFrame { slot: 0u64, next_child: 0u64, found_claim: false },
+        |cc|::RosterFrame { slot: 0u64, next_child: 0u64, found_claim: false }
+    ];
+    assert_true(|cc|::prepare_claim_roster(@decls[..], @children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_OK);
+    assert_true(states[0u64] == |cc|::STATE_PRESENT);
+    assert_true(states[1u64] == |cc|::STATE_PRESENT);
+    assert_true(states[3u64] == |cc|::STATE_ABSENT);
+
+    // Cyclic by-value type (10 -> 20 -> 10) is rejected with ERR_CYCLIC_TYPE.
+    let cyc_decls: [|cc|::ClaimTypeDecl; 2] = [
+        |cc|::ClaimTypeDecl {
+            type_id: 10u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 1u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 20u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_RECORD,
+            child_start: 1u64,
+            child_count: 1u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        }
+    ];
+    let cyc_children: [u64; 2] = [20u64, 10u64];
+    assert_true(|cc|::prepare_claim_roster(@cyc_decls[..], @cyc_children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_CYCLIC_TYPE);
+
+    // Duplicate declaration identity is rejected with ERR_DUPLICATE_DECL.
+    let dup_decls: [|cc|::ClaimTypeDecl; 2] = [
+        |cc|::ClaimTypeDecl {
+            type_id: 10u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 10u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        }
+    ];
+    let empty_children: [u64; 0] = [];
+    assert_true(|cc|::prepare_claim_roster(@dup_decls[..], @empty_children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_DUPLICATE_DECL);
+}
+
+public machine test_sorted_claim_frontier_validation()
+    satisfies CompleteClaimsTests::run
+    crashes? Trap
+    terminates?
+{
+    let held_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    let expected_ok: [u64; 3] = [20u64, 10u64, 30u64];
+    let r_ok: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_ok[..]);
+    assert_true(r_ok.status == |cc|::ERR_OK && r_ok.consumed == 3u64);
+
+    // Extra claim outside declared frontier -> ERR_EXTRA_CLAIM.
+    let expected_sub: [u64; 2] = [10u64, 30u64];
+    let r_extra: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_sub[..]);
+    assert_true(r_extra.status == |cc|::ERR_EXTRA_CLAIM && r_extra.consumed == 2u64);
+
+    // Missing required claim -> ERR_MISSING_CLAIM.
+    let expected_miss: [u64; 2] = [10u64, 99u64];
+    let r_miss: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_ok[..], @expected_miss[..]);
+    assert_true(r_miss.status == |cc|::ERR_MISSING_CLAIM);
+
+    // Repeated live claim path -> ERR_REPEATED_CLAIM.
+    let held_dup: [u64; 3] = [10u64, 20u64, 20u64];
+    let r_dup: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_dup[..], @expected_sub[..]);
+    assert_true(r_dup.status == |cc|::ERR_REPEATED_CLAIM);
+}
