@@ -1,0 +1,1004 @@
+// Stage 06: Nominal call correspondence validation.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/calls/nominal_calls.rs`:
+// authenticates open nominal call correspondence across normal and tail call sites
+// before call contracts are consumed.
+
+public const NOMINAL_OK: u8 = 0u8;
+public const NOMINAL_ERR_UNORDERED_MACHINES: u8 = 1u8;
+public const NOMINAL_ERR_UNORDERED_TYPES: u8 = 2u8;
+public const NOMINAL_ERR_UNORDERED_CALLS: u8 = 3u8;
+public const NOMINAL_ERR_NO_CONST_DEPENDENT_SLOT: u8 = 4u8;
+public const NOMINAL_ERR_MISSING_CALLEE: u8 = 5u8;
+public const NOMINAL_ERR_MISSING_CORRESPONDENCE: u8 = 6u8;
+public const NOMINAL_ERR_CONST_COUNT_EXCEEDS_CALLEE: u8 = 7u8;
+public const NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS: u8 = 8u8;
+public const NOMINAL_ERR_ORPHANED_CORRESPONDENCE: u8 = 9u8;
+
+// Call site kinds (`CallSite::Operation` vs `CallSite::Edge` tail call).
+public const SITE_OPERATION: u8 = 1u8;
+public const SITE_EDGE: u8 = 2u8;
+
+// Call type position kinds (`CallTypePosition::Parameter(ordinal)` vs `CallTypePosition::Result`).
+public const POS_PARAMETER: u8 = 1u8;
+public const POS_RESULT: u8 = 2u8;
+
+// Machine summary row in the module's ordered machine roster.
+public data MachineRosterRow [copy] {
+    machine_id: u32;
+    total_parameter_count: u32;
+    value_parameter_count: u32;
+    structural_params_start: u64;
+    structural_params_count: u64;
+    has_structural_result: bool;
+    result_structural_type: u32;
+    result_presentation_hash: u64;
+    has_record_index_compat_obligation: bool;
+    call_sites_start: u64;
+    call_sites_count: u64;
+}
+
+// Formal structural parameter descriptor for a machine.
+public data StructuralFormalRow [copy] {
+    structural_type: u32;
+    access_kind: u8;
+}
+
+// Required `(owner_machine, structural_type)` nominal input pair, strictly sorted.
+public data NominalTypePair [copy] {
+    owner_machine: u32;
+    structural_type: u32;
+}
+
+// One emitted call site (operation or tail edge) owned by a caller machine.
+public data EmittedCallSiteRow [copy] {
+    site_kind: u8;
+    site_id: u32;
+    callee_machine: u32;
+    actual_args_start: u64;
+    actual_args_count: u64;
+    has_actual_result: bool;
+    actual_result_type: u32;
+    actual_result_presentation_hash: u64;
+}
+
+// Actual structural argument passed at one call site position.
+public data ActualStructuralArgRow [copy] {
+    actual_tip_type: u32;
+    access_kind: u8;
+}
+
+// Nominal call correspondence row, strictly sorted by `(caller, site_kind, site_id, pos_kind, pos_ordinal)`.
+public data NominalCallRow [copy] {
+    caller: u32;
+    site_kind: u8;
+    site_id: u32;
+    pos_kind: u8;
+    pos_ordinal: u32;
+    callee: u32;
+    expected_type: u32;
+    actual_type: u32;
+    const_args_start: u64;
+    const_args_count: u64;
+    actual_app_valid: bool;
+    expected_app_valid: bool;
+    nominal_type_matches: bool;
+    same_family_transport: bool;
+}
+
+// Const-argument binding referencing a callee parameter ordinal.
+public data ConstArgBindingRow [copy] {
+    parameter_ordinal: u32;
+}
+
+public data NominalValidationResult [copy] {
+    status: u8;
+    fault_machine: u32;
+    fault_site_id: u32;
+    observed_count: u64;
+}
+
+data SearchIdx [copy] {
+    found: bool;
+    index: u64;
+}
+
+data SiteOutcome [copy] {
+    status: u8;
+    observed: u64;
+}
+
+machine cmp_nominal_pair(
+    a: NominalTypePair,
+    b: NominalTypePair
+) -> i8 {
+    match a.owner_machine < b.owner_machine {
+        true -> -1i8,
+        false ->
+            match a.owner_machine > b.owner_machine {
+                true -> 1i8,
+                false ->
+                    match a.structural_type < b.structural_type {
+                        true -> -1i8,
+                        false ->
+                            match a.structural_type > b.structural_type {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine cmp_call_key(
+    caller_a: u32,
+    sk_a: u8,
+    sid_a: u32,
+    pk_a: u8,
+    po_a: u32,
+    caller_b: u32,
+    sk_b: u8,
+    sid_b: u32,
+    pk_b: u8,
+    po_b: u32
+) -> i8 {
+    match caller_a < caller_b {
+        true -> -1i8,
+        false ->
+            match caller_a > caller_b {
+                true -> 1i8,
+                false ->
+                    match sk_a < sk_b {
+                        true -> -1i8,
+                        false ->
+                            match sk_a > sk_b {
+                                true -> 1i8,
+                                false ->
+                                    match sid_a < sid_b {
+                                        true -> -1i8,
+                                        false ->
+                                            match sid_a > sid_b {
+                                                true -> 1i8,
+                                                false ->
+                                                    match pk_a < pk_b {
+                                                        true -> -1i8,
+                                                        false ->
+                                                            match pk_a > pk_b {
+                                                                true -> 1i8,
+                                                                false ->
+                                                                    match po_a < po_b {
+                                                                        true -> -1i8,
+                                                                        false ->
+                                                                            match po_a > po_b {
+                                                                                true -> 1i8,
+                                                                                false -> 0i8
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_machines_ordered(
+    i: u64,
+    count: u64,
+    machines: @[MachineRosterRow]
+) -> bool
+    requires i <= count
+    requires count <= machines.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false ->
+            match i == 0u64 {
+                true -> check_machines_ordered(1u64, count, machines),
+                false -> {
+                    let prev: MachineRosterRow = machines[i - 1u64];
+                    let cur: MachineRosterRow = machines[i];
+                    match prev.machine_id >= cur.machine_id {
+                        true -> false,
+                        false -> check_machines_ordered(i + 1u64, count, machines)
+                    }
+                }
+            }
+    }
+}
+
+machine check_nominal_types_ordered(
+    i: u64,
+    count: u64,
+    types: @[NominalTypePair]
+) -> bool
+    requires i <= count
+    requires count <= types.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false ->
+            match i == 0u64 {
+                true -> check_nominal_types_ordered(1u64, count, types),
+                false -> {
+                    let prev: NominalTypePair = types[i - 1u64];
+                    let cur: NominalTypePair = types[i];
+                    match cmp_nominal_pair(prev, cur) >= 0i8 {
+                        true -> false,
+                        false -> check_nominal_types_ordered(i + 1u64, count, types)
+                    }
+                }
+            }
+    }
+}
+
+machine check_nominal_calls_ordered(
+    i: u64,
+    count: u64,
+    rows: @[NominalCallRow]
+) -> bool
+    requires i <= count
+    requires count <= rows.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> true,
+        false ->
+            match i == 0u64 {
+                true -> check_nominal_calls_ordered(1u64, count, rows),
+                false -> {
+                    let a: NominalCallRow = rows[i - 1u64];
+                    let b: NominalCallRow = rows[i];
+                    let ord: i8 = cmp_call_key(
+                        a.caller,
+                        a.site_kind,
+                        a.site_id,
+                        a.pos_kind,
+                        a.pos_ordinal,
+                        b.caller,
+                        b.site_kind,
+                        b.site_id,
+                        b.pos_kind,
+                        b.pos_ordinal
+                    );
+                    match ord >= 0i8 {
+                        true -> false,
+                        false -> check_nominal_calls_ordered(i + 1u64, count, rows)
+                    }
+                }
+            }
+    }
+}
+
+machine find_machine_by_id(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    machine_id: u32,
+    machines: @[MachineRosterRow]
+) -> SearchIdx
+    requires lo <= hi
+    requires hi <= machines.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> SearchIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let row: MachineRosterRow = machines[mid];
+                    match row.machine_id == machine_id {
+                        true -> SearchIdx { found: true, index: mid },
+                        false ->
+                            match row.machine_id < machine_id {
+                                true -> find_machine_by_id(mid + 1u64, hi, budget - 1u64, machine_id, machines),
+                                false -> find_machine_by_id(lo, mid, budget - 1u64, machine_id, machines)
+                            }
+                    }
+                },
+                false -> SearchIdx { found: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine contains_nominal_type(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    target: NominalTypePair,
+    types: @[NominalTypePair]
+) -> bool
+    requires lo <= hi
+    requires hi <= types.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let cur: NominalTypePair = types[mid];
+                    let ord: i8 = cmp_nominal_pair(cur, target);
+                    match ord == 0i8 {
+                        true -> true,
+                        false ->
+                            match ord < 0i8 {
+                                true -> contains_nominal_type(mid + 1u64, hi, budget - 1u64, target, types),
+                                false -> contains_nominal_type(lo, mid, budget - 1u64, target, types)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine find_nominal_call(
+    lo: u64,
+    hi: u64,
+    budget: u64,
+    caller: u32,
+    site_kind: u8,
+    site_id: u32,
+    pos_kind: u8,
+    pos_ordinal: u32,
+    rows: @[NominalCallRow]
+) -> SearchIdx
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by budget
+{
+    match lo >= hi || budget == 0u64 {
+        true -> SearchIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid >= lo && mid < hi {
+                true -> {
+                    let r: NominalCallRow = rows[mid];
+                    let ord: i8 = cmp_call_key(r.caller, r.site_kind, r.site_id, r.pos_kind, r.pos_ordinal, caller, site_kind, site_id, pos_kind, pos_ordinal);
+                    match ord == 0i8 {
+                        true -> SearchIdx { found: true, index: mid },
+                        false ->
+                            match ord < 0i8 {
+                                true -> find_nominal_call(mid + 1u64, hi, budget - 1u64, caller, site_kind, site_id, pos_kind, pos_ordinal, rows),
+                                false -> find_nominal_call(lo, mid, budget - 1u64, caller, site_kind, site_id, pos_kind, pos_ordinal, rows)
+                            }
+                    }
+                },
+                false -> SearchIdx { found: false, index: 0u64 }
+            }
+        }
+    }
+}
+
+machine machine_has_structural_param_type(
+    i: u64,
+    count: u64,
+    start: u64,
+    target_ty: u32,
+    formals: @[StructuralFormalRow]
+) -> bool
+    requires i <= count
+    requires start <= formals.length
+    requires count <= formals.length - start
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let f: StructuralFormalRow = formals[start + i];
+            match f.structural_type == target_ty {
+                true -> true,
+                false -> machine_has_structural_param_type(i + 1u64, count, start, target_ty, formals)
+            }
+        }
+    }
+}
+
+machine verify_nominal_types_backed(
+    i: u64,
+    type_count: u64,
+    machine_count: u64,
+    types: @[NominalTypePair],
+    machines: @[MachineRosterRow],
+    formals: @[StructuralFormalRow]
+) -> NominalValidationResult
+    requires i <= type_count
+    requires type_count <= types.length
+    requires machine_count <= machines.length
+    terminates by type_count - i
+{
+    match i >= type_count {
+        true -> NominalValidationResult {
+                status: NOMINAL_OK,
+                fault_machine: 0u32,
+                fault_site_id: 0u32,
+                observed_count: 0u64
+            },
+        false -> {
+            let pair: NominalTypePair = types[i];
+            let found: SearchIdx = find_machine_by_id(0u64, machine_count, machine_count, pair.owner_machine, machines);
+            match !found.found || found.index >= machines.length {
+                true ->
+                    NominalValidationResult {
+                        status: NOMINAL_ERR_NO_CONST_DEPENDENT_SLOT,
+                        fault_machine: pair.owner_machine,
+                        fault_site_id: 0u32,
+                        observed_count: 0u64
+                    },
+                false -> {
+                    let m: MachineRosterRow = machines[found.index];
+                    let in_params: bool = match m.structural_params_start <= formals.length {
+                        true ->
+                            match m.structural_params_count <= formals.length - m.structural_params_start {
+                                true ->
+                                    machine_has_structural_param_type(0u64, m.structural_params_count, m.structural_params_start, pair.structural_type, formals),
+                                false -> false
+                            },
+                        false -> false
+                    };
+                    let in_result: bool = m.has_structural_result && m.result_structural_type == pair.structural_type;
+                    match (in_params || in_result) && m.value_parameter_count > 0u32 {
+                        true -> verify_nominal_types_backed(i + 1u64, type_count, machine_count, types, machines, formals),
+                        false ->
+                            NominalValidationResult {
+                                status: NOMINAL_ERR_NO_CONST_DEPENDENT_SLOT,
+                                fault_machine: pair.owner_machine,
+                                fault_site_id: 0u32,
+                                observed_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_const_arg_below_start(
+    i: u64,
+    count: u64,
+    start_idx: u64,
+    min_param: u32,
+    const_args: @[ConstArgBindingRow]
+) -> bool
+    requires i <= count
+    requires start_idx <= const_args.length
+    requires count <= const_args.length - start_idx
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let b: ConstArgBindingRow = const_args[start_idx + i];
+            match b.parameter_ordinal < min_param {
+                true -> true,
+                false -> any_const_arg_below_start(i + 1u64, count, start_idx, min_param, const_args)
+            }
+        }
+    }
+}
+
+machine validate_one_position(
+    caller: MachineRosterRow,
+    site_kind: u8,
+    site_id: u32,
+    callee: MachineRosterRow,
+    pos_kind: u8,
+    pos_ordinal: u32,
+    has_actual: bool,
+    actual_type: u32,
+    formal_type: u32,
+    presentation_matches: bool,
+    type_count: u64,
+    call_count: u64,
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> SiteOutcome
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+{
+    let req_pair: NominalTypePair = NominalTypePair {
+        owner_machine: callee.machine_id,
+        structural_type: formal_type
+    };
+    let required: bool = contains_nominal_type(0u64, type_count, type_count, req_pair, nominal_types);
+    let found: SearchIdx = find_nominal_call(0u64, call_count, call_count, caller.machine_id, site_kind, site_id, pos_kind, pos_ordinal, nominal_calls);
+    match !found.found {
+        true ->
+            match required {
+                true -> SiteOutcome { status: NOMINAL_ERR_MISSING_CORRESPONDENCE, observed: 0u64 },
+                false -> SiteOutcome { status: NOMINAL_OK, observed: 0u64 }
+            },
+        false ->
+            match found.index >= nominal_calls.length {
+                true -> SiteOutcome { status: NOMINAL_ERR_MISSING_CORRESPONDENCE, observed: 0u64 },
+                false -> {
+                    let row: NominalCallRow = nominal_calls[found.index];
+                    match callee.total_parameter_count < callee.value_parameter_count {
+                        true -> SiteOutcome {
+                                status: NOMINAL_ERR_CONST_COUNT_EXCEEDS_CALLEE,
+                                observed: 0u64
+                            },
+                        false -> {
+                            let start_param: u32 = callee.total_parameter_count - callee.value_parameter_count;
+                            let bad_const_arg: bool = match row.const_args_start <= const_args.length {
+                                true ->
+                                    match row.const_args_count <= const_args.length - row.const_args_start {
+                                        true -> any_const_arg_below_start(0u64, row.const_args_count, row.const_args_start, start_param, const_args),
+                                        false -> true
+                                    },
+                                false -> true
+                            };
+                            let bad_row: bool = !required || row.callee != callee.machine_id || row.expected_type != formal_type || !has_actual
+                                || actual_type != row.actual_type || !presentation_matches || bad_const_arg || !row.actual_app_valid || !row.expected_app_valid
+                                || !row.nominal_type_matches || (row.same_family_transport && !caller.has_record_index_compat_obligation);
+                            match bad_row {
+                                true -> SiteOutcome { status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS, observed: 0u64 },
+                                false -> SiteOutcome { status: NOMINAL_OK, observed: 1u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_site_params(
+    p_idx: u64,
+    p_count: u64,
+    observed: u64,
+    caller: MachineRosterRow,
+    site: EmittedCallSiteRow,
+    callee: MachineRosterRow,
+    type_count: u64,
+    call_count: u64,
+    formals: @[StructuralFormalRow],
+    actual_args: @[ActualStructuralArgRow],
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> SiteOutcome
+    requires p_idx <= p_count
+    requires callee.structural_params_start <= formals.length
+    requires p_count <= formals.length - callee.structural_params_start
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+    terminates by p_count - p_idx
+{
+    match p_idx >= p_count {
+        true -> SiteOutcome { status: NOMINAL_OK, observed: observed },
+        false -> {
+            let formal: StructuralFormalRow = formals[callee.structural_params_start + p_idx];
+            let has_arg: bool = match p_idx < site.actual_args_count && site.actual_args_start <= actual_args.length {
+                true -> p_idx < actual_args.length - site.actual_args_start,
+                false -> false
+            };
+            let actual_ty: u32 = match has_arg {
+                true -> actual_args[site.actual_args_start + p_idx].actual_tip_type,
+                false -> 0u32
+            };
+            let pres_ok: bool = match has_arg {
+                true -> actual_args[site.actual_args_start + p_idx].access_kind == formal.access_kind,
+                false -> false
+            };
+            let pos_ord: u32 = match p_idx <= 4294967295u64 {
+                true -> p_idx as u32,
+                false -> 4294967295u32
+            };
+            let r: SiteOutcome = validate_one_position(
+                caller,
+                site.site_kind,
+                site.site_id,
+                callee,
+                POS_PARAMETER,
+                pos_ord,
+                has_arg,
+                actual_ty,
+                formal.structural_type,
+                pres_ok,
+                type_count,
+                call_count,
+                nominal_types,
+                nominal_calls,
+                const_args
+            );
+            match r.status != NOMINAL_OK {
+                true -> r,
+                false ->
+                    match observed <= 18446744073709551614u64 && r.observed <= 1u64 {
+                        true ->
+                            validate_site_params(
+                                p_idx + 1u64,
+                                p_count,
+                                observed + r.observed,
+                                caller,
+                                site,
+                                callee,
+                                type_count,
+                                call_count,
+                                formals,
+                                actual_args,
+                                nominal_types,
+                                nominal_calls,
+                                const_args
+                            ),
+                        false -> SiteOutcome {
+                                status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
+                                observed: observed
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_caller_sites(
+    s_idx: u64,
+    s_count: u64,
+    observed: u64,
+    caller: MachineRosterRow,
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[MachineRosterRow],
+    formals: @[StructuralFormalRow],
+    sites: @[EmittedCallSiteRow],
+    actual_args: @[ActualStructuralArgRow],
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> NominalValidationResult
+    requires s_idx <= s_count
+    requires caller.call_sites_start <= sites.length
+    requires s_count <= sites.length - caller.call_sites_start
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+    terminates by s_count - s_idx
+{
+    match s_idx >= s_count {
+        true -> NominalValidationResult {
+                status: NOMINAL_OK,
+                fault_machine: 0u32,
+                fault_site_id: 0u32,
+                observed_count: observed
+            },
+        false -> {
+            let site: EmittedCallSiteRow = sites[caller.call_sites_start + s_idx];
+            let found_callee: SearchIdx = find_machine_by_id(0u64, machine_count, machine_count, site.callee_machine, machines);
+            match !found_callee.found || found_callee.index >= machines.length {
+                true ->
+                    NominalValidationResult {
+                        status: NOMINAL_ERR_MISSING_CALLEE,
+                        fault_machine: caller.machine_id,
+                        fault_site_id: site.site_id,
+                        observed_count: observed
+                    },
+                false -> {
+                    let callee: MachineRosterRow = machines[found_callee.index];
+                    match callee.structural_params_start <= formals.length {
+                        false ->
+                            NominalValidationResult {
+                                status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
+                                fault_machine: caller.machine_id,
+                                fault_site_id: site.site_id,
+                                observed_count: observed
+                            },
+                        true ->
+                            match callee.structural_params_count <= formals.length - callee.structural_params_start {
+                                false ->
+                                    NominalValidationResult {
+                                        status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
+                                        fault_machine: caller.machine_id,
+                                        fault_site_id: site.site_id,
+                                        observed_count: observed
+                                    },
+                                true -> {
+                                    let param_res: SiteOutcome = validate_site_params(
+                                        0u64,
+                                        callee.structural_params_count,
+                                        0u64,
+                                        caller,
+                                        site,
+                                        callee,
+                                        type_count,
+                                        call_count,
+                                        formals,
+                                        actual_args,
+                                        nominal_types,
+                                        nominal_calls,
+                                        const_args
+                                    );
+                                    match param_res.status != NOMINAL_OK {
+                                        true ->
+                                            NominalValidationResult {
+                                                status: param_res.status,
+                                                fault_machine: caller.machine_id,
+                                                fault_site_id: site.site_id,
+                                                observed_count: observed
+                                            },
+                                        false -> {
+                                            let res_outcome: SiteOutcome = match callee.has_structural_result {
+                                                false -> SiteOutcome { status: NOMINAL_OK, observed: 0u64 },
+                                                true -> {
+                                                    let pres_ok: bool = site.has_actual_result && site.actual_result_presentation_hash == callee.result_presentation_hash;
+                                                    validate_one_position(
+                                                        caller,
+                                                        site.site_kind,
+                                                        site.site_id,
+                                                        callee,
+                                                        POS_RESULT,
+                                                        0u32,
+                                                        site.has_actual_result,
+                                                        site.actual_result_type,
+                                                        callee.result_structural_type,
+                                                        pres_ok,
+                                                        type_count,
+                                                        call_count,
+                                                        nominal_types,
+                                                        nominal_calls,
+                                                        const_args
+                                                    )
+                                                }
+                                            };
+                                            match res_outcome.status != NOMINAL_OK {
+                                                true ->
+                                                    NominalValidationResult {
+                                                        status: res_outcome.status,
+                                                        fault_machine: caller.machine_id,
+                                                        fault_site_id: site.site_id,
+                                                        observed_count: observed
+                                                    },
+                                                false -> {
+                                                    let p_obs: u64 = param_res.observed;
+                                                    let r_obs: u64 = res_outcome.observed;
+                                                    match p_obs <= 18446744073709551615u64 - observed {
+                                                        true -> {
+                                                            let mid_obs: u64 = observed + p_obs;
+                                                            match r_obs <= 18446744073709551615u64 - mid_obs {
+                                                                true ->
+                                                                    validate_caller_sites(
+                                                                        s_idx + 1u64,
+                                                                        s_count,
+                                                                        mid_obs + r_obs,
+                                                                        caller,
+                                                                        machine_count,
+                                                                        type_count,
+                                                                        call_count,
+                                                                        machines,
+                                                                        formals,
+                                                                        sites,
+                                                                        actual_args,
+                                                                        nominal_types,
+                                                                        nominal_calls,
+                                                                        const_args
+                                                                    ),
+                                                                false ->
+                                                                    NominalValidationResult {
+                                                                        status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
+                                                                        fault_machine: caller.machine_id,
+                                                                        fault_site_id: site.site_id,
+                                                                        observed_count: observed
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            NominalValidationResult {
+                                                                status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
+                                                                fault_machine: caller.machine_id,
+                                                                fault_site_id: site.site_id,
+                                                                observed_count: observed
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_callers(
+    m_idx: u64,
+    machine_count: u64,
+    observed: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[MachineRosterRow],
+    formals: @[StructuralFormalRow],
+    sites: @[EmittedCallSiteRow],
+    actual_args: @[ActualStructuralArgRow],
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> NominalValidationResult
+    requires m_idx <= machine_count
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+    terminates by machine_count - m_idx
+{
+    match m_idx >= machine_count {
+        true -> NominalValidationResult {
+                status: NOMINAL_OK,
+                fault_machine: 0u32,
+                fault_site_id: 0u32,
+                observed_count: observed
+            },
+        false -> {
+            let caller: MachineRosterRow = machines[m_idx];
+            let s_ok: bool = match caller.call_sites_start <= sites.length {
+                true -> caller.call_sites_count <= sites.length - caller.call_sites_start,
+                false -> false
+            };
+            match !s_ok {
+                true ->
+                    NominalValidationResult {
+                        status: NOMINAL_ERR_MISSING_CORRESPONDENCE,
+                        fault_machine: caller.machine_id,
+                        fault_site_id: 0u32,
+                        observed_count: observed
+                    },
+                false -> {
+                    let res: NominalValidationResult = validate_caller_sites(
+                        0u64,
+                        caller.call_sites_count,
+                        observed,
+                        caller,
+                        machine_count,
+                        type_count,
+                        call_count,
+                        machines,
+                        formals,
+                        sites,
+                        actual_args,
+                        nominal_types,
+                        nominal_calls,
+                        const_args
+                    );
+                    match res.status != NOMINAL_OK {
+                        true -> res,
+                        false ->
+                            walk_callers(
+                                m_idx + 1u64,
+                                machine_count,
+                                res.observed_count,
+                                type_count,
+                                call_count,
+                                machines,
+                                formals,
+                                sites,
+                                actual_args,
+                                nominal_types,
+                                nominal_calls,
+                                const_args
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_nominal_calls(
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[MachineRosterRow],
+    formals: @[StructuralFormalRow],
+    sites: @[EmittedCallSiteRow],
+    actual_args: @[ActualStructuralArgRow],
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> NominalValidationResult
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+{
+    match type_count == 0u64 && call_count == 0u64 {
+        true -> NominalValidationResult {
+                status: NOMINAL_OK,
+                fault_machine: 0u32,
+                fault_site_id: 0u32,
+                observed_count: 0u64
+            },
+        false ->
+            match !check_machines_ordered(0u64, machine_count, machines) {
+                true -> NominalValidationResult {
+                        status: NOMINAL_ERR_UNORDERED_MACHINES,
+                        fault_machine: 1u32,
+                        fault_site_id: 0u32,
+                        observed_count: 0u64
+                    },
+                false ->
+                    match !check_nominal_types_ordered(0u64, type_count, nominal_types) {
+                        true -> NominalValidationResult {
+                                status: NOMINAL_ERR_UNORDERED_TYPES,
+                                fault_machine: 1u32,
+                                fault_site_id: 0u32,
+                                observed_count: 0u64
+                            },
+                        false ->
+                            match !check_nominal_calls_ordered(0u64, call_count, nominal_calls) {
+                                true ->
+                                    NominalValidationResult {
+                                        status: NOMINAL_ERR_UNORDERED_CALLS,
+                                        fault_machine: match call_count > 0u64 {
+                                            true -> nominal_calls[0u64].caller,
+                                            false -> 1u32
+                                        },
+                                        fault_site_id: match call_count > 0u64 {
+                                            true -> nominal_calls[0u64].site_id,
+                                            false -> 0u32
+                                        },
+                                        observed_count: 0u64
+                                    },
+                                false -> {
+                                    let backed: NominalValidationResult = verify_nominal_types_backed(
+                                        0u64,
+                                        type_count,
+                                        machine_count,
+                                        nominal_types,
+                                        machines,
+                                        formals
+                                    );
+                                    match backed.status != NOMINAL_OK {
+                                        true -> backed,
+                                        false -> {
+                                            let walked: NominalValidationResult = walk_callers(
+                                                0u64,
+                                                machine_count,
+                                                0u64,
+                                                type_count,
+                                                call_count,
+                                                machines,
+                                                formals,
+                                                sites,
+                                                actual_args,
+                                                nominal_types,
+                                                nominal_calls,
+                                                const_args
+                                            );
+                                            match walked.status != NOMINAL_OK {
+                                                true -> walked,
+                                                false ->
+                                                    match walked.observed_count != call_count {
+                                                        true ->
+                                                            NominalValidationResult {
+                                                                status: NOMINAL_ERR_ORPHANED_CORRESPONDENCE,
+                                                                fault_machine: match call_count > 0u64 {
+                                                                    true -> nominal_calls[0u64].caller,
+                                                                    false -> 1u32
+                                                                },
+                                                                fault_site_id: match call_count > 0u64 {
+                                                                    true -> nominal_calls[0u64].site_id,
+                                                                    false -> 0u32
+                                                                },
+                                                                observed_count: walked.observed_count
+                                                            },
+                                                        false -> walked
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
