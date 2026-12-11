@@ -6004,8 +6004,11 @@ machine proves_entry_identity(
     let goal: |fir|::Inst = erased_identity(ir, cs, value, before);
     let first: u64 = ir.blocks[1].first_inst;
     let count: u64 = ir.blocks[1].inst_count;
-    transition goal.dst > 0 && ir.block_count > 0 && first > 0 && first < |fir|::MAX_INSTS && count <= |fir|::MAX_INSTS - first {
-        true -> direct_edge(ir, cs, goal.arg0, goal.arg1, first, first, min_inst(before, first + count)),
+    transition {
+        goal.dst == 0 -> false,
+        same_entry_value(ir, cs, goal.arg0, goal.arg1) -> true,
+        ir.block_count > 0 && first > 0 && first < |fir|::MAX_INSTS && count <= |fir|::MAX_INSTS - first ->
+            direct_edge(ir, cs, goal.arg0, goal.arg1, first, first, min_inst(before, first + count)),
         _ -> false
     }
     machine min_inst(
