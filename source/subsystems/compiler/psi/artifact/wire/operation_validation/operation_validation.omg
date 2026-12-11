@@ -1,0 +1,1081 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/operation_validation.rs
+//
+// Validates structural storage routes, structural parameters, structural qualifications,
+// atomic access operations, activation claim operations, element-view writes, consuming
+// decompositions, payloadless return shapes, structural call arguments, cleanup results,
+// and claim transfer actions.
+
+public const OK: u32 = 0u32;
+public const ERR_REPR_VIEW_FORBIDDEN: u32 = 1u32;
+public const ERR_UNKNOWN_TYPE: u32 = 2u32;
+public const ERR_CASE_NEEDS_FIELD: u32 = 3u32;
+public const ERR_CASE_NEEDS_SUM: u32 = 4u32;
+public const ERR_UNKNOWN_CASE: u32 = 5u32;
+public const ERR_OPAQUE_STORAGE: u32 = 6u32;
+public const ERR_ALL_ELEMENTS_FORBIDDEN: u32 = 7u32;
+public const ERR_REPR_VIEW_INVALID: u32 = 8u32;
+public const ERR_FIXED_RANGE_FORBIDDEN: u32 = 9u32;
+public const ERR_REFERENT_REQUIRED: u32 = 10u32;
+public const ERR_FIELD_NEEDS_RECORD: u32 = 11u32;
+public const ERR_FIELD_IDENTITY_EMPTY: u32 = 12u32;
+public const ERR_UNKNOWN_FIELD: u32 = 13u32;
+public const ERR_ERASED_FIELD: u32 = 14u32;
+public const ERR_FIELD_NO_CUSTODY: u32 = 15u32;
+public const ERR_FIXED_INDEX_OPEN_EXTENT: u32 = 16u32;
+public const ERR_FIXED_INDEX_OOB: u32 = 17u32;
+public const ERR_INDEX_NEEDS_ARRAY: u32 = 18u32;
+public const ERR_NO_CHILDREN: u32 = 19u32;
+public const ERR_DUPLICATE_PARAM_HOME: u32 = 20u32;
+public const ERR_OWNED_ACCESS_CARRIER: u32 = 21u32;
+public const ERR_QUALS_ORDER: u32 = 22u32;
+public const ERR_PROJ_QUAL_EMPTY_CHILD: u32 = 23u32;
+public const ERR_QUAL_NO_CARRIER: u32 = 24u32;
+public const ERR_UNKNOWN_DOMAIN: u32 = 25u32;
+public const ERR_QUAL_WRONG_CARRIER: u32 = 26u32;
+public const ERR_ATOMIC_ORDERING: u32 = 27u32;
+public const ERR_ATOMIC_CELL_ABSENT: u32 = 28u32;
+public const ERR_ATOMIC_OBLIGATION: u32 = 29u32;
+public const ERR_ATOMIC_OPERAND_TYPE: u32 = 30u32;
+public const ERR_ATOMIC_RESULT_SHAPE: u32 = 31u32;
+public const ERR_ACTIVATION_SHAPE: u32 = 32u32;
+public const ERR_ELEM_VIEW_WRITE_RESULT: u32 = 33u32;
+public const ERR_ELEM_VIEW_WRITE_CONFLICT: u32 = 34u32;
+public const ERR_DECOMPOSE_INVALID: u32 = 35u32;
+public const ERR_STRUCT_ARG_ARRAY_CUSTODY: u32 = 36u32;
+public const ERR_STRUCT_ARG_TYPE_MISMATCH: u32 = 37u32;
+public const ERR_CLAIM_ACTION_OOB: u32 = 38u32;
+public const ERR_CLAIM_ACTION_DUPLICATE: u32 = 39u32;
+public const ERR_CLAIM_ACTION_UNDECLARED: u32 = 40u32;
+
+public const SEG_CASE: u8 = 0u8;
+public const SEG_FIELD: u8 = 1u8;
+public const SEG_REFERENT: u8 = 2u8;
+public const SEG_FIXED_INDEX: u8 = 3u8;
+public const SEG_RUNTIME_INDEX: u8 = 4u8;
+public const SEG_ALL_ELEMENTS: u8 = 5u8;
+public const SEG_REPR_VIEW: u8 = 6u8;
+public const SEG_FIXED_RANGE: u8 = 7u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SHAPE_REFERENCE: u8 = 4u8;
+public const SHAPE_OPAQUE: u8 = 5u8;
+public const SHAPE_LEAF: u8 = 6u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_OWNED: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+
+public const ACT_ESTABLISH: u8 = 0u8;
+public const ACT_RELEASE: u8 = 1u8;
+public const ACT_SPLIT: u8 = 2u8;
+public const ACT_MERGE: u8 = 3u8;
+
+public data RouteStep [copy] {
+    kind: u8;
+    id_or_index: u64;
+    view_valid: bool;
+    view_target_type: u64;
+}
+
+public data TypeNode [copy] {
+    id: u64;
+    shape: u8;
+    referent_or_element: u64;
+    has_literal_length: bool;
+    literal_length: u64;
+    contains_access_carrier: bool;
+    field_start: u64;
+    field_count: u64;
+    case_start: u64;
+    case_count: u64;
+}
+
+public data FieldEntry [copy] {
+    identity: u64;
+    is_erased: bool;
+    has_custody_type: bool;
+    next_type: u64;
+}
+
+public data CaseEntry [copy] {
+    case_id: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data RouteOutcome [copy] {
+    code: u32;
+    endpoint_type: u64;
+}
+
+public data DomainCarrier [copy] {
+    domain_id: u64;
+    carrier_type: u64;
+}
+
+public data ProjectedQualEntry [copy] {
+    sort_key: u64;
+    domain_id: u64;
+    has_child_step: bool;
+    has_resolved_carrier: bool;
+    resolved_carrier: u64;
+}
+
+public data ParamDeclItem [copy] {
+    home_id: u64;
+    structural_type: u64;
+    access: u8;
+    whole_start: u64;
+    whole_count: u64;
+    proj_start: u64;
+    proj_count: u64;
+}
+
+public data AtomicAccessSpec [copy] {
+    ordering_legal: bool;
+    cell_found: bool;
+    resident_scalar_type: u64;
+    cell_bounded: bool;
+    modifies_resident: bool;
+    has_resident_obligation: bool;
+    observes_resident: bool;
+    is_compare_exchange_once: bool;
+    result_kind: u8;
+    result_scalar_type: u64;
+    once_result_plain_and_valid: bool;
+}
+
+public data ClaimActionEntry [copy] {
+    claim_id: u64;
+    argument_index: u32;
+}
+
+public data PayloadlessReturnBlock [copy] {
+    is_return_structural: bool;
+    returned_claims_empty: bool;
+    producer_matches_plain_empty_case: bool;
+}
+
+// --- Structural route traversal ---
+
+data TypeLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_type(
+    types: @[TypeNode],
+    type_id: u64,
+    idx: u64
+) -> TypeLookup
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> TypeLookup { found: false, index: 0u64 },
+        false ->
+            match types[idx].id == type_id {
+                true -> TypeLookup { found: true, index: idx },
+                false -> find_type(types, type_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_case(
+    cases: @[CaseEntry],
+    start: u64,
+    rem: u64,
+    case_id: u64
+) -> TypeLookup
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> TypeLookup { found: false, index: 0u64 },
+        false ->
+            match start >= cases.length {
+                true -> TypeLookup { found: false, index: 0u64 },
+                false ->
+                    match cases[start].case_id == case_id {
+                        true -> TypeLookup { found: true, index: start },
+                        false -> find_case(cases, start +% 1u64, rem - 1u64, case_id)
+                    }
+            }
+    }
+}
+
+machine find_field(
+    fields: @[FieldEntry],
+    start: u64,
+    rem: u64,
+    identity: u64
+) -> TypeLookup
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> TypeLookup { found: false, index: 0u64 },
+        false ->
+            match start >= fields.length {
+                true -> TypeLookup { found: false, index: 0u64 },
+                false ->
+                    match fields[start].identity == identity {
+                        true -> TypeLookup { found: true, index: start },
+                        false -> find_field(fields, start +% 1u64, rem - 1u64, identity)
+                    }
+            }
+    }
+}
+
+machine has_repr_view_step(
+    steps: @[RouteStep],
+    idx: u64
+) -> bool
+    requires idx <= steps.length
+    terminates by steps.length - idx
+{
+    match idx >= steps.length {
+        true -> false,
+        false ->
+            match steps[idx].kind == SEG_REPR_VIEW {
+                true -> true,
+                false -> has_repr_view_step(steps, idx + 1u64)
+            }
+    }
+}
+
+machine walk_route_loop(
+    types: @[TypeNode],
+    fields: @[FieldEntry],
+    cases: @[CaseEntry],
+    steps: @[RouteStep],
+    idx: u64,
+    current_type: u64,
+    in_case_payload: bool,
+    payload_field_start: u64,
+    payload_field_count: u64
+) -> RouteOutcome
+    requires idx <= steps.length
+    terminates by steps.length - idx
+{
+    match idx >= steps.length {
+        true ->
+            match in_case_payload {
+                true -> RouteOutcome { code: ERR_CASE_NEEDS_FIELD, endpoint_type: 0u64 },
+                false -> RouteOutcome { code: OK, endpoint_type: current_type }
+            },
+        false -> {
+            let t_lookup: TypeLookup = find_type(types, current_type, 0u64);
+            match t_lookup.found {
+                false -> RouteOutcome { code: ERR_UNKNOWN_TYPE, endpoint_type: 0u64 },
+                true ->
+                    match t_lookup.index >= types.length {
+                        true -> RouteOutcome { code: ERR_UNKNOWN_TYPE, endpoint_type: 0u64 },
+                        false -> {
+                            let decl: TypeNode = types[t_lookup.index];
+                            let step: RouteStep = steps[idx];
+                            match step.kind == SEG_CASE {
+                                true ->
+                                    match in_case_payload {
+                                        true -> RouteOutcome { code: ERR_CASE_NEEDS_FIELD, endpoint_type: 0u64 },
+                                        false ->
+                                            match decl.shape == SHAPE_SUM {
+                                                false -> RouteOutcome { code: ERR_CASE_NEEDS_SUM, endpoint_type: 0u64 },
+                                                true -> {
+                                                    let c_lookup: TypeLookup = find_case(cases, decl.case_start, decl.case_count, step.id_or_index);
+                                                    match c_lookup.found {
+                                                        false -> RouteOutcome { code: ERR_UNKNOWN_CASE, endpoint_type: 0u64 },
+                                                        true ->
+                                                            match c_lookup.index >= cases.length {
+                                                                true -> RouteOutcome { code: ERR_UNKNOWN_CASE, endpoint_type: 0u64 },
+                                                                false -> {
+                                                                    let c: CaseEntry = cases[c_lookup.index];
+                                                                    walk_route_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        cases,
+                                                                        steps,
+                                                                        idx + 1u64,
+                                                                        current_type,
+                                                                        true,
+                                                                        c.field_start,
+                                                                        c.field_count
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match in_case_payload && step.kind != SEG_FIELD {
+                                        true -> RouteOutcome { code: ERR_CASE_NEEDS_FIELD, endpoint_type: 0u64 },
+                                        false ->
+                                            match decl.shape == SHAPE_OPAQUE {
+                                                true -> RouteOutcome { code: ERR_OPAQUE_STORAGE, endpoint_type: 0u64 },
+                                                false ->
+                                                    match step.kind == SEG_ALL_ELEMENTS {
+                                                        true -> RouteOutcome { code: ERR_ALL_ELEMENTS_FORBIDDEN, endpoint_type: 0u64 },
+                                                        false ->
+                                                            match step.kind == SEG_FIXED_RANGE {
+                                                                true -> RouteOutcome { code: ERR_FIXED_RANGE_FORBIDDEN, endpoint_type: 0u64 },
+                                                                false ->
+                                                                    match step.kind == SEG_REPR_VIEW {
+                                                                        true ->
+                                                                            match decl.shape == SHAPE_REFERENCE || !step.view_valid {
+                                                                                true -> RouteOutcome { code: ERR_REPR_VIEW_INVALID, endpoint_type: 0u64 },
+                                                                                false ->
+                                                                                    walk_route_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        steps,
+                                                                                        idx + 1u64,
+                                                                                        step.view_target_type,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        0u64
+                                                                                    )
+                                                                            },
+                                                                        false ->
+                                                                            match step.kind == SEG_REFERENT {
+                                                                                true -> {
+                                                                                    let next_t: u64 = match decl.shape == SHAPE_REFERENCE {
+                                                                                        true -> decl.referent_or_element,
+                                                                                        false -> current_type
+                                                                                    };
+                                                                                    walk_route_loop(
+                                                                                        types,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        steps,
+                                                                                        idx + 1u64,
+                                                                                        next_t,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        0u64
+                                                                                    )
+                                                                                },
+                                                                                false ->
+                                                                                    match decl.shape == SHAPE_REFERENCE {
+                                                                                        true ->
+                                                                                            RouteOutcome { code: ERR_REFERENT_REQUIRED, endpoint_type: 0u64 },
+                                                                                        false ->
+                                                                                            match step.kind == SEG_FIELD {
+                                                                                                true -> {
+                                                                                                    let can_field: bool = in_case_payload || decl.shape == SHAPE_RECORD;
+                                                                                                    match can_field {
+                                                                                                        false ->
+                                                                                                            RouteOutcome {
+                                                                                                                code: ERR_FIELD_NEEDS_RECORD,
+                                                                                                                endpoint_type: 0u64
+                                                                                                            },
+                                                                                                        true ->
+                                                                                                            match step.id_or_index == 0u64 {
+                                                                                                                true ->
+                                                                                                                    RouteOutcome {
+                                                                                                                        code: ERR_FIELD_IDENTITY_EMPTY,
+                                                                                                                        endpoint_type: 0u64
+                                                                                                                    },
+                                                                                                                false -> {
+                                                                                                                    let f_start: u64 = match in_case_payload {
+                                                                                                                        true -> payload_field_start,
+                                                                                                                        false -> decl.field_start
+                                                                                                                    };
+                                                                                                                    let f_count: u64 = match in_case_payload {
+                                                                                                                        true -> payload_field_count,
+                                                                                                                        false -> decl.field_count
+                                                                                                                    };
+                                                                                                                    let f_lookup: TypeLookup = find_field(
+                                                                                                                        fields,
+                                                                                                                        f_start,
+                                                                                                                        f_count,
+                                                                                                                        step.id_or_index
+                                                                                                                    );
+                                                                                                                    match f_lookup.found {
+                                                                                                                        false ->
+                                                                                                                            RouteOutcome {
+                                                                                                                                code: ERR_UNKNOWN_FIELD,
+                                                                                                                                endpoint_type: 0u64
+                                                                                                                            },
+                                                                                                                        true ->
+                                                                                                                            match f_lookup.index >= fields.length {
+                                                                                                                                true ->
+                                                                                                                                    RouteOutcome {
+                                                                                                                                        code: ERR_UNKNOWN_FIELD,
+                                                                                                                                        endpoint_type: 0u64
+                                                                                                                                    },
+                                                                                                                                false -> {
+                                                                                                                                    let f: FieldEntry = fields[f_lookup.index];
+                                                                                                                                    match f.is_erased {
+                                                                                                                                        true ->
+                                                                                                                                            RouteOutcome {
+                                                                                                                                                code: ERR_ERASED_FIELD,
+                                                                                                                                                endpoint_type: 0u64
+                                                                                                                                            },
+                                                                                                                                        false ->
+                                                                                                                                            match f.has_custody_type {
+                                                                                                                                                false ->
+                                                                                                                                                    RouteOutcome {
+                                                                                                                                                        code: ERR_FIELD_NO_CUSTODY,
+                                                                                                                                                        endpoint_type: 0u64
+                                                                                                                                                    },
+                                                                                                                                                true ->
+                                                                                                                                                    walk_route_loop(
+                                                                                                                                                        types,
+                                                                                                                                                        fields,
+                                                                                                                                                        cases,
+                                                                                                                                                        steps,
+                                                                                                                                                        idx + 1u64,
+                                                                                                                                                        f.next_type,
+                                                                                                                                                        false,
+                                                                                                                                                        0u64,
+                                                                                                                                                        0u64
+                                                                                                                                                    )
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match decl.shape == SHAPE_FIXED_ARRAY {
+                                                                                                        true ->
+                                                                                                            match step.kind == SEG_FIXED_INDEX {
+                                                                                                                true ->
+                                                                                                                    match decl.has_literal_length {
+                                                                                                                        false ->
+                                                                                                                            RouteOutcome {
+                                                                                                                                code: ERR_FIXED_INDEX_OPEN_EXTENT,
+                                                                                                                                endpoint_type: 0u64
+                                                                                                                            },
+                                                                                                                        true ->
+                                                                                                                            match step.id_or_index >= decl.literal_length {
+                                                                                                                                true ->
+                                                                                                                                    RouteOutcome {
+                                                                                                                                        code: ERR_FIXED_INDEX_OOB,
+                                                                                                                                        endpoint_type: 0u64
+                                                                                                                                    },
+                                                                                                                                false ->
+                                                                                                                                    walk_route_loop(
+                                                                                                                                        types,
+                                                                                                                                        fields,
+                                                                                                                                        cases,
+                                                                                                                                        steps,
+                                                                                                                                        idx + 1u64,
+                                                                                                                                        decl.referent_or_element,
+                                                                                                                                        false,
+                                                                                                                                        0u64,
+                                                                                                                                        0u64
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    walk_route_loop(
+                                                                                                                        types,
+                                                                                                                        fields,
+                                                                                                                        cases,
+                                                                                                                        steps,
+                                                                                                                        idx + 1u64,
+                                                                                                                        decl.referent_or_element,
+                                                                                                                        false,
+                                                                                                                        0u64,
+                                                                                                                        0u64
+                                                                                                                    )
+                                                                                                            },
+                                                                                                        false ->
+                                                                                                            match decl.shape == SHAPE_ELEMENT_VIEW {
+                                                                                                                true ->
+                                                                                                                    walk_route_loop(
+                                                                                                                        types,
+                                                                                                                        fields,
+                                                                                                                        cases,
+                                                                                                                        steps,
+                                                                                                                        idx + 1u64,
+                                                                                                                        decl.referent_or_element,
+                                                                                                                        false,
+                                                                                                                        0u64,
+                                                                                                                        0u64
+                                                                                                                    ),
+                                                                                                                false ->
+                                                                                                                    match decl.shape == SHAPE_RECORD {
+                                                                                                                        true ->
+                                                                                                                            RouteOutcome {
+                                                                                                                                code: ERR_INDEX_NEEDS_ARRAY,
+                                                                                                                                endpoint_type: 0u64
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            RouteOutcome {
+                                                                                                                                code: ERR_NO_CHILDREN,
+                                                                                                                                endpoint_type: 0u64
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_structural_route(
+    types: @[TypeNode],
+    fields: @[FieldEntry],
+    cases: @[CaseEntry],
+    root_type: u64,
+    steps: @[RouteStep]
+) -> RouteOutcome {
+    match has_repr_view_step(steps, 0u64) {
+        true -> RouteOutcome { code: ERR_REPR_VIEW_FORBIDDEN, endpoint_type: 0u64 },
+        false -> walk_route_loop(types, fields, cases, steps, 0u64, root_type, false, 0u64, 0u64)
+    }
+}
+
+// --- Structural qualifications (with empty fast path) ---
+
+machine find_domain(
+    domains: @[DomainCarrier],
+    domain_id: u64,
+    idx: u64
+) -> TypeLookup
+    requires idx <= domains.length
+    terminates by domains.length - idx
+{
+    match idx >= domains.length {
+        true -> TypeLookup { found: false, index: 0u64 },
+        false ->
+            match domains[idx].domain_id == domain_id {
+                true -> TypeLookup { found: true, index: idx },
+                false -> find_domain(domains, domain_id, idx + 1u64)
+            }
+    }
+}
+
+machine whole_strictly_increasing(
+    whole: @[u64],
+    start: u64,
+    rem: u64,
+    has_prev: bool,
+    prev: u64
+) -> bool
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> true,
+        false ->
+            match start >= whole.length {
+                true -> false,
+                false -> {
+                    let v: u64 = whole[start];
+                    match has_prev {
+                        true ->
+                            match v <= prev {
+                                true -> false,
+                                false -> whole_strictly_increasing(whole, start +% 1u64, rem - 1u64, true, v)
+                            },
+                        false -> whole_strictly_increasing(whole, start +% 1u64, rem - 1u64, true, v)
+                    }
+                }
+            }
+    }
+}
+
+machine proj_strictly_increasing(
+    proj: @[ProjectedQualEntry],
+    start: u64,
+    rem: u64,
+    has_prev: bool,
+    prev: u64
+) -> bool
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> true,
+        false ->
+            match start >= proj.length {
+                true -> false,
+                false -> {
+                    let k: u64 = proj[start].sort_key;
+                    match has_prev {
+                        true ->
+                            match k <= prev {
+                                true -> false,
+                                false -> proj_strictly_increasing(proj, start +% 1u64, rem - 1u64, true, k)
+                            },
+                        false -> proj_strictly_increasing(proj, start +% 1u64, rem - 1u64, true, k)
+                    }
+                }
+            }
+    }
+}
+
+machine check_whole_quals_loop(
+    domains: @[DomainCarrier],
+    structural_type: u64,
+    whole: @[u64],
+    start: u64,
+    rem: u64
+) -> u32
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> OK,
+        false ->
+            match start >= whole.length {
+                true -> ERR_UNKNOWN_DOMAIN,
+                false -> {
+                    let d: TypeLookup = find_domain(domains, whole[start], 0u64);
+                    match d.found {
+                        false -> ERR_UNKNOWN_DOMAIN,
+                        true ->
+                            match d.index >= domains.length {
+                                true -> ERR_UNKNOWN_DOMAIN,
+                                false ->
+                                    match domains[d.index].carrier_type == structural_type {
+                                        false -> ERR_QUAL_WRONG_CARRIER,
+                                        true -> check_whole_quals_loop(domains, structural_type, whole, start +% 1u64, rem - 1u64)
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine check_proj_quals_loop(
+    domains: @[DomainCarrier],
+    proj: @[ProjectedQualEntry],
+    start: u64,
+    rem: u64
+) -> u32
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> OK,
+        false ->
+            match start >= proj.length {
+                true -> ERR_QUAL_NO_CARRIER,
+                false -> {
+                    let row: ProjectedQualEntry = proj[start];
+                    match row.has_child_step {
+                        false -> ERR_PROJ_QUAL_EMPTY_CHILD,
+                        true ->
+                            match row.has_resolved_carrier {
+                                false -> ERR_QUAL_NO_CARRIER,
+                                true -> {
+                                    let d: TypeLookup = find_domain(domains, row.domain_id, 0u64);
+                                    match d.found {
+                                        false -> ERR_UNKNOWN_DOMAIN,
+                                        true ->
+                                            match d.index >= domains.length {
+                                                true -> ERR_UNKNOWN_DOMAIN,
+                                                false ->
+                                                    match domains[d.index].carrier_type == row.resolved_carrier {
+                                                        false -> ERR_QUAL_WRONG_CARRIER,
+                                                        true -> check_proj_quals_loop(domains, proj, start +% 1u64, rem - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_structural_qualifications(
+    domains: @[DomainCarrier],
+    structural_type: u64,
+    whole: @[u64],
+    whole_start: u64,
+    whole_count: u64,
+    proj: @[ProjectedQualEntry],
+    proj_start: u64,
+    proj_count: u64
+) -> u32 {
+    // Fast path: empty qualifications (common case).
+    match whole_count == 0u64 && proj_count == 0u64 {
+        true -> OK,
+        false ->
+            match whole_strictly_increasing(whole, whole_start, whole_count, false, 0u64) {
+                false -> ERR_QUALS_ORDER,
+                true ->
+                    match proj_strictly_increasing(proj, proj_start, proj_count, false, 0u64) {
+                        false -> ERR_QUALS_ORDER,
+                        true -> {
+                            let w_code: u32 = check_whole_quals_loop(domains, structural_type, whole, whole_start, whole_count);
+                            match w_code == OK {
+                                false -> w_code,
+                                true -> check_proj_quals_loop(domains, proj, proj_start, proj_count)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// --- Structural parameters (zero-alloc prefix duplicate home check) ---
+
+machine prefix_has_home(
+    params: @[ParamDeclItem],
+    home_id: u64,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires idx <= limit
+    requires limit <= params.length
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match params[idx].home_id == home_id {
+                true -> true,
+                false -> prefix_has_home(params, home_id, limit, idx + 1u64)
+            }
+    }
+}
+
+machine validate_params_loop(
+    types: @[TypeNode],
+    domains: @[DomainCarrier],
+    params: @[ParamDeclItem],
+    whole_quals: @[u64],
+    proj_quals: @[ProjectedQualEntry],
+    idx: u64
+) -> u32
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true -> OK,
+        false -> {
+            let p: ParamDeclItem = params[idx];
+            match prefix_has_home(params, p.home_id, idx, 0u64) {
+                true -> ERR_DUPLICATE_PARAM_HOME,
+                false -> {
+                    let t: TypeLookup = find_type(types, p.structural_type, 0u64);
+                    match t.found {
+                        false -> ERR_UNKNOWN_TYPE,
+                        true ->
+                            match t.index >= types.length {
+                                true -> ERR_UNKNOWN_TYPE,
+                                false ->
+                                    match p.access == ACCESS_OWNED && types[t.index].contains_access_carrier {
+                                        true -> ERR_OWNED_ACCESS_CARRIER,
+                                        false -> {
+                                            let q_code: u32 = validate_structural_qualifications(
+                                                domains,
+                                                p.structural_type,
+                                                whole_quals,
+                                                p.whole_start,
+                                                p.whole_count,
+                                                proj_quals,
+                                                p.proj_start,
+                                                p.proj_count
+                                            );
+                                            match q_code == OK {
+                                                false -> q_code,
+                                                true -> validate_params_loop(types, domains, params, whole_quals, proj_quals, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_parameters(
+    types: @[TypeNode],
+    domains: @[DomainCarrier],
+    params: @[ParamDeclItem],
+    whole_quals: @[u64],
+    proj_quals: @[ProjectedQualEntry]
+) -> u32 {
+    validate_params_loop(types, domains, params, whole_quals, proj_quals, 0u64)
+}
+
+// --- Atomic access, activation ops, element-view write, decompose ---
+
+machine all_operands_match_scalar(
+    operand_types: @[u64],
+    expected: u64,
+    idx: u64
+) -> bool
+    requires idx <= operand_types.length
+    terminates by operand_types.length - idx
+{
+    match idx >= operand_types.length {
+        true -> true,
+        false ->
+            match operand_types[idx] == expected {
+                false -> false,
+                true -> all_operands_match_scalar(operand_types, expected, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_atomic_access(
+    spec: AtomicAccessSpec,
+    operand_types: @[u64]
+) -> u32 {
+    match spec.ordering_legal {
+        false -> ERR_ATOMIC_ORDERING,
+        true ->
+            match spec.cell_found {
+                false -> ERR_ATOMIC_CELL_ABSENT,
+                true ->
+                    match spec.has_resident_obligation == (spec.cell_bounded && spec.modifies_resident) {
+                        false -> ERR_ATOMIC_OBLIGATION,
+                        true ->
+                            match all_operands_match_scalar(operand_types, spec.resident_scalar_type, 0u64) {
+                                false -> ERR_ATOMIC_OPERAND_TYPE,
+                                true -> {
+                                    let shape_ok: bool = match spec.result_kind == RESULT_SCALAR {
+                                        true -> !spec.is_compare_exchange_once && spec.observes_resident && spec.result_scalar_type == spec.resident_scalar_type,
+                                        false ->
+                                            match spec.result_kind == RESULT_UNIT {
+                                                true -> !spec.observes_resident,
+                                                false -> spec.once_result_plain_and_valid
+                                            }
+                                    };
+                                    match shape_ok {
+                                        false -> ERR_ATOMIC_RESULT_SHAPE,
+                                        true -> OK
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_activation_op(
+    kind: u8,
+    result_kind: u8,
+    first_access: u8,
+    second_access: u8,
+    scalar_is_fixed_u64: bool,
+    claim_shape_valid: bool
+) -> u32 {
+    match kind == ACT_ESTABLISH {
+        true ->
+            match scalar_is_fixed_u64 && claim_shape_valid {
+                false -> ERR_ACTIVATION_SHAPE,
+                true -> OK
+            },
+        false ->
+            match kind == ACT_RELEASE {
+                true ->
+                    match result_kind == RESULT_UNIT && first_access == ACCESS_OWNED {
+                        false -> ERR_ACTIVATION_SHAPE,
+                        true -> OK
+                    },
+                false ->
+                    match kind == ACT_SPLIT {
+                        true ->
+                            match result_kind == RESULT_STRUCTURAL && first_access == ACCESS_OWNED && scalar_is_fixed_u64 {
+                                false -> ERR_ACTIVATION_SHAPE,
+                                true -> OK
+                            },
+                        false ->
+                            match result_kind == RESULT_STRUCTURAL && first_access == ACCESS_OWNED && second_access == ACCESS_OWNED {
+                                false -> ERR_ACTIVATION_SHAPE,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_element_view_write(
+    result_is_unit: bool,
+    root_found: bool,
+    root_quals_empty: bool,
+    memberships_disjoint: bool
+) -> u32 {
+    match result_is_unit {
+        false -> ERR_ELEM_VIEW_WRITE_RESULT,
+        true ->
+            match root_found {
+                false -> ERR_ELEM_VIEW_WRITE_CONFLICT,
+                true ->
+                    match root_quals_empty {
+                        true -> OK,
+                        false ->
+                            match memberships_disjoint {
+                                false -> ERR_ELEM_VIEW_WRITE_CONFLICT,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_decompose_structural(
+    result_is_unit: bool,
+    subject_access: u8,
+    subject_has_referent: bool,
+    decomposition_valid: bool
+) -> u32 {
+    match result_is_unit && subject_access == ACCESS_OWNED && !subject_has_referent && decomposition_valid {
+        false -> ERR_DECOMPOSE_INVALID,
+        true -> OK
+    }
+}
+
+// --- Payloadless return, cleanup result, claim actions ---
+
+machine check_payloadless_blocks(
+    blocks: @[PayloadlessReturnBlock],
+    idx: u64,
+    seen_return: bool
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> seen_return,
+        false -> {
+            let b: PayloadlessReturnBlock = blocks[idx];
+            match b.is_return_structural {
+                false -> check_payloadless_blocks(blocks, idx + 1u64, seen_return),
+                true ->
+                    match b.returned_claims_empty && b.producer_matches_plain_empty_case {
+                        false -> false,
+                        true -> check_payloadless_blocks(blocks, idx + 1u64, true)
+                    }
+            }
+        }
+    }
+}
+
+public machine callee_exact_payloadless_return(
+    has_structural_result: bool,
+    blocks: @[PayloadlessReturnBlock],
+    callee_has_any_call: bool
+) -> bool {
+    match has_structural_result {
+        false -> false,
+        true ->
+            match check_payloadless_blocks(blocks, 0u64, false) {
+                false -> false,
+                true -> !callee_has_any_call
+            }
+    }
+}
+
+public machine is_owned_cleanup_operation_result(
+    unique_home_found: bool,
+    is_op_result_kind: bool,
+    unique_producer_found: bool,
+    result_matches_home_and_type: bool,
+    multiplicity: u8
+) -> bool {
+    unique_home_found && is_op_result_kind && unique_producer_found && result_matches_home_and_type && (multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR)
+}
+
+machine contains_u64(
+    items: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, needle, idx + 1u64)
+            }
+    }
+}
+
+machine prefix_has_claim(
+    actions: @[ClaimActionEntry],
+    claim_id: u64,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires idx <= limit
+    requires limit <= actions.length
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match actions[idx].claim_id == claim_id {
+                true -> true,
+                false -> prefix_has_claim(actions, claim_id, limit, idx + 1u64)
+            }
+    }
+}
+
+machine validate_claim_actions_loop(
+    arg_count: u64,
+    actions: @[ClaimActionEntry],
+    declared_claims: @[u64],
+    idx: u64
+) -> u32
+    requires idx <= actions.length
+    terminates by actions.length - idx
+{
+    match idx >= actions.length {
+        true -> OK,
+        false -> {
+            let a: ClaimActionEntry = actions[idx];
+            let arg_idx: u64 = a.argument_index as u64;
+            match arg_idx >= arg_count {
+                true -> ERR_CLAIM_ACTION_OOB,
+                false ->
+                    match prefix_has_claim(actions, a.claim_id, idx, 0u64) {
+                        true -> ERR_CLAIM_ACTION_DUPLICATE,
+                        false ->
+                            match contains_u64(declared_claims, a.claim_id, 0u64) {
+                                false -> ERR_CLAIM_ACTION_UNDECLARED,
+                                true -> validate_claim_actions_loop(arg_count, actions, declared_claims, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_claim_actions(
+    arg_count: u64,
+    actions: @[ClaimActionEntry],
+    declared_claims: @[u64]
+) -> u32 {
+    validate_claim_actions_loop(arg_count, actions, declared_claims, 0u64)
+}

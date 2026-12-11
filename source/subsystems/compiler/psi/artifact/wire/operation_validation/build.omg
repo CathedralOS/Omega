@@ -1,0 +1,8 @@
+use operation_validation_test.omg as ovtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_operation_validation" };
+    _ = builder.tests.group::<|ovtest|::OperationValidationTests::run>();
+}
