@@ -140,6 +140,9 @@ pub fn prepare_from(program: &mut TypedTrees, first: usize) -> Result<(), String
             _ => None,
         })
         .collect();
+    if references.is_empty() {
+        return Ok(());
+    }
     let mut preparation = ApplicationPreparation::new(program);
     for reference in references {
         preparation.reference(reference)?;
@@ -221,13 +224,8 @@ impl<'source> ApplicationPreparation<'source> {
     }
 
     fn form(&mut self, reference: TypeReferenceHandle) -> Result<bool, String> {
-        match self
-            .source
-            .type_reference_table
-            .type_reference(reference)
-            .clone()
-        {
-            TypeReferenceNode::Named { symbol, name } => {
+        match *self.source.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, ref name } => {
                 if !self.source.symbols.symbols().nodes().is_valid(symbol) {
                     return Err(format!("unknown type `{name}`"));
                 }
@@ -242,17 +240,17 @@ impl<'source> ApplicationPreparation<'source> {
             TypeReferenceNode::Generic {
                 base_symbol,
                 arguments,
-                lifetime_arguments,
+                ref lifetime_arguments,
                 ..
-            } => self.application(
-                reference,
-                base_symbol,
-                self.source
+            } => {
+                let lifetime_count = lifetime_arguments.len();
+                let argument_handles = self
+                    .source
                     .type_reference_table
                     .type_reference_handles(arguments)
-                    .to_vec(),
-                lifetime_arguments.len(),
-            ),
+                    .to_vec();
+                self.application(reference, base_symbol, argument_handles, lifetime_count)
+            }
             TypeReferenceNode::Reference { referee, .. } => self.reference(referee),
             TypeReferenceNode::Slice { element_type } => self.reference(element_type),
             TypeReferenceNode::FixedArray { element_type, .. } => {
@@ -268,6 +266,7 @@ impl<'source> ApplicationPreparation<'source> {
                 // before a field or selected case can use its membership.
                 let closed = self.reference(base_type)?;
                 let mut changed = None;
+                let mut type_index_args = Vec::new();
                 for position in 0..constraints.len() {
                     let rows = self.source.type_reference_table.constraints(constraints);
                     let TypeConstraintNode::Domain(domain) = &rows[position] else {
@@ -287,19 +286,23 @@ impl<'source> ApplicationPreparation<'source> {
                     // declaration's type parameter. Prepare its substituted
                     // carrier before interning the enclosing domain coordinate.
                     // Const and value indices are not type references.
-                    let index_parameters = self
-                        .source
-                        .domain_definition(applied.symbol)
-                        .map(|definition| {
-                            crate::domain::index_parameters(self.source, definition).to_vec()
-                        })
-                        .unwrap_or_default();
-                    for (argument, parameter) in
-                        applied.arguments.iter().copied().zip(&index_parameters)
+                    type_index_args.clear();
+                    if !applied.arguments.is_empty()
+                        && let Some(definition) = self.source.domain_definition(applied.symbol)
                     {
-                        if parameter.kind == TypeParameterKind::Type {
-                            self.reference(argument)?;
+                        for (argument, parameter) in applied
+                            .arguments
+                            .iter()
+                            .copied()
+                            .zip(crate::domain::index_parameters(self.source, definition))
+                        {
+                            if parameter.kind == TypeParameterKind::Type {
+                                type_index_args.push(argument);
+                            }
                         }
+                    }
+                    for &argument in &type_index_args {
+                        self.reference(argument)?;
                     }
                     self.source
                         .rebind_domain_constraint(base_type, &mut applied)?;
@@ -660,6 +663,9 @@ impl<'source> ApplicationPreparation<'source> {
                 )
                 .map_err(str::to_owned)?;
             let mut span = |span: HandleSpan<TypeReferenceHandle>| {
+                if span.is_empty() {
+                    return Ok::<_, String>(span);
+                }
                 let applied = table
                     .type_reference_handles(span)
                     .to_vec()
@@ -682,28 +688,33 @@ impl<'source> ApplicationPreparation<'source> {
                 selection.conformance_arguments = span(selection.conformance_arguments)?;
             }
         }
-        let mut members = self.source.data_members(definition).to_vec();
-        let apply_field = |program: &mut TypedTrees, field: &mut DataField| {
-            field.type_reference = program.substitute_type_parameters(
-                field.type_reference,
-                definition.symbol,
-                substitutions,
-            )?;
-            Ok::<_, &'static str>(())
-        };
-        for member in &mut members {
-            match member {
-                DataMember::Field(field) => apply_field(self.source, field)?,
-                DataMember::Variant(variant) => {
-                    let mut fields = self.source.data_payload_fields(variant).to_vec();
-                    for field in &mut fields {
-                        apply_field(self.source, field)?;
+        if !definition.members.is_empty() {
+            let mut members = self.source.data_members(definition).to_vec();
+            let apply_field = |program: &mut TypedTrees, field: &mut DataField| {
+                field.type_reference = program.substitute_type_parameters(
+                    field.type_reference,
+                    definition.symbol,
+                    substitutions,
+                )?;
+                Ok::<_, &'static str>(())
+            };
+            for member in &mut members {
+                match member {
+                    DataMember::Field(field) => apply_field(self.source, field)?,
+                    DataMember::Variant(variant) => {
+                        if !variant.payload.is_empty() {
+                            let mut fields = self.source.data_payload_fields(variant).to_vec();
+                            for field in &mut fields {
+                                apply_field(self.source, field)?;
+                            }
+                            variant.payload =
+                                self.source.tables.data_payload_fields.insert_many(fields);
+                        }
                     }
-                    variant.payload = self.source.tables.data_payload_fields.insert_many(fields);
                 }
             }
+            definition.members = self.source.tables.data_members.insert_many(members);
         }
-        definition.members = self.source.tables.data_members.insert_many(members);
         Ok(())
     }
 }

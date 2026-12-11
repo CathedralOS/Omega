@@ -1,0 +1,8 @@
+use const_args_and_data_apps_test.omg as cadat;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_const_args_and_data_apps" };
+    _ = builder.tests.group::<|cadat|::ConstArgsAndDataAppsTests::run>();
+}

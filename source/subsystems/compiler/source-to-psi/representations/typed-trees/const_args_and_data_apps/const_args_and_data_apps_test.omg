@@ -1,0 +1,226 @@
+use const_argument_deps.omg as cad;
+use data_application_checks.omg as dac;
+
+public trait ConstArgsAndDataAppsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_const_argument_deps()
+    satisfies ConstArgsAndDataAppsTests::run
+    crashes? Trap
+{
+    require_true(|cad|::validate_const_settlement(|cad|::ConstLiteralKind::NonNegInt, true));
+    require_true(!|cad|::validate_const_settlement(|cad|::ConstLiteralKind::NegInt, true));
+    require_true(|cad|::validate_const_settlement(|cad|::ConstLiteralKind::NegInt, false));
+    require_true(!|cad|::validate_const_settlement(|cad|::ConstLiteralKind::Invalid, false));
+
+    // 1: Reference -> 2 (FixedArray of 3 with extent 4)
+    // 3: Leaf
+    // 4: Leaf (target const argument)
+    // 5: Self-cyclic Reference -> 5
+    let nodes: [|cad|::DepTypeNode; 6] = [
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::Leaf,
+            valid: false,
+            inner: 0u32,
+            has_extent_expr: false,
+            extent_expr: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::Reference,
+            valid: true,
+            inner: 2u32,
+            has_extent_expr: false,
+            extent_expr: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::FixedArray,
+            valid: true,
+            inner: 3u32,
+            has_extent_expr: true,
+            extent_expr: 4u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::Leaf,
+            valid: true,
+            inner: 0u32,
+            has_extent_expr: false,
+            extent_expr: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::Leaf,
+            valid: true,
+            inner: 0u32,
+            has_extent_expr: false,
+            extent_expr: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |cad|::DepTypeNode {
+            kind: |cad|::DepTypeKind::Reference,
+            valid: true,
+            inner: 5u32,
+            has_extent_expr: false,
+            extent_expr: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        }
+    ];
+    let args: [u32; 1] = [0u32];
+    mutable work_refs: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable work_depths: [u64; 8] = zero_value::<[u64; 8]>();
+
+    let hit: |cad|::MentionsStatus = |cad|::mentions_argument(@nodes[..], @args[..], 1u32, 4u32, @mutable work_refs[..], @mutable work_depths[..]);
+    let is_found: bool = match hit {
+        |cad|::MentionsStatus::Found -> true,
+        |cad|::MentionsStatus::NotFound -> false,
+        |cad|::MentionsStatus::MissingRef -> false,
+        |cad|::MentionsStatus::TooDeep -> false
+    };
+    require_true(is_found);
+
+    let miss: |cad|::MentionsStatus = |cad|::mentions_argument(@nodes[..], @args[..], 3u32, 4u32, @mutable work_refs[..], @mutable work_depths[..]);
+    let is_not_found: bool = match miss {
+        |cad|::MentionsStatus::NotFound -> true,
+        |cad|::MentionsStatus::Found -> false,
+        |cad|::MentionsStatus::MissingRef -> false,
+        |cad|::MentionsStatus::TooDeep -> false
+    };
+    require_true(is_not_found);
+
+    let deep: |cad|::MentionsStatus = |cad|::mentions_argument(@nodes[..], @args[..], 5u32, 4u32, @mutable work_refs[..], @mutable work_depths[..]);
+    let is_too_deep: bool = match deep {
+        |cad|::MentionsStatus::TooDeep -> true,
+        |cad|::MentionsStatus::Found -> false,
+        |cad|::MentionsStatus::NotFound -> false,
+        |cad|::MentionsStatus::MissingRef -> false
+    };
+    require_true(is_too_deep);
+}
+
+public machine test_data_application_checks()
+    satisfies ConstArgsAndDataAppsTests::run
+    crashes? Trap
+{
+    let decls: [|dac|::DeclArity; 3] = [
+        |dac|::DeclArity {
+            known: false,
+            expected_lifetimes: 0u64,
+            expected_params: 0u64
+        },
+        |dac|::DeclArity { known: true, expected_lifetimes: 1u64, expected_params: 2u64 },
+        |dac|::DeclArity { known: true, expected_lifetimes: 0u64, expected_params: 0u64 }
+    ];
+    let nodes: [|dac|::TypeArgNode; 4] = [
+        |dac|::TypeArgNode {
+            kind: |dac|::TypeArgKind::Reference,
+            valid: true,
+            inner: 1u32,
+            symbol: 0u32,
+            has_lifetime_owner: true,
+            lifetime_owner: 99u32,
+            supplied_lifetimes: 0u64,
+            supplied_params: 0u64
+        },
+        |dac|::TypeArgNode {
+            kind: |dac|::TypeArgKind::Generic,
+            valid: true,
+            inner: 0u32,
+            symbol: 1u32,
+            has_lifetime_owner: false,
+            lifetime_owner: 0u32,
+            supplied_lifetimes: 1u64,
+            supplied_params: 2u64
+        },
+        |dac|::TypeArgNode {
+            kind: |dac|::TypeArgKind::Named,
+            valid: true,
+            inner: 0u32,
+            symbol: 1u32,
+            has_lifetime_owner: false,
+            lifetime_owner: 0u32,
+            supplied_lifetimes: 0u64,
+            supplied_params: 0u64
+        },
+        |dac|::TypeArgNode {
+            kind: |dac|::TypeArgKind::Slice,
+            valid: true,
+            inner: 3u32,
+            symbol: 0u32,
+            has_lifetime_owner: false,
+            lifetime_owner: 0u32,
+            supplied_lifetimes: 0u64,
+            supplied_params: 0u64
+        }
+    ];
+
+    let ok_res: |dac|::TypeArgResult = |dac|::check_type_argument_arity(@nodes[..], @decls[..], 0u32, 7u32);
+    let ok_out: |dac|::ArityCheckOutcome = ok_res.outcome;
+    let is_ok: bool = match ok_out {
+        |dac|::ArityCheckOutcome::Ok -> true,
+        |dac|::ArityCheckOutcome::MissingOrCyclic -> false,
+        |dac|::ArityCheckOutcome::WrongArity -> false
+    };
+    require_true(is_ok && ok_res.resolved_owner == 99u32);
+
+    let bad_res: |dac|::TypeArgResult = |dac|::check_type_argument_arity(@nodes[..], @decls[..], 2u32, 7u32);
+    let bad_out: |dac|::ArityCheckOutcome = bad_res.outcome;
+    let is_wrong: bool = match bad_out {
+        |dac|::ArityCheckOutcome::WrongArity -> true,
+        |dac|::ArityCheckOutcome::Ok -> false,
+        |dac|::ArityCheckOutcome::MissingOrCyclic -> false
+    };
+    require_true(is_wrong);
+
+    let cyc_res: |dac|::TypeArgResult = |dac|::check_type_argument_arity(@nodes[..], @decls[..], 3u32, 7u32);
+    let cyc_out: |dac|::ArityCheckOutcome = cyc_res.outcome;
+    let is_cyc: bool = match cyc_out {
+        |dac|::ArityCheckOutcome::MissingOrCyclic -> true,
+        |dac|::ArityCheckOutcome::Ok -> false,
+        |dac|::ArityCheckOutcome::WrongArity -> false
+    };
+    require_true(is_cyc);
+
+    let active: [u32; 2] = [10u32, 20u32];
+    let rev_closed: |dac|::ActiveRevisitOutcome = |dac|::classify_active_reference_revisit(@active[..], 2u64, 10u32, true, true);
+    let is_reuse_closed: bool = match rev_closed {
+        |dac|::ActiveRevisitOutcome::ReuseRetainedClosed -> true,
+        |dac|::ActiveRevisitOutcome::ReuseRetainedOpen -> false,
+        |dac|::ActiveRevisitOutcome::Enter -> false,
+        |dac|::ActiveRevisitOutcome::CyclicError -> false
+    };
+    require_true(is_reuse_closed);
+
+    let rev_err: |dac|::ActiveRevisitOutcome = |dac|::classify_active_reference_revisit(@active[..], 2u64, 20u32, false, false);
+    let is_err: bool = match rev_err {
+        |dac|::ActiveRevisitOutcome::CyclicError -> true,
+        |dac|::ActiveRevisitOutcome::Enter -> false,
+        |dac|::ActiveRevisitOutcome::ReuseRetainedClosed -> false,
+        |dac|::ActiveRevisitOutcome::ReuseRetainedOpen -> false
+    };
+    require_true(is_err);
+}
