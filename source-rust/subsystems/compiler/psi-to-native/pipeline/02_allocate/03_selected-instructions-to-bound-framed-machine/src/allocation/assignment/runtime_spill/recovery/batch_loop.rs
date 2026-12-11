@@ -231,31 +231,13 @@ fn recover_over_unsealed(
                 )
             })
             .flatten();
-        let call_order = if ipra_ctx.is_some() {
-            crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder::compute(
-                selected_plan,
-            )
-        } else {
-            crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder {
-                entries: (0..count)
-                    .map(|index| {
-                        crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrderEntry {
-                            index,
-                            ipra_eligible: false,
-                            preserve_arg_regs: false,
-                        }
-                    })
-                    .collect(),
-            }
-        };
         let env_id = environment.identity();
         let mut failing = Vec::new();
-        for entry in call_order.entries {
-            let index = entry.index;
-            let ipra_eligible = entry.ipra_eligible;
-            let (avoid_mask, avoid_views) = if entry.preserve_arg_regs
-                && let Some(ctx) = &ipra_ctx
-            {
+        let mut probe_function = |index: usize,
+                                  ipra_eligible: bool,
+                                  preserve_arg_regs: bool|
+         -> Result<(), RuntimeSpillAllocationError> {
+            let (avoid_mask, avoid_views) = if preserve_arg_regs && let Some(ctx) = &ipra_ctx {
                 (ctx.arg_views_mask(), ctx.arg_views())
             } else {
                 (0, &[][..])
@@ -268,72 +250,87 @@ fn recover_over_unsealed(
                 ));
             }
             if home_reuse.has_matching(env_id, index, legality, ranges) {
-                continue;
+                return Ok(());
             }
             if let Some((err, mut local_pressure)) =
                 home_reuse.take_matching_failure(env_id, index, legality, ranges)
             {
                 let remapped_err = remap_home_error_function(err, 0);
-                for item in &mut local_pressure {
-                    *item = remap_home_error_function(item.clone(), 0);
-                }
                 local_pressure.reverse();
                 local_pressure.pop();
+                for item in &mut local_pressure {
+                    let prev =
+                        std::mem::replace(item, crate::allocation::RegisterHomeError::RootMismatch);
+                    *item = remap_home_error_function(prev, 0);
+                }
                 failing.push((index, remapped_err, local_pressure));
-                continue;
+                return Ok(());
             }
             let selected = selected_plan.functions.get(index);
             let refined = ipra_ctx.as_ref().zip(selected).map(|(ctx, sel)| {
-                crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
-                    sel,
-                    legality,
-                    ranges,
-                    physical,
-                    ctx,
-                    home_reuse.ipra(),
-                )
-            });
+                    crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
+                        sel,
+                        legality,
+                        ranges,
+                        physical,
+                        ctx,
+                        home_reuse.ipra(),
+                    )
+                });
             let effective_legality = refined.as_deref().unwrap_or(legality.as_ref());
             let mut local_pressure = Vec::new();
             match crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views(
-                0,
-                effective_legality,
-                ranges,
-                selected,
-                physical,
-                avoid_mask,
-                avoid_views,
-                Some(&mut local_pressure),
-            ) {
-                Ok(homes) => {
-                    if ipra_eligible
-                        && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
-                    {
-                        home_reuse
-                            .ipra_mut()
-                            .record_function(sel, &homes, physical, ctx);
+                    0,
+                    effective_legality,
+                    ranges,
+                    selected,
+                    physical,
+                    avoid_mask,
+                    avoid_views,
+                    Some(&mut local_pressure),
+                ) {
+                    Ok(homes) => {
+                        if ipra_eligible
+                            && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                        {
+                            home_reuse
+                                .ipra_mut()
+                                .record_function(sel, &homes, physical, ctx);
+                        }
+                        home_reuse.insert_cached(
+                            env_id,
+                            index,
+                            std::sync::Arc::clone(legality),
+                            std::sync::Arc::clone(ranges),
+                            homes,
+                        );
                     }
-                    home_reuse.insert_cached(
-                        env_id,
-                        index,
-                        std::sync::Arc::clone(legality),
-                        std::sync::Arc::clone(ranges),
-                        homes,
-                    );
+                    Err(err) if err.admits_runtime_recovery() => {
+                        local_pressure.reverse();
+                        local_pressure.pop();
+                        failing.push((index, err, local_pressure));
+                    }
+                    Err(err) => {
+                        return Err(RuntimeSpillAllocationError::Homes(
+                            remap_home_error_function(err, index),
+                        ));
+                    }
                 }
-                Err(err) if err.admits_runtime_recovery() => {
-                    local_pressure.reverse();
-                    local_pressure.pop();
-                    failing.push((index, err, local_pressure));
-                }
-                Err(err) => {
-                    return Err(RuntimeSpillAllocationError::Homes(
-                        remap_home_error_function(err, index),
-                    ));
-                }
+            Ok(())
+        };
+        if ipra_ctx.is_some() {
+            let call_order =
+                crate::allocation::assignment::home_assignment::compute::ipra::CallGraphOrder::compute(
+                    selected_plan,
+                );
+            for entry in call_order.entries {
+                probe_function(entry.index, entry.ipra_eligible, entry.preserve_arg_regs)?;
+            }
+        } else {
+            for index in 0..count {
+                probe_function(index, false, false)?;
             }
         }
-        failing.sort_unstable_by_key(|(idx, _, _)| *idx);
         if failing.is_empty() {
             return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
         }
@@ -381,6 +378,7 @@ fn recover_over_unsealed(
                 })
                 .collect()
         } else {
+            failing.sort_unstable_by_key(|(idx, _, _)| *idx);
             failing
                 .into_iter()
                 .map(build_job)
