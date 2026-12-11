@@ -206,25 +206,29 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         identity: u64,
         value: T,
     ) -> Result<T, RecordError> {
-        let position = usize::try_from(identity)
+        let shared_value_index = usize::try_from(identity)
             .ok()
             .and_then(|identity| identity.checked_sub(1))
             .ok_or_else(|| self.error("invalid shared object identity"))?;
-        if self.shared_values.get(position).is_none_or(Option::is_some) {
+        if self
+            .shared_values
+            .get(shared_value_index)
+            .is_none_or(Option::is_some)
+        {
             return Err(self.error("shared object was not reserved exactly once"));
         }
         self.allocate(std::mem::size_of::<T>())?;
-        self.shared_values[position] = Some(Box::new(value.clone()));
+        self.shared_values[shared_value_index] = Some(Box::new(value.clone()));
         Ok(value)
     }
 
     pub fn shared<T: Clone + 'static>(&self, identity: u64) -> Result<T, RecordError> {
-        let position = usize::try_from(identity)
+        let shared_value_index = usize::try_from(identity)
             .ok()
             .and_then(|identity| identity.checked_sub(1))
             .ok_or_else(|| self.error("invalid shared object identity"))?;
         self.shared_values
-            .get(position)
+            .get(shared_value_index)
             .and_then(Option::as_ref)
             .and_then(|value| value.downcast_ref::<T>())
             .cloned()
