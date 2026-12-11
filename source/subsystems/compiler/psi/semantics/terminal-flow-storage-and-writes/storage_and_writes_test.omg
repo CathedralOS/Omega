@@ -1,0 +1,171 @@
+use storage_and_writes.omg as saw;
+
+public trait StorageAndWritesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_consumption_and_storage_use_classification()
+    satisfies StorageAndWritesTests::run
+    crashes? Trap
+    terminates?
+{
+    let pairs: [|saw|::CallArgParamPair; 3] = [
+        // Owned unrestricted WITHOUT ref -> not consumed
+        |saw|::CallArgParamPair {
+            arg_access: |saw|::ACCESS_OWNED,
+            param_access: |saw|::ACCESS_OWNED,
+            param_multiplicity: |saw|::MULT_UNRESTRICTED,
+            param_contains_reference: false
+        },
+        // Owned unrestricted WITH ref -> consumed
+        |saw|::CallArgParamPair {
+            arg_access: |saw|::ACCESS_OWNED,
+            param_access: |saw|::ACCESS_OWNED,
+            param_multiplicity: |saw|::MULT_UNRESTRICTED,
+            param_contains_reference: true
+        },
+        // Owned affine -> consumed
+        |saw|::CallArgParamPair {
+            arg_access: |saw|::ACCESS_OWNED,
+            param_access: |saw|::ACCESS_OWNED,
+            param_multiplicity: |saw|::MULT_AFFINE,
+            param_contains_reference: false
+        }
+    ];
+    assert_true(|saw|::count_consumed_call_args(@pairs[..]) == 2u64);
+
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_DECOMPOSE, |saw|::ACCESS_OWNED, true, true, false) == 0u8);
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_MOVE_VALUE, |saw|::ACCESS_OWNED, false, true, false) == 1u8);
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_MOVE_VALUE, |saw|::ACCESS_OWNED, false, false, false) == 2u8);
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_MOVE_VALUE, |saw|::ACCESS_OWNED, false, false, true) == 3u8);
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_STORE_STRUCTURAL_FIELD, |saw|::ACCESS_OWNED, false, true, false) == 0u8);
+    assert_true(|saw|::classify_owned_consumption(|saw|::OP_STORE_STRUCTURAL_FIELD, |saw|::ACCESS_OWNED, true, true, false) == 1u8);
+
+    // Store into root with different value place is value-only (does not observe local home)
+    let r1: |saw|::StorageUseResult = |saw|::classify_storage_use_step(|saw|::StorageUseInput {
+        op_kind: |saw|::OP_STORE_STRUCTURAL_FIELD,
+        root: 10u64,
+        store_dest_place: 10u64,
+        store_value_place: 20u64,
+        move_source_place: 0u64,
+        move_source_access: |saw|::ACCESS_OWNED,
+        has_selected_location: true,
+        has_access: true,
+        is_primitive_projection: false
+    });
+    assert_true(r1.exposes_selected && r1.value_only && !r1.observes_local_home && !r1.may_escape);
+
+    // StorageAddress never exposes selected location
+    let r2: |saw|::StorageUseResult = |saw|::classify_storage_use_step(|saw|::StorageUseInput {
+        op_kind: |saw|::OP_STORAGE_ADDRESS,
+        root: 10u64,
+        store_dest_place: 0u64,
+        store_value_place: 0u64,
+        move_source_place: 0u64,
+        move_source_access: |saw|::ACCESS_OWNED,
+        has_selected_location: true,
+        has_access: false,
+        is_primitive_projection: false
+    });
+    assert_true(!r2.exposes_selected && r2.observes_local_home && !r2.may_escape);
+
+    // Missing selected location on non-primitive non-leaf-copy escapes
+    let r3: |saw|::StorageUseResult = |saw|::classify_storage_use_step(|saw|::StorageUseInput {
+        op_kind: |saw|::OP_UNKNOWN,
+        root: 10u64,
+        store_dest_place: 0u64,
+        store_value_place: 0u64,
+        move_source_place: 0u64,
+        move_source_access: |saw|::ACCESS_OWNED,
+        has_selected_location: false,
+        has_access: true,
+        is_primitive_projection: false
+    });
+    assert_true(r3.may_escape);
+}
+
+public machine test_payload_queries_and_invalidations()
+    satisfies StorageAndWritesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
+        has_runtime_index: true,
+        collection_is_fixed_array: true,
+        inline_suffix_all_true: true,
+        has_field: false,
+        tip_kind: |saw|::TIP_OTHER
+    }) == |saw|::QUERY_COLLAPSE_ARRAY_PREFIX);
+    assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
+        has_runtime_index: true,
+        collection_is_fixed_array: true,
+        inline_suffix_all_true: false,
+        has_field: false,
+        tip_kind: |saw|::TIP_OTHER
+    }) == |saw|::QUERY_EXACT);
+    assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
+        has_runtime_index: false,
+        collection_is_fixed_array: false,
+        inline_suffix_all_true: true,
+        has_field: false,
+        tip_kind: |saw|::TIP_ELEMENT_VIEW
+    }) == |saw|::QUERY_APPEND_ANY_ELEMENT);
+    assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
+        has_runtime_index: false,
+        collection_is_fixed_array: false,
+        inline_suffix_all_true: true,
+        has_field: false,
+        tip_kind: |saw|::TIP_BYTE_SEQ_DESCRIPTOR
+    }) == |saw|::QUERY_NONE);
+
+    assert_true(|saw|::classify_call_arg_invalidation(|saw|::ACCESS_SHARED_BORROW, |saw|::SHARED_MUT_NONE) == |saw|::INV_SKIP);
+    assert_true(|saw|::classify_call_arg_invalidation(|saw|::ACCESS_SHARED_BORROW, |saw|::SHARED_MUT_BOUNDED) == |saw|::INV_PAYLOAD_QUERY);
+    assert_true(|saw|::classify_call_arg_invalidation(|saw|::ACCESS_MUTABLE_BORROW, |saw|::SHARED_MUT_NONE) == |saw|::INV_PAYLOAD_QUERY);
+    assert_true(|saw|::classify_call_arg_invalidation(|saw|::ACCESS_SHARED_BORROW, |saw|::SHARED_MUT_UNBOUNDED) == |saw|::INV_WILDCARD_NONE);
+
+    assert_true(|saw|::classify_op_payload_invalidation(|saw|::OpInvalidationInput {
+        op_kind: |saw|::OP_DECOMPOSE,
+        result_is_unit: true,
+        decompose_valid: true,
+        semantic_scalar: false,
+        semantic_structural_no_effect: false
+    }) == |saw|::INV_SKIP);
+    assert_true(|saw|::classify_op_payload_invalidation(|saw|::OpInvalidationInput {
+        op_kind: |saw|::OP_DECOMPOSE,
+        result_is_unit: false,
+        decompose_valid: true,
+        semantic_scalar: false,
+        semantic_structural_no_effect: false
+    }) == |saw|::INV_ERROR);
+    assert_true(|saw|::classify_op_payload_invalidation(|saw|::OpInvalidationInput {
+        op_kind: |saw|::OP_MOVE_VALUE,
+        result_is_unit: false,
+        decompose_valid: false,
+        semantic_scalar: false,
+        semantic_structural_no_effect: false
+    }) == |saw|::INV_VALUE_QUERY);
+    assert_true(|saw|::classify_op_payload_invalidation(|saw|::OpInvalidationInput {
+        op_kind: |saw|::OP_UNKNOWN,
+        result_is_unit: false,
+        decompose_valid: false,
+        semantic_scalar: false,
+        semantic_structural_no_effect: false
+    }) == |saw|::INV_WILDCARD_NONE);
+}

@@ -1,0 +1,237 @@
+// 1:1 Omega port of `descriptors/descriptor_results/terminal_flow/storage_and_writes.rs`:
+// - `classify_call_consumption` (`consume_call`)
+// - `classify_owned_consumption` (`record_owned_consumption`)
+// - `classify_storage_use_step` (`record_storage_uses`)
+// - `classify_payload_query_shape` (`payload_query`)
+// - `classify_call_arg_invalidation` & `classify_op_payload_invalidation` (`record_payload_invalidations`)
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+
+public const OP_DECOMPOSE: u8 = 0u8;
+public const OP_MOVE_VALUE: u8 = 1u8;
+public const OP_TRANSFORM_CONTENT: u8 = 2u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 3u8;
+public const OP_CONSTRUCTOR: u8 = 4u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 5u8;
+public const OP_STORAGE_ADDRESS: u8 = 6u8;
+public const OP_STRUCTURAL_LEAF_COPY: u8 = 7u8;
+public const OP_BYTE_SEQ_WRITE: u8 = 8u8;
+public const OP_ATOMIC_MODIFY: u8 = 9u8;
+public const OP_READ_ONLY: u8 = 10u8;
+public const OP_UNKNOWN: u8 = 11u8;
+
+public const TIP_OTHER: u8 = 0u8;
+public const TIP_ELEMENT_VIEW: u8 = 1u8;
+public const TIP_BYTE_SEQ_DESCRIPTOR: u8 = 2u8;
+
+public const QUERY_EXACT: u8 = 0u8;
+public const QUERY_COLLAPSE_ARRAY_PREFIX: u8 = 1u8;
+public const QUERY_APPEND_ANY_ELEMENT: u8 = 2u8;
+public const QUERY_NONE: u8 = 3u8;
+
+public const SHARED_MUT_NONE: u8 = 0u8;
+public const SHARED_MUT_BOUNDED: u8 = 1u8;
+public const SHARED_MUT_UNBOUNDED: u8 = 2u8;
+
+public const INV_SKIP: u8 = 0u8;
+public const INV_PAYLOAD_QUERY: u8 = 1u8;
+public const INV_VALUE_QUERY: u8 = 2u8;
+public const INV_BYTE_WRITE_WILDCARD: u8 = 3u8;
+public const INV_WILDCARD_NONE: u8 = 4u8;
+public const INV_ERROR: u8 = 5u8;
+
+public data CallArgParamPair [copy] {
+    arg_access: u8;
+    param_access: u8;
+    param_multiplicity: u8;
+    param_contains_reference: bool;
+}
+
+public data StorageUseInput [copy] {
+    op_kind: u8;
+    root: u64;
+    store_dest_place: u64;
+    store_value_place: u64;
+    move_source_place: u64;
+    move_source_access: u8;
+    has_selected_location: bool;
+    has_access: bool;
+    is_primitive_projection: bool;
+}
+
+public data StorageUseResult [copy] {
+    exposes_selected: bool;
+    value_only: bool;
+    observes_local_home: bool;
+    may_escape: bool;
+}
+
+public data PayloadQueryInput [copy] {
+    has_runtime_index: bool;
+    collection_is_fixed_array: bool;
+    inline_suffix_all_true: bool;
+    has_field: bool;
+    tip_kind: u8;
+}
+
+public data OpInvalidationInput [copy] {
+    op_kind: u8;
+    result_is_unit: bool;
+    decompose_valid: bool;
+    semantic_scalar: bool;
+    semantic_structural_no_effect: bool;
+}
+
+machine count_consumed_call_args_loop(
+    pairs: @[CallArgParamPair],
+    idx: u64,
+    consumed: u64
+) -> u64
+    requires idx <= pairs.length
+    requires consumed <= idx
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> consumed,
+        true -> {
+            let p: CallArgParamPair = pairs[idx];
+            let takes: bool = p.arg_access == ACCESS_OWNED && p.param_access == ACCESS_OWNED && (p.param_multiplicity != MULT_UNRESTRICTED || p.param_contains_reference);
+            let next_c: u64 = match takes {
+                true -> consumed + 1u64,
+                false -> consumed
+            };
+            count_consumed_call_args_loop(pairs, idx + 1u64, next_c)
+        }
+    }
+}
+
+public machine count_consumed_call_args(
+    pairs: @[CallArgParamPair]
+) -> u64 {
+    count_consumed_call_args_loop(pairs, 0u64, 0u64)
+}
+
+// Returns: 0 = not consumed (ok), 1 = consumed exact location, 2 = runtime-indexed ok (no descriptor), 3 = error.
+public machine classify_owned_consumption(
+    op_kind: u8,
+    arg_access: u8,
+    owned_place_retained: bool,
+    has_exact_location: bool,
+    tip_carries_descriptor: bool
+) -> u8 {
+    let should_consume: bool = match op_kind {
+        0u8 -> false,
+        1u8 -> arg_access == ACCESS_OWNED,
+        2u8 -> arg_access == ACCESS_OWNED,
+        3u8 -> arg_access == ACCESS_OWNED && owned_place_retained,
+        4u8 -> arg_access == ACCESS_OWNED && owned_place_retained,
+        _ -> false
+    };
+    match should_consume {
+        false -> 0u8,
+        true ->
+            match has_exact_location {
+                true -> 1u8,
+                false ->
+                    match tip_carries_descriptor {
+                        false -> 2u8,
+                        true -> 3u8
+                    }
+            }
+    }
+}
+
+public machine classify_storage_use_step(
+    u: StorageUseInput
+) -> StorageUseResult {
+    let exposes_selected: bool = match u.op_kind {
+        6u8 -> false,
+        _ -> u.has_selected_location
+    };
+    let value_only: bool = match u.op_kind {
+        3u8 -> u.store_dest_place == u.root && u.store_value_place != u.root,
+        1u8 -> u.move_source_place == u.root && u.move_source_access == ACCESS_OWNED,
+        5u8 -> true,
+        _ -> false
+    };
+    let primitive: bool = u.has_access && u.is_primitive_projection;
+    let may_escape: bool = match u.has_selected_location {
+        true -> false,
+        false ->
+            match u.op_kind {
+                7u8 -> false,
+                _ -> !primitive
+            }
+    };
+    StorageUseResult {
+        exposes_selected: exposes_selected,
+        value_only: value_only,
+        observes_local_home: !value_only,
+        may_escape: may_escape
+    }
+}
+
+public machine classify_payload_query_shape(
+    q: PayloadQueryInput
+) -> u8 {
+    match q.has_runtime_index && q.collection_is_fixed_array {
+        true ->
+            match q.inline_suffix_all_true {
+                true -> QUERY_COLLAPSE_ARRAY_PREFIX,
+                false -> QUERY_EXACT
+            },
+        false ->
+            match q.has_field {
+                true -> QUERY_EXACT,
+                false ->
+                    match q.tip_kind {
+                        1u8 -> QUERY_APPEND_ANY_ELEMENT,
+                        2u8 -> QUERY_NONE,
+                        _ -> QUERY_EXACT
+                    }
+            }
+    }
+}
+
+public machine classify_call_arg_invalidation(
+    arg_access: u8,
+    shared_mutation: u8
+) -> u8 {
+    match shared_mutation {
+        2u8 -> INV_WILDCARD_NONE,
+        _ ->
+            match arg_access != ACCESS_SHARED_BORROW || shared_mutation != SHARED_MUT_NONE {
+                true -> INV_PAYLOAD_QUERY,
+                false -> INV_SKIP
+            }
+    }
+}
+
+public machine classify_op_payload_invalidation(
+    o: OpInvalidationInput
+) -> u8 {
+    match o.op_kind {
+        0u8 ->
+            match o.result_is_unit && o.decompose_valid {
+                true -> INV_SKIP,
+                false -> INV_ERROR
+            },
+        1u8 -> INV_VALUE_QUERY,
+        3u8 -> INV_PAYLOAD_QUERY,
+        8u8 -> INV_BYTE_WRITE_WILDCARD,
+        9u8 -> INV_PAYLOAD_QUERY,
+        10u8 -> INV_SKIP,
+        6u8 -> INV_SKIP,
+        7u8 -> INV_SKIP,
+        _ ->
+            match o.semantic_scalar || o.semantic_structural_no_effect {
+                true -> INV_SKIP,
+                false -> INV_WILDCARD_NONE
+            }
+    }
+}

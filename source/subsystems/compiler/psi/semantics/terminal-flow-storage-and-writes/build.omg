@@ -1,0 +1,8 @@
+use storage_and_writes_test.omg as sawtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "terminal_flow_storage_and_writes" };
+    _ = builder.tests.group::<|sawtest|::StorageAndWritesTests::run>();
+}
