@@ -76,9 +76,9 @@ impl WorktreeInfo {
 }
 
 fn worker_slot_index(name: &str) -> Option<usize> {
-    let suffix = name.strip_prefix("worker-")?;
-    let idx: usize = suffix.parse().ok()?;
-    (idx >= 1 && suffix == idx.to_string()).then_some(idx)
+    let slot_suffix = name.strip_prefix("worker-")?;
+    let slot_index: usize = slot_suffix.parse().ok()?;
+    (slot_index >= 1 && slot_suffix == slot_index.to_string()).then_some(slot_index)
 }
 
 fn primary_root(current_root: &Path) -> PathBuf {
@@ -866,13 +866,13 @@ fn parse_prune_args(args: &[String]) -> Result<PruneArgs, String> {
     let mut keep_warm = DEFAULT_WARM_POOL_SIZE;
     let mut dry_run = false;
     let mut keep = BTreeSet::new();
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 1;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "--dry-run" => dry_run = true,
             "--keep-warm" => {
-                i += 1;
-                let Some(raw) = args.get(i) else {
+                argument_index += 1;
+                let Some(raw) = args.get(argument_index) else {
                     return Err("--keep-warm requires a non-negative integer".to_owned());
                 };
                 keep_warm = raw
@@ -880,9 +880,9 @@ fn parse_prune_args(args: &[String]) -> Result<PruneArgs, String> {
                     .map_err(|_| format!("invalid --keep-warm value `{raw}`"))?;
             }
             "--keep" => {
-                i += 1;
+                argument_index += 1;
                 let Some(name) = args
-                    .get(i)
+                    .get(argument_index)
                     .filter(|name| !name.is_empty() && !name.starts_with("--"))
                 else {
                     return Err("--keep requires a worktree name".to_owned());
@@ -891,7 +891,7 @@ fn parse_prune_args(args: &[String]) -> Result<PruneArgs, String> {
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
-        i += 1;
+        argument_index += 1;
     }
     Ok(PruneArgs {
         keep_warm,
@@ -972,12 +972,17 @@ fn remove_directories_parallel(main_root: &Path, to_delete_dirs: &[(String, Path
 }
 
 fn next_free_slot_index(items: &[WorktreeInfo], wt_base: &Path) -> usize {
-    let used: BTreeSet<usize> = items.iter().filter_map(|w| w.slot_index).collect();
-    let mut idx = 1usize;
-    while used.contains(&idx) || wt_base.join(format!("worker-{idx}")).exists() {
-        idx += 1;
+    let registered_slot_indexes: BTreeSet<usize> =
+        items.iter().filter_map(|w| w.slot_index).collect();
+    let mut candidate_slot_index = 1usize;
+    while registered_slot_indexes.contains(&candidate_slot_index)
+        || wt_base
+            .join(format!("worker-{candidate_slot_index}"))
+            .exists()
+    {
+        candidate_slot_index += 1;
     }
-    idx
+    candidate_slot_index
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {
@@ -1250,14 +1255,14 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         "clean" => {
             let mut dry_run = false;
             let mut keep = BTreeSet::new();
-            let mut i = 1;
-            while i < args.len() {
-                match args[i].as_str() {
+            let mut argument_index = 1;
+            while argument_index < args.len() {
+                match args[argument_index].as_str() {
                     "--dry-run" => dry_run = true,
                     "--keep" => {
-                        i += 1;
+                        argument_index += 1;
                         let Some(name) = args
-                            .get(i)
+                            .get(argument_index)
                             .filter(|name| !name.is_empty() && !name.starts_with("--"))
                         else {
                             eprintln!("worktree clean: --keep requires a worktree name");
@@ -1270,7 +1275,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         return Err(2);
                     }
                 }
-                i += 1;
+                argument_index += 1;
             }
             if !current_name.is_empty() {
                 keep.insert(current_name.clone());
