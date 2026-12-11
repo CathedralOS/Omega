@@ -20,6 +20,7 @@ pub(crate) mod prepare_typed_source;
 pub mod registered_tests;
 #[path = "resolve_and_type/resolve_and_type.rs"]
 pub(crate) mod resolve_and_type;
+pub(crate) mod rewrite_analysis;
 pub(crate) mod stage_sources;
 
 use crate::{

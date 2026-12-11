@@ -1,0 +1,287 @@
+//! Console adapter for `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>`.
+//!
+//! Opens the project under its declared checking context, runs checked semantic
+//! analysis (`compiler::analyze_source_rewrites`), plans non-overlapping
+//! token-exact edits via `omega_source`, re-checks the full edited source set
+//! in staging before touching any original file, and either reports proposed
+//! edits (`--check`, exit 1) or commits them durably as one transaction.
+
+use crate::arguments::RewriteSourceArguments;
+use crate::diagnostic_output::DiagnosticOutput;
+use artifacts::compile_timings::CompileTimings;
+use compiler::{
+    CompilerRequestOutcome, RewriteSourceId, SourceRewriteFindingKind, SourceRewriteQuery,
+    StagedSourceOverride,
+};
+use diagnostics::Diagnostic;
+use omega_source::{
+    FileRewriteCommit, PlannedEdit, RewriteCandidate, RewriteRule, RewriteTarget, apply_edits,
+    commit_file_edits, pending_recovery_journal, plan_file_edits,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use target::TargetProfile;
+
+/// Exit status for analysis, recheck, conflict, journal, or I/O failures —
+/// kept strictly distinct from exit `1` (CI `--check` edits-available status)
+/// and exit `2` (invalid CLI usage).
+const REWRITE_FAILURE_EXIT: i32 = 200;
+
+pub(crate) fn run(arguments: RewriteSourceArguments, output: DiagnosticOutput) {
+    let exit_code = execute(arguments, output);
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}
+
+fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
+    let root_path = arguments.root_path.clone();
+    let writable_root = root_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+
+    if !arguments.check
+        && let Some(journal) = pending_recovery_journal(&writable_root)
+    {
+        eprintln!(
+            "unfinished rewrite recovery journal exists at {}; recover or roll back before running another rewrite",
+            journal.display()
+        );
+        return REWRITE_FAILURE_EXIT;
+    }
+
+    let profile = match TargetProfile::from_omega_target_name(arguments.target_name.as_deref()) {
+        Ok(profile) => profile,
+        Err(diagnostic) => return report_compiler_failure(&[diagnostic], output),
+    };
+
+    let scratch =
+        match platform_custody::temporary_directory::TemporaryDirectory::create("rewrite", false) {
+            Ok(dir) => dir,
+            Err(error) => {
+                eprintln!("cannot prepare rewrite scratch directory: {error}");
+                return REWRITE_FAILURE_EXIT;
+            }
+        };
+
+    let products = match package_manager::project::open_products(
+        package_manager::project::ProjectInput::File(&root_path),
+        &[profile],
+        false,
+        false,
+        scratch.path(),
+        package_manager::project::RootBuildInputs::default(),
+    ) {
+        Ok(products) => products,
+        Err(diagnostics) => return report_compiler_failure(&diagnostics, output),
+    };
+
+    let planned = match products.select(profile) {
+        Ok(planned) => planned,
+        Err(diagnostics) => return report_compiler_failure(&diagnostics, output),
+    };
+
+    let stage = match planned.product_stage(&[profile]) {
+        Ok(stage) => stage,
+        Err(diagnostics) => return report_compiler_failure(&diagnostics, output),
+    };
+
+    let query = build_query(&arguments.rules);
+    let mut timings = CompileTimings::default();
+    let analysis = match stage.analyze_source_rewrites(query, &writable_root, &mut timings) {
+        Ok(analysis) => analysis,
+        Err(mut diagnostics) => {
+            planned.attribute_diagnostics(&mut diagnostics);
+            return report_compiler_failure(&diagnostics, output);
+        }
+    };
+
+    if analysis.findings.is_empty() {
+        return 0;
+    }
+
+    // Group findings per writable file (`SourceId`).
+    let mut snapshots: BTreeMap<usize, (RewriteSourceId, PathBuf, Arc<str>)> = BTreeMap::new();
+    for snap in analysis.snapshots {
+        snapshots.insert(snap.source_id.0, (snap.source_id, snap.path, snap.source));
+    }
+
+    let mut per_file_candidates: BTreeMap<usize, Vec<RewriteCandidate>> = BTreeMap::new();
+    for finding in analysis.findings {
+        let (rule, target) = convert_finding(finding.kind);
+        per_file_candidates
+            .entry(finding.source_id.0)
+            .or_default()
+            .push(RewriteCandidate {
+                rule,
+                target,
+                description: finding.description,
+            });
+    }
+
+    let mut planned_files: Vec<(RewriteSourceId, PathBuf, Arc<str>, String, Vec<PlannedEdit>)> =
+        Vec::new();
+    for (source_id_raw, candidates) in per_file_candidates {
+        let Some(&(source_id, ref path, ref original)) = snapshots.get(&source_id_raw) else {
+            eprintln!("internal rewrite error: missing source snapshot for finding");
+            return REWRITE_FAILURE_EXIT;
+        };
+        let edits = match plan_file_edits(original, &candidates) {
+            Ok(edits) => edits,
+            Err(error) => {
+                eprintln!("{}: {error}", path.display());
+                return REWRITE_FAILURE_EXIT;
+            }
+        };
+        if edits.is_empty() {
+            continue;
+        }
+        let updated = match apply_edits(original, &edits) {
+            Ok(updated) => updated,
+            Err(error) => {
+                eprintln!("{}: {error}", path.display());
+                return REWRITE_FAILURE_EXIT;
+            }
+        };
+        if updated == original.as_ref() {
+            continue;
+        }
+        planned_files.push((
+            source_id,
+            path.clone(),
+            Arc::clone(original),
+            updated,
+            edits,
+        ));
+    }
+
+    if planned_files.is_empty() {
+        return 0;
+    }
+
+    // Mandatory staged recheck: compile and check the full edited source set
+    // in memory before reporting or modifying any file on disk.
+    let overrides: Vec<StagedSourceOverride> = planned_files
+        .iter()
+        .map(|(id, _, _, updated, edits)| StagedSourceOverride {
+            source_id: *id,
+            updated_source: Arc::<str>::from(updated.as_str()),
+            edit_deltas: edits
+                .iter()
+                .map(|e| (e.span.start, e.span.end, e.replacement.len()))
+                .collect(),
+        })
+        .collect();
+    if let Err(mut diagnostics) = stage.recheck_staged_source_rewrites(&overrides, &mut timings) {
+        planned.attribute_diagnostics(&mut diagnostics);
+        eprintln!("staged rewrite recheck failed; no files were modified");
+        return report_compiler_failure(&diagnostics, output);
+    }
+
+    if arguments.check {
+        for (_, path, _, _, edits) in &planned_files {
+            for edit in edits {
+                println!(
+                    "{}:{}:{}: {}: {}",
+                    path.display(),
+                    edit.line,
+                    edit.column,
+                    edit.rule,
+                    edit.description
+                );
+            }
+        }
+        return 1;
+    }
+
+    let commits: Vec<FileRewriteCommit> = planned_files
+        .iter()
+        .map(|(_, path, original, updated, _)| FileRewriteCommit {
+            path: path.clone(),
+            original_bytes: original.as_bytes().to_vec(),
+            updated_text: updated.clone(),
+        })
+        .collect();
+    if let Err(error) = commit_file_edits(&writable_root, &commits) {
+        eprintln!("{error}");
+        return REWRITE_FAILURE_EXIT;
+    }
+
+    for (_, path, _, _, edits) in &planned_files {
+        for edit in edits {
+            println!(
+                "{}:{}:{}: {}: {}",
+                path.display(),
+                edit.line,
+                edit.column,
+                edit.rule,
+                edit.description
+            );
+        }
+    }
+    0
+}
+
+fn build_query(rules: &[RewriteRule]) -> SourceRewriteQuery {
+    let mut query = SourceRewriteQuery::default();
+    for &rule in rules {
+        match rule {
+            RewriteRule::RedundantCallMarkers => query.redundant_call_markers = true,
+            RewriteRule::RedundantTerminates => query.redundant_terminates = true,
+            RewriteRule::RedundantEffectClauses => query.redundant_effect_clauses = true,
+            RewriteRule::RedundantInvokes => query.redundant_invokes = true,
+        }
+    }
+    query
+}
+
+fn convert_finding(kind: SourceRewriteFindingKind) -> (RewriteRule, RewriteTarget) {
+    match kind {
+        SourceRewriteFindingKind::CallMarker {
+            call_span,
+            strip_suspend,
+            strip_block,
+        } => (
+            RewriteRule::RedundantCallMarkers,
+            RewriteTarget::CallMarker {
+                call_span,
+                strip_suspend,
+                strip_block,
+            },
+        ),
+        SourceRewriteFindingKind::MachineTerminatesOptOut { machine_span } => (
+            RewriteRule::RedundantTerminates,
+            RewriteTarget::MachineTerminatesOptOut { machine_span },
+        ),
+        SourceRewriteFindingKind::MachineSuspendsOptOut { keyword_span } => (
+            RewriteRule::RedundantEffectClauses,
+            RewriteTarget::MachineSuspendsOptOut { keyword_span },
+        ),
+        SourceRewriteFindingKind::MachineBlocksOptOut { keyword_span } => (
+            RewriteRule::RedundantEffectClauses,
+            RewriteTarget::MachineBlocksOptOut { keyword_span },
+        ),
+        SourceRewriteFindingKind::MachineCrashesOptOut { keyword_span } => (
+            RewriteRule::RedundantEffectClauses,
+            RewriteTarget::MachineCrashesOptOut { keyword_span },
+        ),
+        SourceRewriteFindingKind::MachineInvokesClause { clause_span } => (
+            RewriteRule::RedundantInvokes,
+            RewriteTarget::MachineInvokesClause { clause_span },
+        ),
+    }
+}
+
+fn report_compiler_failure(diagnostics: &[Diagnostic], output: DiagnosticOutput) -> i32 {
+    eprintln!("{}", output.diagnostics(diagnostics));
+    let outcome = CompilerRequestOutcome::of_refusal(diagnostics);
+    let code = i32::from(outcome.halt_value());
+    if code <= 2 {
+        REWRITE_FAILURE_EXIT
+    } else {
+        code
+    }
+}

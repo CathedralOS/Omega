@@ -125,6 +125,7 @@ fn run_on_execution_budget(
         match invocation {
             Invocation::Compile(request) => commands::compile::run(request, output),
             Invocation::Run(request) => commands::run::run(request, output),
+            Invocation::RewriteSource(request) => commands::rewrite::run(request, output),
             Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
                 commands::inspect::run(request, output);
             }

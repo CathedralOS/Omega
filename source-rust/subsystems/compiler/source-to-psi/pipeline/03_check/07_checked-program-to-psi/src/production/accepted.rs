@@ -31,6 +31,14 @@ pub struct GenericCallableForm {
 }
 
 impl GenericCallableForm {
+    pub fn declaration(&self) -> symbols::SymbolHandle {
+        self.declaration
+    }
+
+    pub fn elaboration(&self) -> &Elaboration {
+        &self.program
+    }
+
     pub fn module(&self) -> &terminal_psi::TerminalModule {
         &self.program.module
     }
@@ -900,6 +908,11 @@ impl AcceptedTerminalSource {
 
     pub fn closure(&self) -> &CheckedProgram {
         &self.closure
+    }
+
+    /// Every accepted generic check form retained on this compilation.
+    pub fn all_generic_callable_forms(&self) -> &[GenericCallableForm] {
+        &self.generic_callables
     }
 
     /// Each accepted check form rooted at this public generic declaration, including

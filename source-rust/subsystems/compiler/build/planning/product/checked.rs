@@ -375,4 +375,21 @@ impl ProductStage<'_> {
             published_psi,
         })
     }
+
+    pub fn analyze_source_rewrites(
+        &self,
+        query: compiler::SourceRewriteQuery,
+        writable_root: &std::path::Path,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<compiler::SourceRewriteAnalysis, Vec<Diagnostic>> {
+        compiler::analyze_source_rewrites(self.source(), query, writable_root, timings)
+    }
+
+    pub fn recheck_staged_source_rewrites(
+        &self,
+        overrides: &[compiler::StagedSourceOverride],
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<(), Vec<Diagnostic>> {
+        compiler::recheck_staged_source_rewrites(self.source(), overrides, timings)
+    }
 }
