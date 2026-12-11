@@ -140,60 +140,134 @@ struct BenchArgs {
 
 fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
     let mut parsed = BenchArgs::default();
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        let next = |i: &mut usize, name: &str| -> Result<String, String> {
-            *i += 1;
-            args.get(*i)
-                .cloned()
-                .ok_or_else(|| format!("missing value for `{name}`"))
-        };
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let flag = args[argument_index].as_str();
+        let read_argument_value =
+            |argument_index: &mut usize, name: &str| -> Result<String, String> {
+                *argument_index += 1;
+                args.get(*argument_index)
+                    .cloned()
+                    .ok_or_else(|| format!("missing value for `{name}`"))
+            };
         match flag {
-            "--omega" => parsed.omega = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--out-dir" => parsed.out_dir = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--out" => parsed.out_file = Some(next(&mut i, flag)?),
+            "--omega" => {
+                parsed.omega = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--out-dir" => {
+                parsed.out_dir = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--out" => parsed.out_file = Some(read_argument_value(&mut argument_index, flag)?),
             "--mode" => {
-                let m = next(&mut i, flag)?;
-                if m != "check" && m != "build" {
+                let mode = read_argument_value(&mut argument_index, flag)?;
+                if mode != "check" && mode != "build" {
                     return Err(format!(
-                        "invalid --mode `{m}` (expected `check` or `build`)"
+                        "invalid --mode `{mode}` (expected `check` or `build`)"
                     ));
                 }
-                parsed.mode = Some(m);
+                parsed.mode = Some(mode);
             }
-            "--runs" => parsed.runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?),
+            "--runs" => {
+                parsed.runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
+            }
             "--runtime-runs" => {
-                parsed.runtime_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+                parsed.runtime_runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
             }
-            "--warmup" => parsed.warmup = Some(parse_range(&next(&mut i, flag)?, flag, 0, 5)?),
+            "--warmup" => {
+                parsed.warmup = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    0,
+                    5,
+                )?)
+            }
             "--stage-runs" => {
-                parsed.stage_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+                parsed.stage_runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
             }
-            "--only" => parsed.only = Some(next(&mut i, flag)?),
-            "--target" => parsed.target = Some(next(&mut i, flag)?),
-            "--iters" => parsed.iters = Some(parse_range(&next(&mut i, flag)?, flag, 1, u64::MAX)?),
+            "--only" => parsed.only = Some(read_argument_value(&mut argument_index, flag)?),
+            "--target" => parsed.target = Some(read_argument_value(&mut argument_index, flag)?),
+            "--iters" => {
+                parsed.iters = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    u64::MAX,
+                )?)
+            }
             "--timeout-ms" => {
-                parsed.timeout_ms = Some(parse_range(&next(&mut i, flag)?, flag, 1_000, 3_600_000)?)
+                parsed.timeout_ms = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1_000,
+                    3_600_000,
+                )?)
             }
-            "--rust-lexer" => parsed.rust_lexer = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--rust-lexer" => {
+                parsed.rust_lexer = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--build-rust-lexer" => parsed.build_rust_lexer = true,
             "--skip-verify" => parsed.skip_verify = true,
             "--skip-rust-lexer" => parsed.skip_rust_lexer = true,
             "--skip-kernel-build" => parsed.skip_kernel_build = true,
             "--skip-pillars" => parsed.skip_pillars = true,
-            "--data-file" => parsed.data_file = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--compile-tsv" => parsed.compile_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--runtime-tsv" => parsed.runtime_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--build-wall-s" => parsed.build_wall_s = Some(next(&mut i, flag)?),
-            "--revision" => parsed.revision = Some(next(&mut i, flag)?),
-            "--date" => parsed.date = Some(next(&mut i, flag)?),
-            "--profile" => parsed.profile = Some(next(&mut i, flag)?),
-            "--profile-name" => parsed.profile_name = Some(next(&mut i, flag)?),
-            "--app-json" => parsed.app_jsons.push(PathBuf::from(next(&mut i, flag)?)),
+            "--data-file" => {
+                parsed.data_file = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--compile-tsv" => {
+                parsed.compile_tsv = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--runtime-tsv" => {
+                parsed.runtime_tsv = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--build-wall-s" => {
+                parsed.build_wall_s = Some(read_argument_value(&mut argument_index, flag)?)
+            }
+            "--revision" => parsed.revision = Some(read_argument_value(&mut argument_index, flag)?),
+            "--date" => parsed.date = Some(read_argument_value(&mut argument_index, flag)?),
+            "--profile" => parsed.profile = Some(read_argument_value(&mut argument_index, flag)?),
+            "--profile-name" => {
+                parsed.profile_name = Some(read_argument_value(&mut argument_index, flag)?)
+            }
+            "--app-json" => parsed.app_jsons.push(PathBuf::from(read_argument_value(
+                &mut argument_index,
+                flag,
+            )?)),
             "--replace-apps" => parsed.replace_apps = true,
             "--app-dir" => {
-                let raw = next(&mut i, flag)?;
+                let raw = read_argument_value(&mut argument_index, flag)?;
                 let (id, path) = raw
                     .split_once('=')
                     .ok_or_else(|| format!("--app-dir expects `<id>=<path>`, got `{raw}`"))?;
@@ -206,47 +280,71 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
             }
             "--use-local-head" => parsed.use_local_head = true,
             "--list" => parsed.list_only = true,
-            "--data-dir" => parsed.data_dir = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--data-dir" => {
+                parsed.data_dir = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--skip-js-check" => parsed.skip_js_check = true,
-            "--baseline" => parsed.baseline = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--candidate" => parsed.candidate = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--baseline" => {
+                parsed.baseline = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--candidate" => {
+                parsed.candidate = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--max-wall-pct" => {
-                parsed.max_wall_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.max_wall_pct = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--max-rss-pct" => {
-                parsed.max_rss_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.max_rss_pct = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--min-wall-ms" => {
-                parsed.min_wall_ms = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.min_wall_ms = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--allow-superlinear" => parsed.allow_superlinear = true,
             other => return Err(format!("unknown flag `{other}`")),
         }
-        i += 1;
+        argument_index += 1;
     }
     Ok(parsed)
 }
 
-fn parse_range(raw: &str, flag: &str, lo: u64, hi: u64) -> Result<u64, String> {
-    let val = raw
+fn parse_range(raw: &str, flag: &str, minimum: u64, maximum: u64) -> Result<u64, String> {
+    let value = raw
         .parse::<u64>()
         .map_err(|_| format!("{flag}: `{raw}` is not a non-negative integer"))?;
-    if val < lo || val > hi {
+    if value < minimum || value > maximum {
         return Err(format!(
-            "{flag}: `{val}` is outside allowed range {lo}..={hi}"
+            "{flag}: `{value}` is outside allowed range {minimum}..={maximum}"
         ));
     }
-    Ok(val)
+    Ok(value)
 }
 
 fn parse_non_neg_f64(raw: &str, flag: &str) -> Result<f64, String> {
-    let val = raw
+    let value = raw
         .parse::<f64>()
         .map_err(|_| format!("{flag}: `{raw}` is not a finite non-negative number"))?;
-    if !val.is_finite() || val < 0.0 {
-        return Err(format!("{flag}: `{val}` must be finite and >= 0"));
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!("{flag}: `{value}` must be finite and >= 0"));
     }
-    Ok(val)
+    Ok(value)
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {

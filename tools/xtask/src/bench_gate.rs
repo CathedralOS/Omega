@@ -173,17 +173,17 @@ pub(super) fn load_metrics(
     }
 }
 
-fn pct_delta(base: f64, cand: f64) -> Option<f64> {
-    if base > 0.0 && base.is_finite() && cand.is_finite() {
-        Some((cand - base) / base * 100.0)
+fn pct_delta(baseline: f64, candidate: f64) -> Option<f64> {
+    if baseline > 0.0 && baseline.is_finite() && candidate.is_finite() {
+        Some((candidate - baseline) / baseline * 100.0)
     } else {
         None
     }
 }
 
-fn format_pct(val: Option<f64>) -> String {
-    match val {
-        Some(p) => format!("{p:+.1}%"),
+fn format_pct(percentage: Option<f64>) -> String {
+    match percentage {
+        Some(value) => format!("{value:+.1}%"),
         None => "n/a".to_owned(),
     }
 }
