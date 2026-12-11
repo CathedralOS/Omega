@@ -1,0 +1,490 @@
+// Pure Omega port of PSI wire scalar-fields foundation validators:
+// field qualification lookup (empty fast path + binary search), scalar write
+// domain provenance check, primitive reference presentation check, storage
+// interpretation iterative membership traversal, and catalog row checks.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/scalars/scalar_fields.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_ABSENT_QUAL_SET: u32 = 1u32;
+public const ERR_MISSING_SSA_SOURCE: u32 = 2u32;
+public const ERR_WRITE_LACKS_DOMAIN: u32 = 3u32;
+public const ERR_REF_LOST_DECLARATION: u32 = 4u32;
+public const ERR_REF_LOSES_MEMBERSHIP: u32 = 5u32;
+public const ERR_INTERP_NO_REF_TYPE: u32 = 6u32;
+public const ERR_INTERP_LOST_STORED_TYPE: u32 = 7u32;
+public const ERR_INTERP_NO_CORRESPONDENCE: u32 = 8u32;
+public const ERR_ROW_LOST_DECLARATION: u32 = 9u32;
+public const ERR_ROW_CHANGES_CARRIER: u32 = 10u32;
+public const ERR_ROW_DOMAIN_CARRIER: u32 = 11u32;
+public const ERR_CAPACITY: u32 = 12u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const TYPE_SHAPE_OTHER: u32 = 0u32;
+public const TYPE_SHAPE_COMPOSITE: u32 = 1u32;
+public const TYPE_SHAPE_FIXED_ARRAY: u32 = 2u32;
+
+public data FieldQualRow [copy] {
+    field_id: u64;
+    scalar_type: u64;
+    qual_set_id: u64;
+    dom_start: u64;
+    dom_count: u64;
+    qual_set_present: bool;
+}
+
+public data TypeGraphNode [copy] {
+    type_id: u64;
+    shape_kind: u32;
+    elem_type_id: u64;
+    array_is_zero_len: bool;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data TypeFieldEdge [copy] {
+    field_id: u64;
+    is_erased: bool;
+    is_structural: bool;
+    child_type_id: u64;
+}
+
+public data MembershipCheck [copy] {
+    code: u32;
+    found: bool;
+}
+
+data EdgeScan [copy] {
+    code: u32;
+    found: bool;
+    next_p_len: u64;
+}
+
+// Binary search over sorted `FieldQualRow` slice; returns `rows.length` when absent.
+public machine find_field_qual_row(
+    sorted_rows: @[FieldQualRow],
+    field_id: u64
+) -> u64
+    ensures result <= sorted_rows.length
+{
+    match sorted_rows.length == 0u64 {
+        true -> 0u64,
+        false -> bsearch(sorted_rows, field_id, 0u64, sorted_rows.length, 64u64)
+    }
+
+    machine bsearch(
+        rows: @[FieldQualRow],
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        ensures result <= rows.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> rows.length,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= rows.length {
+                    true -> rows.length,
+                    false -> {
+                        let cur: u64 = rows[mid].field_id;
+                        match cur == needle {
+                            true -> mid,
+                            false ->
+                                match cur < needle {
+                                    true -> bsearch(rows, needle, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(rows, needle, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_write(
+    sorted_field_rows: @[FieldQualRow],
+    req_doms_pool: @[u64],
+    field_id: u64,
+    has_ssa_source: bool,
+    actual_qual_set_present: bool,
+    actual_doms: @[u64]
+) -> u32 {
+    let idx: u64 = find_field_qual_row(sorted_field_rows, field_id);
+    match idx >= sorted_field_rows.length {
+        true -> ERR_OK,
+        false -> {
+            let row: FieldQualRow = sorted_field_rows[idx];
+            match !row.qual_set_present {
+                true -> ERR_ABSENT_QUAL_SET,
+                false ->
+                    match row.dom_count == 0u64 {
+                        true -> ERR_OK,
+                        false ->
+                            match !has_ssa_source {
+                                true -> ERR_MISSING_SSA_SOURCE,
+                                false ->
+                                    match !actual_qual_set_present {
+                                        true -> ERR_ABSENT_QUAL_SET,
+                                        false ->
+                                            match row.dom_start > req_doms_pool.length {
+                                                true -> ERR_OK,
+                                                false ->
+                                                    match row.dom_count > req_doms_pool.length - row.dom_start {
+                                                        true -> ERR_OK,
+                                                        false ->
+                                                            match all_contained(req_doms_pool, row.dom_start, row.dom_count, actual_doms, 0u64) {
+                                                                true -> ERR_OK,
+                                                                false -> ERR_WRITE_LACKS_DOMAIN
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine contains_u64(
+        haystack: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= haystack.length
+        terminates by haystack.length - idx
+    {
+        match idx >= haystack.length {
+            true -> false,
+            false ->
+                match haystack[idx] == needle {
+                    true -> true,
+                    false -> contains_u64(haystack, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine all_contained(
+        pool: @[u64],
+        start: u64,
+        count: u64,
+        actual: @[u64],
+        idx: u64
+    ) -> bool
+        requires start <= pool.length
+        requires count <= pool.length - start
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> true,
+            false ->
+                match contains_u64(actual, pool[start + idx], 0u64) {
+                    false -> false,
+                    true -> all_contained(pool, start, count, actual, idx + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_primitive_reference_presentation(
+    access: u32,
+    has_place_type: bool,
+    has_storage_field: bool,
+    storage_field_id: u64,
+    sorted_field_rows: @[FieldQualRow]
+) -> u32 {
+    match access == ACCESS_SHARED_BORROW {
+        true -> ERR_OK,
+        false ->
+            match !has_place_type {
+                true -> ERR_REF_LOST_DECLARATION,
+                false ->
+                    match sorted_field_rows.length == 0u64 || !has_storage_field {
+                        true -> ERR_OK,
+                        false -> {
+                            let idx: u64 = find_field_qual_row(sorted_field_rows, storage_field_id);
+                            match idx >= sorted_field_rows.length {
+                                true -> ERR_OK,
+                                false -> {
+                                    let row: FieldQualRow = sorted_field_rows[idx];
+                                    match !row.qual_set_present {
+                                        true -> ERR_ABSENT_QUAL_SET,
+                                        false ->
+                                            match row.dom_count > 0u64 {
+                                                true -> ERR_REF_LOSES_MEMBERSHIP,
+                                                false -> ERR_OK
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine contains_membership(
+    nodes: @[TypeGraphNode],
+    edges: @[TypeFieldEdge],
+    sorted_field_rows: @[FieldQualRow],
+    root_type_id: u64
+) -> MembershipCheck {
+    mutable pending: [u64; 64];
+    mutable visited: [u64; 64];
+    pending[0u64] = root_type_id;
+    walk(nodes, edges, sorted_field_rows, @mutable pending[..], 1u64, @mutable visited[..], 0u64, 512u64)
+
+    machine find_node(
+        nodes: @[TypeGraphNode],
+        type_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= nodes.length
+        ensures result <= nodes.length
+        terminates by nodes.length - idx
+    {
+        match idx >= nodes.length {
+            true -> nodes.length,
+            false ->
+                match nodes[idx].type_id == type_id {
+                    true -> idx,
+                    false -> find_node(nodes, type_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine is_visited(
+        visited: @mutable [u64],
+        len: u64,
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires len <= visited.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> false,
+            false ->
+                match visited[idx] == target {
+                    true -> true,
+                    false -> is_visited(visited, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_edges(
+        edges: @[TypeFieldEdge],
+        sorted_field_rows: @[FieldQualRow],
+        pending: @mutable [u64],
+        p_len: u64,
+        start: u64,
+        count: u64,
+        idx: u64
+    ) -> EdgeScan
+        requires p_len <= pending.length
+        requires start <= edges.length
+        requires count <= edges.length - start
+        requires idx <= count
+        ensures result.next_p_len <= pending.length
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> EdgeScan { code: ERR_OK, found: false, next_p_len: p_len },
+            false -> {
+                let e: TypeFieldEdge = edges[start + idx];
+                match e.is_erased {
+                    true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, idx + 1u64),
+                    false -> {
+                        let f_idx: u64 = find_field_qual_row(sorted_field_rows, e.field_id);
+                        let field_status: u32 = match f_idx >= sorted_field_rows.length {
+                            true -> 0u32,
+                            false -> {
+                                let row: FieldQualRow = sorted_field_rows[f_idx];
+                                match !row.qual_set_present {
+                                    true -> 2u32,
+                                    false ->
+                                        match row.dom_count > 0u64 {
+                                            true -> 1u32,
+                                            false -> 0u32
+                                        }
+                                }
+                            }
+                        };
+                        match field_status == 2u32 {
+                            true -> EdgeScan { code: ERR_ABSENT_QUAL_SET, found: false, next_p_len: p_len },
+                            false ->
+                                match field_status == 1u32 {
+                                    true -> EdgeScan { code: ERR_OK, found: true, next_p_len: p_len },
+                                    false ->
+                                        match !e.is_structural {
+                                            true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, idx + 1u64),
+                                            false ->
+                                                match p_len >= pending.length {
+                                                    true -> EdgeScan { code: ERR_CAPACITY, found: false, next_p_len: p_len },
+                                                    false -> {
+                                                        pending[p_len] = e.child_type_id;
+                                                        scan_edges(edges, sorted_field_rows, pending, p_len + 1u64, start, count, idx + 1u64)
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[TypeGraphNode],
+        edges: @[TypeFieldEdge],
+        sorted_field_rows: @[FieldQualRow],
+        pending: @mutable [u64],
+        p_len: u64,
+        visited: @mutable [u64],
+        v_len: u64,
+        fuel: u64
+    ) -> MembershipCheck
+        requires p_len <= pending.length
+        requires v_len <= visited.length
+        terminates by fuel
+    {
+        match p_len == 0u64 {
+            true -> MembershipCheck { code: ERR_OK, found: false },
+            false ->
+                match fuel == 0u64 {
+                    true -> MembershipCheck { code: ERR_CAPACITY, found: false },
+                    false -> {
+                        let next_p: u64 = p_len - 1u64;
+                        let current: u64 = pending[next_p];
+                        match is_visited(visited, v_len, current, 0u64) {
+                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, v_len, fuel - 1u64),
+                            false ->
+                                match v_len >= visited.length {
+                                    true -> MembershipCheck { code: ERR_CAPACITY, found: false },
+                                    false -> {
+                                        visited[v_len] = current;
+                                        let next_v: u64 = v_len + 1u64;
+                                        let n_idx: u64 = find_node(nodes, current, 0u64);
+                                        match n_idx >= nodes.length {
+                                            true -> MembershipCheck { code: ERR_INTERP_LOST_STORED_TYPE, found: false },
+                                            false -> {
+                                                let node: TypeGraphNode = nodes[n_idx];
+                                                match node.shape_kind == TYPE_SHAPE_FIXED_ARRAY {
+                                                    true ->
+                                                        match node.array_is_zero_len {
+                                                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
+                                                            false -> {
+                                                                pending[next_p] = node.elem_type_id;
+                                                                walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_v, fuel - 1u64)
+                                                            }
+                                                        },
+                                                    false ->
+                                                        match node.shape_kind != TYPE_SHAPE_COMPOSITE {
+                                                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
+                                                            false ->
+                                                                match node.field_start > edges.length {
+                                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_v, fuel - 1u64),
+                                                                    false ->
+                                                                        match node.field_count > edges.length - node.field_start {
+                                                                            true ->
+                                                                                walk(
+                                                                                    nodes,
+                                                                                    edges,
+                                                                                    sorted_field_rows,
+                                                                                    pending,
+                                                                                    next_p,
+                                                                                    visited,
+                                                                                    next_v,
+                                                                                    fuel - 1u64
+                                                                                ),
+                                                                            false -> {
+                                                                                let er: EdgeScan = scan_edges(
+                                                                                    edges,
+                                                                                    sorted_field_rows,
+                                                                                    pending,
+                                                                                    next_p,
+                                                                                    node.field_start,
+                                                                                    node.field_count,
+                                                                                    0u64
+                                                                                );
+                                                                                match er.code != ERR_OK || er.found {
+                                                                                    true -> MembershipCheck { code: er.code, found: er.found },
+                                                                                    false ->
+                                                                                        walk(
+                                                                                            nodes,
+                                                                                            edges,
+                                                                                            sorted_field_rows,
+                                                                                            pending,
+                                                                                            er.next_p_len,
+                                                                                            visited,
+                                                                                            next_v,
+                                                                                            fuel - 1u64
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine validate_storage_interpretation(
+    has_ref_type: bool,
+    referent_type_id: u64,
+    source_type_id: u64,
+    access: u32,
+    referent_has_shared_mutation: bool,
+    nodes: @[TypeGraphNode],
+    edges: @[TypeFieldEdge],
+    sorted_field_rows: @[FieldQualRow]
+) -> u32 {
+    match !has_ref_type {
+        true -> ERR_INTERP_NO_REF_TYPE,
+        false -> {
+            let ref_check: MembershipCheck = contains_membership(nodes, edges, sorted_field_rows, referent_type_id);
+            match ref_check.code != ERR_OK {
+                true -> ref_check.code,
+                false ->
+                    match ref_check.found {
+                        true -> ERR_INTERP_NO_CORRESPONDENCE,
+                        false -> {
+                            let read_only: bool = access == ACCESS_SHARED_BORROW && !referent_has_shared_mutation;
+                            match read_only {
+                                true -> ERR_OK,
+                                false -> {
+                                    let src_check: MembershipCheck = contains_membership(nodes, edges, sorted_field_rows, source_type_id);
+                                    match src_check.code != ERR_OK {
+                                        true -> src_check.code,
+                                        false ->
+                                            match src_check.found {
+                                                true -> ERR_INTERP_NO_CORRESPONDENCE,
+                                                false -> ERR_OK
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

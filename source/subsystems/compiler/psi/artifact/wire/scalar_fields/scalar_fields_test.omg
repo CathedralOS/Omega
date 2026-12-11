@@ -1,0 +1,117 @@
+use scalar_fields.omg as sf;
+
+public trait ScalarFieldsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_write_and_reference_presentation()
+    satisfies ScalarFieldsTests::run
+    crashes? Trap
+{
+    let rows: [|sf|::FieldQualRow; 2] = [
+        |sf|::FieldQualRow {
+            field_id: 10u64,
+            scalar_type: 64u64,
+            qual_set_id: 1u64,
+            dom_start: 0u64,
+            dom_count: 1u64,
+            qual_set_present: true
+        },
+        |sf|::FieldQualRow {
+            field_id: 20u64,
+            scalar_type: 64u64,
+            qual_set_id: 2u64,
+            dom_start: 1u64,
+            dom_count: 1u64,
+            qual_set_present: true
+        }
+    ];
+    let empty_rows: [|sf|::FieldQualRow; 0] = [];
+    let req_pool: [u64; 2] = [100u64, 200u64];
+    let actual_ok: [u64; 2] = [50u64, 100u64];
+    let actual_miss: [u64; 1] = [50u64];
+
+    require_true(|sf|::validate_write(@rows[..], @req_pool[..], 99u64, false, false, @actual_miss[..]) == |sf|::ERR_OK);
+    require_true(|sf|::validate_write(@rows[..], @req_pool[..], 10u64, true, true, @actual_ok[..]) == |sf|::ERR_OK);
+    require_true(|sf|::validate_write(@rows[..], @req_pool[..], 10u64, true, true, @actual_miss[..]) == |sf|::ERR_WRITE_LACKS_DOMAIN);
+    require_true(|sf|::validate_write(@rows[..], @req_pool[..], 10u64, false, true, @actual_ok[..]) == |sf|::ERR_MISSING_SSA_SOURCE);
+
+    // Reference presentation: SharedBorrow fast path, empty-rows fast path preserving missing-decl check
+    require_true(|sf|::validate_primitive_reference_presentation(|sf|::ACCESS_SHARED_BORROW, false, true, 10u64, @rows[..]) == |sf|::ERR_OK);
+    require_true(|sf|::validate_primitive_reference_presentation(|sf|::ACCESS_MUTABLE_BORROW, false, false, 0u64, @empty_rows[..]) == |sf|::ERR_REF_LOST_DECLARATION);
+    require_true(|sf|::validate_primitive_reference_presentation(|sf|::ACCESS_MUTABLE_BORROW, true, true, 10u64, @empty_rows[..]) == |sf|::ERR_OK);
+    require_true(|sf|::validate_primitive_reference_presentation(|sf|::ACCESS_MUTABLE_BORROW, true, true, 10u64, @rows[..]) == |sf|::ERR_REF_LOSES_MEMBERSHIP);
+}
+
+public machine test_storage_interpretation_membership_walk()
+    satisfies ScalarFieldsTests::run
+    crashes? Trap
+{
+    let rows: [|sf|::FieldQualRow; 1] = [|sf|::FieldQualRow { field_id: 7u64, scalar_type: 64u64, qual_set_id: 1u64, dom_start: 0u64, dom_count: 1u64, qual_set_present: true }];
+    // Node 1 (plain record), Node 2 (record with qualified field 7), Node 3 (array of Node 2)
+    let nodes: [|sf|::TypeGraphNode; 3] = [
+        |sf|::TypeGraphNode {
+            type_id: 1u64,
+            shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+            elem_type_id: 0u64,
+            array_is_zero_len: false,
+            field_start: 0u64,
+            field_count: 1u64
+        },
+        |sf|::TypeGraphNode {
+            type_id: 2u64,
+            shape_kind: |sf|::TYPE_SHAPE_COMPOSITE,
+            elem_type_id: 0u64,
+            array_is_zero_len: false,
+            field_start: 1u64,
+            field_count: 1u64
+        },
+        |sf|::TypeGraphNode {
+            type_id: 3u64,
+            shape_kind: |sf|::TYPE_SHAPE_FIXED_ARRAY,
+            elem_type_id: 2u64,
+            array_is_zero_len: false,
+            field_start: 0u64,
+            field_count: 0u64
+        }
+    ];
+    let edges: [|sf|::TypeFieldEdge; 2] = [
+        |sf|::TypeFieldEdge {
+            field_id: 5u64,
+            is_erased: false,
+            is_structural: false,
+            child_type_id: 0u64
+        },
+        |sf|::TypeFieldEdge {
+            field_id: 7u64,
+            is_erased: false,
+            is_structural: false,
+            child_type_id: 0u64
+        }
+    ];
+
+    // Read-only shared borrow of plain referent 1 from qualified source 3 is allowed
+    require_true(|sf|::validate_storage_interpretation(true, 1u64, 3u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_OK);
+    // Mutable borrow of plain referent 1 from qualified source 3 is rejected
+    require_true(|sf|::validate_storage_interpretation(true, 1u64, 3u64, |sf|::ACCESS_MUTABLE_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
+    // Any borrow of qualified referent 3 is rejected immediately
+    require_true(|sf|::validate_storage_interpretation(true, 3u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
+    // Unknown referent type fails with ERR_INTERP_LOST_STORED_TYPE
+    require_true(|sf|::validate_storage_interpretation(true, 99u64, 1u64, |sf|::ACCESS_SHARED_BORROW, false, @nodes[..], @edges[..], @rows[..]) == |sf|::ERR_INTERP_LOST_STORED_TYPE);
+}
