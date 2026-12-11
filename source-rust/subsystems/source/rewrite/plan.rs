@@ -190,19 +190,19 @@ pub fn plan_file_edits(
 
 /// Apply validated non-overlapping edits to `source`, returning the edited text.
 pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String> {
-    let mut out = source.to_owned();
+    let mut rewritten_source = source.to_owned();
     for edit in edits.iter().rev() {
-        if edit.span.end > out.len() || edit.span.start > edit.span.end {
+        if edit.span.end > rewritten_source.len() || edit.span.start > edit.span.end {
             return Err(format!(
                 "rewrite edit span {}..{} is out of bounds for source length {}",
                 edit.span.start,
                 edit.span.end,
-                out.len()
+                rewritten_source.len()
             ));
         }
-        out.replace_range(edit.span.start..edit.span.end, &edit.replacement);
+        rewritten_source.replace_range(edit.span.start..edit.span.end, &edit.replacement);
     }
-    Ok(out)
+    Ok(rewritten_source)
 }
 
 fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
@@ -254,46 +254,50 @@ fn resolve_call_marker_spans(
     // In Omega, the call expression's span may start AT the acknowledgement
     // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
     // tokens inside the start of `call_span` and tokens immediately preceding it.
-    let start_idx = tokens.partition_point(|t| t.span.start < call_span.start);
-    let mut marker_indices: Vec<(usize, usize, bool)> = Vec::new(); // (start_tok, end_tok_incl, is_suspend)
+    let call_start_token_index = tokens.partition_point(|token| token.span.start < call_span.start);
+    let mut marker_indices: Vec<(usize, usize, bool)> = Vec::new(); // (marker_start_index, marker_end_index, is_suspend)
 
-    // 1. Scan forward from `start_idx` for leading acknowledgement prefixes inside `call_span`.
-    let mut cur = start_idx;
-    while cur < tokens.len() && tokens[cur].span.start < call_span.end {
-        if is_ident(tokens[cur], "suspends") || is_ident(tokens[cur], "blocks") {
-            let is_suspend = tokens[cur].text == "suspends";
-            let end_tok = if cur + 1 < tokens.len()
-                && is_punct(tokens[cur + 1], PunctuationKind::Question)
-                && tokens[cur + 1].span.start == tokens[cur].span.end
+    // 1. Scan forward from `call_start_token_index` for leading acknowledgement prefixes inside `call_span`.
+    let mut token_index = call_start_token_index;
+    while token_index < tokens.len() && tokens[token_index].span.start < call_span.end {
+        if is_ident(tokens[token_index], "suspends") || is_ident(tokens[token_index], "blocks") {
+            let is_suspend = tokens[token_index].text == "suspends";
+            let marker_end_index = if token_index + 1 < tokens.len()
+                && is_punct(tokens[token_index + 1], PunctuationKind::Question)
+                && tokens[token_index + 1].span.start == tokens[token_index].span.end
             {
-                cur + 1
+                token_index + 1
             } else {
-                cur
+                token_index
             };
-            marker_indices.push((cur, end_tok, is_suspend));
-            cur = end_tok + 1;
+            marker_indices.push((token_index, marker_end_index, is_suspend));
+            token_index = marker_end_index + 1;
         } else {
             break;
         }
     }
 
-    // 2. If none were inside `call_span`, scan backward immediately before `start_idx`.
+    // 2. If none were inside `call_span`, scan backward immediately before `call_start_token_index`.
     if marker_indices.is_empty() {
-        let mut back = start_idx;
-        while back > 0 {
-            let prev = back - 1;
-            if is_punct(tokens[prev], PunctuationKind::Question)
-                && prev > 0
-                && (is_ident(tokens[prev - 1], "suspends") || is_ident(tokens[prev - 1], "blocks"))
-                && tokens[prev].span.start == tokens[prev - 1].span.end
+        let mut backward_token_index = call_start_token_index;
+        while backward_token_index > 0 {
+            let previous_token_index = backward_token_index - 1;
+            if is_punct(tokens[previous_token_index], PunctuationKind::Question)
+                && previous_token_index > 0
+                && (is_ident(tokens[previous_token_index - 1], "suspends")
+                    || is_ident(tokens[previous_token_index - 1], "blocks"))
+                && tokens[previous_token_index].span.start
+                    == tokens[previous_token_index - 1].span.end
             {
-                let is_suspend = tokens[prev - 1].text == "suspends";
-                marker_indices.push((prev - 1, prev, is_suspend));
-                back = prev - 1;
-            } else if is_ident(tokens[prev], "suspends") || is_ident(tokens[prev], "blocks") {
-                let is_suspend = tokens[prev].text == "suspends";
-                marker_indices.push((prev, prev, is_suspend));
-                back = prev;
+                let is_suspend = tokens[previous_token_index - 1].text == "suspends";
+                marker_indices.push((previous_token_index - 1, previous_token_index, is_suspend));
+                backward_token_index = previous_token_index - 1;
+            } else if is_ident(tokens[previous_token_index], "suspends")
+                || is_ident(tokens[previous_token_index], "blocks")
+            {
+                let is_suspend = tokens[previous_token_index].text == "suspends";
+                marker_indices.push((previous_token_index, previous_token_index, is_suspend));
+                backward_token_index = previous_token_index;
             } else {
                 break;
             }
@@ -302,14 +306,14 @@ fn resolve_call_marker_spans(
     }
 
     let mut deletions = Vec::new();
-    for (m_start, m_end, is_suspend) in marker_indices {
+    for (marker_start_index, marker_end_index, is_suspend) in marker_indices {
         let should_strip = (is_suspend && strip_suspend) || (!is_suspend && strip_block);
         if !should_strip {
             continue;
         }
         let raw = Span {
-            start: tokens[m_start].span.start,
-            end: tokens[m_end].span.end,
+            start: tokens[marker_start_index].span.start,
+            end: tokens[marker_end_index].span.end,
         };
         deletions.push(expand_inline_prefix_deletion(source, raw));
     }
@@ -538,33 +542,39 @@ fn find_machine_header_end(tokens: &[CodeTok<'_>], header_start_index: usize) ->
 
 /// Scan forward from the first token of a header clause's payload until the next
 /// top-level header clause keyword, `{`, or `;`.
-fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start: usize) -> usize {
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut brace = 0usize;
-    let mut angle = 0usize;
-    for (i, tok) in tokens.iter().enumerate().skip(payload_start) {
-        if paren == 0
-            && bracket == 0
-            && brace == 0
-            && angle == 0
-            && (is_punct(*tok, PunctuationKind::LeftBrace)
-                || is_punct(*tok, PunctuationKind::Semicolon)
-                || is_header_clause_start(*tok))
+fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) -> usize {
+    let mut parenthesis_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut angle_bracket_depth = 0usize;
+    for (token_index, token) in tokens.iter().enumerate().skip(payload_start_index) {
+        if parenthesis_depth == 0
+            && bracket_depth == 0
+            && brace_depth == 0
+            && angle_bracket_depth == 0
+            && (is_punct(*token, PunctuationKind::LeftBrace)
+                || is_punct(*token, PunctuationKind::Semicolon)
+                || is_header_clause_start(*token))
         {
-            return i;
+            return token_index;
         }
-        match tok.kind {
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
-            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
-            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                bracket = bracket.saturating_sub(1)
+        match token.kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => {
+                parenthesis_depth = parenthesis_depth.saturating_sub(1)
             }
-            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
-            TokenKind::Punctuation(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
-            TokenKind::Punctuation(PunctuationKind::Less) => angle += 1,
-            TokenKind::Punctuation(PunctuationKind::Greater) => angle = angle.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
+                bracket_depth = bracket_depth.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBrace) => {
+                brace_depth = brace_depth.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::Less) => angle_bracket_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::Greater) => {
+                angle_bracket_depth = angle_bracket_depth.saturating_sub(1)
+            }
             _ => {}
         }
     }
