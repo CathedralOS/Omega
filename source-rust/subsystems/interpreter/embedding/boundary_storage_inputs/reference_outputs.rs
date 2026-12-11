@@ -148,20 +148,36 @@ pub(crate) fn stage(
                     .completed_leaves
                     .as_deref()
                     .ok_or(malformed())?;
+                let mut source_cases = leaves
+                    .iter()
+                    .filter_map(|leaf| match &leaf.kind {
+                        StorageLeafKind::Case { case, .. } => {
+                            let path = terminal_semantics::canonical_structural_storage_path(
+                                types.values(),
+                                selected.referent.structural_type,
+                                &leaf.path,
+                            )?;
+                            Some((path, *case))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                source_cases.sort_unstable_by(|left, right| left.0.cmp(&right.0));
                 let prefix_end = relative
                     .iter()
                     .position(|step| matches!(step, StructuralPathSegment::Referent))
                     .unwrap_or(relative.len());
                 let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
-                &types, selected.referent.structural_type, &relative[..prefix_end],
-                &|prefix| leaves.iter().find_map(|leaf| match &leaf.kind {
-                    StorageLeafKind::Case { case, .. } => {
-                        let path = terminal_semantics::canonical_structural_storage_path(types.values(), selected.referent.structural_type, &leaf.path)?;
-                        (path == prefix).then_some(*case)
+                    &types,
+                    selected.referent.structural_type,
+                    &relative[..prefix_end],
+                    &|prefix| {
+                        source_cases
+                            .binary_search_by(|(path, _)| path.as_slice().cmp(prefix))
+                            .ok()
+                            .map(|case_index| source_cases[case_index].1)
                     },
-                    _ => None,
-                }),
-            )?;
+                )?;
                 if !active {
                     return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                         "reference output selects storage invalidated by staged input case replacement",
@@ -203,7 +219,9 @@ pub(crate) fn stage(
                     {
                         return Err(malformed());
                     }
-                    let mut full = capture.source_argument.path.clone();
+                    let mut full =
+                        Vec::with_capacity(capture.source_argument.path.len() + path.len());
+                    full.extend_from_slice(&capture.source_argument.path);
                     full.extend_from_slice(path);
                     execution.resolve_live_projection(
                         capture.source_argument.place,
@@ -236,6 +254,7 @@ pub(crate) fn stage(
                 return Err(malformed());
             }
             let mut argument = selected.source_argument.clone();
+            argument.path.reserve(relative.len());
             argument.path.extend(relative);
             argument.access = output.access;
             let actual =

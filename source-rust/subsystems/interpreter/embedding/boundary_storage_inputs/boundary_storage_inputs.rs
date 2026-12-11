@@ -252,7 +252,9 @@ fn capture_owned_byte_views(
             contents: crate::TerminalStorageContents::Bytes(bytes.into()),
         });
     }
-    values.sort_by(|left, right| left.path.cmp(&right.path));
+    if !values.is_sorted_by(|left, right| left.path <= right.path) {
+        values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
     Ok(lease)
 }
 
@@ -458,6 +460,7 @@ impl BoundaryStorageInputs {
         {
             return Err(malformed());
         }
+        self.reference_inputs.reserve(self.buffers.len());
         for buffer in &self.buffers {
             let (identity, argument_index, access) = match buffer {
                 TerminalBoundaryStorageBuffer::ByteView(_) => {
@@ -520,34 +523,16 @@ impl BoundaryStorageInputs {
             .collect();
         self.scalars
             .validate_writeback(execution, &scalar_buffers)?;
-        let structural_buffers: Vec<_> = self
-            .buffers
-            .iter()
-            .filter_map(|buffer| match buffer {
-                TerminalBoundaryStorageBuffer::Structural(buffer)
-                    if buffer.access != terminal_psi::StructuralAccess::Owned =>
-                {
-                    Some(buffer)
-                }
-                _ => None,
-            })
-            .collect();
-        let owned_buffers: Vec<_> = self
-            .buffers
-            .iter()
-            .filter_map(|buffer| match buffer {
-                TerminalBoundaryStorageBuffer::Structural(buffer)
-                    if buffer.access == terminal_psi::StructuralAccess::Owned =>
-                {
-                    Some(buffer)
-                }
-                _ => None,
-            })
-            .collect();
-        if owned_buffers.len() != self.owned.len() {
-            return Err(malformed());
-        }
-        for (buffer, original) in owned_buffers.into_iter().zip(&self.owned) {
+        let mut owned_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
+            TerminalBoundaryStorageBuffer::Structural(buffer)
+                if buffer.access == terminal_psi::StructuralAccess::Owned =>
+            {
+                Some(buffer)
+            }
+            _ => None,
+        });
+        for original in &self.owned {
+            let buffer = owned_buffers.next().ok_or(malformed())?;
             if !Arc::ptr_eq(&buffer.identity, &original.identity)
                 || buffer.argument_index != original.argument_index
                 || buffer.structural_type != original.structural_type
@@ -557,11 +542,23 @@ impl BoundaryStorageInputs {
                 return Err(malformed());
             }
         }
-        if structural_buffers.len() != self.structural.len() {
+        if owned_buffers.next().is_some() {
             return Err(malformed());
         }
-        for (buffer, binding) in structural_buffers.into_iter().zip(&mut self.structural) {
+        let mut structural_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
+            TerminalBoundaryStorageBuffer::Structural(buffer)
+                if buffer.access != terminal_psi::StructuralAccess::Owned =>
+            {
+                Some(buffer)
+            }
+            _ => None,
+        });
+        for binding in &mut self.structural {
+            let buffer = structural_buffers.next().ok_or(malformed())?;
             borrowed_completion::stage(execution, buffer, binding)?;
+        }
+        if structural_buffers.next().is_some() {
+            return Err(malformed());
         }
         reference_outputs::stage(
             execution,
