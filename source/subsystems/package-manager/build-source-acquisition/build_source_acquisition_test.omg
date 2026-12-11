@@ -1,0 +1,277 @@
+use build_source_acquisition.omg as bsa;
+
+public trait BuildSourceAcquisitionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_descent_retention_and_custody()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    let root: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 1u64,
+        navigation_id: 0u64,
+        resolution_id: 10u64,
+        capture_id: 100u64
+    };
+    let dep_a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 0u64,
+        resolution_id: 20u64,
+        capture_id: 200u64
+    };
+    let dep_a_conflict: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 0u64,
+        resolution_id: 20u64,
+        capture_id: 201u64
+    };
+    let dep_b: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 3u64,
+        navigation_id: 1u64,
+        resolution_id: 30u64,
+        capture_id: 300u64
+    };
+    let active: [|bsa|::SourceCoordinate; 2] = [root, dep_a];
+
+    match |bsa|::admit_build_descent(@active[..], dep_a) {
+        |bsa|::BuildDescentStatus::CyclicDependency -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::admit_build_descent(@active[..], dep_b) {
+        |bsa|::BuildDescentStatus::Admitted -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|bsa|::admit_successor(false));
+    assert_true(!|bsa|::admit_successor(true));
+
+    match |bsa|::verify_reused_capture(dep_a, dep_a) {
+        |bsa|::ReusedCaptureStatus::Admitted -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::verify_reused_capture(dep_a, dep_a_conflict) {
+        |bsa|::ReusedCaptureStatus::CaptureChanged -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::verify_reused_capture(dep_a, dep_b) {
+        |bsa|::ReusedCaptureStatus::DifferentSource -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |bsa|::evaluate_retain_root(false, @active[..], root, 2u64) {
+        |bsa|::RetentionStatus::ForeignProjectRoot -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_retain_source(@active[..], dep_a, 2u64) {
+        |bsa|::RetentionStatus::ReusedMatching -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_retain_source(@active[..], dep_a_conflict, 2u64) {
+        |bsa|::RetentionStatus::ConflictingContent -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_retain_source(@active[..], dep_b, |bsa|::MAX_CLOSURE_PACKAGES) {
+        |bsa|::RetentionStatus::PackageLimitExceeded -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_retain_source(@active[..], dep_b, 2u64) {
+        |bsa|::RetentionStatus::RetainedNew -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |bsa|::evaluate_issued_request(true, @active[..], root, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::ForwardedBindingRequiresSettled -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_issued_request(false, @active[..], dep_b, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::RequesterLacksCustody -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_issued_request(false, @active[..], root, |bsa|::MAX_CLOSURE_DEPENDENCY_REQUESTS + 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::RequestLimitExceeded -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_issued_request(false, @active[..], root, 1u64, 1u64, 1u64) {
+        |bsa|::IssuedRequestStatus::OccurrenceNotIssued -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_issued_request(false, @active[..], root, 1u64, 1u64, 0u64) {
+        |bsa|::IssuedRequestStatus::Admitted -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_git_capture_declaration_and_entry_policies()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::Root, true, true, true, true, true, true) {
+        |bsa|::GitCaptureStatus::SelectionMismatch -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, false, true, true, true) {
+        |bsa|::GitCaptureStatus::RootMetadataMismatch -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, true, true, true, false) {
+        |bsa|::GitCaptureStatus::SnapshotContentDrift -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::NamedMember, true, true, true, true, true, true) {
+        |bsa|::GitCaptureStatus::AdmittedMember -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::Root, false, true, true, true, true, true) {
+        |bsa|::GitCaptureStatus::AdmittedRoot -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Missing, false, false, false, false) {
+        |bsa|::DeclareAdmissionStatus::MissingDeclaration -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Workspace, false, false, false, false) {
+        |bsa|::DeclareAdmissionStatus::WorkspaceCannotOwnProduct -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Application, true, true, false, false) {
+        |bsa|::DeclareAdmissionStatus::BundledNameOrRoleMismatch -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Package, false, false, true, false) {
+        |bsa|::DeclareAdmissionStatus::WorkspaceSelectionNameMismatch -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::evaluate_declare_requests(|bsa|::BuildDeclarationKind::Package, true, true, false, false) {
+        |bsa|::DeclareAdmissionStatus::Admitted -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |bsa|::select_entry_file(true) {
+        |bsa|::EntryFileKind::BuildOmg -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::select_entry_file(false) {
+        |bsa|::EntryFileKind::MainOmg -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |bsa|::select_registration_name_origin(true, false, false, false) {
+        |bsa|::RegistrationNameOrigin::ExplicitAlias -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::select_registration_name_origin(false, false, false, true) {
+        |bsa|::RegistrationNameOrigin::GitLocatorRevisionMember -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |bsa|::select_registration_name_origin(false, false, false, false) {
+        |bsa|::RegistrationNameOrigin::GitLocatorRevision -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

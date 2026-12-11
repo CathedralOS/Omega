@@ -1,0 +1,334 @@
+// 1:1 port of `source-rust/subsystems/package-manager/dependencies/source/acquisition.rs`
+// build-source acquisition custody, descent limits, retention conflict detection,
+// Git selection matching, and Build declaration admission policies.
+
+public const MAX_CLOSURE_PACKAGES: u64 = 1024u64;
+public const MAX_CLOSURE_DEPENDENCY_REQUESTS: u64 = 16384u64;
+public const MAX_CLOSURE_DEPTH: u64 = 128u64;
+
+public data SourceCoordinate [copy] {
+    lineage_id: u64;
+    navigation_id: u64;
+    resolution_id: u64;
+    capture_id: u64;
+}
+
+public data BuildDescentStatus [copy] {
+    case Admitted;
+    case CyclicDependency;
+    case DepthLimitExceeded;
+}
+
+public data RetentionStatus [copy] {
+    case RetainedNew;
+    case ReusedMatching;
+    case ConflictingContent;
+    case PackageLimitExceeded;
+    case ForeignProjectRoot;
+}
+
+public data ReusedCaptureStatus [copy] {
+    case Admitted;
+    case DifferentSource;
+    case CaptureChanged;
+}
+
+public data IssuedRequestStatus [copy] {
+    case Admitted;
+    case ForwardedBindingRequiresSettled;
+    case RequesterLacksCustody;
+    case RequestLimitExceeded;
+    case OccurrenceNotIssued;
+}
+
+public data GitSelectionKind [copy] {
+    case Root;
+    case NamedMember;
+}
+
+public data GitCaptureStatus [copy] {
+    case AdmittedRoot;
+    case AdmittedMember;
+    case SelectionMismatch;
+    case RootMetadataMismatch;
+    case SnapshotContentDrift;
+}
+
+public data BuildDeclarationKind [copy] {
+    case Missing;
+    case Package;
+    case Application;
+    case SharedLibrary;
+    case Workspace;
+}
+
+public data DeclareAdmissionStatus [copy] {
+    case Admitted;
+    case MissingDeclaration;
+    case WorkspaceCannotOwnProduct;
+    case BundledNameOrRoleMismatch;
+    case WorkspaceSelectionNameMismatch;
+}
+
+public data EntryFileKind [copy] {
+    case BuildOmg;
+    case MainOmg;
+}
+
+public data RegistrationNameOrigin [copy] {
+    case ExplicitAlias;
+    case ExternalLocalRoot;
+    case BundledName;
+    case GitLocatorRevision;
+    case GitLocatorRevisionMember;
+}
+
+public machine same_source(
+    left: SourceCoordinate,
+    right: SourceCoordinate
+) -> bool {
+    left.lineage_id == right.lineage_id && left.navigation_id == right.navigation_id
+}
+
+public machine exact_custody_match(
+    left: SourceCoordinate,
+    right: SourceCoordinate
+) -> bool {
+    left.lineage_id == right.lineage_id && left.navigation_id == right.navigation_id && left.resolution_id == right.resolution_id && left.capture_id == right.capture_id
+}
+
+machine contains_same_source_loop(
+    entries: @[SourceCoordinate],
+    needle: SourceCoordinate,
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        false -> false,
+        true ->
+            match same_source(entries[index], needle) {
+                true -> true,
+                false -> contains_same_source_loop(entries, needle, index + 1u64)
+            }
+    }
+}
+
+public machine admit_build_descent(
+    active: @[SourceCoordinate],
+    acquired: SourceCoordinate
+) -> BuildDescentStatus {
+    match contains_same_source_loop(active, acquired, 0u64) {
+        true -> BuildDescentStatus::CyclicDependency,
+        false ->
+            match active.length > MAX_CLOSURE_DEPTH {
+                true -> BuildDescentStatus::DepthLimitExceeded,
+                false -> BuildDescentStatus::Admitted
+            }
+    }
+}
+
+public machine admit_successor(
+    locked_activations: bool
+) -> bool {
+    !locked_activations
+}
+
+public machine verify_reused_capture(
+    prior: SourceCoordinate,
+    current: SourceCoordinate
+) -> ReusedCaptureStatus {
+    match same_source(prior, current) {
+        false -> ReusedCaptureStatus::DifferentSource,
+        true ->
+            match prior.capture_id == current.capture_id {
+                true -> ReusedCaptureStatus::Admitted,
+                false -> ReusedCaptureStatus::CaptureChanged
+            }
+    }
+}
+
+machine check_retain_against_existing_loop(
+    existing: @[SourceCoordinate],
+    acquired: SourceCoordinate,
+    index: u64,
+    total_retained: u64
+) -> RetentionStatus
+    requires index <= existing.length
+    terminates by existing.length - index
+{
+    match index < existing.length {
+        false ->
+            match total_retained >= MAX_CLOSURE_PACKAGES {
+                true -> RetentionStatus::PackageLimitExceeded,
+                false -> RetentionStatus::RetainedNew
+            },
+        true -> {
+            let entry: SourceCoordinate = existing[index];
+            match same_source(entry, acquired) {
+                true ->
+                    match entry.resolution_id == acquired.resolution_id && entry.capture_id == acquired.capture_id {
+                        true -> RetentionStatus::ReusedMatching,
+                        false -> RetentionStatus::ConflictingContent
+                    },
+                false -> check_retain_against_existing_loop(existing, acquired, index + 1u64, total_retained)
+            }
+        }
+    }
+}
+
+public machine evaluate_retain_source(
+    existing: @[SourceCoordinate],
+    acquired: SourceCoordinate,
+    total_retained: u64
+) -> RetentionStatus {
+    check_retain_against_existing_loop(existing, acquired, 0u64, total_retained)
+}
+
+public machine evaluate_retain_root(
+    root_request_matches: bool,
+    existing: @[SourceCoordinate],
+    acquired: SourceCoordinate,
+    total_retained: u64
+) -> RetentionStatus {
+    match root_request_matches {
+        false -> RetentionStatus::ForeignProjectRoot,
+        true -> evaluate_retain_source(existing, acquired, total_retained)
+    }
+}
+
+machine has_requester_custody_loop(
+    sources: @[SourceCoordinate],
+    requester: SourceCoordinate,
+    index: u64
+) -> bool
+    requires index <= sources.length
+    terminates by sources.length - index
+{
+    match index < sources.length {
+        false -> false,
+        true ->
+            match exact_custody_match(sources[index], requester) {
+                true -> true,
+                false -> has_requester_custody_loop(sources, requester, index + 1u64)
+            }
+    }
+}
+
+public machine evaluate_issued_request(
+    is_forwarded: bool,
+    sources: @[SourceCoordinate],
+    requester: SourceCoordinate,
+    authored_request_count: u64,
+    purpose_request_count: u64,
+    ordinal: u64
+) -> IssuedRequestStatus {
+    match is_forwarded {
+        true -> IssuedRequestStatus::ForwardedBindingRequiresSettled,
+        false ->
+            match has_requester_custody_loop(sources, requester, 0u64) {
+                false -> IssuedRequestStatus::RequesterLacksCustody,
+                true ->
+                    match authored_request_count > MAX_CLOSURE_DEPENDENCY_REQUESTS {
+                        true -> IssuedRequestStatus::RequestLimitExceeded,
+                        false ->
+                            match ordinal < purpose_request_count {
+                                true -> IssuedRequestStatus::Admitted,
+                                false -> IssuedRequestStatus::OccurrenceNotIssued
+                            }
+                    }
+            }
+    }
+}
+
+public machine evaluate_capture_git(
+    requested_selection: GitSelectionKind,
+    has_selected_member: bool,
+    lineage_matches: bool,
+    locator_matches: bool,
+    revision_matches: bool,
+    transport_matches: bool,
+    content_identity_matches: bool
+) -> GitCaptureStatus {
+    let selection_ok: bool = match requested_selection {
+        GitSelectionKind::Root -> !has_selected_member,
+        GitSelectionKind::NamedMember -> has_selected_member
+    };
+    match selection_ok {
+        false -> GitCaptureStatus::SelectionMismatch,
+        true ->
+            match lineage_matches && locator_matches && revision_matches && transport_matches {
+                false -> GitCaptureStatus::RootMetadataMismatch,
+                true ->
+                    match content_identity_matches {
+                        false -> GitCaptureStatus::SnapshotContentDrift,
+                        true ->
+                            match requested_selection {
+                                GitSelectionKind::Root -> GitCaptureStatus::AdmittedRoot,
+                                GitSelectionKind::NamedMember -> GitCaptureStatus::AdmittedMember
+                            }
+                    }
+            }
+    }
+}
+
+public machine evaluate_declare_requests(
+    declaration_kind: BuildDeclarationKind,
+    is_bundled_request: bool,
+    bundled_name_matches: bool,
+    is_git_workspace_selection: bool,
+    workspace_member_name_matches: bool
+) -> DeclareAdmissionStatus {
+    match declaration_kind {
+        BuildDeclarationKind::Missing -> DeclareAdmissionStatus::MissingDeclaration,
+        BuildDeclarationKind::Workspace -> DeclareAdmissionStatus::WorkspaceCannotOwnProduct,
+        _ -> {
+            let is_package: bool = match declaration_kind {
+                BuildDeclarationKind::Package -> true,
+                _ -> false
+            };
+            match is_bundled_request && (!is_package || !bundled_name_matches) {
+                true -> DeclareAdmissionStatus::BundledNameOrRoleMismatch,
+                false ->
+                    match is_git_workspace_selection && !workspace_member_name_matches {
+                        true -> DeclareAdmissionStatus::WorkspaceSelectionNameMismatch,
+                        false -> DeclareAdmissionStatus::Admitted
+                    }
+            }
+        }
+    }
+}
+
+public machine select_entry_file(
+    has_build_omg: bool
+) -> EntryFileKind {
+    match has_build_omg {
+        true -> EntryFileKind::BuildOmg,
+        false -> EntryFileKind::MainOmg
+    }
+}
+
+public machine select_registration_name_origin(
+    has_alias: bool,
+    is_external_local: bool,
+    is_bundled: bool,
+    git_has_named_member: bool
+) -> RegistrationNameOrigin {
+    match has_alias {
+        true -> RegistrationNameOrigin::ExplicitAlias,
+        false ->
+            match is_external_local {
+                true -> RegistrationNameOrigin::ExternalLocalRoot,
+                false ->
+                    match is_bundled {
+                        true -> RegistrationNameOrigin::BundledName,
+                        false ->
+                            match git_has_named_member {
+                                true -> RegistrationNameOrigin::GitLocatorRevisionMember,
+                                false -> RegistrationNameOrigin::GitLocatorRevision
+                            }
+                    }
+            }
+    }
+}

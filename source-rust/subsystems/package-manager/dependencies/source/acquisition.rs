@@ -539,18 +539,21 @@ impl AcquiredBuildSource {
                 requested_root.to_string_lossy()
             }
             PackageRootSourceRequest::Bundled { name } => name.as_str().into(),
-            PackageRootSourceRequest::Git(request) => {
-                let mut name = format!(
+            PackageRootSourceRequest::Git(request) => match request.selection() {
+                PackageSelection::Named(member) => format!(
+                    "{} at {} package {}",
+                    request.requested_locator(),
+                    request.requested_revision(),
+                    member.as_str()
+                )
+                .into(),
+                PackageSelection::Root => format!(
                     "{} at {}",
                     request.requested_locator(),
                     request.requested_revision()
-                );
-                if let PackageSelection::Named(member) = request.selection() {
-                    name.push_str(" package ");
-                    name.push_str(member.as_str());
-                }
-                name.into()
-            }
+                )
+                .into(),
+            },
         }
     }
 

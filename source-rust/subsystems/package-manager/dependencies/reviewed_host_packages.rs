@@ -16,7 +16,12 @@ impl ReviewedHostPackages {
         let limits = PackageLockRecoveryLimits::default();
         let file = std::fs::File::open(path)
             .map_err(|e| format!("cannot open host package lock {}: {e}", path.display()))?;
-        let mut bytes = Vec::new();
+        let initial_capacity = file
+            .metadata()
+            .ok()
+            .map(|metadata| metadata.len().min(limits.maximum_bytes as u64) as usize)
+            .unwrap_or(0);
+        let mut bytes = Vec::with_capacity(initial_capacity);
         file.take(limits.maximum_bytes as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("cannot read host package lock {}: {e}", path.display()))?;
