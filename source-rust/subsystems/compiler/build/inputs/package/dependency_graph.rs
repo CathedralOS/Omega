@@ -9,7 +9,7 @@ use crate::BuildDeclarationKind;
 use crate::build_declarations::DependencyPurpose;
 use declaration_scope::PackageDeclarationScope;
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyClosure {
@@ -97,8 +97,8 @@ impl PackageDependencyClosure {
             };
             inbound[target_index] = next_inbound;
         }
-        for index in 0..package_count {
-            offsets[index + 1] += offsets[index];
+        for package_index in 0..package_count {
+            offsets[package_index + 1] += offsets[package_index];
         }
 
         // Reachability from root over flat CSR adjacency.
@@ -107,12 +107,12 @@ impl PackageDependencyClosure {
         visited[root_index] = true;
         stack.push(root_index);
         let mut reached = 1usize;
-        while let Some(node) = stack.pop() {
-            for &target in &targets[offsets[node]..offsets[node + 1]] {
-                if !visited[target] {
-                    visited[target] = true;
+        while let Some(node_index) = stack.pop() {
+            for &target_index in &targets[offsets[node_index]..offsets[node_index + 1]] {
+                if !visited[target_index] {
+                    visited[target_index] = true;
                     reached += 1;
-                    stack.push(target);
+                    stack.push(target_index);
                 }
             }
         }
@@ -121,18 +121,18 @@ impl PackageDependencyClosure {
         }
 
         // Kahn's topological sort over flat CSR adjacency to detect cycles.
-        for (index, &count) in inbound.iter().enumerate() {
+        for (package_index, &count) in inbound.iter().enumerate() {
             if count == 0 {
-                stack.push(index);
+                stack.push(package_index);
             }
         }
         let mut ordered = 0usize;
-        while let Some(node) = stack.pop() {
+        while let Some(node_index) = stack.pop() {
             ordered += 1;
-            for &target in &targets[offsets[node]..offsets[node + 1]] {
-                inbound[target] -= 1;
-                if inbound[target] == 0 {
-                    stack.push(target);
+            for &target_index in &targets[offsets[node_index]..offsets[node_index + 1]] {
+                inbound[target_index] -= 1;
+                if inbound[target_index] == 0 {
+                    stack.push(target_index);
                 }
             }
         }
@@ -177,10 +177,11 @@ impl PackageCompilationInputs {
     ) -> Vec<semantic_vocabulary::dependency_reach::DependencyServiceEdge> {
         let mut edges = Vec::new();
         let mut pending = vec![self.root()];
-        let mut visited = BTreeSet::new();
+        let mut visited: Vec<PackageKeyIdentity> = Vec::with_capacity(self.source.packages.len());
         while let Some(requester) = pending.pop() {
-            if !visited.insert(requester) {
-                continue;
+            match visited.binary_search(&requester) {
+                Ok(_) => continue,
+                Err(insert_index) => visited.insert(insert_index, requester),
             }
             let record = &self.source.packages[&requester];
             let dependencies = match self.declaration_selection_purpose(requester, purpose) {
@@ -301,7 +302,7 @@ impl PackageCompilationInputs {
     pub(super) fn product_dependencies_of(
         &self,
         root: PackageKeyIdentity,
-    ) -> BTreeSet<PackageKeyIdentity> {
+    ) -> Vec<PackageKeyIdentity> {
         reachable_packages(root, |package| {
             self.source
                 .packages
@@ -328,12 +329,13 @@ impl PackageCompilationInputs {
                 .packages
                 .keys()
                 .copied()
-                .filter(|package| reachable.contains(package))
+                .filter(|package| reachable.binary_search(package).is_ok())
                 .collect(),
             dependencies: self
                 .package_uses(DependencyPurpose::Product)
                 .filter(|edge| {
-                    reachable.contains(&edge.requester) && reachable.contains(&edge.target)
+                    reachable.binary_search(&edge.requester).is_ok()
+                        && reachable.binary_search(&edge.target).is_ok()
                 })
                 .collect(),
         }
@@ -358,12 +360,13 @@ impl PackageCompilationInputs {
 fn reachable_packages<'inputs, T: std::borrow::Borrow<PackageKeyIdentity> + 'inputs>(
     root: PackageKeyIdentity,
     dependencies: impl Fn(PackageKeyIdentity) -> Option<&'inputs BTreeMap<String, T>>,
-) -> BTreeSet<PackageKeyIdentity> {
-    let mut reachable = BTreeSet::new();
+) -> Vec<PackageKeyIdentity> {
+    let mut reachable: Vec<PackageKeyIdentity> = Vec::new();
     let mut pending = vec![root];
     while let Some(identity) = pending.pop() {
-        if !reachable.insert(identity) {
-            continue;
+        match reachable.binary_search(&identity) {
+            Ok(_) => continue,
+            Err(insert_index) => reachable.insert(insert_index, identity),
         }
         if let Some(targets) = dependencies(identity) {
             pending.extend(targets.values().map(|edge| *edge.borrow()));
@@ -377,49 +380,66 @@ pub(super) fn dependency_cycle(
 ) -> Option<Vec<PackageKeyIdentity>> {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Visit {
+        Unvisited,
         Active,
         Complete,
     }
 
     fn visit(
-        identity: PackageKeyIdentity,
-        packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
-        states: &mut BTreeMap<PackageKeyIdentity, Visit>,
+        package_index: usize,
+        identities: &[PackageKeyIdentity],
+        records: &[&PackageCompilationSourceRecord],
+        states: &mut [Visit],
         stack: &mut Vec<PackageKeyIdentity>,
     ) -> Option<Vec<PackageKeyIdentity>> {
-        if states.get(&identity) == Some(&Visit::Complete) {
-            return None;
-        }
-        if states.get(&identity) == Some(&Visit::Active) {
-            let start = stack.iter().position(|entry| *entry == identity)?;
-            let mut cycle = stack[start..].to_vec();
-            cycle.push(identity);
-            return Some(cycle);
+        match states[package_index] {
+            Visit::Complete => return None,
+            Visit::Active => {
+                let identity = identities[package_index];
+                let start_index = stack.iter().position(|entry| *entry == identity)?;
+                let mut cycle = stack[start_index..].to_vec();
+                cycle.push(identity);
+                return Some(cycle);
+            }
+            Visit::Unvisited => {}
         }
 
-        states.insert(identity, Visit::Active);
-        stack.push(identity);
-        if let Some(record) = packages.get(&identity) {
-            for target in record
-                .dependencies
-                .values()
-                .chain(record.build_dependencies.values())
-                .map(|edge| edge.target)
+        states[package_index] = Visit::Active;
+        stack.push(identities[package_index]);
+        let record = records[package_index];
+        for target in record
+            .dependencies
+            .values()
+            .chain(record.build_dependencies.values())
+            .map(|edge| edge.target)
+        {
+            if let Ok(target_index) = identities.binary_search(&target)
+                && let Some(cycle) = visit(target_index, identities, records, states, stack)
             {
-                if let Some(cycle) = visit(target, packages, states, stack) {
-                    return Some(cycle);
-                }
+                return Some(cycle);
             }
         }
         stack.pop();
-        states.insert(identity, Visit::Complete);
+        states[package_index] = Visit::Complete;
         None
     }
 
-    let mut states = BTreeMap::new();
-    let mut stack = Vec::new();
-    for identity in packages.keys().copied() {
-        if let Some(cycle) = visit(identity, packages, &mut states, &mut stack) {
+    let mut identities = Vec::with_capacity(packages.len());
+    let mut records = Vec::with_capacity(packages.len());
+    for (&identity, record) in packages {
+        identities.push(identity);
+        records.push(record);
+    }
+    let mut states = vec![Visit::Unvisited; identities.len()];
+    let mut stack = Vec::with_capacity(identities.len());
+    for package_index in 0..identities.len() {
+        if let Some(cycle) = visit(
+            package_index,
+            &identities,
+            &records,
+            &mut states,
+            &mut stack,
+        ) {
             return Some(cycle);
         }
     }

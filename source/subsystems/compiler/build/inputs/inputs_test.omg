@@ -1,6 +1,7 @@
 // Tests for build/inputs dependency closure validation and canonical input identity framing.
 
 use {wire}/digest_encoder.omg as de;
+use build_handoffs.omg as handoffs;
 use dependency_graph.omg as dg;
 use input_identity.omg as id;
 
@@ -452,4 +453,339 @@ public machine test_input_identity_framing()
     require_true(bytes32_eq(@d1, @d2));
     require_true(!bytes32_eq(@d1, @d_role));
     require_true(!bytes32_eq(@d1, @d_dom));
+}
+
+public machine test_handoff_observation_and_provider_selections()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let package_a: |dg|::PackageKeyDigest = make_digest(10u8);
+    let package_b: |dg|::PackageKeyDigest = make_digest(11u8);
+    let observation_one: |dg|::PackageKeyDigest = make_digest(21u8);
+    let observation_two: |dg|::PackageKeyDigest = make_digest(22u8);
+
+    // Native binding handoff observation checks.
+    require_true(|handoffs|::validate_native_binding_handoff(false, @observation_one, true, @observation_two) == |handoffs|::HANDOFF_OK);
+    require_true(|handoffs|::validate_native_binding_handoff(true, @observation_one, false, @observation_two) == |handoffs|::HANDOFF_OK);
+    require_true(|handoffs|::validate_native_binding_handoff(true, @observation_one, true, @observation_one) == |handoffs|::HANDOFF_OK);
+    require_true(|handoffs|::validate_native_binding_handoff(true, @observation_one, true, @observation_two) == |handoffs|::HANDOFF_ERR_MIXED_OBSERVATION);
+
+    // Provider selection handoff positive and negative twins.
+    let valid_selections: [|handoffs|::ProviderSelectionEntry; 2] = [
+        |handoffs|::ProviderSelectionEntry {
+            has_package_identity: true,
+            package_digest: package_a,
+            has_event_ordinal: true,
+            activation_id: 77u64
+        },
+        |handoffs|::ProviderSelectionEntry {
+            has_package_identity: true,
+            package_digest: package_a,
+            has_event_ordinal: true,
+            activation_id: 77u64
+        }
+    ];
+    let wrong_owner_selections: [|handoffs|::ProviderSelectionEntry; 1] = [|handoffs|::ProviderSelectionEntry { has_package_identity: true, package_digest: package_b, has_event_ordinal: true, activation_id: 77u64 }];
+    let missing_ordinal_selections: [|handoffs|::ProviderSelectionEntry; 1] = [|handoffs|::ProviderSelectionEntry { has_package_identity: true, package_digest: package_a, has_event_ordinal: false, activation_id: 77u64 }];
+    let mixed_activation_selections: [|handoffs|::ProviderSelectionEntry; 2] = [
+        |handoffs|::ProviderSelectionEntry {
+            has_package_identity: true,
+            package_digest: package_a,
+            has_event_ordinal: true,
+            activation_id: 77u64
+        },
+        |handoffs|::ProviderSelectionEntry {
+            has_package_identity: true,
+            package_digest: package_a,
+            has_event_ordinal: true,
+            activation_id: 78u64
+        }
+    ];
+
+    // Empty selections accepted without observation.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, false, @observation_one, false, @observation_one, @valid_selections[0..0]) == |handoffs|::HANDOFF_OK);
+
+    // Valid multi-selection with matching observation accepted.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, true, @observation_one, true, @observation_one, @valid_selections[..]) == |handoffs|::HANDOFF_OK);
+
+    // Mixed selection vs native observation refused.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, true, @observation_one, true, @observation_two, @valid_selections[..]) == |handoffs|::HANDOFF_ERR_MIXED_OBSERVATION);
+
+    // Non-empty selections without observation refused.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, false, @observation_one, false, @observation_one, @valid_selections[..]) == |handoffs|::HANDOFF_ERR_MISSING_OBSERVATION);
+
+    // Wrong activation owner or missing event ordinal refused.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, true, @observation_one, false, @observation_one, @wrong_owner_selections[..]) == |handoffs|::HANDOFF_ERR_WRONG_ACTIVATION_OWNER);
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, true, @observation_one, false, @observation_one, @missing_ordinal_selections[..]) == |handoffs|::HANDOFF_ERR_WRONG_ACTIVATION_OWNER);
+
+    // Mixed activation IDs refused.
+    require_true(|handoffs|::validate_provider_selection_handoff(@package_a, true, @observation_one, false, @observation_one, @mixed_activation_selections[..]) == |handoffs|::HANDOFF_ERR_MIXED_ACTIVATIONS);
+}
+
+public machine test_required_handoff_instances_and_bundle_validation()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let root_package: |dg|::PackageKeyDigest = make_digest(1u8);
+    let dep_product_a: |dg|::PackageKeyDigest = make_digest(2u8);
+    let dep_product_b: |dg|::PackageKeyDigest = make_digest(3u8);
+    let dep_build_c: |dg|::PackageKeyDigest = make_digest(4u8);
+    let dep_build_leaf: |dg|::PackageKeyDigest = make_digest(5u8);
+    let foreign_package: |dg|::PackageKeyDigest = make_digest(9u8);
+
+    let known_packages: [|dg|::PackageKeyDigest; 5] = [
+        root_package,
+        dep_product_a,
+        dep_product_b,
+        dep_build_c,
+        dep_build_leaf
+    ];
+    let graph_edges: [|dg|::PackageDependencyEdge; 5] = [
+        |dg|::PackageDependencyEdge {
+            requester: root_package,
+            target: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 0u64,
+            alias_len: 1u64
+        },
+        |dg|::PackageDependencyEdge {
+            requester: dep_product_a,
+            target: dep_product_b,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 0u64,
+            alias_len: 1u64
+        },
+        |dg|::PackageDependencyEdge {
+            requester: root_package,
+            target: dep_build_c,
+            purpose: |dg|::PURPOSE_BUILD,
+            alias_offset: 0u64,
+            alias_len: 1u64
+        },
+        |dg|::PackageDependencyEdge {
+            requester: dep_build_c,
+            target: dep_build_leaf,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 0u64,
+            alias_len: 1u64
+        },
+        |dg|::PackageDependencyEdge {
+            requester: dep_build_c,
+            target: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 0u64,
+            alias_len: 1u64
+        }
+    ];
+
+    mutable required_product: |handoffs|::RequiredInstanceTable;
+    |handoffs|::collect_required_handoff_instances(root_package, |dg|::PURPOSE_PRODUCT, @graph_edges[..], @mutable required_product);
+    require_true(!required_product.overflowed);
+    require_true(required_product.entry_count == 6u64);
+    require_true(!|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey { package_digest: root_package, purpose: |dg|::PURPOSE_PRODUCT }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey {
+            package_digest: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT
+        }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey {
+            package_digest: dep_product_b,
+            purpose: |dg|::PURPOSE_PRODUCT
+        }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey { package_digest: dep_product_a, purpose: |dg|::PURPOSE_BUILD }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey { package_digest: dep_product_b, purpose: |dg|::PURPOSE_BUILD }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey { package_digest: dep_build_c, purpose: |dg|::PURPOSE_BUILD }
+    ));
+    require_true(|handoffs|::required_table_contains(
+        @required_product,
+        |handoffs|::HandoffInstanceKey { package_digest: dep_build_leaf, purpose: |dg|::PURPOSE_BUILD }
+    ));
+
+    // When compiling for PURPOSE_BUILD, Product edges also map to PURPOSE_BUILD (4 unique build instances).
+    mutable required_build: |handoffs|::RequiredInstanceTable;
+    |handoffs|::collect_required_handoff_instances(root_package, |dg|::PURPOSE_BUILD, @graph_edges[..], @mutable required_build);
+    require_true(!required_build.overflowed);
+    require_true(required_build.entry_count == 4u64);
+
+    // Complete bundle accepted.
+    let complete_bundles: [|handoffs|::HandoffBundleRow; 6] = [
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            closure_matches: true,
+            target_profile: 100u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_b,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            closure_matches: true,
+            target_profile: 100u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_a,
+            purpose: |dg|::PURPOSE_BUILD,
+            closure_matches: true,
+            target_profile: 200u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_b,
+            purpose: |dg|::PURPOSE_BUILD,
+            closure_matches: true,
+            target_profile: 200u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_build_c,
+            purpose: |dg|::PURPOSE_BUILD,
+            closure_matches: true,
+            target_profile: 200u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_build_leaf,
+            purpose: |dg|::PURPOSE_BUILD,
+            closure_matches: true,
+            target_profile: 200u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        }
+    ];
+    let ok_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @complete_bundles[..]
+    );
+    require_true(ok_result.status == |handoffs|::BUNDLE_OK);
+
+    // Missing handoff refused (slice first 5 of 6).
+    let missing_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @complete_bundles[0..5]
+    );
+    require_true(missing_result.status == |handoffs|::BUNDLE_ERR_MISSING_HANDOFF);
+
+    // Root handoff refused.
+    let root_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: root_package, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
+    let root_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @root_bundle[..]
+    );
+    require_true(root_result.status == |handoffs|::BUNDLE_ERR_ROOT_HANDOFF);
+
+    // Foreign package handoff refused.
+    let foreign_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: foreign_package, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
+    let foreign_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @foreign_bundle[..]
+    );
+    require_true(foreign_result.status == |handoffs|::BUNDLE_ERR_FOREIGN_HANDOFF);
+
+    // Wrong purpose (dep_build_c only required for Build, not Product) refused.
+    let wrong_purpose_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: dep_build_c, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
+    let purpose_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @wrong_purpose_bundle[..]
+    );
+    require_true(purpose_result.status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
+
+    // Closure mismatch refused.
+    let bad_closure_bundle: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: dep_product_a, purpose: |dg|::PURPOSE_PRODUCT, closure_matches: false, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
+    let closure_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @bad_closure_bundle[..]
+    );
+    require_true(closure_result.status == |handoffs|::BUNDLE_ERR_CLOSURE_MISMATCH);
+
+    // Duplicate handoff refused.
+    let duplicate_bundles: [|handoffs|::HandoffBundleRow; 2] = [
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            closure_matches: true,
+            target_profile: 100u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        },
+        |handoffs|::HandoffBundleRow {
+            package_digest: dep_product_a,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            closure_matches: true,
+            target_profile: 100u64,
+            has_execution_profile: true,
+            execution_profile: 200u64
+        }
+    ];
+    let duplicate_result: |handoffs|::BundleValidationResult = |handoffs|::validate_dependency_handoff_bundle(
+        @root_package,
+        @known_packages[..],
+        @required_product,
+        @duplicate_bundles[..]
+    );
+    require_true(duplicate_result.status == |handoffs|::BUNDLE_ERR_DUPLICATE_HANDOFF);
+    require_true(duplicate_result.failing_index == 1u64);
+
+    // Target and execution profile validation positive and negative twins.
+    let profile_ok: |handoffs|::BundleValidationResult = |handoffs|::validate_handoff_target_and_profile(@complete_bundles[..], true, 100u64, true, 200u64);
+    require_true(profile_ok.status == |handoffs|::BUNDLE_OK);
+
+    let wrong_target: |handoffs|::BundleValidationResult = |handoffs|::validate_handoff_target_and_profile(@complete_bundles[..], true, 101u64, true, 200u64);
+    require_true(wrong_target.status == |handoffs|::BUNDLE_ERR_TARGET_MISMATCH);
+    require_true(wrong_target.failing_index == 0u64);
+
+    let wrong_exec_profile: |handoffs|::BundleValidationResult = |handoffs|::validate_handoff_target_and_profile(
+        @complete_bundles[..],
+        true,
+        100u64,
+        true,
+        201u64
+    );
+    require_true(wrong_exec_profile.status == |handoffs|::BUNDLE_ERR_EXECUTION_PROFILE_MISMATCH);
+    require_true(wrong_exec_profile.failing_index == 0u64);
+
+    let bad_build_target: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { package_digest: dep_build_c, purpose: |dg|::PURPOSE_BUILD, closure_matches: true, target_profile: 100u64, has_execution_profile: true, execution_profile: 200u64 }];
+    let build_target_mismatch: |handoffs|::BundleValidationResult = |handoffs|::validate_handoff_target_and_profile(
+        @bad_build_target[..],
+        true,
+        100u64,
+        true,
+        200u64
+    );
+    require_true(build_target_mismatch.status == |handoffs|::BUNDLE_ERR_TARGET_MISMATCH);
 }
