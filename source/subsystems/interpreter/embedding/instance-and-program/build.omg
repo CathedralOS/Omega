@@ -1,0 +1,8 @@
+use instance_and_program_test.omg as ip_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_embedding_instance_and_program" };
+    _ = builder.tests.group::<|ip_test|::InterpreterEmbeddingInstanceAndProgramTests::run>();
+}

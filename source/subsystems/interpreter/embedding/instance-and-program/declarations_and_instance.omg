@@ -1,0 +1,370 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/program/declarations.rs
+//   - source-rust/subsystems/interpreter/embedding/instance/discard.rs
+//   - source-rust/subsystems/interpreter/embedding/instance/component_binding.rs
+//   - source-rust/subsystems/interpreter/embedding/instance/component_return.rs
+//   - source-rust/subsystems/interpreter/embedding/instance/instance.rs
+//
+// Program declaration overlay lookup with empty-replacement fast path,
+// discard custody state transitions and saturating nested aggregation,
+// component return transfer validation, and instance import/process-exit checks.
+
+public const DECLARATION_SOURCE_MISSING: u8 = 0u8;
+public const DECLARATION_SOURCE_BASE: u8 = 1u8;
+public const DECLARATION_SOURCE_REPLACEMENT: u8 = 2u8;
+
+public const ABANDONED_OUTCOME_SETTLED: u8 = 0u8;
+public const ABANDONED_OUTCOME_OUTSTANDING: u8 = 1u8;
+public const ABANDONED_OUTCOME_PROVIDER_REFUSED: u8 = 2u8;
+
+public const COMPONENT_RETURN_OK: u8 = 0u8;
+public const COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER: u8 = 1u8;
+public const COMPONENT_RETURN_UNFINISHED_CUSTODY: u8 = 2u8;
+public const COMPONENT_RETURN_NOT_RETURNED: u8 = 3u8;
+public const COMPONENT_RETURN_INVALID_TRANSFER_TYPE: u8 = 4u8;
+public const COMPONENT_RETURN_INVALID_LINEAR_CLAIMS: u8 = 5u8;
+public const COMPONENT_RETURN_INVALID_NONLINEAR_CLAIMS: u8 = 6u8;
+public const COMPONENT_RETURN_MISSING_STORAGE_TRANSFER: u8 = 7u8;
+public const COMPONENT_RETURN_MISSING_NAMESPACE: u8 = 8u8;
+
+public const RETURN_KIND_UNIT_OR_SCALAR: u8 = 0u8;
+public const RETURN_KIND_STRUCTURAL: u8 = 1u8;
+public const RETURN_KIND_SCALAR_CASE: u8 = 2u8;
+public const RETURN_KIND_SCALAR_ARRAY: u8 = 3u8;
+
+public const BIND_IMPORT_OK: u8 = 0u8;
+public const BIND_IMPORT_INSTANCE_CLOSED: u8 = 1u8;
+public const BIND_IMPORT_EXTERNAL_REQUIRES_DOMAIN: u8 = 2u8;
+public const BIND_IMPORT_PROVIDER_REALIZED: u8 = 3u8;
+public const BIND_IMPORT_NOT_REQUIRED: u8 = 4u8;
+public const BIND_IMPORT_UNKNOWN: u8 = 5u8;
+public const BIND_IMPORT_DUPLICATE: u8 = 6u8;
+public const BIND_IMPORT_SIGNATURE_MISMATCH: u8 = 7u8;
+public const BIND_IMPORT_UNCONTAINED_ADAPTER: u8 = 8u8;
+
+public data DeclarationEntry [copy] {
+    declaration_id: u64;
+    payload_revision: u64;
+}
+
+public data DeclarationLookupResult [copy] {
+    source_kind: u8;
+    entry_index: u64;
+    payload_revision: u64;
+}
+
+machine binary_search_declaration_loop(
+    sorted_entries: @[DeclarationEntry],
+    target_id: u64,
+    low_index: u64,
+    high_index: u64,
+    source_kind: u8
+) -> DeclarationLookupResult
+    requires high_index <= sorted_entries.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> DeclarationLookupResult {
+                source_kind: DECLARATION_SOURCE_MISSING,
+                entry_index: 0u64,
+                payload_revision: 0u64
+            },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let entry: DeclarationEntry = sorted_entries[middle_index];
+            match entry.declaration_id == target_id {
+                true -> DeclarationLookupResult {
+                        source_kind: source_kind,
+                        entry_index: middle_index,
+                        payload_revision: entry.payload_revision
+                    },
+                false ->
+                    match entry.declaration_id < target_id {
+                        true -> binary_search_declaration_loop(sorted_entries, target_id, middle_index + 1u64, high_index, source_kind),
+                        false -> binary_search_declaration_loop(sorted_entries, target_id, low_index, middle_index, source_kind)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_program_declaration(
+    base_declarations: @[DeclarationEntry],
+    base_count: u64,
+    replacement_declarations: @[DeclarationEntry],
+    replacement_count: u64,
+    target_id: u64
+) -> DeclarationLookupResult
+    requires base_count <= base_declarations.length
+    requires replacement_count <= replacement_declarations.length
+    terminates?
+{
+    match replacement_count == 0u64 {
+        true -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE),
+        false -> {
+            let replacement_hit: DeclarationLookupResult = binary_search_declaration_loop(
+                replacement_declarations,
+                target_id,
+                0u64,
+                replacement_count,
+                DECLARATION_SOURCE_REPLACEMENT
+            );
+            match replacement_hit.source_kind == DECLARATION_SOURCE_REPLACEMENT {
+                true -> replacement_hit,
+                false -> binary_search_declaration_loop(base_declarations, target_id, 0u64, base_count, DECLARATION_SOURCE_BASE)
+            }
+        }
+    }
+}
+
+// Discard custody state transitions (mirrors `instance/discard.rs`).
+
+public data DiscardCustodyState [copy] {
+    has_abandoned_call: bool;
+    retained_bytes: u64;
+    has_charge_lease: bool;
+    has_charge_refusal: bool;
+    has_provider_refusal: bool;
+}
+
+public machine observe_discard_outcome(
+    state: DiscardCustodyState,
+    outcome_kind: u8,
+    reported_retained_bytes: u64,
+    account_allows_charge: bool
+) -> DiscardCustodyState {
+    match outcome_kind == ABANDONED_OUTCOME_SETTLED {
+        true ->
+            DiscardCustodyState {
+                has_abandoned_call: false,
+                retained_bytes: 0u64,
+                has_charge_lease: false,
+                has_charge_refusal: false,
+                has_provider_refusal: state.has_provider_refusal
+            },
+        false ->
+            match outcome_kind == ABANDONED_OUTCOME_PROVIDER_REFUSED {
+                true ->
+                    DiscardCustodyState {
+                        has_abandoned_call: state.has_abandoned_call,
+                        retained_bytes: state.retained_bytes,
+                        has_charge_lease: state.has_charge_lease,
+                        has_charge_refusal: state.has_charge_refusal,
+                        has_provider_refusal: true
+                    },
+                false ->
+                    match reported_retained_bytes == state.retained_bytes && (state.has_charge_lease || reported_retained_bytes == 0u64) {
+                        true -> state,
+                        false ->
+                            match reported_retained_bytes == 0u64 {
+                                true ->
+                                    DiscardCustodyState {
+                                        has_abandoned_call: state.has_abandoned_call,
+                                        retained_bytes: 0u64,
+                                        has_charge_lease: false,
+                                        has_charge_refusal: false,
+                                        has_provider_refusal: state.has_provider_refusal
+                                    },
+                                false ->
+                                    DiscardCustodyState {
+                                        has_abandoned_call: state.has_abandoned_call,
+                                        retained_bytes: reported_retained_bytes,
+                                        has_charge_lease: account_allows_charge,
+                                        has_charge_refusal: !account_allows_charge,
+                                        has_provider_refusal: state.has_provider_refusal
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data OutstandingCustodySummary [copy] {
+    provider_operation_count: u64;
+    retained_bytes: u64;
+    has_charge_refusal: bool;
+    has_provider_refusal: bool;
+}
+
+machine saturating_add_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    let remaining: u64 = 18446744073709551615u64 - left_value;
+    match right_value > remaining {
+        true -> 18446744073709551615u64,
+        false -> left_value + right_value
+    }
+}
+
+public machine merge_nested_discard_custody(
+    parent_summary: OutstandingCustodySummary,
+    nested_summary: OutstandingCustodySummary
+) -> OutstandingCustodySummary {
+    match nested_summary.provider_operation_count == 0u64 {
+        true -> parent_summary,
+        false ->
+            OutstandingCustodySummary {
+                provider_operation_count: saturating_add_u64(parent_summary.provider_operation_count, nested_summary.provider_operation_count),
+                retained_bytes: saturating_add_u64(parent_summary.retained_bytes, nested_summary.retained_bytes),
+                has_charge_refusal: parent_summary.has_charge_refusal || nested_summary.has_charge_refusal,
+                has_provider_refusal: parent_summary.has_provider_refusal || nested_summary.has_provider_refusal
+            }
+    }
+}
+
+// Component return contract validation (mirrors `instance/component_return.rs`).
+
+public data ComponentReturnCheckInput [copy] {
+    instance_closed: bool;
+    instance_invoked: bool;
+    provider_matches: bool;
+    entry_matches: bool;
+    call_stack_empty: bool;
+    live_claims_empty: bool;
+    affine_frontier_empty: bool;
+    has_normal_result: bool;
+    result_kind: u8;
+    all_qualifications_admitted: bool;
+    projected_qualifications_empty: bool;
+    result_path_empty: bool;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    returned_claim_count: u64;
+    returned_claim_matches_whole_root: bool;
+    result_has_reference_sources: bool;
+    has_matching_host_atom: bool;
+    has_exposure_namespace: bool;
+}
+
+public machine validate_component_return_contract(
+    input: ComponentReturnCheckInput
+) -> u8 {
+    match input.instance_closed || !input.instance_invoked || !input.provider_matches {
+        true -> COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER,
+        false ->
+            match !input.entry_matches || !input.call_stack_empty || !input.live_claims_empty || !input.affine_frontier_empty {
+                true -> COMPONENT_RETURN_UNFINISHED_CUSTODY,
+                false ->
+                    match !input.has_normal_result {
+                        true -> COMPONENT_RETURN_NOT_RETURNED,
+                        false ->
+                            match input.result_kind == RETURN_KIND_UNIT_OR_SCALAR {
+                                true ->
+                                    match input.has_exposure_namespace {
+                                        true -> COMPONENT_RETURN_OK,
+                                        false -> COMPONENT_RETURN_MISSING_NAMESPACE
+                                    },
+                                false ->
+                                    match input.result_kind == RETURN_KIND_SCALAR_CASE {
+                                        true ->
+                                            match input.returned_claim_count == 0u64 {
+                                                false -> COMPONENT_RETURN_INVALID_TRANSFER_TYPE,
+                                                true ->
+                                                    match input.has_exposure_namespace {
+                                                        true -> COMPONENT_RETURN_OK,
+                                                        false -> COMPONENT_RETURN_MISSING_NAMESPACE
+                                                    }
+                                            },
+                                        false ->
+                                            match input.result_kind == RETURN_KIND_STRUCTURAL {
+                                                false -> COMPONENT_RETURN_INVALID_TRANSFER_TYPE,
+                                                true ->
+                                                    match !input.all_qualifications_admitted || !input.projected_qualifications_empty || !input.result_path_empty
+                                                            || (!input.owns_linear_claim && !input.no_code_affine_cleanup) {
+                                                        true -> COMPONENT_RETURN_INVALID_TRANSFER_TYPE,
+                                                        false ->
+                                                            match input.owns_linear_claim {
+                                                                true ->
+                                                                    match input.returned_claim_count == 1u64 && input.returned_claim_matches_whole_root {
+                                                                        false -> COMPONENT_RETURN_INVALID_LINEAR_CLAIMS,
+                                                                        true ->
+                                                                            match !input.result_has_reference_sources && !input.has_matching_host_atom {
+                                                                                true -> COMPONENT_RETURN_MISSING_STORAGE_TRANSFER,
+                                                                                false ->
+                                                                                    match input.has_exposure_namespace {
+                                                                                        true -> COMPONENT_RETURN_OK,
+                                                                                        false -> COMPONENT_RETURN_MISSING_NAMESPACE
+                                                                                    }
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match input.returned_claim_count == 0u64 {
+                                                                        false -> COMPONENT_RETURN_INVALID_NONLINEAR_CLAIMS,
+                                                                        true ->
+                                                                            match !input.result_has_reference_sources && !input.has_matching_host_atom {
+                                                                                true -> COMPONENT_RETURN_MISSING_STORAGE_TRANSFER,
+                                                                                false ->
+                                                                                    match input.has_exposure_namespace {
+                                                                                        true -> COMPONENT_RETURN_OK,
+                                                                                        false -> COMPONENT_RETURN_MISSING_NAMESPACE
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Instance import binding admission (mirrors `instance/instance.rs`).
+
+public data InstanceImportBindingCheck [copy] {
+    instance_closed_or_discarded: bool;
+    declaration_exists: bool;
+    declaration_is_external_completion: bool;
+    supply_is_component_or_deferred: bool;
+    slot_is_required_import: bool;
+    supply_is_checked_provider: bool;
+    slot_already_bound: bool;
+    signature_matches: bool;
+    adapter_serves_contained: bool;
+    program_is_contained: bool;
+}
+
+public machine validate_instance_import_binding(
+    check: InstanceImportBindingCheck
+) -> u8 {
+    match check.instance_closed_or_discarded {
+        true -> BIND_IMPORT_INSTANCE_CLOSED,
+        false ->
+            match check.declaration_exists && check.declaration_is_external_completion {
+                true -> BIND_IMPORT_EXTERNAL_REQUIRES_DOMAIN,
+                false ->
+                    match check.supply_is_component_or_deferred {
+                        true -> BIND_IMPORT_PROVIDER_REALIZED,
+                        false ->
+                            match !check.slot_is_required_import {
+                                true ->
+                                    match check.supply_is_checked_provider {
+                                        true -> BIND_IMPORT_PROVIDER_REALIZED,
+                                        false ->
+                                            match check.declaration_exists {
+                                                true -> BIND_IMPORT_NOT_REQUIRED,
+                                                false -> BIND_IMPORT_UNKNOWN
+                                            }
+                                    },
+                                false ->
+                                    match check.slot_already_bound {
+                                        true -> BIND_IMPORT_DUPLICATE,
+                                        false ->
+                                            match !check.signature_matches {
+                                                true -> BIND_IMPORT_SIGNATURE_MISMATCH,
+                                                false ->
+                                                    match !check.adapter_serves_contained && check.program_is_contained {
+                                                        true -> BIND_IMPORT_UNCONTAINED_ADAPTER,
+                                                        false -> BIND_IMPORT_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

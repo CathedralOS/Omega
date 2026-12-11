@@ -87,9 +87,10 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
     }
 
     pub(crate) fn get(&self, identity: &Declaration::Identity) -> Option<&'storage Declaration> {
-        if let Ok(position) = self
-            .replacements
-            .binary_search_by(|row| row.identity().cmp(identity))
+        if !self.replacements.is_empty()
+            && let Ok(position) = self
+                .replacements
+                .binary_search_by(|row| row.identity().cmp(identity))
         {
             return self.replacements.get(position);
         }
@@ -115,6 +116,9 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
     + use<'storage, Declaration> {
         let replacements = self.replacements;
         self.declarations.iter().map(move |row| {
+            if replacements.is_empty() {
+                return row;
+            }
             replacements
                 .binary_search_by(|replacement| replacement.identity().cmp(row.identity()))
                 .ok()
