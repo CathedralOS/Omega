@@ -1842,9 +1842,11 @@ public machine emit_deref_field_read(
 ) -> bool
     terminates?
 {
-    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |psi|::MAX_PLACES
-            && f_off <= 33554432 {
-        true -> do_dfr(ir, out, plan, vb, dst_v, borrow_p, f_off as u32, ty),
+    transition {
+        borrow_p > 0 && borrow_p < |psi|::MAX_PLACES && ir.places[borrow_p].elem_type == |psi|::TY_CODE_LAYOUT && ty != |psi|::TY_CODE_LAYOUT ->
+            emit_code_layout_field(ir, out, plan, vb, dst_v, borrow_p, f_off, true),
+        vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |psi|::MAX_PLACES && f_off <= 33554432 ->
+            do_dfr(ir, out, plan, vb, dst_v, borrow_p, f_off as u32, ty),
         _ -> false
     }
     machine do_dfr(
@@ -2925,6 +2927,96 @@ public machine write_rel32_at(
     true
 }
 
+// Append metadata only after code and its branch displacements are final.
+// The entry delta is relative to the descriptor, so it survives image rebasing.
+public machine append_code_layout_metadata(
+    out: @mutable |obuf|::OutputBuffer,
+    fixup_index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        fixup_index >= out.fixup_count -> true,
+        fixup_index < |obuf|::OUT_MAX_FIXUPS -> {
+            let fixup: |obuf|::Fixup = out.fixups[fixup_index];
+            transition fixup.kind != |obuf|::FIXUP_CODE_LAYOUT || append_layout(out, fixup_index, fixup.patch_pos as u64, fixup.target_id as u64) {
+                true -> append_code_layout_metadata(out, fixup_index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine append_layout(
+        out: @mutable |obuf|::OutputBuffer,
+        fixup_index: u64,
+        patch_position: u64,
+        declaration: u64
+    ) -> bool
+        requires fixup_index < |obuf|::OUT_MAX_FIXUPS
+        terminates?
+    {
+        let metadata_offset: u64 = out.len;
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS && metadata_offset <= |obuf|::OUT_BUF_CAP - 16 && patch_position <= |obuf|::OUT_BUF_CAP - 4
+                && patch_position + 4 <= metadata_offset {
+            true -> {
+                let entry_offset: u64 = out.decl_offsets[declaration];
+                let code_length: u64 = out.decl_code_lengths[declaration] as u64;
+                transition out.decl_emitted[declaration] == 1 && code_length > 0 && entry_offset <= metadata_offset && code_length <= metadata_offset - entry_offset {
+                    true -> {
+                        let entry: u64 in |numeric_policy|::Wrapping = entry_offset as + |numeric_policy|::Wrapping;
+                        let metadata: u64 in |numeric_policy|::Wrapping = metadata_offset as + |numeric_policy|::Wrapping;
+                        let entry_delta: u64 = (entry - metadata) as - |numeric_policy|::Wrapping;
+                        let written: bool = push_u64_le(out, entry_delta) && push_u64_le(out, code_length) && write_rel32_at(
+                            out,
+                            patch_position,
+                            metadata_offset
+                        );
+                        match written {
+                            true -> {
+                                out.fixups[fixup_index].kind = |obuf|::FIXUP_RESOLVED_CODE_LAYOUT;
+                            },
+                            _ -> {
+                            }
+                        };
+                        written
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// CodeLayout values store a descriptor pointer. The decoded region covers
+// the one contiguous instruction body emitted by this backend.
+public machine emit_code_layout_field(
+    ir: @|psi|::TerminalMachine,
+    out: @mutable |obuf|::OutputBuffer,
+    plan: @|ra|::RegAllocPlan,
+    value_base: u64,
+    destination: u64,
+    source: u64,
+    byte_offset: u64,
+    through_borrow: bool
+) -> bool
+    terminates?
+{
+    transition value_base <= 16777216 && destination > 0 && destination <= |psi|::MAX_VALS && source > 0 && source <= ir.place_count && source < |psi|::MAX_PLACES {
+        true -> {
+            let loaded: bool = emit_rbp_byte(out, 139, place_off(ir, source)) && (!through_borrow || (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 0)));
+            let decoded: bool = loaded && match {
+                byte_offset == 0 || byte_offset == 16 -> push_u8(out, 72) && push_u8(out, 3) && push_u8(out, 0), // add rax, [rax]
+                byte_offset == 8 -> push_u8(out, 184) && push_u32_le(out, 1), // mov eax, 1
+                byte_offset == 24 -> push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 64) && push_u8(out, 8), // mov rax, [rax+8]
+                _ -> false
+            };
+            decoded && emit_rbp_byte(out, 137, val_off(plan, value_base, destination))
+        },
+        _ -> false
+    }
+}
+
 // Patch FIXUP_BLOCK entries appended since `start_fixup` for the current machine.
 public machine patch_block_fixups(
     out: @mutable |obuf|::OutputBuffer,
@@ -3085,7 +3177,7 @@ public machine emit_m16_op(
     terminates?
 {
     transition ins.op {
-        110 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0), // OP_SELECT_MACHINE: lea rax, [rip+disp32]
+        110 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0, |obuf|::FIXUP_CALL), // OP_SELECT_MACHINE: lea rax, [rip+disp32]
         111 -> emit_call_ind_x64(out, plan, vb, ins), // OP_CALL_INDIRECT: mov r10, rax; call r10
         112 -> true, // OP_PACK_SOME (uniform fields already stored)
         113 -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0), // OP_OPEN_SOME (erased witness handle)
@@ -3095,8 +3187,8 @@ public machine emit_m16_op(
                 _ -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0)
             },
         115 -> emit_saddr_x64(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_STORAGE_ADDR: lea/mov rax, [rbp-off] + foff
-        116 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0), // OP_MACHINE_ADDR: lea rax, [rip+disp32]
-        117 -> emit_m16_imm(out, plan, vb, ins.dst, 64), // OP_CODE_LAYOUT (late native metadata)
+        116 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0, |obuf|::FIXUP_CALL), // OP_MACHINE_ADDR: lea rax, [rip+disp32]
+        117 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0, |obuf|::FIXUP_CODE_LAYOUT), // OP_CODE_LAYOUT
         118 -> true, // OP_ADDR_BOUND_CHK (erased)
         119 -> true, // OP_WITNESS_LOAN (erased)
         120 -> emit_m16_imm(out, plan, vb, ins.dst, ins.imm), // OP_FIXED_ARR_LEN
@@ -3151,13 +3243,14 @@ public machine emit_m16_op(
         plan: @|ra|::RegAllocPlan,
         vb: u64,
         dst: u64,
-        tgt_did: u64
+        tgt_did: u64,
+        relocation: u8
     ) -> bool
         terminates?
     {
         // 48 8D 05 <disp32> => lea rax, [rip + disp32] (8-byte code-address descriptor)
         transition vb <= 16777216 && dst > 0 && dst <= |psi|::MAX_VALS {
-            true -> do_sel(out, plan, vb, dst, tgt_did),
+            true -> do_sel(out, plan, vb, dst, tgt_did, relocation),
             _ -> false
         }
         machine do_sel(
@@ -3165,7 +3258,8 @@ public machine emit_m16_op(
             plan: @|ra|::RegAllocPlan,
             vb: u64,
             dst: u64,
-            tgt_did: u64
+            tgt_did: u64,
+            relocation: u8
         ) -> bool
             requires vb <= 16777216, dst <= |psi|::MAX_VALS
             terminates?
@@ -3173,8 +3267,8 @@ public machine emit_m16_op(
             let ok_op: bool = push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5);
             let p_lea: u64 = out.len;
             let ok_fix: bool = ok_op && push_u32_le(out, 0) && match tgt_did > 0 && tgt_did < |arena|::MAX_DECLS {
-                true -> push_fixup(out, |obuf|::FIXUP_CALL, p_lea, tgt_did),
-                _ -> true
+                true -> push_fixup(out, relocation, p_lea, tgt_did),
+                _ -> relocation != |obuf|::FIXUP_CODE_LAYOUT
             };
             ok_fix && emit_rbp_byte(out, 137, val_off(plan, vb, dst))
         }

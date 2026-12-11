@@ -2978,7 +2978,7 @@ machine cli_mark_needed_callees(
         terminates?
     {
         let ins: |psi|::Inst = ir.insts[idx];
-        let td: u64 = match ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_SELECT_MACHINE {
+        let td: u64 = match ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_SELECT_MACHINE || ins.op == |psi|::OP_MACHINE_ADDR || ins.op == |psi|::OP_CODE_LAYOUT {
             true -> ins.arg0,
             _ -> 0
         };

@@ -227,7 +227,8 @@ public machine finish_program(
         true -> |x64|::patch_linux_entry_calls(out, main_id),
         _ -> patch_calls(target, out)
     };
-    transition linked {
+    let x86_64: bool = target == 1 || target == 4 || target == 6;
+    transition linked && (!x86_64 || |x64|::append_code_layout_metadata(out)) {
         true -> main_id,
         _ -> 0
     }
