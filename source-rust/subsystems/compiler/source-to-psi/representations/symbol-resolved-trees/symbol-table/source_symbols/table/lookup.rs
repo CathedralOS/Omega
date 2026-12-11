@@ -478,7 +478,7 @@ impl SymbolTable {
             .map_or(0, |children| children.size_hint().0)
             .max(self.root_names.root_count as usize);
         let total = root_count + self.module_symbols.len();
-        let mut paths = arena::HandleKeyMap::with_capacity_and_hasher(total, Default::default());
+        let mut paths = super::indices::FlatIndexMap::with_capacity(total);
         for candidate in self
             .child_handles(self.root)
             .into_iter()
