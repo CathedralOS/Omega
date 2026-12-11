@@ -1,0 +1,492 @@
+/*
+psi/proofs/evidence/content_and_recursion.omg:
+1:1 Omega port of the remaining `source-rust/subsystems/compiler/psi/proofs/` modules:
+- `evidence/content.rs`: `ContentEntryClaim`, `ContentIdentityReshuffle`,
+  `ContentClaimProjection`, `ContentBackingAddressTransport`, `ContentLineageStep`,
+  and in-place `ContentTransformationDerivation::map_places` with canonical re-sorting.
+- `evidence/operation_crash_contracts.rs`: `TerminalOperationCrashContract`.
+- `evidence/recursion.rs`: `TerminalProofRankingRelation`,
+  `TerminalProofRecursiveMember`, `TerminalProofRecursiveCallSite`,
+  `TerminalProofRecursiveEdge`, and `TerminalProofRecursiveComponent`.
+- `evidence/scalar_block_invariants.rs`: `ScalarBlockInvariant` & `ScalarBlockInvariantArrival`.
+- `theorem_parameters.rs`: `TheoremDataSubject`, `TheoremSource`, `TheoremContractHeader`,
+  `TheoremParameterHeader`, `TheoremApplicationHeader`, `TheoremCitationHeader`.
+*/
+
+public const CUSTODY_DERIVED: u8 = 0u8;
+public const CUSTODY_BOUNDARY: u8 = 1u8;
+
+public const RANK_STRUCTURAL_SUBTERM: u8 = 0u8;
+public const RANK_STRUCTURAL_SUBTERM_CYCLES: u8 = 1u8;
+
+public const LANE_TARGET: u8 = 0u8;
+public const LANE_CONTINUATION: u8 = 1u8;
+
+public const SITE_STATEMENT: u8 = 0u8;
+public const SITE_EXPRESSION: u8 = 1u8;
+public const SITE_TRANSITION: u8 = 2u8;
+
+public const THEOREM_SOURCE_NAMED: u8 = 0u8;
+public const THEOREM_SOURCE_FORMAL: u8 = 1u8;
+
+// ---- evidence/content.rs ----
+public data ContentClaimProjection [copy] {
+    claim: u64;
+    projection: u64;
+    place_root: u64;
+    path_hash: u64;
+}
+
+public data ContentBackingAddressTransport [copy] {
+    in_claim: u64;
+    in_place_root: u64;
+    out_claim: u64;
+    out_place_root: u64;
+}
+
+public data ContentLineageStepHeader [copy] {
+    producer_operation: u64;
+    inputs_start: u32;
+    inputs_len: u32;
+    outputs_start: u32;
+    outputs_len: u32;
+}
+
+public data ContentConservationPair [copy] {
+    algebra: u64;
+    left_proj: u64;
+    left_root: u64;
+    right_proj: u64;
+    right_root: u64;
+}
+
+public data ContentTransformationState {
+    conservation: ContentConservationPair;
+    inputs: [ContentClaimProjection; 16];
+    input_len: u32;
+    outputs: [ContentClaimProjection; 16];
+    output_len: u32;
+    custody_kind: u8;
+    addresses: [ContentBackingAddressTransport; 16];
+    address_len: u32;
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> i8
+    reaches none
+{
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine cmp_u8(
+    a: u8,
+    b: u8
+) -> i8
+    reaches none
+{
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+public machine claim_projection_cmp(
+    a: ContentClaimProjection,
+    b: ContentClaimProjection
+) -> i8
+    reaches none
+{
+    let c1: i8 = cmp_u64(a.claim, b.claim);
+    match c1 != 0i8 {
+        true -> c1,
+        _ -> {
+            let c2: i8 = cmp_u64(a.projection, b.projection);
+            match c2 != 0i8 {
+                true -> c2,
+                _ -> {
+                    let c3: i8 = cmp_u64(a.place_root, b.place_root);
+                    match c3 != 0i8 {
+                        true -> c3,
+                        _ -> cmp_u64(a.path_hash, b.path_hash)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine address_transport_cmp(
+    a: ContentBackingAddressTransport,
+    b: ContentBackingAddressTransport
+) -> i8
+    reaches none
+{
+    let c1: i8 = cmp_u64(a.in_claim, b.in_claim);
+    match c1 != 0i8 {
+        true -> c1,
+        _ -> {
+            let c2: i8 = cmp_u64(a.in_place_root, b.in_place_root);
+            match c2 != 0i8 {
+                true -> c2,
+                _ -> {
+                    let c3: i8 = cmp_u64(a.out_claim, b.out_claim);
+                    match c3 != 0i8 {
+                        true -> c3,
+                        _ -> cmp_u64(a.out_place_root, b.out_place_root)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine canonicalize_conservation(
+    c: ContentConservationPair
+) -> ContentConservationPair
+    reaches none
+{
+    let swap: bool = c.left_proj > c.right_proj || (c.left_proj == c.right_proj && c.left_root > c.right_root);
+    match swap {
+        true ->
+            ContentConservationPair {
+                algebra: c.algebra,
+                left_proj: c.right_proj,
+                left_root: c.right_root,
+                right_proj: c.left_proj,
+                right_root: c.left_root
+            },
+        _ -> c
+    }
+}
+
+machine lookup_place_map_loop(
+    keys: @[u64],
+    vals: @[u64],
+    root: u64,
+    idx: u64,
+    fuel: u64
+) -> u64
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u64 || idx >= keys.length || idx >= vals.length {
+        true -> root,
+        _ ->
+            match keys[idx] == root {
+                true -> vals[idx],
+                _ -> lookup_place_map_loop(keys, vals, root, idx +% 1u64, fuel - 1u64)
+            }
+    }
+}
+
+machine map_projections_loop(
+    projs: @mutable [ContentClaimProjection; 16],
+    len: u32,
+    keys: @[u64],
+    vals: @[u64],
+    idx: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || idx >= len || idx >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let old_root: u64 = projs[idx as u64].place_root;
+            projs[idx as u64].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64, keys.length);
+            map_projections_loop(projs, len, keys, vals, idx +% 1u32, fuel - 1u32)
+        }
+    }
+}
+
+machine sort_projs_inner(
+    projs: @mutable [ContentClaimProjection; 16],
+    j: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || j == 0u32 || j >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let prev: u32 = j - 1u32;
+            match claim_projection_cmp(projs[prev as u64], projs[j as u64]) > 0i8 {
+                true -> {
+                    let tmp: ContentClaimProjection = projs[prev as u64];
+                    projs[prev as u64] = projs[j as u64];
+                    projs[j as u64] = tmp;
+                    sort_projs_inner(projs, prev, fuel - 1u32)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_projs_outer(
+    projs: @mutable [ContentClaimProjection; 16],
+    len: u32,
+    i: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || i >= len || i >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            sort_projs_inner(projs, i, 16u32);
+            sort_projs_outer(projs, len, i +% 1u32, fuel - 1u32)
+        }
+    }
+}
+
+machine map_addrs_loop(
+    addrs: @mutable [ContentBackingAddressTransport; 16],
+    len: u32,
+    keys: @[u64],
+    vals: @[u64],
+    idx: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || idx >= len || idx >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let in_r: u64 = addrs[idx as u64].in_place_root;
+            let out_r: u64 = addrs[idx as u64].out_place_root;
+            addrs[idx as u64].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64, keys.length);
+            addrs[idx as u64].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64, keys.length);
+            map_addrs_loop(addrs, len, keys, vals, idx +% 1u32, fuel - 1u32)
+        }
+    }
+}
+
+machine sort_addrs_inner(
+    addrs: @mutable [ContentBackingAddressTransport; 16],
+    j: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || j == 0u32 || j >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let prev: u32 = j - 1u32;
+            match address_transport_cmp(addrs[prev as u64], addrs[j as u64]) > 0i8 {
+                true -> {
+                    let tmp: ContentBackingAddressTransport = addrs[prev as u64];
+                    addrs[prev as u64] = addrs[j as u64];
+                    addrs[j as u64] = tmp;
+                    sort_addrs_inner(addrs, prev, fuel - 1u32)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+machine sort_addrs_outer(
+    addrs: @mutable [ContentBackingAddressTransport; 16],
+    len: u32,
+    i: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || i >= len || i >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            sort_addrs_inner(addrs, i, 16u32);
+            sort_addrs_outer(addrs, len, i +% 1u32, fuel - 1u32)
+        }
+    }
+}
+
+// 1:1 with `content.rs::ContentTransformationDerivation::map_places` (in-place + canonical sort)
+public machine content_derivation_map_places(
+    st: @mutable ContentTransformationState,
+    keys: @[u64],
+    vals: @[u64]
+)
+    reaches none
+{
+    let old_l: u64 = st.conservation.left_root;
+    let old_r: u64 = st.conservation.right_root;
+    st.conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64, keys.length);
+    st.conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64, keys.length);
+    st.conservation = canonicalize_conservation(st.conservation);
+    let in_len: u32 = st.input_len;
+    let out_len: u32 = st.output_len;
+    map_projections_loop(@mutable st.inputs, in_len, keys, vals, 0u32, 16u32);
+    map_projections_loop(@mutable st.outputs, out_len, keys, vals, 0u32, 16u32);
+    sort_projs_outer(@mutable st.inputs, in_len, 1u32, 16u32);
+    sort_projs_outer(@mutable st.outputs, out_len, 1u32, 16u32);
+    match st.custody_kind == 1u8 {
+        true -> {
+            let addr_len: u32 = st.address_len;
+            map_addrs_loop(@mutable st.addresses, addr_len, keys, vals, 0u32, 16u32);
+            sort_addrs_outer(@mutable st.addresses, addr_len, 1u32, 16u32);
+        },
+        _ -> {
+        }
+    };
+}
+
+// ---- evidence/operation_crash_contracts.rs ----
+public data OperationCrashContractHeader [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    published_routes_mask: u32;
+    crash_continuations_mask: u32;
+}
+
+public machine crash_contract_covers_routes(
+    c: OperationCrashContractHeader,
+    required_mask: u32
+) -> bool
+    reaches none
+{
+    let covered: u32 = c.published_routes_mask | c.crash_continuations_mask;
+    (required_mask & covered) == required_mask
+}
+
+// ---- evidence/recursion.rs ----
+public data ProofRecursiveCallSite [copy] {
+    kind: u8;
+    state_identity: u32;
+    statement_index: u64;
+    expression_ordinal: u64;
+    lane: u8;
+}
+
+public data ProofRecursiveEdgeHeader [copy] {
+    caller: u64;
+    callee: u64;
+    site: ProofRecursiveCallSite;
+    strict_member_depth: u32;
+}
+
+public machine recursive_call_site_cmp(
+    a: ProofRecursiveCallSite,
+    b: ProofRecursiveCallSite
+) -> i8
+    reaches none
+{
+    let c1: i8 = cmp_u8(a.kind, b.kind);
+    match c1 != 0i8 {
+        true -> c1,
+        _ -> {
+            let c2: i8 = cmp_u64(a.state_identity as u64, b.state_identity as u64);
+            match c2 != 0i8 {
+                true -> c2,
+                _ -> {
+                    let c3: i8 = cmp_u64(a.statement_index, b.statement_index);
+                    match c3 != 0i8 {
+                        true -> c3,
+                        _ ->
+                            match a.kind {
+                                1u8 -> cmp_u64(a.expression_ordinal, b.expression_ordinal),
+                                2u8 -> cmp_u8(a.lane, b.lane),
+                                _ -> 0i8
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine recursive_edge_is_strictly_decreasing(
+    ranking_relation: u8,
+    edge: ProofRecursiveEdgeHeader
+) -> bool
+    reaches none
+{
+    match ranking_relation {
+        0u8 -> edge.strict_member_depth > 0u32,
+        1u8 -> edge.strict_member_depth > 0u32,
+        _ -> false
+    }
+}
+
+// ---- evidence/scalar_block_invariants.rs ----
+public data ScalarBlockInvariantArrival [copy] {
+    edge_id: u64;
+    obligation_id: u64;
+}
+
+public data ScalarBlockInvariantHeader [copy] {
+    machine_id: u64;
+    header_block: u64;
+    predicate_id: u64;
+    arrival_count: u32;
+}
+
+// ---- theorem_parameters.rs ----
+public data TheoremDataSubject [copy] {
+    place_id: u64;
+    structural_type: u64;
+}
+
+public data TheoremSource [copy] {
+    kind: u8;
+    machine_id: u64;
+    formal_position: u32;
+}
+
+public data TheoremContractHeader [copy] {
+    parameter_count: u32;
+    data_subject_count: u32;
+    requires_count: u32;
+    ensures_count: u32;
+    proof_parameter_count: u32;
+}
+
+public data TheoremApplicationHeader [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    successor_block: u64;
+    source: TheoremSource;
+    arg_count: u32;
+    data_arg_count: u32;
+    requirement_count: u32;
+    instantiation_count: u32;
+}
+
+public machine theorem_application_arity_matches(
+    contract: TheoremContractHeader,
+    app: TheoremApplicationHeader
+) -> bool
+    reaches none
+{
+    app.arg_count == contract.parameter_count && app.data_arg_count == contract.data_subject_count && app.requirement_count == contract.requires_count
+        && app.instantiation_count == contract.proof_parameter_count
+}

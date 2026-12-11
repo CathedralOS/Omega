@@ -107,37 +107,28 @@ impl ContentTransformationDerivation {
         &mut self,
         map: &mut impl FnMut(semantic_vocabulary::PlaceId) -> semantic_vocabulary::PlaceId,
     ) {
-        fn term(
-            value: &semantic_vocabulary::ContentTerm,
+        fn map_term_in_place(
+            value: &mut semantic_vocabulary::ContentTerm,
             map: &mut impl FnMut(semantic_vocabulary::PlaceId) -> semantic_vocabulary::PlaceId,
-        ) -> semantic_vocabulary::ContentTerm {
+        ) {
             match value {
-                semantic_vocabulary::ContentTerm::Projection {
-                    projection,
-                    subject,
-                } => {
-                    let mut subject = subject.clone();
+                semantic_vocabulary::ContentTerm::Projection { subject, .. } => {
                     subject.root = map(subject.root);
-                    semantic_vocabulary::ContentTerm::Projection {
-                        projection: *projection,
-                        subject,
-                    }
                 }
                 semantic_vocabulary::ContentTerm::Separate(children) => {
-                    let mut children = children
-                        .iter()
-                        .map(|child| term(child, map))
-                        .collect::<Vec<_>>();
+                    for child in children.iter_mut() {
+                        map_term_in_place(child, map);
+                    }
                     children.sort_unstable();
-                    semantic_vocabulary::ContentTerm::Separate(children)
                 }
             }
         }
-        self.conservation = ContentConservation::new(
-            self.conservation.algebra().clone(),
-            term(self.conservation.left(), map),
-            term(self.conservation.right(), map),
-        );
+        let mut left = self.conservation.left().clone();
+        let mut right = self.conservation.right().clone();
+        map_term_in_place(&mut left, map);
+        map_term_in_place(&mut right, map);
+        self.conservation =
+            ContentConservation::new(self.conservation.algebra().clone(), left, right);
         for binding in self.inputs.iter_mut().chain(&mut self.outputs) {
             binding.subject.root = map(binding.subject.root);
         }
@@ -148,7 +139,7 @@ impl ContentTransformationDerivation {
         {
             for requirement in requirements.iter_mut() {
                 for substitution in &mut requirement.substitutions {
-                    substitution.target = term(&substitution.target, map);
+                    map_term_in_place(&mut substitution.target, map);
                 }
                 requirement.substitutions.sort_unstable();
             }
