@@ -63,16 +63,35 @@ impl Program<'_> {
         })?;
         // In either algebra, r = residual(w, k) is exactly w = separate(k, r).
         // The existing separation proof establishes containment as well as equality.
-        let (mut whole, mut parts) = match self.residual_operands(id, right)? {
-            Some([prior, kept]) => (prior, vec![left, kept]),
-            None => (left, vec![right]),
+        let (left, algebra, right, other) = match self.residual_operands(id, right)? {
+            None => match self.residual_operands(id, left)? {
+                None => {
+                    let (left_term, algebra) = self.content_term(id, scope, &expected, left)?;
+                    let (right_term, other) = self.content_term(id, scope, &expected, right)?;
+                    (left_term, algebra, right_term, other)
+                }
+                Some([mut whole, kept]) => {
+                    let mut parts = vec![right, kept];
+                    while let Some([prior, kept]) = self.residual_operands(id, whole)? {
+                        whole = prior;
+                        parts.push(kept);
+                    }
+                    let (left_term, algebra) = self.content_term(id, scope, &expected, whole)?;
+                    let (right_term, other) = self.content_parts(id, scope, &expected, &parts)?;
+                    (left_term, algebra, right_term, other)
+                }
+            },
+            Some([mut whole, kept]) => {
+                let mut parts = vec![left, kept];
+                while let Some([prior, kept]) = self.residual_operands(id, whole)? {
+                    whole = prior;
+                    parts.push(kept);
+                }
+                let (left_term, algebra) = self.content_term(id, scope, &expected, whole)?;
+                let (right_term, other) = self.content_parts(id, scope, &expected, &parts)?;
+                (left_term, algebra, right_term, other)
+            }
         };
-        while let Some([prior, kept]) = self.residual_operands(id, whole)? {
-            whole = prior;
-            parts.push(kept);
-        }
-        let (left, algebra) = self.content_term(id, scope, &expected, whole)?;
-        let (right, other) = self.content_parts(id, scope, &expected, &parts)?;
         if algebra != other {
             return Err(crate::reject(
                 id,
@@ -327,6 +346,9 @@ impl Program<'_> {
         mut carrier: StructuralTypeId,
         steps: &[Step],
     ) -> Checked<Option<(StructuralTypeId, Vec<ContentPlaceSegment>)>> {
+        if steps.is_empty() {
+            return Ok(Some((carrier, Vec::new())));
+        }
         let mut names = Vec::with_capacity(steps.len());
         let mut selected_case = None;
         for step in steps {
