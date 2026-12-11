@@ -1,0 +1,221 @@
+// Stage 05 service policy known-axis lattice, operational ceiling relaxation,
+// and fast-path sorted set union (ported from source-rust/.../
+// 05_prepared-typed-trees-to-lowered-program/src/read/supply/services/policies.rs).
+
+public data KnownAxes [copy] {
+    reach: bool;
+    invokes: bool;
+    suspends: bool;
+    blocks: bool;
+}
+
+public data PolicyAxes [copy] {
+    has_reach: bool;
+    has_invokes: bool;
+    has_suspends: bool;
+    has_blocks: bool;
+}
+
+public data OperationalCeilingOut [copy] {
+    has_suspension: bool;
+    suspension: bool;
+    has_blocking: bool;
+    blocking: bool;
+}
+
+public machine axes_all(
+) -> KnownAxes {
+    KnownAxes { reach: true, invokes: true, suspends: true, blocks: true }
+}
+
+public machine axes_of_policy(
+    p: PolicyAxes
+) -> KnownAxes {
+    KnownAxes {
+        reach: p.has_reach,
+        invokes: p.has_invokes,
+        suspends: p.has_suspends,
+        blocks: p.has_blocks
+    }
+}
+
+public machine axes_intersect(
+    a: KnownAxes,
+    b: KnownAxes
+) -> KnownAxes {
+    KnownAxes {
+        reach: a.reach && b.reach,
+        invokes: a.invokes && b.invokes,
+        suspends: a.suspends && b.suspends,
+        blocks: a.blocks && b.blocks
+    }
+}
+
+public machine axes_with_policy(
+    a: KnownAxes,
+    p: PolicyAxes
+) -> KnownAxes {
+    KnownAxes {
+        reach: a.reach || p.has_reach,
+        invokes: a.invokes || p.has_invokes,
+        suspends: a.suspends || p.has_suspends,
+        blocks: a.blocks || p.has_blocks
+    }
+}
+
+public machine axes_is_complete(
+    a: KnownAxes
+) -> bool {
+    a.reach && a.invokes && a.suspends && a.blocks
+}
+
+// Mirror Program::declared_operational_ceilings relaxation rule:
+// a binder-relaxed `Some(true)` ceiling becomes open (`None`), while
+// `Some(false)` or unrelaxed ceilings remain unchanged.
+public machine declared_operational_ceilings(
+    has_suspension: bool,
+    suspension: bool,
+    has_blocking: bool,
+    blocking: bool,
+    relax_suspension: bool,
+    relax_blocking: bool
+) -> OperationalCeilingOut {
+    let out_has_susp: bool = match relax_suspension && has_suspension && suspension {
+        true -> false,
+        false -> has_suspension
+    };
+    let out_susp: bool = match out_has_susp {
+        true -> suspension,
+        false -> false
+    };
+    let out_has_blk: bool = match relax_blocking && has_blocking && blocking {
+        true -> false,
+        false -> has_blocking
+    };
+    let out_blk: bool = match out_has_blk {
+        true -> blocking,
+        false -> false
+    };
+    OperationalCeilingOut {
+        has_suspension: out_has_susp,
+        suspension: out_susp,
+        has_blocking: out_has_blk,
+        blocking: out_blk
+    }
+}
+
+// --- Fast-path sorted u64 set union (empty fast path + binary search insert) ---
+
+machine lower_bound_u64_loop(
+    sorted: @[u64],
+    count: u64,
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> u64
+    requires count <= sorted.length
+    requires lo <= hi
+    requires hi <= count
+    ensures result <= count
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match sorted[mid] < target {
+                true -> lower_bound_u64_loop(sorted, count, mid + 1u64, hi, target, fuel - 1u64),
+                false -> lower_bound_u64_loop(sorted, count, lo, mid, target, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine shift_right_loop(
+    dst: @mutable [u64],
+    pos: u64,
+    cur: u64
+) -> u64
+    requires pos <= cur
+    requires cur < dst.length
+    terminates by cur - pos
+{
+    match cur <= pos {
+        true -> pos,
+        false -> {
+            dst[cur] = dst[cur - 1u64];
+            shift_right_loop(dst, pos, cur - 1u64)
+        }
+    }
+}
+
+// Insert one element into sorted `dst[0..dst_len]` using O(log N) binary
+// search; skips insertion when already present.
+public machine insert_sorted_u64(
+    dst: @mutable [u64],
+    dst_len: u64,
+    value: u64
+) -> u64
+    requires dst_len <= dst.length
+    ensures result <= dst.length
+{
+    let pos: u64 = lower_bound_u64_loop(@dst[..], dst_len, 0u64, dst_len, value, 64u64);
+    let exists: bool = match pos < dst_len {
+        true -> dst[pos] == value,
+        false -> false
+    };
+    match exists {
+        true -> dst_len,
+        false ->
+            match dst_len < dst.length {
+                false -> dst_len,
+                true -> {
+                    let _shifted: u64 = shift_right_loop(dst, pos, dst_len);
+                    dst[pos] = value;
+                    dst_len + 1u64
+                }
+            }
+    }
+}
+
+machine union_sorted_loop(
+    dst: @mutable [u64],
+    dst_len: u64,
+    src: @[u64],
+    src_len: u64,
+    pos: u64
+) -> u64
+    requires dst_len <= dst.length
+    requires src_len <= src.length
+    requires pos <= src_len
+    ensures result <= dst.length
+    terminates by src_len - pos
+{
+    match pos >= src_len {
+        true -> dst_len,
+        false -> {
+            let next_len: u64 = insert_sorted_u64(dst, dst_len, src[pos]);
+            union_sorted_loop(dst, next_len, src, src_len, pos + 1u64)
+        }
+    }
+}
+
+// Union `src[0..src_len]` into sorted `dst[0..dst_len]`, preserving sorted
+// uniqueness. Empty `src` returns immediately in O(1); single-element `src`
+// performs one binary-search probe with zero full-slice sort.
+public machine union_sorted_u64(
+    dst: @mutable [u64],
+    dst_len: u64,
+    src: @[u64],
+    src_len: u64
+) -> u64
+    requires dst_len <= dst.length
+    requires src_len <= src.length
+    ensures result <= dst.length
+{
+    match src_len == 0u64 {
+        true -> dst_len,
+        false -> union_sorted_loop(dst, dst_len, src, src_len, 0u64)
+    }
+}

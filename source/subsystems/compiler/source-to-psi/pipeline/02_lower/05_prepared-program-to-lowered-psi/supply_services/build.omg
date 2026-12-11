@@ -1,0 +1,8 @@
+use supply_services_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_supply_services" };
+    _ = builder.tests.group::<|test|::Stage05SupplyServicesTests::run>();
+}
