@@ -1,0 +1,8 @@
+use effects_test.omg as etest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_effects_check" };
+    _ = builder.tests.group::<|etest|::Stage06EffectsCheckTests::run>();
+}

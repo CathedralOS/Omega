@@ -1,0 +1,368 @@
+// Port of Stage 06 `effects/fx_control.rs`: forward CFG verifier enforcing
+// canonical x87/MXCSR floating-point control restoration after `fxrstor64`.
+// Replaces per-block `BTreeSet<CanonicalImageKey>` with a single `u64`
+// canonical-image bitmask per block (O(1) bitwise intersection on CFG joins
+// and O(1) bit clear on storage writes).
+
+public const FX_UNVISITED: u8 = 0u8;
+public const FX_CANONICAL: u8 = 1u8;
+public const FX_ARBITRARY: u8 = 2u8;
+
+public const FX_OP_OTHER: u8 = 0u8;
+public const FX_OP_FXSAVE: u8 = 1u8;
+public const FX_OP_FXRSTOR: u8 = 2u8;
+public const FX_OP_WRITE_STORAGE: u8 = 3u8;
+public const FX_OP_FLOAT_OR_CALL: u8 = 4u8;
+public const FX_OP_HALT: u8 = 5u8;
+
+public const FX_TERM_RETURN: u8 = 0u8;
+public const FX_TERM_NON_RETURN: u8 = 1u8;
+public const FX_TERM_BRANCH: u8 = 2u8;
+
+public const FX_OK: u8 = 0u8;
+public const FX_ERR_FLOAT_OR_CALL: u8 = 1u8;
+public const FX_ERR_RETURN: u8 = 2u8;
+
+public data FxOp [copy] {
+    kind: u8;
+    op_id: u32;
+    image_slot: u32;
+    root_mask: u64;
+    is_exclusive_static: bool;
+}
+
+public data FxBlock [copy] {
+    op_start: u32;
+    op_end: u32;
+    term_kind: u8;
+    edge_id: u32;
+    succ_start: u32;
+    succ_end: u32;
+}
+
+public data FxState [copy] {
+    control: u8;
+    arbitrary_op: u32;
+    canonical_images: u64;
+}
+
+public data FxCheckResult [copy] {
+    error_code: u8;
+    site_id: u32;
+    source_fxrstor_op: u32;
+}
+
+machine slot_bit(
+    slot: u32
+) -> u64 {
+    let shift: u64 = slot as u64;
+    match shift < 64u64 {
+        false -> 0u64,
+        true -> {
+            let lo: u64 = shift & 7u64;
+            let hi: u64 = shift >> 3u64;
+            let b: u64 = match lo {
+                0u64 -> 1u64,
+                1u64 -> 2u64,
+                2u64 -> 4u64,
+                3u64 -> 8u64,
+                4u64 -> 16u64,
+                5u64 -> 32u64,
+                6u64 -> 64u64,
+                _ -> 128u64
+            };
+            match hi {
+                0u64 -> b,
+                1u64 -> b * 256u64,
+                2u64 -> b * 65536u64,
+                3u64 -> b * 16777216u64,
+                4u64 -> b * 4294967296u64,
+                5u64 -> b * 1099511627776u64,
+                6u64 -> b * 281474976710656u64,
+                _ -> b * 72057594037927936u64
+            }
+        }
+    }
+}
+
+public machine empty_fx_state(
+) -> FxState {
+    FxState { control: 0u8, arbitrary_op: 0u32, canonical_images: 0u64 }
+}
+
+public data FxJoinResult [copy] {
+    state: FxState;
+    changed: bool;
+}
+
+public machine join_fx_state(
+    existing: FxState,
+    incoming: FxState
+) -> FxJoinResult {
+    match existing.control == 0u8 {
+        true -> FxJoinResult { state: incoming, changed: true },
+        false -> {
+            let next_ctrl: u8 = match incoming.control == 2u8 && existing.control == 1u8 {
+                true -> 2u8,
+                false -> existing.control
+            };
+            let next_op: u32 = match incoming.control == 2u8 && existing.control == 1u8 {
+                true -> incoming.arbitrary_op,
+                false -> existing.arbitrary_op
+            };
+            let next_imgs: u64 = existing.canonical_images & incoming.canonical_images;
+            let ch: bool = (next_ctrl != existing.control) || (next_imgs != existing.canonical_images);
+            FxJoinResult {
+                state: FxState {
+                    control: next_ctrl,
+                    arbitrary_op: next_op,
+                    canonical_images: next_imgs
+                },
+                changed: ch
+            }
+        }
+    }
+}
+
+data FxOpsResult [copy] {
+    state: FxState;
+    halted: bool;
+    error_code: u8;
+    site_id: u32;
+}
+
+machine walk_fx_ops(
+    op_idx: u64,
+    op_end: u64,
+    ops: @[FxOp],
+    st: FxState
+) -> FxOpsResult
+    requires op_end <= ops.length
+    requires op_idx <= op_end
+    terminates by op_end - op_idx
+{
+    transition op_idx == op_end {
+        true -> FxOpsResult { state: st, halted: false, error_code: 0u8, site_id: 0u32 },
+        false -> {
+            let op: FxOp = ops[op_idx];
+            match op.kind {
+                1u8 -> {
+                    // FXSAVE64: invalidates all prior images under this root; marks canonical
+                    // only when `control == Canonical` on an exclusive static location.
+                    let cleared: u64 = st.canonical_images & (18446744073709551615u64 ^ op.root_mask);
+                    let next_imgs: u64 = match st.control == 1u8 && op.is_exclusive_static {
+                        true -> cleared | slot_bit(op.image_slot),
+                        false -> cleared
+                    };
+                    walk_fx_ops(op_idx + 1u64, op_end, ops, FxState { control: st.control, arbitrary_op: st.arbitrary_op, canonical_images: next_imgs })
+                },
+                2u8 -> {
+                    // FXRSTOR64: restores Canonical if reading an unmodified canonical image;
+                    // otherwise transitions control state to Arbitrary(op.op_id).
+                    let img_bit: u64 = slot_bit(op.image_slot);
+                    let is_canon_img: bool = op.is_exclusive_static && ((st.canonical_images & img_bit) != 0u64);
+                    let next_st: FxState = match is_canon_img {
+                        true -> FxState {
+                                control: 1u8,
+                                arbitrary_op: 0u32,
+                                canonical_images: st.canonical_images
+                            },
+                        false -> FxState {
+                                control: 2u8,
+                                arbitrary_op: op.op_id,
+                                canonical_images: st.canonical_images
+                            }
+                    };
+                    walk_fx_ops(op_idx + 1u64, op_end, ops, next_st)
+                },
+                3u8 -> {
+                    // Mutating storage invalidates any canonical image stored under `root_mask`.
+                    let cleared: u64 = st.canonical_images & (18446744073709551615u64 ^ op.root_mask);
+                    walk_fx_ops(op_idx + 1u64, op_end, ops, FxState { control: st.control, arbitrary_op: st.arbitrary_op, canonical_images: cleared })
+                },
+                4u8 ->
+                    match st.control == 2u8 {
+                        true -> FxOpsResult { state: st, halted: false, error_code: 1u8, site_id: op.op_id },
+                        false -> {
+                            let cleared: u64 = st.canonical_images & (18446744073709551615u64 ^ op.root_mask);
+                            walk_fx_ops(op_idx + 1u64, op_end, ops, FxState { control: st.control, arbitrary_op: st.arbitrary_op, canonical_images: cleared })
+                        }
+                    },
+                5u8 -> FxOpsResult { state: st, halted: true, error_code: 0u8, site_id: 0u32 },
+                _ -> walk_fx_ops(op_idx + 1u64, op_end, ops, st)
+            }
+        }
+    }
+}
+
+machine propagate_fx_succs(
+    s_idx: u64,
+    s_end: u64,
+    block_count: u64,
+    incoming: FxState,
+    succs: @[u32],
+    entry_states: @mutable [FxState],
+    worklist: @mutable [u32],
+    w_len: u64
+) -> u64
+    requires s_end <= succs.length
+    requires s_idx <= s_end
+    requires block_count <= entry_states.length
+    requires w_len <= worklist.length
+    terminates by s_end - s_idx
+{
+    transition s_idx == s_end {
+        true -> w_len,
+        false -> {
+            let target: u64 = succs[s_idx] as u64;
+            match target < block_count && target < entry_states.length {
+                false -> propagate_fx_succs(s_idx + 1u64, s_end, block_count, incoming, succs, entry_states, worklist, w_len),
+                true -> {
+                    let jr: FxJoinResult = join_fx_state(entry_states[target], incoming);
+                    match jr.changed {
+                        true -> {
+                            entry_states[target] = jr.state;
+                            match w_len < worklist.length && target <= 4294967295u64 {
+                                true -> {
+                                    worklist[w_len] = target as u32;
+                                    propagate_fx_succs(s_idx + 1u64, s_end, block_count, incoming, succs, entry_states, worklist, w_len + 1u64)
+                                },
+                                false -> propagate_fx_succs(s_idx + 1u64, s_end, block_count, incoming, succs, entry_states, worklist, w_len)
+                            }
+                        },
+                        false -> propagate_fx_succs(s_idx + 1u64, s_end, block_count, incoming, succs, entry_states, worklist, w_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_fx_states(
+    count: u64,
+    i: u64,
+    buf: @mutable [FxState]
+) -> u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            buf[i] = empty_fx_state();
+            clear_fx_states(count, i + 1u64, buf)
+        }
+    }
+}
+
+machine fx_worklist_loop(
+    budget: u64,
+    w_len: u64,
+    block_count: u64,
+    blocks: @[FxBlock],
+    ops: @[FxOp],
+    succs: @[u32],
+    entry_states: @mutable [FxState],
+    worklist: @mutable [u32]
+) -> FxCheckResult
+    requires block_count <=
+    blocks.length
+    requires block_count <= entry_states.length
+    requires w_len <= worklist.length
+    terminates by budget
+{
+    transition w_len == 0u64 || budget == 0u64 {
+        true -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 },
+        false -> {
+            let rem_len: u64 = w_len - 1u64;
+            let idx: u64 = worklist[rem_len] as u64;
+            match idx < block_count && idx < entry_states.length && idx < blocks.length {
+                false -> fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist),
+                true -> {
+                    let init_st: FxState = entry_states[idx];
+                    match init_st.control == 0u8 {
+                        true -> fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist),
+                        false -> {
+                            let blk: FxBlock = blocks[idx];
+                            let os: u64 = blk.op_start as u64;
+                            let oe: u64 = blk.op_end as u64;
+                            let wr: FxOpsResult = match os <= oe && oe <= ops.length {
+                                true -> walk_fx_ops(os, oe, ops, init_st),
+                                false -> FxOpsResult {
+                                        state: init_st,
+                                        halted: false,
+                                        error_code: 0u8,
+                                        site_id: 0u32
+                                    }
+                            };
+                            match wr.error_code != 0u8 {
+                                true -> FxCheckResult {
+                                        error_code: wr.error_code,
+                                        site_id: wr.site_id,
+                                        source_fxrstor_op: wr.state.arbitrary_op
+                                    },
+                                false ->
+                                    match wr.halted {
+                                        true -> fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist),
+                                        false ->
+                                            match blk.term_kind {
+                                                0u8 ->
+                                                    match wr.state.control == 2u8 {
+                                                        true ->
+                                                            FxCheckResult {
+                                                                error_code: 2u8,
+                                                                site_id: blk.edge_id,
+                                                                source_fxrstor_op: wr.state.arbitrary_op
+                                                            },
+                                                        false ->
+                                                            fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist)
+                                                    },
+                                                2u8 -> {
+                                                    let ss: u64 = blk.succ_start as u64;
+                                                    let se: u64 = blk.succ_end as u64;
+                                                    let next_w: u64 = match ss <= se && se <= succs.length {
+                                                        true -> propagate_fx_succs(ss, se, block_count, wr.state, succs, entry_states, worklist, rem_len),
+                                                        false -> rem_len
+                                                    };
+                                                    match next_w <= worklist.length {
+                                                        true -> fx_worklist_loop(budget - 1u64, next_w, block_count, blocks, ops, succs, entry_states, worklist),
+                                                        false -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 }
+                                                    }
+                                                },
+                                                _ -> fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_fx_control(
+    block_count: u64,
+    entry_idx: u64,
+    blocks: @[FxBlock],
+    ops: @[FxOp],
+    succs: @[u32],
+    entry_states: @mutable [FxState],
+    worklist: @mutable [u32]
+) -> FxCheckResult
+    requires block_count <=
+    blocks.length
+    requires block_count <= entry_states.length
+    requires worklist.length > 0u64
+{
+    _ = clear_fx_states(block_count, 0u64, entry_states);
+    match entry_idx < block_count && entry_idx < entry_states.length && entry_idx <= 4294967295u64 {
+        false -> FxCheckResult { error_code: 0u8, site_id: 0u32, source_fxrstor_op: 0u32 },
+        true -> {
+            entry_states[entry_idx] = FxState { control: 1u8, arbitrary_op: 0u32, canonical_images: 0u64 };
+            worklist[0u64] = entry_idx as u32;
+            fx_worklist_loop(1024u64, 1u64, block_count, blocks, ops, succs, entry_states, worklist)
+        }
+    }
+}
