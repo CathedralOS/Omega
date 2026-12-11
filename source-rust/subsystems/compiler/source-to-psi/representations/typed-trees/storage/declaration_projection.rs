@@ -326,16 +326,14 @@ fn project_declarations(
     let selected_references = collect_program_references(&program);
     let mut excluded =
         std::mem::take(&mut program.excluded_authored_selection_occurrences).into_occurrences();
-    excluded.retain(|occurrence| {
-        !selected_references
-            .authored_selection_occurrences
-            .contains(occurrence)
-    });
+    let selected_occurrences = &selected_references.authored_selection_occurrences;
+    excluded.retain(|occurrence| selected_occurrences.binary_search(occurrence).is_err());
     excluded.extend(
         original_references
             .authored_selection_occurrences
-            .difference(&selected_references.authored_selection_occurrences)
-            .copied(),
+            .iter()
+            .copied()
+            .filter(|occurrence| selected_occurrences.binary_search(occurrence).is_err()),
     );
     excluded.sort_unstable();
     excluded.dedup();
