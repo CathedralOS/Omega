@@ -1,0 +1,8 @@
+use body_test.omg as btest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lowering_body" };
+    _ = builder.tests.group::<|btest|::Stage05LoweringBodyTests::run>();
+}

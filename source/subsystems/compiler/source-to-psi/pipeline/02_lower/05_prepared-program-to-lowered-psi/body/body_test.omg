@@ -1,0 +1,831 @@
+// Tests for Stage 05 `body/` ports: signatures, inhabitation, CaseProgress,
+// and callee-first SCC vs round-by-round outcome settlement.
+
+use signatures.omg as sig;
+use inhabitation.omg as inh;
+use outcome.omg as out;
+
+public trait Stage05LoweringBodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_spec(
+) -> |out|::MachineOutcomeSpec {
+    |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 0u32
+    }
+}
+
+machine default_call(
+) -> |out|::CallSiteSpec {
+    |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 0u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    }
+}
+
+machine empty_contract_row(
+) -> |inh|::TypeContractRow {
+    |inh|::TypeContractRow {
+        type_id: 0u64,
+        shape_kind: 3u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 0u32,
+        field_end: 0u32
+    }
+}
+
+machine empty_field_edge(
+) -> |inh|::OwnedFieldEdge {
+    |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 0u64 }
+}
+
+public machine test_signatures_formal_numbering_and_relaxation()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let formals: [|sig|::FormalDescriptor; 8] = [
+        |sig|::FormalDescriptor {
+            value_kind: 0u8,
+            is_erased: false,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 0u8,
+            is_erased: true,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 1u8,
+            is_erased: false,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 1u8,
+            is_erased: true,
+            is_borrowed: true,
+            proof_field_count: 3u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 2u8,
+            is_erased: false,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 1u8,
+            is_erased: true,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 0u8,
+            is_erased: false,
+            is_borrowed: true,
+            proof_field_count: 0u32
+        },
+        |sig|::FormalDescriptor {
+            value_kind: 0u8,
+            is_erased: true,
+            is_borrowed: false,
+            proof_field_count: 0u32
+        }
+    ];
+    require_true(!|sig|::formal_is_place(formals[0u64]));
+    require_true(|sig|::formal_is_place(formals[2u64]));
+    require_true(!|sig|::formal_is_place(formals[3u64]));
+    require_true(|sig|::formal_is_place(formals[6u64]));
+
+    require_true(|sig|::runtime_parameter_position(@formals[..], 8u64, 0u64) == 0u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 8u64, 1u64) == 8u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 8u64, 2u64) == 1u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 8u64, 4u64) == 2u64);
+    require_true(|sig|::runtime_parameter_position(@formals[..], 8u64, 6u64) == 3u64);
+
+    require_true(|sig|::source_parameter_position(@formals[..], 8u64, 0u64) == 0u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 8u64, 1u64) == 2u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 8u64, 2u64) == 4u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 8u64, 3u64) == 6u64);
+    require_true(|sig|::source_parameter_position(@formals[..], 8u64, 4u64) == 8u64);
+
+    require_true(|sig|::structural_result_place(@formals[..], 8u64, false) == 0u64);
+    require_true(|sig|::structural_result_place(@formals[..], 8u64, true) == 3u64);
+
+    mutable starts: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable ends: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let total_pos: u64 = |sig|::compute_formal_positions(@formals[..], 8u64, @mutable starts[..], @mutable ends[..]);
+    require_true(total_pos == 9u64);
+    require_true(starts[3u64] == 3u64 && ends[3u64] == 6u64);
+    require_true(starts[5u64] == 7u64 && ends[5u64] == 7u64);
+    require_true(starts[7u64] == 8u64 && ends[7u64] == 9u64);
+
+    mutable val_ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let max_id: u64 = |sig|::compute_formal_value_columns(@formals[..], 8u64, true, @mutable val_ids[..]);
+    require_true(max_id == 8u64);
+    require_true(val_ids[0u64] == 1u64);
+    require_true(val_ids[1u64] == 4u64);
+    require_true(val_ids[2u64] == 0u64);
+    require_true(val_ids[3u64] == 5u64);
+    require_true(val_ids[4u64] == 2u64);
+    require_true(val_ids[5u64] == 0u64);
+    require_true(val_ids[6u64] == 0u64);
+    require_true(val_ids[7u64] == 8u64);
+
+    let op: |sig|::PublishedOperational = |sig|::published_operational(
+        |sig|::OperationalCeilings {
+            suspension: 0u8,
+            blocking: 1u8,
+            must_suspend: false,
+            must_block: false,
+            must_crash: false
+        },
+        true,
+        true
+    );
+    require_true(op.suspends && !op.blocks);
+
+    require_true(|sig|::relax_crash_cause_mask(3u8, true, false, 2u8) == 2u8);
+    require_true(|sig|::relax_crash_cause_mask(3u8, true, true, 0u8) == 0u8);
+    require_true(|sig|::relax_crash_cause_mask(3u8, false, false, 0u8) == 3u8);
+}
+
+public machine test_inhabitation_incremental_cycles_and_errors()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let zc: |inh|::TypeContractRow = empty_contract_row();
+    mutable contracts: [|inh|::TypeContractRow; 8] = [zc, zc, zc, zc, zc, zc, zc, zc];
+    let zf: |inh|::OwnedFieldEdge = empty_field_edge();
+    mutable fields: [|inh|::OwnedFieldEdge; 8] = [zf, zf, zf, zf, zf, zf, zf, zf];
+
+    contracts[0u64] = |inh|::TypeContractRow {
+        type_id: 1u64,
+        shape_kind: 3u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 0u32,
+        field_end: 0u32
+    };
+    contracts[1u64] = |inh|::TypeContractRow {
+        type_id: 2u64,
+        shape_kind: 0u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: true,
+        excluded_case_mask: 0u64,
+        field_start: 0u32,
+        field_end: 0u32
+    };
+    fields[0u64] = |inh|::OwnedFieldEdge { is_case: true, case_index: 0u32, child_type_id: 2u64 };
+    contracts[2u64] = |inh|::TypeContractRow {
+        type_id: 3u64,
+        shape_kind: 1u8,
+        case_count: 2u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 2u64,
+        field_start: 0u32,
+        field_end: 1u32
+    };
+    contracts[3u64] = |inh|::TypeContractRow {
+        type_id: 4u64,
+        shape_kind: 2u8,
+        case_count: 0u32,
+        array_length: 4u64,
+        element_type_id: 3u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 0u32,
+        field_end: 0u32
+    };
+    contracts[4u64] = |inh|::TypeContractRow {
+        type_id: 5u64,
+        shape_kind: 2u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 3u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 0u32,
+        field_end: 0u32
+    };
+    fields[1u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 7u64 };
+    contracts[5u64] = |inh|::TypeContractRow {
+        type_id: 6u64,
+        shape_kind: 0u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 1u32,
+        field_end: 2u32
+    };
+    fields[2u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 6u64 };
+    contracts[6u64] = |inh|::TypeContractRow {
+        type_id: 7u64,
+        shape_kind: 0u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 2u32,
+        field_end: 3u32
+    };
+
+    mutable ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable type_empty: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable type_has_cases: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable type_cases_left: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable type_first_case: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable type_first_link: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable case_owner: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable case_empty: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable link_is_case: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable link_dep: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable link_next: [u32; 16] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable queue: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let m1: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        7u64,
+        @fields[..],
+        3u64,
+        @mutable ids[..],
+        @mutable type_empty[..],
+        @mutable type_has_cases[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable case_owner[..],
+        @mutable case_empty[..],
+        @mutable link_is_case[..],
+        @mutable link_dep[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(m1.error_code == 0u8 && m1.dense && m1.type_count == 7u64);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 1u64) == 0u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 2u64) == 1u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 3u64) == 1u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 4u64) == 1u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 5u64) == 0u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 6u64) == 0u8);
+    require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 7u64) == 0u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 0u64) == 1u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 1u64) == 1u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 2u64) == 0u8);
+    require_true(|inh|::excludes_result(m1, @ids[..], @type_empty[..], true, 4u64));
+    require_true(!|inh|::excludes_result(m1, @ids[..], @type_empty[..], false, 4u64));
+
+    fields[3u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 99u64 };
+    contracts[7u64] = |inh|::TypeContractRow {
+        type_id: 10u64,
+        shape_kind: 0u8,
+        case_count: 0u32,
+        array_length: 0u64,
+        element_type_id: 0u64,
+        requires_false: false,
+        excluded_case_mask: 0u64,
+        field_start: 3u32,
+        field_end: 4u32
+    };
+    let m_bad: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        m1,
+        @contracts[..],
+        8u64,
+        @fields[..],
+        4u64,
+        @mutable ids[..],
+        @mutable type_empty[..],
+        @mutable type_has_cases[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable case_owner[..],
+        @mutable case_empty[..],
+        @mutable link_is_case[..],
+        @mutable link_dep[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(m_bad.error_code == 4u8 && m_bad.error_id == 99u64 && m_bad.type_count == 7u64);
+
+    fields[3u64] = |inh|::OwnedFieldEdge { is_case: false, case_index: 0u32, child_type_id: 4u64 };
+    let m2: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        m1,
+        @contracts[..],
+        8u64,
+        @fields[..],
+        4u64,
+        @mutable ids[..],
+        @mutable type_empty[..],
+        @mutable type_has_cases[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable case_owner[..],
+        @mutable case_empty[..],
+        @mutable link_is_case[..],
+        @mutable link_dep[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(m2.error_code == 0u8 && !m2.dense && m2.type_count == 8u64);
+    require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 10u64) == 1u8);
+    require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 1u64) == 0u8);
+}
+
+public machine test_case_progress_and_outcome_scc_vs_rounds()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw: [u32; 5] = [7u32, 2u32, 7u32, 5u32, 2u32];
+    mutable cases: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable closed: [bool; 5] = [false, false, false, false, false];
+    let u_len: u64 = |inh|::init_case_progress(@raw[..], 5u64, @mutable cases[..], @mutable closed[..]);
+    require_true(u_len == 3u64 && cases[0u64] == 2u32 && cases[1u64] == 5u32 && cases[2u64] == 7u32);
+    require_true(!|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 5u32));
+    require_true(|inh|::case_progress_close(@cases[..], @mutable closed[..], u_len, 5u32));
+    require_true(|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 5u32));
+    require_true(!|inh|::case_progress_is_closed(@cases[..], @closed[..], u_len, 2u32));
+
+    let ds: |out|::MachineOutcomeSpec = default_spec();
+    mutable specs: [|out|::MachineOutcomeSpec; 4] = [ds, ds, ds, ds];
+    let dc: |out|::CallSiteSpec = default_call();
+    mutable calls: [|out|::CallSiteSpec; 5] = [dc, dc, dc, dc, dc];
+
+    calls[0u64] = |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 1u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    calls[1u64] = |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 3u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    specs[0u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 2u32
+    };
+    calls[2u64] = |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 2u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    specs[1u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 2u32,
+        call_end: 3u32
+    };
+    calls[3u64] = |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 1u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    calls[4u64] = |out|::CallSiteSpec {
+        kind: 2u8,
+        callee_index: 0u32,
+        contract_suspends: false,
+        contract_blocks: true,
+        contract_must_crash: false,
+        contract_crash_mode: 1u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 1u8,
+        contract_reach_mask: 8u64,
+        contract_entries_mode: 1u8,
+        contract_entries_mask: 2u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    specs[2u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: true,
+        body_blocks: false,
+        body_causes_mask: 1u8,
+        body_falls_through: true,
+        call_start: 3u32,
+        call_end: 5u32
+    };
+    specs[3u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 2u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 0u32
+    };
+
+    let comp_offsets: [u32; 4] = [0u32, 1u32, 3u32, 4u32];
+    let comp_members: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let comp_cyclic: [bool; 3] = [false, true, false];
+    let component_of: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
+    let rev_offsets: [u32; 5] = [0u32, 0u32, 2u32, 3u32, 4u32];
+    let rev_callers: [u32; 4] = [0u32, 2u32, 1u32, 0u32];
+
+    let er: |out|::ReachedRow = |out|::empty_reached();
+    mutable r_scc: [|out|::ReachedRow; 4] = [er, er, er, er];
+    mutable r_rnd: [|out|::ReachedRow; 4] = [er, er, er, er];
+    mutable stale: [bool; 4] = [false, false, false, false];
+    mutable refused: [bool; 4] = [false, false, false, false];
+    let eo: |out|::OutcomeRow = |out|::empty_outcome();
+    mutable out_scc: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
+    mutable out_rnd: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
+
+    let s_scc: |out|::SettleSummary = |out|::settle_outcomes_scc(
+        4u64,
+        @specs[..],
+        @calls[..],
+        5u64,
+        3u64,
+        @comp_offsets[..],
+        @comp_members[..],
+        @comp_cyclic[..],
+        @component_of[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable r_scc[..],
+        @mutable stale[..],
+        @mutable refused[..],
+        @mutable out_scc[..]
+    );
+    let s_rnd: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(4u64, @specs[..], @calls[..], 5u64, @mutable r_rnd[..], @mutable out_rnd[..]);
+    require_true(s_scc.error_code == 0u8 && s_rnd.error_code == 0u8);
+    require_true(s_scc.visit_count < s_rnd.visit_count);
+
+    require_true(out_scc[0u64].published_causes_mask == 3u8);
+    require_true(out_scc[0u64].suspends && out_scc[0u64].blocks);
+    require_true(out_scc[0u64].published_reach_mask == 8u64 && out_scc[0u64].published_entries_mask == 2u64);
+    require_true(out_scc[1u64].published_causes_mask == 1u8 && out_scc[1u64].suspends && out_scc[1u64].blocks);
+    require_true(out_scc[0u64].published_causes_mask == out_rnd[0u64].published_causes_mask);
+    require_true(out_scc[1u64].published_causes_mask == out_rnd[1u64].published_causes_mask);
+    require_true(out_scc[2u64].published_causes_mask == out_rnd[2u64].published_causes_mask);
+    require_true(out_scc[3u64].published_causes_mask == out_rnd[3u64].published_causes_mask);
+    require_true(out_scc[0u64].published_reach_mask == out_rnd[0u64].published_reach_mask);
+    require_true(out_scc[1u64].published_reach_mask == out_rnd[1u64].published_reach_mask);
+    require_true(out_scc[0u64].published_entries_mask == out_rnd[0u64].published_entries_mask);
+}
+
+public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let ds: |out|::MachineOutcomeSpec = default_spec();
+    mutable specs: [|out|::MachineOutcomeSpec; 3] = [ds, ds, ds];
+    let dc: |out|::CallSiteSpec = default_call();
+    mutable calls: [|out|::CallSiteSpec; 2] = [dc, dc];
+
+    calls[0u64] = |out|::CallSiteSpec {
+        kind: 0u8,
+        callee_index: 1u32,
+        contract_suspends: false,
+        contract_blocks: false,
+        contract_must_crash: false,
+        contract_crash_mode: 0u8,
+        contract_crash_mask: 0u8,
+        contract_reach_mode: 0u8,
+        contract_reach_mask: 0u64,
+        contract_entries_mode: 0u8,
+        contract_entries_mask: 0u64,
+        contract_completes: true,
+        is_branch_call: false
+    };
+    specs[0u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 1u8,
+        authored_entries_mask: 4u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 1u32
+    };
+    specs[1u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: true,
+        is_non_returning_requirement: false,
+        is_local_body: false,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 0u32
+    };
+    specs[2u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 2u8,
+        authored_crash_mask: 3u8,
+        relax_trap: true,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: false,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: false,
+        call_start: 0u32,
+        call_end: 0u32
+    };
+
+    let er: |out|::ReachedRow = |out|::empty_reached();
+    mutable r_buf: [|out|::ReachedRow; 3] = [er, er, er];
+    let eo: |out|::OutcomeRow = |out|::empty_outcome();
+    mutable o_buf: [|out|::OutcomeRow; 3] = [eo, eo, eo];
+
+    let res1: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(3u64, @specs[..], @calls[..], 1u64, @mutable r_buf[..], @mutable o_buf[..]);
+    require_true(res1.error_code == 1u8 && res1.refused_node == 0u32);
+
+    specs[0u64] = |out|::MachineOutcomeSpec {
+        suspends_ceiling: 0u8,
+        blocks_ceiling: 0u8,
+        must_crash: false,
+        crash_mode: 0u8,
+        authored_crash_mask: 0u8,
+        relax_trap: false,
+        relax_abort: false,
+        reach_mode: 0u8,
+        authored_reach_mask: 0u64,
+        entries_mode: 0u8,
+        authored_entries_mask: 0u64,
+        is_requirement: false,
+        is_non_returning_requirement: false,
+        is_local_body: true,
+        result_is_empty: false,
+        ensures_is_false: false,
+        body_suspends: false,
+        body_blocks: false,
+        body_causes_mask: 0u8,
+        body_falls_through: true,
+        call_start: 0u32,
+        call_end: 1u32
+    };
+    let res2: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(3u64, @specs[..], @calls[..], 1u64, @mutable r_buf[..], @mutable o_buf[..]);
+    require_true(res2.error_code == 0u8);
+    require_true(o_buf[0u64].published_causes_mask == 3u8);
+    require_true(o_buf[2u64].completes_normally && o_buf[2u64].published_causes_mask == 2u8);
+}
