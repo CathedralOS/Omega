@@ -1627,16 +1627,15 @@ public machine assign_val_spill_slots(
         let di: u64 = ir.vals[v].def_inst;
         let is_pk_v: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;
         let is_2slot: bool = |psi|::is_simd_type(bty) || is_pk_v;
-        let step_n: u64 = match is_2slot {
-            true -> 2,
-            _ -> 1
+        // Form each end position from the bounded slot. AArch64 needs one
+        // padding slot before a two-slot value at an odd position.
+        let next_slot: u64 = match {
+            !is_2slot -> slot + 1,
+            arch == ARCH_A64 && (slot & 1) != 0 -> slot + 3,
+            _ -> slot + 2
         };
-        let aligned_base: u64 = match is_2slot && arch == ARCH_A64 && (slot & 1) != 0 {
-            true -> (slot + 1),
-            _ -> slot
-        };
-        transition needs && aligned_base + step_n <= 2048 {
-            true -> rec_ss(prog, ir, arch, v, aligned_base + step_n, is_2slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count),
+        transition needs && next_slot <= 2048 {
+            true -> rec_ss(prog, ir, arch, v, next_slot, is_2slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count),
             _ -> walk_ss(prog, ir, arch, v + 1, slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count)
         }
     }
