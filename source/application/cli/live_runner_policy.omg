@@ -222,8 +222,11 @@ public machine report_load_fail(
         },
         stage == |loader|::LOAD_ERR_BUILD_PARSE -> |lr_hlp|::report_err_simple("build", path, "cannot parse selected Build source"),
         stage == |loader|::LOAD_ERR_AMBIGUOUS_BUILD -> |lr_hlp|::report_err_simple("build", path, "multiple free build machines"),
-        stage == |loader|::LOAD_ERR_BUILD_PLAN_OWNER ->
-            |lr_hlp|::report_err_simple("build", path, "Build entry receiver must name the exact toolchain BuildPlan type"),
+        stage == |loader|::LOAD_ERR_BUILD_PLAN_OWNER -> {
+            |stderr_svc|::ErrorConsole::write("error: --check ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write_line(" (err=32, stage=check, pos=0): Build entry receiver must name the exact toolchain BuildPlan type");
+        },
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER ->
             |lr_hlp|::report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
         stage == |loader|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY ->
@@ -280,6 +283,68 @@ public machine report_load_fail_pool(
         |stderr_svc|::ErrorConsole::write("` supplies `");
         write_pool_span(pool, pool.err_dep_rel_s, pool.err_dep_rel_l, "unknown");
         |stderr_svc|::ErrorConsole::write_line("`");
+        report_import_site(pool);
+    }
+
+    machine report_import_site(
+        pool: @|pl_pool|::ProjectPool
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let file: u64 = pool.err_file_idx;
+        transition file < |pl_pool|::MAX_LOADED_FILES && pool.err_dep_site > 0 {
+            true -> write_import_site(pool, file),
+            _ -> {
+            }
+        }
+    }
+
+    machine write_import_site(
+        pool: @|pl_pool|::ProjectPool,
+        file: u64
+    )
+        requires file < |pl_pool|::MAX_LOADED_FILES
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let start: u64 = pool.file_src_start[file];
+        let site: u64 = pool.err_dep_site;
+        let pkg: u64 = pool.file_pkg[file] as u64;
+        let rel_start: u64 = pool.file_path_start[file];
+        let rel_len: u64 = pool.file_path_len[file];
+        transition start <= site && site < |pl_pool|::POOL_CAP && pkg < |pl_pool|::MAX_PKG_ROOTS && rel_start <= |pl_pool|::POOL_CAP && rel_len <= |pl_pool|::POOL_CAP - rel_start {
+            true -> {
+                let pos: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[start..site + 1], site - start);
+                let dir_start: u64 = pool.pkg_dir_start[pkg];
+                let dir_len: u64 = pool.pkg_dir_len[pkg];
+                let dir_end: u64 = match dir_start <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP - dir_start {
+                    true -> dir_start + dir_len,
+                    _ -> dir_start
+                };
+                |stderr_svc|::ErrorConsole::write("  at ");
+                match dir_start < dir_end && dir_end <= |pl_pool|::POOL_CAP {
+                    true -> {
+                        |stderr_svc|::ErrorConsole::write(@pool.buf[dir_start..dir_end]);
+                        match pool.buf[dir_end - 1] != 47 {
+                            true -> |stderr_svc|::ErrorConsole::write("/"),
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                |stderr_svc|::ErrorConsole::write(@pool.buf[rel_start..rel_start + rel_len]);
+                |stderr_svc|::ErrorConsole::write(":");
+                |lr_hlp|::write_err_u64(pos.line as u64);
+                |stderr_svc|::ErrorConsole::write(":");
+                |lr_hlp|::write_err_u64(pos.col as u64);
+                |stderr_svc|::ErrorConsole::write_line("");
+            },
+            _ -> {
+            }
+        }
     }
 
     machine report_git_source(

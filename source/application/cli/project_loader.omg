@@ -14,6 +14,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_deps.omg as pl_deps;
+use cli/build_dependency_guards.omg as dep_guards;
 use cli/project_loader_stream.omg as pl_stm;
 
 // Pure top-level helper: scan `<pkg_dir>/build.omg` tokens for `copy("<src>", "<dst>")` matching `rel`.
@@ -602,6 +603,11 @@ machine load_and_index_queued_files(
         transition child_pkg == |arena|::PKG_INVALID {
             true -> {
                 pool.err_file_idx = cur;
+                let file_start: u64 = pool.file_src_start[cur];
+                pool.err_dep_site = match rs > file_start && rs < |pl_pool|::POOL_CAP && pool.buf[rs - 1] == 123 {
+                    true -> rs - 1,
+                    _ -> rs
+                };
                 pool.err_dep_pkg_s = |pl_stm|::pool_copy_span_to_meta(pool, rs, rl);
                 pool.err_dep_pkg_l = rl;
                 pool.err_dep_rel_s = |pl_stm|::pool_copy_span_to_meta(pool, uses.rel_s[i], uses.rel_l[i]);
@@ -1934,7 +1940,13 @@ public machine load_project_from_disk_for_target(
                 true -> {
                     |pl_pool|::shift_toks(ts, s0);
                     |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
-                    |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps)
+                    let parsed: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+                    match parsed {
+                        true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
+                        _ -> {
+                        }
+                    };
+                    parsed
                 },
                 _ -> false
             };
@@ -2124,6 +2136,11 @@ public machine load_project_from_disk_for_target(
         mutable deps: |sa_cor|::BuildDepList;
         |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
         let dep_ok: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+        match dep_ok && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
+            true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
+            _ -> {
+            }
+        };
         |lex|::reset_tokens(ts);
 
         let dep_err: u8 = match deps.err_code != 0 {

@@ -143,6 +143,7 @@ public data ProjectPool {
     err_dep_pkg_l: u64;
     err_dep_rel_s: u64;
     err_dep_rel_l: u64;
+    err_dep_site: u64;
     ok: bool;
 }
 
@@ -256,6 +257,7 @@ public machine project_pool_init(
     pool.err_dep_pkg_l = 0;
     pool.err_dep_rel_s = 0;
     pool.err_dep_rel_l = 0;
+    pool.err_dep_site = 0;
     pool.ok = true;
 
     machine clear_target_entries(
