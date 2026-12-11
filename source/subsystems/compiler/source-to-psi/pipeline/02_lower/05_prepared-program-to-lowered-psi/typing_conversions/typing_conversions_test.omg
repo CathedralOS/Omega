@@ -1,0 +1,489 @@
+use casts.omg as c;
+use constant_values.omg as cv;
+
+public data Trap {}
+
+public trait Stage05TypingConversionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_carrier_casts_and_quotient_fast_path()
+    satisfies Stage05TypingConversionsTests::run
+    crashes? Trap
+{
+    let base: |c|::CarrierCastInput = |c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: true,
+        target_carrier: |c|::CARRIER_INT_FIXED,
+        target_type_id: 10u64,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_NONE,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: |c|::CARRIER_INT_FIXED,
+        operand_type_id: 10u64,
+        operand_has_domain: false,
+        int_exact_convertible: true
+    };
+
+    // Policy cast on fixed-width int skips quotient lookup and adds Requalify.
+    let policy_cast: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: true,
+        target_carrier: |c|::CARRIER_INT_FIXED,
+        target_type_id: 10u64,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_WRAPPING,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: |c|::CARRIER_INT_FIXED,
+        operand_type_id: 10u64,
+        operand_has_domain: false,
+        int_exact_convertible: true
+    });
+    assert_eq_u64(policy_cast.status, |c|::STATUS_OK);
+    assert_eq_u64(policy_cast.conversion, |c|::CONV_IDENTITY);
+    assert_true(policy_cast.needs_requalify);
+    assert_true(policy_cast.skipped_quotient_lookup);
+
+    // Float widening f32 -> f64 needs no establish; narrowing f64 -> f32 requires establish.
+    let widen_f: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: true,
+        target_carrier: |c|::CARRIER_F64,
+        target_type_id: 21u64,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_NONE,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: |c|::CARRIER_F32,
+        operand_type_id: 20u64,
+        operand_has_domain: false,
+        int_exact_convertible: false
+    });
+    assert_eq_u64(widen_f.status, |c|::STATUS_OK);
+    assert_eq_u64(widen_f.conversion, |c|::CONV_FLOAT_TO_FLOAT);
+    assert_true(!widen_f.needs_establish);
+
+    let narrow_f: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: true,
+        target_carrier: |c|::CARRIER_F32,
+        target_type_id: 20u64,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_NONE,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: |c|::CARRIER_F64,
+        operand_type_id: 21u64,
+        operand_has_domain: false,
+        int_exact_convertible: false
+    });
+    assert_eq_u64(narrow_f.status, |c|::STATUS_OK);
+    assert_true(narrow_f.needs_establish);
+
+    // Negative twins: semantic domain, missing target type, policy on float, domain-carrying operand.
+    let sem_dom: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: true,
+        target_valid: base.target_valid,
+        target_carrier: base.target_carrier,
+        target_type_id: base.target_type_id,
+        target_has_domain: base.target_has_domain,
+        named_policy: base.named_policy,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: base.operand_carrier,
+        operand_type_id: base.operand_type_id,
+        operand_has_domain: false,
+        int_exact_convertible: true
+    });
+    assert_eq_u64(sem_dom.status, |c|::STATUS_VIOLATION);
+
+    let missing_ty: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: false,
+        target_carrier: base.target_carrier,
+        target_type_id: base.target_type_id,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_WRAPPING,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: base.operand_carrier,
+        operand_type_id: base.operand_type_id,
+        operand_has_domain: false,
+        int_exact_convertible: true
+    });
+    assert_eq_u64(missing_ty.status, |c|::STATUS_FOREIGN_IDENTITY);
+
+    let qual_op: |c|::CarrierCastPlan = |c|::plan_carrier_cast(|c|::CarrierCastInput {
+        has_semantic_domain: false,
+        target_valid: true,
+        target_carrier: |c|::CARRIER_INT_FIXED,
+        target_type_id: 11u64,
+        target_has_domain: false,
+        named_policy: |c|::POLICY_NONE,
+        is_math_quotient: false,
+        is_exec_quotient: false,
+        quotient_carrier_id: 0u64,
+        has_result_type: false,
+        result_matches_target: true,
+        operand_carrier: |c|::CARRIER_INT_FIXED,
+        operand_type_id: 10u64,
+        operand_has_domain: true,
+        int_exact_convertible: true
+    });
+    assert_eq_u64(qual_op.status, |c|::STATUS_VIOLATION);
+}
+
+public machine test_domain_issuance_removal_and_establishment()
+    satisfies Stage05TypingConversionsTests::run
+    crashes? Trap
+{
+    let routes: [|c|::IssuanceRoute; 2] = [
+        |c|::IssuanceRoute {
+            kind: |c|::ROUTE_EXACT_MACHINE,
+            origin_or_req: 42u64,
+            declares_req: false,
+            matches_supplied_or_witness: false
+        },
+        |c|::IssuanceRoute {
+            kind: |c|::ROUTE_CHECKED_REQ,
+            origin_or_req: 99u64,
+            declares_req: false,
+            matches_supplied_or_witness: false
+        }
+    ];
+
+    // Authorized machine matches exact route and skips boundary-route scan.
+    let ok_issue: |c|::IssuanceOutcome = |c|::check_domain_issuance(|c|::ISSUANCE_ONLY_ROUTES, 42u64, 42u64, @routes[..]);
+    assert_eq_u64(ok_issue.status, |c|::STATUS_OK);
+    assert_true(ok_issue.routed);
+    assert_true(ok_issue.skipped_exact_scan);
+
+    // Unauthorized machine scans routes and discovers exact_routes_only == true.
+    let bad_issue: |c|::IssuanceOutcome = |c|::check_domain_issuance(|c|::ISSUANCE_ONLY_ROUTES, 77u64, 77u64, @routes[..]);
+    assert_eq_u64(bad_issue.status, |c|::STATUS_VIOLATION);
+    assert_true(!bad_issue.routed);
+    assert_true(bad_issue.exact_routes_only);
+    assert_true(!bad_issue.skipped_exact_scan);
+
+    // Domain removal: exclusive view requires issuance; access retention/cleanup always refuse.
+    assert_eq_u64(
+        |c|::check_domain_removal(
+            |c|::DomainRemovalInput {
+                requires_access_retention: false,
+                has_cleanup_selection: false,
+                is_exclusive_view: true,
+                issuance_kind: |c|::ISSUANCE_ONLY_ROUTES,
+                machine_symbol: 42u64,
+                template_symbol: 42u64
+            },
+            @routes[..]
+        ),
+        |c|::STATUS_OK
+    );
+    assert_eq_u64(
+        |c|::check_domain_removal(
+            |c|::DomainRemovalInput {
+                requires_access_retention: false,
+                has_cleanup_selection: false,
+                is_exclusive_view: true,
+                issuance_kind: |c|::ISSUANCE_ONLY_ROUTES,
+                machine_symbol: 77u64,
+                template_symbol: 77u64
+            },
+            @routes[..]
+        ),
+        |c|::STATUS_VIOLATION
+    );
+    assert_eq_u64(
+        |c|::check_domain_removal(
+            |c|::DomainRemovalInput {
+                requires_access_retention: true,
+                has_cleanup_selection: false,
+                is_exclusive_view: false,
+                issuance_kind: |c|::ISSUANCE_UNRESTRICTED,
+                machine_symbol: 42u64,
+                template_symbol: 42u64
+            },
+            @routes[..]
+        ),
+        |c|::STATUS_VIOLATION
+    );
+
+    // Establish domains: empty fast path skips theory scan; rigid + predicate refuses.
+    let theories: [|c|::DomainTheoryMeta; 1] = [|c|::DomainTheoryMeta { has_predicates: true }];
+    let empty_est: |c|::EstablishOutcome = |c|::plan_establish_domains(|c|::CARRIER_INT_FIXED, @theories[0u64..0u64]);
+    assert_eq_u64(empty_est.status, |c|::STATUS_OK);
+    assert_eq_u64(empty_est.mode, |c|::ESTABLISH_REQUALIFY);
+    assert_true(empty_est.skipped_theory_scan);
+
+    let pred_est: |c|::EstablishOutcome = |c|::plan_establish_domains(|c|::CARRIER_INT_FIXED, @theories[..]);
+    assert_eq_u64(pred_est.status, |c|::STATUS_OK);
+    assert_eq_u64(pred_est.mode, |c|::ESTABLISH_WITH_CLAUSES);
+
+    let rigid_est: |c|::EstablishOutcome = |c|::plan_establish_domains(|c|::CARRIER_RIGID, @theories[..]);
+    assert_eq_u64(rigid_est.status, |c|::STATUS_VIOLATION);
+}
+
+public machine test_scalar_applications_and_subject_constant_checks()
+    satisfies Stage05TypingConversionsTests::run
+    crashes? Trap
+{
+    let zero_app: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
+        kind: 0u64,
+        subject_or_entry: 0u64,
+        measurement: 0u64,
+        scalar_type_id: 0u64
+    };
+    mutable apps: [|cv|::ScalarApplicationRow; 4] = [zero_app, zero_app, zero_app, zero_app];
+    let eval_row: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
+        kind: |cv|::APP_EVALUATION,
+        subject_or_entry: 12u64,
+        measurement: 0u64,
+        scalar_type_id: 3u64
+    };
+    let r1: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], 0u64, eval_row);
+    assert_eq_u64(r1.status, |cv|::STATUS_OK);
+    assert_eq_u64(r1.app_id, 1u64);
+    assert_eq_u64(r1.new_count, 1u64);
+    // Duplicate registration returns the same 1-based ID without growing count.
+    let r2: |cv|::RegisterAppResult = |cv|::register_scalar_application(@mutable apps[..], r1.new_count, eval_row);
+    assert_eq_u64(r2.status, |cv|::STATUS_OK);
+    assert_eq_u64(r2.app_id, 1u64);
+    assert_eq_u64(r2.new_count, 1u64);
+    assert_eq_u64(|cv|::lookup_scalar_application_type(@apps[..], r2.new_count, 1u64), 3u64);
+
+    let ok_entry: |cv|::ConstantEntryMeta = |cv|::ConstantEntryMeta {
+        entry_handle_valid: true,
+        symbol_valid: true,
+        generated_from: 5u64,
+        const_symbol: 5u64,
+        actual_matches_retained: true,
+        unique_entry_state: true,
+        single_value_transition: true,
+        return_type_matches: true,
+        state_params_empty: true,
+        target_expr_matches: true
+    };
+    let valid_const: |cv|::SubjectConstantInput = |cv|::SubjectConstantInput {
+        is_named_record_const: false,
+        eval_entry_valid: false,
+        eval_expr_valid: false,
+        pending_target_observation: false,
+        materialized_eq_authored: true,
+        named_encoding_matches: true,
+        carrier_is_rigid: false,
+        multiplicity_unrestricted: true,
+        carrier_is_plain_scalar: true,
+        is_bound_callable: false,
+        eval_kind: |cv|::EVAL_ENCODED,
+        materialized_valid: true,
+        materialized_carrier_matches: true,
+        constant_agrees: true,
+        selects_callable: false,
+        canonical_callable_matches: true
+    };
+    assert_eq_u64(|cv|::check_subject_constant(valid_const, ok_entry), |cv|::STATUS_OK);
+
+    // Rigid type parameter -> Violation.
+    let rigid_const: |cv|::SubjectConstantInput = |cv|::SubjectConstantInput {
+        is_named_record_const: false,
+        eval_entry_valid: false,
+        eval_expr_valid: false,
+        pending_target_observation: false,
+        materialized_eq_authored: true,
+        named_encoding_matches: true,
+        carrier_is_rigid: true,
+        multiplicity_unrestricted: true,
+        carrier_is_plain_scalar: false,
+        is_bound_callable: false,
+        eval_kind: |cv|::EVAL_NONE,
+        materialized_valid: false,
+        materialized_carrier_matches: false,
+        constant_agrees: false,
+        selects_callable: false,
+        canonical_callable_matches: false
+    };
+    assert_eq_u64(|cv|::check_subject_constant(rigid_const, ok_entry), |cv|::STATUS_VIOLATION);
+
+    // Undetermined NaN -> Unsupported.
+    let nan_const: |cv|::SubjectConstantInput = |cv|::SubjectConstantInput {
+        is_named_record_const: false,
+        eval_entry_valid: false,
+        eval_expr_valid: false,
+        pending_target_observation: false,
+        materialized_eq_authored: true,
+        named_encoding_matches: true,
+        carrier_is_rigid: false,
+        multiplicity_unrestricted: true,
+        carrier_is_plain_scalar: true,
+        is_bound_callable: false,
+        eval_kind: |cv|::EVAL_UNDETERMINED_NAN,
+        materialized_valid: true,
+        materialized_carrier_matches: true,
+        constant_agrees: true,
+        selects_callable: false,
+        canonical_callable_matches: true
+    };
+    assert_eq_u64(|cv|::check_subject_constant(nan_const, ok_entry), |cv|::STATUS_UNSUPPORTED);
+
+    // Corrupt handoff (mismatched encoding) -> ForeignIdentity.
+    let corrupt_const: |cv|::SubjectConstantInput = |cv|::SubjectConstantInput {
+        is_named_record_const: false,
+        eval_entry_valid: false,
+        eval_expr_valid: false,
+        pending_target_observation: false,
+        materialized_eq_authored: true,
+        named_encoding_matches: true,
+        carrier_is_rigid: false,
+        multiplicity_unrestricted: true,
+        carrier_is_plain_scalar: true,
+        is_bound_callable: false,
+        eval_kind: |cv|::EVAL_CORRUPT,
+        materialized_valid: true,
+        materialized_carrier_matches: true,
+        constant_agrees: true,
+        selects_callable: false,
+        canonical_callable_matches: true
+    };
+    assert_eq_u64(|cv|::check_subject_constant(corrupt_const, ok_entry), |cv|::STATUS_FOREIGN_IDENTITY);
+
+    // Qualified deferred scalar constant -> Unsupported.
+    let deferred_qual: |cv|::SubjectConstantInput = |cv|::SubjectConstantInput {
+        is_named_record_const: false,
+        eval_entry_valid: true,
+        eval_expr_valid: true,
+        pending_target_observation: true,
+        materialized_eq_authored: false,
+        named_encoding_matches: false,
+        carrier_is_rigid: false,
+        multiplicity_unrestricted: true,
+        carrier_is_plain_scalar: false,
+        is_bound_callable: false,
+        eval_kind: |cv|::EVAL_NONE,
+        materialized_valid: false,
+        materialized_carrier_matches: false,
+        constant_agrees: false,
+        selects_callable: false,
+        canonical_callable_matches: false
+    };
+    assert_eq_u64(|cv|::check_subject_constant(deferred_qual, ok_entry), |cv|::STATUS_UNSUPPORTED);
+}
+
+public machine test_selects_callable_and_leaf_agreement()
+    satisfies Stage05TypingConversionsTests::run
+    crashes? Trap
+{
+    // Scalar root fast path -> false.
+    let scalar_only: [|cv|::ConstNodeRow; 1] = [|cv|::ConstNodeRow { kind: |cv|::CONST_INTEGER, child_start: 0u64, child_len: 0u64 }];
+    mutable flags1: [bool; 1] = [false];
+    assert_true(!|cv|::selects_callable_arena(@scalar_only[..], @mutable flags1[..]));
+
+    // Nested Record([Integer, StaticCallable]) -> true.
+    let nested: [|cv|::ConstNodeRow; 3] = [
+        |cv|::ConstNodeRow {
+            kind: |cv|::CONST_INTEGER,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |cv|::ConstNodeRow {
+            kind: |cv|::CONST_STATIC_CALLABLE,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |cv|::ConstNodeRow { kind: |cv|::CONST_RECORD, child_start: 0u64, child_len: 2u64 }
+    ];
+    mutable flags3: [bool; 3] = [false, false, false];
+    assert_true(|cv|::selects_callable_arena(@nested[..], @mutable flags3[..]));
+
+    // Leaf agreement: plain leaf with 0 unwraps passes; record with requires lacking initializer -> ForeignIdentity.
+    assert_eq_u64(
+        |cv|::check_constant_leaf_agrees(|cv|::LeafAgreementInput {
+            qual_is_none: true,
+            unwrap_steps: 0u64,
+            decoded_kind: |cv|::CONST_BOOLEAN,
+            expr_kind: |cv|::CONST_BOOLEAN,
+            type_matches: true,
+            payload_bits_match: true,
+            data_has_requires: false,
+            has_initializer_machine: false
+        }),
+        |cv|::STATUS_OK
+    );
+    assert_eq_u64(
+        |cv|::check_constant_leaf_agrees(|cv|::LeafAgreementInput {
+            qual_is_none: true,
+            unwrap_steps: 0u64,
+            decoded_kind: |cv|::CONST_RECORD,
+            expr_kind: |cv|::CONST_RECORD,
+            type_matches: true,
+            payload_bits_match: true,
+            data_has_requires: true,
+            has_initializer_machine: false
+        }),
+        |cv|::STATUS_FOREIGN_IDENTITY
+    );
+    assert_eq_u64(
+        |cv|::check_constant_leaf_agrees(|cv|::LeafAgreementInput {
+            qual_is_none: false,
+            unwrap_steps: 0u64,
+            decoded_kind: |cv|::CONST_INTEGER,
+            expr_kind: |cv|::CONST_INTEGER,
+            type_matches: true,
+            payload_bits_match: true,
+            data_has_requires: false,
+            has_initializer_machine: false
+        }),
+        |cv|::STATUS_VIOLATION
+    );
+}

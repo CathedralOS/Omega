@@ -1,0 +1,443 @@
+// Stage 05 scalar carrier casts, domain removal, issuance routing, and domain establishment.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/casts.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const POLICY_NONE: u64 = 0u64;
+public const POLICY_WRAPPING: u64 = 1u64;
+public const POLICY_SATURATING: u64 = 2u64;
+public const POLICY_TRAPPING: u64 = 3u64;
+
+public const CARRIER_INT_FIXED: u64 = 0u64;
+public const CARRIER_INT_UNBOUNDED: u64 = 1u64;
+public const CARRIER_INT_ADDRESS: u64 = 2u64;
+public const CARRIER_BOOL: u64 = 3u64;
+public const CARRIER_F32: u64 = 4u64;
+public const CARRIER_F64: u64 = 5u64;
+public const CARRIER_RECORD: u64 = 6u64;
+public const CARRIER_RIGID: u64 = 7u64;
+
+public const CONV_IDENTITY: u64 = 0u64;
+public const CONV_BOOL_TO_INT: u64 = 1u64;
+public const CONV_FLOAT_TO_FLOAT: u64 = 2u64;
+public const CONV_FLOAT_TO_INT: u64 = 3u64;
+public const CONV_INT_TO_FLOAT: u64 = 4u64;
+public const CONV_INT_EXACT: u64 = 5u64;
+public const CONV_QUOTIENT_PROJECT: u64 = 6u64;
+public const CONV_QUOTIENT_RECORD: u64 = 7u64;
+
+public const ISSUANCE_UNRESTRICTED: u64 = 0u64;
+public const ISSUANCE_ONLY_ROUTES: u64 = 1u64;
+public const ISSUANCE_PLANNED_POLICY: u64 = 2u64;
+
+public const ROUTE_EXACT_MACHINE: u64 = 0u64;
+public const ROUTE_CHECKED_REQ: u64 = 1u64;
+public const ROUTE_BOUNDARY_REQ: u64 = 2u64;
+
+public const ESTABLISH_REQUALIFY: u64 = 0u64;
+public const ESTABLISH_WITH_CLAUSES: u64 = 1u64;
+
+public data CarrierCastInput [copy] {
+    has_semantic_domain: bool;
+    target_valid: bool;
+    target_carrier: u64;
+    target_type_id: u64;
+    target_has_domain: bool;
+    named_policy: u64;
+    is_math_quotient: bool;
+    is_exec_quotient: bool;
+    quotient_carrier_id: u64;
+    has_result_type: bool;
+    result_matches_target: bool;
+    operand_carrier: u64;
+    operand_type_id: u64;
+    operand_has_domain: bool;
+    int_exact_convertible: bool;
+}
+
+public data CarrierCastPlan [copy] {
+    status: u64;
+    conversion: u64;
+    needs_establish: bool;
+    needs_requalify: bool;
+    skipped_quotient_lookup: bool;
+}
+
+public data IssuanceRoute [copy] {
+    kind: u64;
+    origin_or_req: u64;
+    declares_req: bool;
+    matches_supplied_or_witness: bool;
+}
+
+public data IssuanceOutcome [copy] {
+    status: u64;
+    routed: bool;
+    exact_routes_only: bool;
+    skipped_exact_scan: bool;
+}
+
+public data DomainRemovalInput [copy] {
+    requires_access_retention: bool;
+    has_cleanup_selection: bool;
+    is_exclusive_view: bool;
+    issuance_kind: u64;
+    machine_symbol: u64;
+    template_symbol: u64;
+}
+
+public data DomainTheoryMeta [copy] {
+    has_predicates: bool;
+}
+
+public data EstablishOutcome [copy] {
+    status: u64;
+    mode: u64;
+    skipped_theory_scan: bool;
+}
+
+public machine plan_carrier_cast(
+    input: CarrierCastInput
+) -> CarrierCastPlan {
+    match input.has_semantic_domain {
+        true ->
+            CarrierCastPlan {
+                status: STATUS_VIOLATION,
+                conversion: CONV_IDENTITY,
+                needs_establish: false,
+                needs_requalify: false,
+                skipped_quotient_lookup: true
+            },
+        false ->
+            match !input.target_valid {
+                true ->
+                    CarrierCastPlan {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        conversion: CONV_IDENTITY,
+                        needs_establish: false,
+                        needs_requalify: false,
+                        skipped_quotient_lookup: true
+                    },
+                false -> {
+                    let skip_quotient: bool = input.named_policy != POLICY_NONE;
+                    match !skip_quotient && (input.is_math_quotient || input.is_exec_quotient) {
+                        true ->
+                            match input.has_result_type && !input.result_matches_target {
+                                true ->
+                                    CarrierCastPlan {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        conversion: CONV_IDENTITY,
+                                        needs_establish: false,
+                                        needs_requalify: false,
+                                        skipped_quotient_lookup: false
+                                    },
+                                false ->
+                                    match input.operand_type_id != input.quotient_carrier_id {
+                                        true ->
+                                            CarrierCastPlan {
+                                                status: STATUS_VIOLATION,
+                                                conversion: CONV_IDENTITY,
+                                                needs_establish: false,
+                                                needs_requalify: false,
+                                                skipped_quotient_lookup: false
+                                            },
+                                        false ->
+                                            CarrierCastPlan {
+                                                status: STATUS_OK,
+                                                conversion: match input.is_math_quotient {
+                                                    true -> CONV_QUOTIENT_PROJECT,
+                                                    false -> CONV_QUOTIENT_RECORD
+                                                },
+                                                needs_establish: false,
+                                                needs_requalify: false,
+                                                skipped_quotient_lookup: false
+                                            }
+                                    }
+                            },
+                        false -> {
+                            let target_is_scalar: bool = input.target_carrier <= CARRIER_F64;
+                            let policy_valid: bool = input.named_policy == POLICY_NONE || (input.target_carrier == CARRIER_INT_FIXED && !input.target_has_domain);
+                            match !target_is_scalar || !policy_valid {
+                                true ->
+                                    CarrierCastPlan {
+                                        status: STATUS_VIOLATION,
+                                        conversion: CONV_IDENTITY,
+                                        needs_establish: false,
+                                        needs_requalify: false,
+                                        skipped_quotient_lookup: skip_quotient
+                                    },
+                                false ->
+                                    match input.has_result_type && !input.result_matches_target {
+                                        true ->
+                                            CarrierCastPlan {
+                                                status: STATUS_FOREIGN_IDENTITY,
+                                                conversion: CONV_IDENTITY,
+                                                needs_establish: false,
+                                                needs_requalify: false,
+                                                skipped_quotient_lookup: skip_quotient
+                                            },
+                                        false ->
+                                            match input.operand_carrier > CARRIER_F64 || input.operand_has_domain || input.target_has_domain {
+                                                true ->
+                                                    CarrierCastPlan {
+                                                        status: STATUS_VIOLATION,
+                                                        conversion: CONV_IDENTITY,
+                                                        needs_establish: false,
+                                                        needs_requalify: false,
+                                                        skipped_quotient_lookup: skip_quotient
+                                                    },
+                                                false -> {
+                                                    let needs_req: bool = input.named_policy != POLICY_NONE;
+                                                    match input.operand_type_id == input.target_type_id && input.operand_carrier == input.target_carrier {
+                                                        true ->
+                                                            CarrierCastPlan {
+                                                                status: STATUS_OK,
+                                                                conversion: CONV_IDENTITY,
+                                                                needs_establish: false,
+                                                                needs_requalify: needs_req,
+                                                                skipped_quotient_lookup: skip_quotient
+                                                            },
+                                                        false ->
+                                                            match input.operand_carrier == CARRIER_BOOL && (input.target_carrier == CARRIER_INT_FIXED
+                                                                    || input.target_carrier == CARRIER_INT_UNBOUNDED) {
+                                                                true ->
+                                                                    CarrierCastPlan {
+                                                                        status: STATUS_OK,
+                                                                        conversion: CONV_BOOL_TO_INT,
+                                                                        needs_establish: false,
+                                                                        needs_requalify: needs_req,
+                                                                        skipped_quotient_lookup: skip_quotient
+                                                                    },
+                                                                false ->
+                                                                    match (input.operand_carrier == CARRIER_F32 || input.operand_carrier == CARRIER_F64)
+                                                                            && (input.target_carrier == CARRIER_F32 || input.target_carrier == CARRIER_F64) {
+                                                                        true ->
+                                                                            CarrierCastPlan {
+                                                                                status: STATUS_OK,
+                                                                                conversion: CONV_FLOAT_TO_FLOAT,
+                                                                                needs_establish: !(input.operand_carrier == CARRIER_F32 && input.target_carrier == CARRIER_F64),
+                                                                                needs_requalify: needs_req,
+                                                                                skipped_quotient_lookup: skip_quotient
+                                                                            },
+                                                                        false ->
+                                                                            match (input.operand_carrier == CARRIER_F32 || input.operand_carrier == CARRIER_F64)
+                                                                                    && input.target_carrier == CARRIER_INT_FIXED {
+                                                                                true ->
+                                                                                    CarrierCastPlan {
+                                                                                        status: STATUS_OK,
+                                                                                        conversion: CONV_FLOAT_TO_INT,
+                                                                                        needs_establish: true,
+                                                                                        needs_requalify: needs_req,
+                                                                                        skipped_quotient_lookup: skip_quotient
+                                                                                    },
+                                                                                false ->
+                                                                                    match input.operand_carrier == CARRIER_INT_FIXED && (input.target_carrier == CARRIER_F32
+                                                                                            || input.target_carrier == CARRIER_F64) {
+                                                                                        true ->
+                                                                                            CarrierCastPlan {
+                                                                                                status: STATUS_OK,
+                                                                                                conversion: CONV_INT_TO_FLOAT,
+                                                                                                needs_establish: true,
+                                                                                                needs_requalify: needs_req,
+                                                                                                skipped_quotient_lookup: skip_quotient
+                                                                                            },
+                                                                                        false ->
+                                                                                            match input.operand_carrier <= CARRIER_INT_ADDRESS
+                                                                                                    && input.target_carrier <= CARRIER_INT_ADDRESS
+                                                                                                    && input.int_exact_convertible {
+                                                                                                true ->
+                                                                                                    CarrierCastPlan {
+                                                                                                        status: STATUS_OK,
+                                                                                                        conversion: CONV_INT_EXACT,
+                                                                                                        needs_establish: false,
+                                                                                                        needs_requalify: needs_req,
+                                                                                                        skipped_quotient_lookup: skip_quotient
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    CarrierCastPlan {
+                                                                                                        status: STATUS_VIOLATION,
+                                                                                                        conversion: CONV_IDENTITY,
+                                                                                                        needs_establish: false,
+                                                                                                        needs_requalify: false,
+                                                                                                        skipped_quotient_lookup: skip_quotient
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine is_issuance_route_loop(
+    machine_symbol: u64,
+    template_symbol: u64,
+    routes: @[IssuanceRoute],
+    pos: u64
+) -> bool
+    requires pos <= routes.length
+    terminates by routes.length - pos
+{
+    match pos >= routes.length {
+        true -> false,
+        false -> {
+            let r: IssuanceRoute = routes[pos];
+            let matched: bool = match r.kind == ROUTE_EXACT_MACHINE {
+                true -> r.origin_or_req == machine_symbol || r.origin_or_req == template_symbol,
+                false ->
+                    match r.kind == ROUTE_CHECKED_REQ {
+                        true -> r.declares_req,
+                        false -> r.declares_req || r.matches_supplied_or_witness
+                    }
+            };
+            match matched {
+                true -> true,
+                false -> is_issuance_route_loop(machine_symbol, template_symbol, routes, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine has_boundary_route_loop(
+    routes: @[IssuanceRoute],
+    pos: u64
+) -> bool
+    requires pos <= routes.length
+    terminates by routes.length - pos
+{
+    match pos >= routes.length {
+        true -> false,
+        false ->
+            match routes[pos].kind == ROUTE_BOUNDARY_REQ {
+                true -> true,
+                false -> has_boundary_route_loop(routes, pos + 1u64)
+            }
+    }
+}
+
+// Mirrors `Program::issue`. Fast path: skips the boundary-route scan completely
+// whenever `routed == true` (the common authorized path).
+public machine check_domain_issuance(
+    issuance_kind: u64,
+    machine_symbol: u64,
+    template_symbol: u64,
+    routes: @[IssuanceRoute]
+) -> IssuanceOutcome {
+    match issuance_kind == ISSUANCE_UNRESTRICTED {
+        true -> IssuanceOutcome {
+                status: STATUS_OK,
+                routed: true,
+                exact_routes_only: false,
+                skipped_exact_scan: true
+            },
+        false ->
+            match issuance_kind == ISSUANCE_PLANNED_POLICY {
+                true -> IssuanceOutcome {
+                        status: STATUS_VIOLATION,
+                        routed: false,
+                        exact_routes_only: false,
+                        skipped_exact_scan: true
+                    },
+                false -> {
+                    let routed: bool = is_issuance_route_loop(machine_symbol, template_symbol, routes, 0u64);
+                    match routed {
+                        true -> IssuanceOutcome {
+                                status: STATUS_OK,
+                                routed: true,
+                                exact_routes_only: false,
+                                skipped_exact_scan: true
+                            },
+                        false -> {
+                            let exact: bool = !has_boundary_route_loop(routes, 0u64);
+                            IssuanceOutcome {
+                                status: STATUS_VIOLATION,
+                                routed: false,
+                                exact_routes_only: exact,
+                                skipped_exact_scan: false
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine check_domain_removal(
+    input: DomainRemovalInput,
+    routes: @[IssuanceRoute]
+) -> u64 {
+    match input.requires_access_retention || input.has_cleanup_selection {
+        true -> STATUS_VIOLATION,
+        false ->
+            match input.is_exclusive_view {
+                false -> STATUS_OK,
+                true -> check_domain_issuance(input.issuance_kind, input.machine_symbol, input.template_symbol, routes).status
+            }
+    }
+}
+
+machine any_has_predicates_loop(
+    added: @[DomainTheoryMeta],
+    pos: u64
+) -> bool
+    requires pos <= added.length
+    terminates by added.length - pos
+{
+    match pos >= added.length {
+        true -> false,
+        false ->
+            match added[pos].has_predicates {
+                true -> true,
+                false -> any_has_predicates_loop(added, pos + 1u64)
+            }
+    }
+}
+
+// Mirrors `Program::establish_domains`. Fast path: empty `added` skips theory scans
+// and returns `ESTABLISH_REQUALIFY` immediately.
+public machine plan_establish_domains(
+    result_carrier: u64,
+    added: @[DomainTheoryMeta]
+) -> EstablishOutcome {
+    match added.length == 0u64 {
+        true -> EstablishOutcome {
+                status: STATUS_OK,
+                mode: ESTABLISH_REQUALIFY,
+                skipped_theory_scan: true
+            },
+        false -> {
+            let has_preds: bool = any_has_predicates_loop(added, 0u64);
+            match !has_preds {
+                true -> EstablishOutcome {
+                        status: STATUS_OK,
+                        mode: ESTABLISH_REQUALIFY,
+                        skipped_theory_scan: false
+                    },
+                false ->
+                    match result_carrier == CARRIER_RIGID {
+                        true -> EstablishOutcome {
+                                status: STATUS_VIOLATION,
+                                mode: ESTABLISH_REQUALIFY,
+                                skipped_theory_scan: false
+                            },
+                        false -> EstablishOutcome {
+                                status: STATUS_OK,
+                                mode: ESTABLISH_WITH_CLAUSES,
+                                skipped_theory_scan: false
+                            }
+                    }
+            }
+        }
+    }
+}
