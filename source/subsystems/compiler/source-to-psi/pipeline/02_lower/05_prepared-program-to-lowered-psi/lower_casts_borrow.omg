@@ -7664,7 +7664,11 @@ public machine capture_ensures_old_snaps(
                 let s_ed: u8 = ir.err_diag;
                 cts.count = rp - 1;
                 ir.erased_mode = |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION;
-                let res: |lcor|::ExprResult = |lcon|::lower_contract_arith(src, prog, cts, arg_i, base, |psi|::TY_NONE, subst_did, subst_ca, 0, ir);
+                let captured: |lcor|::ExprResult = |lidx|::capture_counted_input(src, prog, cts, arg_i, base, subst_did, subst_ca, ir);
+                let res: |lcor|::ExprResult = match captured.val_id > 0 {
+                    true -> captured,
+                    _ -> |lcon|::lower_contract_arith(src, prog, cts, arg_i, base, |psi|::TY_NONE, subst_did, subst_ca, 0, ir)
+                };
                 cts.count = lim;
                 ir.erased_mode = s_em;
                 match res.val_id > 0 && res.val_id < |psi|::MAX_VALS && res.next_tok == rp && ir.old_snap_count < 16 {
