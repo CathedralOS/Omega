@@ -518,3 +518,286 @@ public machine test_issued_source_request_and_build_activation()
     assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 200u64, 5u64, 99u64) == |asa|::ADM_ERR_STALE_RECORDED);
     assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 999u64, 0u64, 1u64) == |asa|::ADM_ERR_UNRECORDED_BUILD);
 }
+
+machine empty_projected_dependency(
+) -> |cv|::ProjectedCatalogDependency {
+    |cv|::ProjectedCatalogDependency {
+        observer_id: 0u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        custody_digest: 0u64
+    }
+}
+
+public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+{
+    let empty_projected: |cv|::ProjectedCatalogDependency = empty_projected_dependency();
+    let row_b: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 2u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 1u64,
+        ordinal: 0u64,
+        custody_digest: 200u64
+    };
+    let row_a: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 1u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 1u64,
+        ordinal: 0u64,
+        custody_digest: 100u64
+    };
+    let row_a_prepared: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 1u64,
+        has_preparation: true,
+        preparation_ordinal: 0u64,
+        purpose: 1u64,
+        ordinal: 0u64,
+        custody_digest: 150u64
+    };
+    let row_a_conflict: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
+        observer_id: 1u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        purpose: 1u64,
+        ordinal: 0u64,
+        custody_digest: 999u64
+    };
+
+    // Unsorted observations with an exact duplicate project into strictly sorted canonical order
+    let observations_ok: [|cv|::ProjectedCatalogDependency; 16] = [
+        row_b,
+        row_a_prepared,
+        row_a,
+        row_b,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected
+    ];
+    mutable projected_out: [|cv|::ProjectedCatalogDependency; 16] = [
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected
+    ];
+    let summary_ok: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations_ok, 4u64, 8u64, @mutable projected_out);
+    assert_true(summary_ok.status == |cv|::CAT_OK);
+    assert_true(summary_ok.projected_count == 3u64);
+    assert_true(projected_out[0u64].custody_digest == 100u64);
+    assert_true(projected_out[1u64].custody_digest == 150u64);
+    assert_true(projected_out[2u64].custody_digest == 200u64);
+
+    // Limit exceeded rejected before inserting third distinct coordinate
+    let summary_limit: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations_ok, 4u64, 2u64, @mutable projected_out);
+    assert_true(summary_limit.status == |cv|::CAT_ERR_REQ_LIMIT);
+
+    // Conflicting observation at an existing coordinate is rejected
+    let observations_conflict: [|cv|::ProjectedCatalogDependency; 16] = [
+        row_b,
+        row_a,
+        row_a_conflict,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected,
+        empty_projected
+    ];
+    let summary_conflict: |cv|::CatalogProjectionSummary = |cv|::project_catalog_dependencies(@observations_conflict, 3u64, 8u64, @mutable projected_out);
+    assert_true(summary_conflict.status == |cv|::CAT_ERR_OBSERVATION_DISAGREES);
+
+    // Unsorted sources exercise insertion-sort fallback + repeated workspace observer fast path
+    let empty_row: |cv|::CatalogDepRow = empty_dep();
+    let empty_source: |cv|::SourceCustodyEntry = empty_src();
+    let sources_unsorted_ok: [|cv|::SourceCustodyEntry; 32] = [
+        |cv|::SourceCustodyEntry {
+            key_id: 9u64,
+            lineage: 20u64,
+            resolution_id: 600u64,
+            is_member_nav: false,
+            nav_id: 0u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 1u64,
+            lineage: 10u64,
+            resolution_id: 500u64,
+            is_member_nav: true,
+            nav_id: 1u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 9u64,
+            lineage: 20u64,
+            resolution_id: 600u64,
+            is_member_nav: false,
+            nav_id: 0u64
+        },
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source
+    ];
+    let sources_unsorted_conflict: [|cv|::SourceCustodyEntry; 32] = [
+        |cv|::SourceCustodyEntry {
+            key_id: 9u64,
+            lineage: 20u64,
+            resolution_id: 600u64,
+            is_member_nav: false,
+            nav_id: 0u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 1u64,
+            lineage: 10u64,
+            resolution_id: 500u64,
+            is_member_nav: true,
+            nav_id: 1u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 9u64,
+            lineage: 20u64,
+            resolution_id: 601u64,
+            is_member_nav: false,
+            nav_id: 0u64
+        },
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source,
+        empty_source
+    ];
+    let repeated_workspace_deps: [|cv|::CatalogDepRow; 16] = [
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_WORKSPACE,
+            observer_id: 1u64,
+            observer_lineage: 10u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 500u64,
+            has_preparation: false,
+            prep_ordinal: 0u64,
+            prep_successor: 0u64,
+            purpose: 1u64,
+            ordinal: 0u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 0u64,
+            member_ledger_matches: false
+        },
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_WORKSPACE,
+            observer_id: 1u64,
+            observer_lineage: 10u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 500u64,
+            has_preparation: false,
+            prep_ordinal: 0u64,
+            prep_successor: 0u64,
+            purpose: 1u64,
+            ordinal: 1u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 0u64,
+            member_ledger_matches: false
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|cv|::validate_catalog_dependencies(@repeated_workspace_deps, 2u64, @sources_unsorted_ok, 3u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_OK);
+    assert_true(|cv|::validate_catalog_dependencies(@repeated_workspace_deps, 2u64, @sources_unsorted_conflict, 3u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_ERR_CUSTODY_CONFLICT);
+}
