@@ -1,0 +1,230 @@
+// Structural case-membership activation checks, actual-storage path stepping,
+// and projected host-atom overlap & admission rules.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_inputs/case_membership.rs`
+// and `source-rust/subsystems/interpreter/embedding/boundary_inputs/boundary_inputs.rs`.
+// Path segment kinds (`StructuralPathSegment`).
+public const SEGMENT_KIND_FIELD: u8 = 0u8;
+public const SEGMENT_KIND_CASE: u8 = 1u8;
+public const SEGMENT_KIND_FIXED_INDEX: u8 = 2u8;
+public const SEGMENT_KIND_REFERENT: u8 = 3u8;
+
+// Structural access kinds.
+public const ATOM_ACCESS_OWNED: u8 = 0u8;
+public const ATOM_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ATOM_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+// Case-projection status codes.
+public const CASE_PROJ_ACTIVE: u8 = 0u8;
+public const CASE_PROJ_INACTIVE: u8 = 1u8;
+public const CASE_PROJ_ERR_MISSING_DISCRIMINATOR: u8 = 2u8;
+public const CASE_PROJ_ERR_UNDECLARED_CASE: u8 = 3u8;
+
+// Actual-storage path validation status codes (`walk_actual_storage_path`).
+public const PATH_WALK_OK: u8 = 0u8;
+public const PATH_WALK_ERR_PREFIX_MISMATCH: u8 = 1u8;
+public const PATH_WALK_ERR_CONSECUTIVE_CASE: u8 = 2u8;
+public const PATH_WALK_ERR_DANGLING_CASE: u8 = 3u8;
+public const PATH_WALK_ERR_INDEX_OUT_OF_BOUNDS: u8 = 4u8;
+public const PATH_WALK_ERR_UNSUPPORTED_SEGMENT: u8 = 5u8;
+
+// Projected host-atom admission status codes (`bind_projected_host_atoms`).
+public const HOST_ATOM_OK: u8 = 0u8;
+public const HOST_ATOM_ERR_OWNED_PARAMETER: u8 = 1u8;
+public const HOST_ATOM_ERR_METADATA_MISMATCH: u8 = 2u8;
+public const HOST_ATOM_ERR_HOME_OVERLAP: u8 = 3u8;
+
+public data CaseDiscriminatorCheck [copy] {
+    expected_case_id: u32;
+    has_stored_case: bool;
+    stored_case_id: u32;
+    stored_case_is_declared: bool;
+}
+
+public data StoragePathStep [copy] {
+    segment_kind: u8;
+    fixed_index: u64;
+    declared_array_length: u64;
+}
+
+public data HostHomeRange [copy] {
+    opaque_identity: u64;
+    path_start: u64;
+    path_length: u64;
+}
+
+public data ProjectedHostAtomCheck [copy] {
+    parameter_access: u8;
+    atom_path_is_empty: bool;
+    structural_type_matches: bool;
+    qualifications_match: bool;
+    projected_qualifications_match: bool;
+    overlaps_owned_home: bool;
+    overlaps_existing_host_atom: bool;
+}
+
+// Mirrors `case_membership.rs::case_projection_with_checked_membership_is_active`:
+// every case discriminator along a projection must exist, be declared, and match
+// the requested case; absence or an undeclared stored tag is an error, not inactive.
+public machine evaluate_case_projection_discriminators(
+    discriminators: @[CaseDiscriminatorCheck]
+) -> u8
+    reaches none
+{
+    check_step(discriminators, 0u64)
+
+    machine check_step(
+        checks: @[CaseDiscriminatorCheck],
+        step_index: u64
+    ) -> u8
+        requires step_index <= checks.length
+        terminates by checks.length - step_index
+    {
+        transition step_index < checks.length {
+            false -> CASE_PROJ_ACTIVE,
+            true -> {
+                let entry: CaseDiscriminatorCheck = checks[step_index];
+                match !entry.has_stored_case {
+                    true -> CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
+                    false ->
+                        match !entry.stored_case_is_declared {
+                            true -> CASE_PROJ_ERR_UNDECLARED_CASE,
+                            false ->
+                                match entry.stored_case_id != entry.expected_case_id {
+                                    true -> CASE_PROJ_INACTIVE,
+                                    false -> check_step(checks, step_index + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `case_membership.rs::walk_actual_storage_path`: enforces identity and
+// prefix alignment, rejects consecutive or trailing Case segments, checks
+// FixedArray bounds, and refuses Referent segments in direct storage walks.
+public machine validate_actual_storage_path_steps(
+    root_opaque_identity: u64,
+    target_opaque_identity: u64,
+    target_starts_with_root: bool,
+    suffix_steps: @[StoragePathStep]
+) -> u8
+    reaches none
+{
+    match root_opaque_identity != target_opaque_identity || !target_starts_with_root {
+        true -> PATH_WALK_ERR_PREFIX_MISMATCH,
+        false -> walk_steps(suffix_steps, 0u64, false)
+    }
+
+    machine walk_steps(
+        steps: @[StoragePathStep],
+        step_index: u64,
+        has_pending_case: bool
+    ) -> u8
+        requires step_index <= steps.length
+        terminates by steps.length - step_index
+    {
+        transition step_index < steps.length {
+            false ->
+                match has_pending_case {
+                    true -> PATH_WALK_ERR_DANGLING_CASE,
+                    false -> PATH_WALK_OK
+                },
+            true -> {
+                let step: StoragePathStep = steps[step_index];
+                match step.segment_kind == SEGMENT_KIND_CASE {
+                    true ->
+                        match has_pending_case {
+                            true -> PATH_WALK_ERR_CONSECUTIVE_CASE,
+                            false -> walk_steps(steps, step_index + 1u64, true)
+                        },
+                    false ->
+                        match step.segment_kind == SEGMENT_KIND_FIELD {
+                            true -> walk_steps(steps, step_index + 1u64, false),
+                            false ->
+                                match step.segment_kind == SEGMENT_KIND_FIXED_INDEX {
+                                    true ->
+                                        match has_pending_case {
+                                            true -> PATH_WALK_ERR_CONSECUTIVE_CASE,
+                                            false ->
+                                                match step.fixed_index >= step.declared_array_length {
+                                                    true -> PATH_WALK_ERR_INDEX_OUT_OF_BOUNDS,
+                                                    false -> walk_steps(steps, step_index + 1u64, false)
+                                                }
+                                        },
+                                    false -> PATH_WALK_ERR_UNSUPPORTED_SEGMENT
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_inputs.rs::host_home_overlaps`: two homes overlap iff they
+// share the same opaque identity and one path is a prefix of the other.
+public machine host_homes_overlap(
+    path_segments: @[u32],
+    left_home: HostHomeRange,
+    right_home: HostHomeRange
+) -> bool
+    requires left_home.path_start <= path_segments.length
+        && left_home.path_length <= path_segments.length - left_home.path_start
+        && right_home.path_start <= path_segments.length
+        && right_home.path_length <= path_segments.length - right_home.path_start
+    reaches none
+{
+    match left_home.opaque_identity != right_home.opaque_identity {
+        true -> false,
+        false -> {
+            let left_slice: @[u32] = @path_segments[left_home.path_start..left_home.path_start + left_home.path_length];
+            let right_slice: @[u32] = @path_segments[right_home.path_start..right_home.path_start + right_home.path_length];
+            let common_length: u64 = match left_slice.length <= right_slice.length {
+                true -> left_slice.length,
+                false -> right_slice.length
+            };
+            prefix_matches(left_slice, right_slice, 0u64, common_length)
+        }
+    }
+
+    machine prefix_matches(
+        left: @[u32],
+        right: @[u32],
+        segment_index: u64,
+        compare_length: u64
+    ) -> bool
+        requires compare_length <= left.length && compare_length <= right.length && segment_index <= compare_length
+        terminates by compare_length - segment_index
+    {
+        transition segment_index < compare_length {
+            false -> true,
+            true ->
+                match left[segment_index] != right[segment_index] {
+                    true -> false,
+                    false -> prefix_matches(left, right, segment_index + 1u64, compare_length)
+                }
+        }
+    }
+}
+
+// Mirrors `boundary_inputs.rs::bind_projected_host_atoms` per-atom admission checks.
+public machine validate_projected_host_atom_binding(
+    check: ProjectedHostAtomCheck
+) -> u8
+    reaches none
+{
+    match check.parameter_access == ATOM_ACCESS_OWNED {
+        true -> HOST_ATOM_ERR_OWNED_PARAMETER,
+        false -> {
+            let metadata_matches: bool = check.atom_path_is_empty && check.structural_type_matches && check.qualifications_match && check.projected_qualifications_match;
+            match !metadata_matches {
+                true -> HOST_ATOM_ERR_METADATA_MISMATCH,
+                false ->
+                    match check.overlaps_owned_home || check.overlaps_existing_host_atom {
+                        true -> HOST_ATOM_ERR_HOME_OVERLAP,
+                        false -> HOST_ATOM_OK
+                    }
+            }
+        }
+    }
+}

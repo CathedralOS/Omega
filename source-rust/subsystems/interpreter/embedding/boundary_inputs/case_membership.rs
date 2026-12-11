@@ -109,13 +109,18 @@ impl TerminalExecution<'_> {
         root: &TerminalStructuralValue,
         catalogue: &[terminal_psi::StructuralResultClaimBinding],
     ) -> Result<Vec<terminal_psi::StructuralResultClaimBinding>, TerminalInterpretError> {
+        if catalogue.is_empty() {
+            return Ok(Vec::new());
+        }
+        let structural_types = self.structural_types();
+        let active_cases = self.array_initialization.cases(&self.structural_cases);
         catalogue
             .iter()
             .filter_map(|binding| {
                 match case_projection_in_value_is_active(
-                    &self.structural_types(),
+                    &structural_types,
                     root,
-                    &self.array_initialization.cases(&self.structural_cases),
+                    &active_cases,
                     &binding.path,
                 ) {
                     Ok(true) => Some(Ok(binding.clone())),
@@ -133,6 +138,8 @@ impl TerminalExecution<'_> {
         &self,
         target: &StructuralRuntimePlace,
     ) -> Result<Option<&TerminalStructuralValue>, TerminalInterpretError> {
+        let structural_types = self.structural_types();
+        let active_cases = self.array_initialization.cases(&self.structural_cases);
         let mut pending = self
             .live_structural_values()
             .chain(
@@ -141,16 +148,21 @@ impl TerminalExecution<'_> {
                     .map(|(_, _, value)| value),
             )
             .collect::<Vec<_>>();
-        let mut visited = Vec::new();
-        let mut traversed = Vec::new();
+        let mut visited: Vec<(StructuralRuntimePlace, StructuralTypeId)> = Vec::new();
+        let mut traversed: Vec<(StructuralRuntimePlace, StructuralTypeId)> = Vec::new();
         let mut selected: Option<&TerminalStructuralValue> = None;
         let mut actual = None;
         while let Some(owner) = pending.pop() {
             let root = StructuralRuntimePlace::from(owner);
-            let visit_key = (root.clone(), owner.structural_type);
-            match visited.binary_search(&visit_key) {
+            match visited.binary_search_by(|(existing_root, existing_type)| {
+                existing_root
+                    .cmp(&root)
+                    .then_with(|| existing_type.cmp(&owner.structural_type))
+            }) {
                 Ok(_) => continue,
-                Err(index) => visited.insert(index, visit_key),
+                Err(insert_index) => {
+                    visited.insert(insert_index, (root.clone(), owner.structural_type))
+                }
             }
             for (carrier, reference) in
                 crate::storage::structural_storage::cells(&self.reference_referents, &root)
@@ -163,9 +175,9 @@ impl TerminalExecution<'_> {
                 // Retained rows can belong to an inactive case. The
                 // current typed projection, not a cached row, owns reachability.
                 if !case_projection_in_value_is_active(
-                    &self.structural_types(),
+                    &structural_types,
                     owner,
-                    &self.array_initialization.cases(&self.structural_cases),
+                    &active_cases,
                     &path,
                 )? {
                     continue;
@@ -187,10 +199,15 @@ impl TerminalExecution<'_> {
                 else {
                     continue;
                 };
-                let edge_key = (carrier.clone(), carrier_type);
-                match traversed.binary_search(&edge_key) {
+                match traversed.binary_search_by(|(existing_carrier, existing_type)| {
+                    existing_carrier
+                        .cmp(carrier)
+                        .then_with(|| existing_type.cmp(&carrier_type))
+                }) {
                     Ok(_) => continue,
-                    Err(index) => traversed.insert(index, edge_key),
+                    Err(insert_index) => {
+                        traversed.insert(insert_index, (carrier.clone(), carrier_type));
+                    }
                 }
                 let candidate = &reference.view;
                 if candidate.opaque_identity == target.opaque_identity
@@ -299,7 +316,7 @@ impl TerminalExecution<'_> {
         target: &StructuralRuntimePlace,
     ) -> Result<(StructuralTypeId, Vec<CanonicalStructuralPathSegment>), TerminalInterpretError>
     {
-        let mut path = Vec::new();
+        let mut path = Vec::with_capacity(target.path.len().saturating_sub(root.path.len()));
         let selected = self.walk_actual_storage_path(root, target, |segment| path.push(segment))?;
         Ok((selected, path))
     }
@@ -553,6 +570,9 @@ pub(crate) fn active_projected_qualifications(
     cases: &impl CaseSelections,
     rows: &[terminal_psi::StructuralPathQualification],
 ) -> Result<Vec<terminal_psi::StructuralPathQualification>, TerminalInterpretError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut active = Vec::new();
     for row in rows {
         if case_projection_in_value_is_active(types, root, cases, &row.path)? {

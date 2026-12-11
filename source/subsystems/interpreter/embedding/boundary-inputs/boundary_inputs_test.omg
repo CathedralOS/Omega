@@ -2,6 +2,7 @@ use access_views_and_initialization.omg as avi;
 use scalar_fields_and_borrowed_completion.omg as sfbc;
 use byte_views_and_structural_buffers.omg as bvsb;
 use reference_outputs_and_storage_buffers.omg as rosb;
+use case_membership_and_host_atoms.omg as cmha;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -465,4 +466,107 @@ public machine test_reference_output_staging_and_storage_buffer_selection()
     require_true(|rosb|::validate_address_only_reference_write(true, true, 7u32, true, 8u32) == |rosb|::REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED);
     require_true(|rosb|::validate_address_only_reference_write(true, false, 0u32, false, 0u32) == |rosb|::REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED);
     require_true(|rosb|::validate_address_only_reference_write(false, false, 0u32, false, 0u32) == |rosb|::REF_STAGE_OK);
+}
+
+public machine test_case_membership_projections_and_host_atom_overlap()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Case discriminator evaluation (active, inactive, missing, undeclared).
+    let active_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u32,
+            has_stored_case: true,
+            stored_case_id: 1u32,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 3u32,
+            has_stored_case: true,
+            stored_case_id: 3u32,
+            stored_case_is_declared: true
+        }
+    ];
+    require_true(|cmha|::evaluate_case_projection_discriminators(@active_checks[..]) == |cmha|::CASE_PROJ_ACTIVE);
+
+    let inactive_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u32,
+            has_stored_case: true,
+            stored_case_id: 2u32,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 3u32,
+            has_stored_case: false,
+            stored_case_id: 0u32,
+            stored_case_is_declared: false
+        }
+    ];
+    require_true(|cmha|::evaluate_case_projection_discriminators(@inactive_checks[..]) == |cmha|::CASE_PROJ_INACTIVE);
+
+    let missing_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u32, has_stored_case: false, stored_case_id: 0u32, stored_case_is_declared: false }];
+    require_true(|cmha|::evaluate_case_projection_discriminators(@missing_checks[..]) == |cmha|::CASE_PROJ_ERR_MISSING_DISCRIMINATOR);
+
+    let undeclared_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u32, has_stored_case: true, stored_case_id: 9u32, stored_case_is_declared: false }];
+    require_true(|cmha|::evaluate_case_projection_discriminators(@undeclared_checks[..]) == |cmha|::CASE_PROJ_ERR_UNDECLARED_CASE);
+
+    // 2. Actual storage path stepping.
+    let valid_steps: [|cmha|::StoragePathStep; 3] = [
+        |cmha|::StoragePathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_CASE,
+            fixed_index: 0u64,
+            declared_array_length: 0u64
+        },
+        |cmha|::StoragePathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_FIELD,
+            fixed_index: 0u64,
+            declared_array_length: 0u64
+        },
+        |cmha|::StoragePathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_FIXED_INDEX,
+            fixed_index: 2u64,
+            declared_array_length: 4u64
+        }
+    ];
+    require_true(|cmha|::validate_actual_storage_path_steps(7u64, 7u64, true, @valid_steps[..]) == |cmha|::PATH_WALK_OK);
+    require_true(|cmha|::validate_actual_storage_path_steps(7u64, 8u64, true, @valid_steps[..]) == |cmha|::PATH_WALK_ERR_PREFIX_MISMATCH);
+
+    let dangling_case: [|cmha|::StoragePathStep; 1] = [|cmha|::StoragePathStep { segment_kind: |cmha|::SEGMENT_KIND_CASE, fixed_index: 0u64, declared_array_length: 0u64 }];
+    require_true(|cmha|::validate_actual_storage_path_steps(7u64, 7u64, true, @dangling_case[..]) == |cmha|::PATH_WALK_ERR_DANGLING_CASE);
+
+    let oob_index: [|cmha|::StoragePathStep; 1] = [|cmha|::StoragePathStep { segment_kind: |cmha|::SEGMENT_KIND_FIXED_INDEX, fixed_index: 4u64, declared_array_length: 4u64 }];
+    require_true(|cmha|::validate_actual_storage_path_steps(7u64, 7u64, true, @oob_index[..]) == |cmha|::PATH_WALK_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // 3. Host-home prefix overlap & projected host-atom admission.
+    // Segments: [10, 20] at 0..2, [10] at 2..3, [10, 30] at 3..5.
+    let segs: [u32; 5] = [10u32, 20u32, 10u32, 10u32, 30u32];
+    let child_a: |cmha|::HostHomeRange = |cmha|::HostHomeRange { opaque_identity: 5u64, path_start: 0u64, path_length: 2u64 };
+    let parent: |cmha|::HostHomeRange = |cmha|::HostHomeRange { opaque_identity: 5u64, path_start: 2u64, path_length: 1u64 };
+    let sibling_b: |cmha|::HostHomeRange = |cmha|::HostHomeRange { opaque_identity: 5u64, path_start: 3u64, path_length: 2u64 };
+    require_true(|cmha|::host_homes_overlap(@segs[..], child_a, parent));
+    require_true(!|cmha|::host_homes_overlap(@segs[..], child_a, sibling_b));
+
+    let valid_atom: |cmha|::ProjectedHostAtomCheck = |cmha|::ProjectedHostAtomCheck {
+        parameter_access: |cmha|::ATOM_ACCESS_SHARED_BORROW,
+        atom_path_is_empty: true,
+        structural_type_matches: true,
+        qualifications_match: true,
+        projected_qualifications_match: true,
+        overlaps_owned_home: false,
+        overlaps_existing_host_atom: false
+    };
+    require_true(|cmha|::validate_projected_host_atom_binding(valid_atom) == |cmha|::HOST_ATOM_OK);
+
+    let overlapping_atom: |cmha|::ProjectedHostAtomCheck = |cmha|::ProjectedHostAtomCheck {
+        parameter_access: |cmha|::ATOM_ACCESS_SHARED_BORROW,
+        atom_path_is_empty: true,
+        structural_type_matches: true,
+        qualifications_match: true,
+        projected_qualifications_match: true,
+        overlaps_owned_home: true,
+        overlaps_existing_host_atom: false
+    };
+    require_true(|cmha|::validate_projected_host_atom_binding(overlapping_atom) == |cmha|::HOST_ATOM_ERR_HOME_OVERLAP);
 }
