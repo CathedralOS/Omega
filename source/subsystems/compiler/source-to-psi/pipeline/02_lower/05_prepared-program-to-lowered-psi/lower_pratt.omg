@@ -5480,7 +5480,7 @@ public machine lower_simple_atom(
             ir,
             |psi|::Place {
                 kind: |psi|::PLACE_LOCAL,
-                mutable_flag: 0,
+                mutable_flag: 1,
                 copy_kind: |arena|::COPY_COPY,
                 lifetime_origin: 0,
                 type_id: reference.type_id,
@@ -5551,7 +5551,7 @@ public machine lower_simple_atom(
                     ir,
                     |psi|::Place {
                         kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 0,
+                        mutable_flag: 1,
                         copy_kind: |arena|::COPY_COPY,
                         lifetime_origin: 0,
                         type_id: c_res.type_id,
