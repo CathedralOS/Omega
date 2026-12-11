@@ -651,9 +651,9 @@ impl Denotation {
         };
         let (core, _, mul_laws) = self.ensure_integer_mul_laws()?;
         let int = self.constant(core.int);
-        let a = self.fixed_scalar_term(left)?;
-        let b = self.fixed_scalar_term(right)?;
-        let prod = self.binary_terms(BinaryOp::Mul, a, b)?;
+        let dividend_term = self.fixed_scalar_term(left)?;
+        let divisor_term = self.fixed_scalar_term(right)?;
+        let prod = self.binary_terms(BinaryOp::Mul, dividend_term, divisor_term)?;
         let corners = [
             (&left_lo, left_lo_t, &right_lo, right_lo_t),
             (&left_lo, left_lo_t, &right_hi, right_hi_t),
@@ -723,8 +723,8 @@ impl Denotation {
             let min_le_prod = self.arena.apply_arguments(
                 lo_head,
                 &[
-                    a,
-                    b,
+                    dividend_term,
+                    divisor_term,
                     left_lo_t,
                     left_hi_t,
                     right_lo_t,
@@ -743,8 +743,8 @@ impl Denotation {
             let prod_le_max = self.arena.apply_arguments(
                 hi_head,
                 &[
-                    a,
-                    b,
+                    dividend_term,
+                    divisor_term,
                     left_lo_t,
                     left_hi_t,
                     right_lo_t,
@@ -864,8 +864,8 @@ impl Denotation {
         let raw_ev = self.arena.apply_arguments(
             head,
             &[
-                a,
-                b,
+                dividend_term,
+                divisor_term,
                 left_lo_t,
                 left_hi_t,
                 right_lo_t,

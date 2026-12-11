@@ -913,9 +913,9 @@ impl Denotation {
         };
         let (core, _, _, _, div_laws) = self.integer_div_laws()?;
         let zero = self.constant(core.int_zero);
-        let a = self.fixed_scalar_term(dividend)?;
-        let b = self.fixed_scalar_term(divisor)?;
-        let zero_lt_b = if divisor_strict {
+        let dividend_term = self.fixed_scalar_term(dividend)?;
+        let divisor_term = self.fixed_scalar_term(divisor)?;
+        let positive_divisor_evidence = if divisor_strict {
             if lv.is_zero() {
                 divisor_ev
             } else {
@@ -923,17 +923,20 @@ impl Denotation {
                 let Some(z_le_l) = self.big_le_numeral(&BigInt::zero(), &lv)? else {
                     return Ok(None);
                 };
-                self.ord_trans(false, true, zero, lt, b, z_le_l, divisor_ev)?
+                self.ord_trans(false, true, zero, lt, divisor_term, z_le_l, divisor_ev)?
             }
         } else {
             let lt = self.fixed_scalar_term(lower)?;
             let Some(z_lt_l) = self.big_lt_numeral(&BigInt::zero(), &lv)? else {
                 return Ok(None);
             };
-            self.ord_trans(true, false, zero, lt, b, z_lt_l, divisor_ev)?
+            self.ord_trans(true, false, zero, lt, divisor_term, z_lt_l, divisor_ev)?
         };
-        let rem_lt_b_fn = self.constant(div_laws.int_rem_lt_pos);
-        let raw = self.arena.apply_arguments(rem_lt_b_fn, &[a, b, zero_lt_b]);
+        let remainder_lt_divisor_function = self.constant(div_laws.int_rem_lt_pos);
+        let remainder_bound_evidence = self.arena.apply_arguments(
+            remainder_lt_divisor_function,
+            &[dividend_term, divisor_term, positive_divisor_evidence],
+        );
         if let Some((def_prop, def_ev, expr)) = def_info {
             let rem_t = self.fixed_scalar_term(expr)?;
             let target_t = self.fixed_scalar_term(&witness.target)?;
@@ -946,12 +949,12 @@ impl Denotation {
                 true,
                 rem_t,
                 target_t,
-                b,
+                divisor_term,
                 rem_eq_target,
-                raw,
+                remainder_bound_evidence,
             )?))
         } else {
-            Ok(Some(raw))
+            Ok(Some(remainder_bound_evidence))
         }
     }
 
