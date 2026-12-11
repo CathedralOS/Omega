@@ -1,0 +1,8 @@
+use foreign_calls_test.omg as fctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_foreign_calls" };
+    _ = builder.tests.group::<|fctest|::ForeignCallsTests::run>();
+}
