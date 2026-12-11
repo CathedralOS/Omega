@@ -125,14 +125,18 @@ impl SourceServices<'_, '_, '_> {
             settled: settled_source_index,
             acquisition: child,
         };
-        match self
-            .requests
-            .binary_search_by_key(&key, |(entry, _)| *entry)
-        {
-            Ok(prepared_request_index) => self.requests[prepared_request_index].1 = prepared,
-            Err(request_insertion_index) => self
+        if self.requests.last().is_none_or(|(last, _)| *last < key) {
+            self.requests.push((key, prepared));
+        } else {
+            match self
                 .requests
-                .insert(request_insertion_index, (key, prepared)),
+                .binary_search_by_key(&key, |(entry, _)| *entry)
+            {
+                Ok(prepared_request_index) => self.requests[prepared_request_index].1 = prepared,
+                Err(request_insertion_index) => self
+                    .requests
+                    .insert(request_insertion_index, (key, prepared)),
+            }
         }
         Ok(settled_source_index)
     }
@@ -245,7 +249,11 @@ impl SourceHost<'_, '_> {
                 generated: None,
             });
         }
-        if !self.settled[index].stored_handoffs.is_empty() {
+        if self.settled[index]
+            .stored_handoffs
+            .iter()
+            .any(|((p, t, _), _)| *p == purpose && *t == self.profile)
+        {
             let mut products = DependencyProducts::default();
             let handoffs = self.handoffs();
             let child_inputs = handoffs.dependency_inputs(
@@ -296,14 +304,21 @@ impl SourceHost<'_, '_> {
     ) -> Result<Vec<package_compilation::source_imports::SuppliedBuildLibrary>, PackageCommandError>
     {
         use package_compilation::source_imports::SuppliedBuildLibrary;
-        let mut aliases: Vec<&str> = Vec::with_capacity(libraries.len());
-        for library in libraries {
-            let alias = library.alias.as_str();
-            match aliases.binary_search(&alias) {
-                Ok(_) => {
-                    return Err(format!("duplicate supplied Build library alias `{alias}`").into());
+        if libraries.is_empty() {
+            return Ok(Vec::new());
+        }
+        if libraries.len() > 1 {
+            let mut aliases: Vec<&str> = Vec::with_capacity(libraries.len());
+            for library in libraries {
+                let alias = library.alias.as_str();
+                match aliases.binary_search(&alias) {
+                    Ok(_) => {
+                        return Err(
+                            format!("duplicate supplied Build library alias `{alias}`").into()
+                        );
+                    }
+                    Err(insert_pos) => aliases.insert(insert_pos, alias),
                 }
-                Err(insert_pos) => aliases.insert(insert_pos, alias),
             }
         }
         let requests: Vec<_> = libraries
@@ -377,30 +392,24 @@ impl SourceHost<'_, '_> {
                 .find(|r| r.matches(backing))
             {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
-                if let Some(key) = self.settled[settled_source_index].bundled_store_key {
-                    let children = self.settled[settled_source_index]
-                        .transitive_bundled_children
-                        .clone();
-                    let name = self.settled[settled_source_index]
-                        .declaration
-                        .package_name()
-                        .to_owned();
-                    if let Some(frame) = self.active_bundled_children.last_mut() {
-                        for gc in children {
-                            if !frame
-                                .iter()
-                                .any(|existing| existing.store_key == gc.store_key)
-                            {
-                                frame.push(gc);
-                            }
+                if let Some(key) = self.settled[settled_source_index].bundled_store_key
+                    && let Some(frame) = self.active_bundled_children.last_mut()
+                {
+                    let settled = &self.settled[settled_source_index];
+                    for gc in &settled.transitive_bundled_children {
+                        if !frame
+                            .iter()
+                            .any(|existing| existing.store_key == gc.store_key)
+                        {
+                            frame.push(gc.clone());
                         }
-                        if !frame.iter().any(|existing| existing.store_key == key) {
-                            frame.push(super::bundled_store::StoredBundledChild {
-                                package_name: name,
-                                purpose,
-                                store_key: key,
-                            });
-                        }
+                    }
+                    if !frame.iter().any(|existing| existing.store_key == key) {
+                        frame.push(super::bundled_store::StoredBundledChild {
+                            package_name: settled.declaration.package_name().to_owned(),
+                            purpose,
+                            store_key: key,
+                        });
                     }
                 }
                 return Ok(settled_source_index);
@@ -538,12 +547,6 @@ impl SourceHost<'_, '_> {
                     transitive_children: transitive_children.clone(),
                 });
                 super::bundled_store::store_record(key, record);
-                let child_name = match child.root_request() {
-                    crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {
-                        name.as_str().to_owned()
-                    }
-                    _ => declared.package_name().to_owned(),
-                };
                 if let Some(frame) = self.active_bundled_children.last_mut() {
                     for gc in &transitive_children {
                         if !frame
@@ -554,6 +557,12 @@ impl SourceHost<'_, '_> {
                         }
                     }
                     if !frame.iter().any(|existing| existing.store_key == key) {
+                        let child_name = match child.root_request() {
+                            crate::resolution::graph::PackageRootSourceRequest::Bundled {
+                                name,
+                            } => name.as_str().to_owned(),
+                            _ => declared.package_name().to_owned(),
+                        };
                         frame.push(super::bundled_store::StoredBundledChild {
                             package_name: child_name,
                             purpose,
@@ -1071,8 +1080,9 @@ impl HandoffSources<'_> {
                 .map_err(refused)?,
             None => inputs,
         };
-        let mut bundles = Vec::new();
-        for (package, purpose) in inputs.required_dependency_source_instances() {
+        let required_instances = inputs.required_dependency_source_instances();
+        let mut bundles = Vec::with_capacity(required_instances.len());
+        for (package, purpose) in required_instances {
             let deployment = match purpose {
                 DependencyPurpose::Product => target,
                 DependencyPurpose::Build => self.profile,
@@ -1090,7 +1100,12 @@ impl HandoffSources<'_> {
                 self.dependency_inputs(&child.build, purpose, deployment, products)?;
             let keep_supplier = purpose == DependencyPurpose::Product
                 && products.independent_target == Some(deployment);
-            if !keep_supplier && !child.stored_handoffs.is_empty() {
+            if !keep_supplier
+                && child
+                    .stored_handoffs
+                    .iter()
+                    .any(|((p, t, _), _)| *p == purpose && *t == deployment)
+            {
                 let digest = super::bundled_store::compilation_inputs_digest(&child_inputs)
                     .map_err(refused)?;
                 if let Some((_, bundle)) = child

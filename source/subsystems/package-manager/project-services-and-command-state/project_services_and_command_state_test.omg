@@ -1,0 +1,155 @@
+// Functional tests for `pm_project_services_and_command_state`.
+
+use project_services_and_command_state.omg as ps;
+
+public data Bufs {
+    reqs: [|ps|::RequestEntry; 4];
+    slots: [|ps|::StoredHandoffSlot; 2];
+    frame: [u64; 6];
+    trans_keys: [u64; 3];
+    aliases: [u64; 3];
+    profiles: [u64; 2];
+    requested: [u64; 3];
+    accepted: [u64; 3];
+    out_targets: [u64; 6];
+    rev_ids: [u64; 3];
+    rev_targets: [u64; 3];
+}
+
+public trait ProjectServicesAndCommandStateTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_services_requests_handoffs_and_frames(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // Ascending append fast path: (Product, 0), (Product, 1), (Build, 0)
+    let c1: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], 0, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 0, settled_idx: 10 });
+    let c2: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c1, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 11 });
+    let c3: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c2, |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 0, settled_idx: 20 });
+    require_true(c3 == 3);
+
+    // Out-of-order replacement of (Product, 1) -> settled_idx 99
+    let c4: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c3, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 99 });
+    require_true(c4 == 3);
+
+    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c4, |ps|::PURPOSE_PRODUCT, 1);
+    require_true(lk.found && lk.value == 99);
+    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c4, |ps|::PURPOSE_BUILD, 5);
+    require_true(!miss.found);
+
+    // Stored handoff slot prefilter & live-hydration check
+    bufs.slots[0] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_PRODUCT, target: 1, digest: 111 };
+    bufs.slots[1] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_BUILD, target: 1, digest: 222 };
+    require_true(|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 1));
+    require_true(!|ps|::has_stored_handoff_slot(@bufs.slots[..], |ps|::PURPOSE_PRODUCT, 2));
+
+    bufs.profiles[0] = 1;
+    bufs.profiles[1] = 2;
+    require_true(|ps|::settled_needs_live_hydration(false, @bufs.profiles[..], @bufs.slots[..]));
+    require_true(!|ps|::settled_needs_live_hydration(false, @bufs.profiles[0..1], @bufs.slots[..]));
+    require_true(!|ps|::settled_needs_live_hydration(true, @bufs.profiles[..], @bufs.slots[..]));
+    require_true(|ps|::needs_all_settled_live(false, false, false, true));
+    require_true(!|ps|::needs_all_settled_live(false, false, false, false));
+    require_true(|ps|::can_run_rechecks_alongside(true, true, true, true));
+    require_true(!|ps|::can_run_rechecks_alongside(true, true, true, false));
+
+    // Bundled child frame deduplicating union
+    bufs.frame[0] = 100;
+    bufs.trans_keys[0] = 100;
+    bufs.trans_keys[1] = 200;
+    bufs.trans_keys[2] = 300;
+    let flen: u64 = |ps|::merge_bundled_child_frame(@mutable bufs.frame[..], 1, @bufs.trans_keys[..], 400);
+    require_true(flen == 4);
+    require_true(bufs.frame[0] == 100 && bufs.frame[1] == 200 && bufs.frame[2] == 300 && bufs.frame[3] == 400);
+
+    // Unique supplied library aliases
+    bufs.aliases[0] = 1;
+    bufs.aliases[1] = 2;
+    bufs.aliases[2] = 3;
+    require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[2] = 1;
+    require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+}
+
+machine test_command_admission_targets_and_completion(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    // Command admission guards
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, true, false, false, false, false) == |ps|::ADMIT_ERR_INPUTS_OVERRIDE);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, false, true, false, false, false) == |ps|::ADMIT_ERR_RESUME_TARGETS);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_INSTALL, false, false, true, true, false) == |ps|::ADMIT_RECOVERED_PUBLISHED);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_RESUME_UPDATE, false, false, true, true, false) == |ps|::ADMIT_ERR_RECOVERED_WRONG_KIND);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_DISCARD_REVIEW, false, false, false, false, false) == |ps|::ADMIT_ERR_DISCARD_NO_REVIEW);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_INSTALL, false, false, false, false, true) == |ps|::ADMIT_ERR_PENDING_PROPOSAL_EXISTS);
+    require_true(|ps|::validate_command_admission(|ps|::CMD_UPDATE, false, false, false, false, false) == |ps|::ADMIT_PROCEED);
+
+    // Target augmentation: requested [30, 10] + accepted [20, 10] -> sorted [10, 20, 30]
+    bufs.requested[0] = 30;
+    bufs.requested[1] = 10;
+    bufs.accepted[0] = 20;
+    bufs.accepted[1] = 10;
+    let r1: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..2], 32, @bufs.accepted[0..2], false, 0, @mutable bufs.out_targets[..]);
+    require_true(r1.status == |ps|::AUGMENT_OK && r1.len == 3);
+    require_true(bufs.out_targets[0] == 10 && bufs.out_targets[1] == 20 && bufs.out_targets[2] == 30);
+
+    // Duplicate requested rejected
+    bufs.requested[0] = 10;
+    bufs.requested[1] = 10;
+    let r_dup: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..2], 32, @bufs.accepted[0..0], true, 5, @mutable bufs.out_targets[..]);
+    require_true(r_dup.status == |ps|::AUGMENT_ERR_DUPLICATE);
+
+    // Empty requested + empty accepted falls back to host target
+    let r_host: |ps|::AugmentResult = |ps|::augment_command_targets(@bufs.requested[0..0], 32, @bufs.accepted[0..0], true, 55, @mutable bufs.out_targets[..]);
+    require_true(r_host.status == |ps|::AUGMENT_OK && r_host.len == 1 && bufs.out_targets[0] == 55);
+
+    // Completion verification
+    bufs.out_targets[0] = 10;
+    bufs.out_targets[1] = 20;
+    bufs.out_targets[2] = 30;
+    bufs.rev_ids[0] = 777;
+    bufs.rev_ids[1] = 777;
+    bufs.rev_ids[2] = 777;
+    bufs.rev_targets[0] = 10;
+    bufs.rev_targets[1] = 20;
+    bufs.rev_targets[2] = 30;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_OK);
+    bufs.rev_ids[1] = 888;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_IDENTITY_MISMATCH);
+    bufs.rev_ids[1] = 777;
+    bufs.rev_targets[2] = 99;
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..3], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_TARGET_MISMATCH);
+    require_true(|ps|::validate_command_completion(@bufs.out_targets[0..2], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_COUNT_MISMATCH);
+}
