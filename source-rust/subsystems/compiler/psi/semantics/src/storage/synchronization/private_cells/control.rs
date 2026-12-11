@@ -60,9 +60,12 @@ impl Execution<'_> {
         matches!(self.coverage, Coverage::All)
     }
 
-    pub fn fork(self, arms: &[usize], mut queue: impl FnMut(Self)) {
-        let coverage = Rc::new((self.coverage.clone(), arms.len()));
-        for &arm in arms {
+    pub fn fork(mut self, arms: &[usize], mut queue: impl FnMut(Self)) {
+        let Some((&last_arm, init_arms)) = arms.split_last() else {
+            return;
+        };
+        let coverage = Rc::new((std::mem::take(&mut self.coverage), arms.len()));
+        for &arm in init_arms {
             let mut selected = self.clone();
             selected.coverage = Coverage::Arms {
                 fork: coverage.clone(),
@@ -72,6 +75,13 @@ impl Execution<'_> {
                 Some(arm);
             queue(selected);
         }
+        self.coverage = Coverage::Arms {
+            fork: coverage,
+            returned: vec![last_arm],
+        };
+        Rc::make_mut(self.stack.last_mut().expect("a fork has a frame")).selected_arm =
+            Some(last_arm);
+        queue(self);
     }
 
     fn join(&mut self, other: Self) {

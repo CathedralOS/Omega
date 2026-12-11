@@ -1,0 +1,191 @@
+use control_coverage_and_frontier.omg as ccf;
+use normal_effects_and_cas_attempt.omg as neca;
+
+public trait PrivateCellControlAndEffectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_coverage_join_and_coordinate_ordering()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Three-arm fork: arm 0 + arm 1 stays Arms(mask=3); adding arm 2 restores parent_kind (All)!
+    let arm0: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 7u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 3u64,
+        returned_mask: 1u64
+    };
+    let arm1: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 7u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 3u64,
+        returned_mask: 2u64
+    };
+    let arm2: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 7u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 3u64,
+        returned_mask: 4u64
+    };
+    let j01: |ccf|::CoverageSpec = |ccf|::coverage_join(arm0, arm1);
+    assert_true(j01.kind == |ccf|::COV_ARMS && j01.returned_mask == 3u64);
+    let j012: |ccf|::CoverageSpec = |ccf|::coverage_join(j01, arm2);
+    assert_true(j012.kind == |ccf|::COV_ALL);
+
+    // Mismatched fork IDs degrade to Partial.
+    let other_fork: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
+        kind: |ccf|::COV_ARMS,
+        fork_id: 9u64,
+        parent_kind: |ccf|::COV_ALL,
+        total_arms: 2u64,
+        returned_mask: 1u64
+    };
+    assert_true(|ccf|::coverage_join(arm0, other_fork).kind == |ccf|::COV_PARTIAL);
+
+    // Coordinate ordering: deeper stack (caller+callee) sorts BEFORE shallower stack (caller)!
+    let f_caller: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 1u64,
+        block_rank: 0u64,
+        operation: 2u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    let f_callee: |ccf|::FramePos = |ccf|::FramePos {
+        machine_id: 2u64,
+        block_rank: 0u64,
+        operation: 0u64,
+        cleanup: 0u64,
+        has_arm: false,
+        arm: 0u64,
+        has_arrival: false,
+        arrival: 0u64
+    };
+    mutable shallow: [|ccf|::FramePos; 1];
+    shallow[0u64] = f_caller;
+    mutable deep: [|ccf|::FramePos; 2];
+    deep[0u64] = f_caller;
+    deep[1u64] = f_callee;
+    assert_true(|ccf|::coordinate_cmp(@deep[..], @shallow[..], 0u64, 0u64) == |ccf|::CMP_LT);
+    assert_true(|ccf|::coordinate_cmp(@shallow[..], @deep[..], 0u64, 0u64) == |ccf|::CMP_GT);
+    assert_true(|ccf|::coordinate_cmp(@shallow[..], @shallow[..], 1u64, 2u64) == |ccf|::CMP_LT);
+
+    // Frontier queue dispatch & linear visit budget.
+    assert_true(|ccf|::frontier_queue_decision(true, true, true, true, 0u64, false, false) == |ccf|::FRONTIER_DONE);
+    assert_true(|ccf|::frontier_queue_decision(false, true, true, true, 10u64, false, false) == |ccf|::FRONTIER_LINEAR);
+    assert_true(|ccf|::frontier_queue_decision(false, true, true, true, |ccf|::MAX_LINEAR_BLOCK_VISITS, false, false) == |ccf|::FRONTIER_DROP);
+    assert_true(|ccf|::frontier_queue_decision(false, false, false, false, 0u64, true, false) == |ccf|::FRONTIER_DROP);
+    assert_true(|ccf|::frontier_queue_decision(false, false, false, false, 0u64, false, true) == |ccf|::FRONTIER_JOIN_PENDING);
+    assert_true(|ccf|::frontier_queue_decision(false, false, false, false, 0u64, false, false) == |ccf|::FRONTIER_INSERT_PENDING);
+}
+
+public machine test_compact_stores_assume_and_call_budget()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Events:
+    // 0: Write(slot=1)  -> overwritten by 1 => DROPPED
+    // 1: Write(slot=1)  -> before Observe barrier => KEPT (bit 1 = 2)
+    // 2: Observe        -> barrier => KEPT (bit 2 = 4), resets seen writes
+    // 3: Write(slot=1)  -> overwritten by 4 => DROPPED
+    // 4: Write(slot=1)  -> final write => KEPT (bit 4 = 16)
+    mutable evs: [|neca|::EffectEvent; 5];
+    evs[0u64] = |neca|::EffectEvent { kind: |neca|::EFF_WRITE, has_fixed_path: true, slot_id: 1u64 };
+    evs[1u64] = |neca|::EffectEvent { kind: |neca|::EFF_WRITE, has_fixed_path: true, slot_id: 1u64 };
+    evs[2u64] = |neca|::EffectEvent {
+        kind: |neca|::EFF_OBSERVE,
+        has_fixed_path: false,
+        slot_id: 0u64
+    };
+    evs[3u64] = |neca|::EffectEvent { kind: |neca|::EFF_WRITE, has_fixed_path: true, slot_id: 1u64 };
+    evs[4u64] = |neca|::EffectEvent { kind: |neca|::EFF_WRITE, has_fixed_path: true, slot_id: 1u64 };
+
+    assert_true(|neca|::compact_stores_mask(@evs[..]) == (2u64 | 4u64 | 16u64));
+    assert_true(|neca|::effect_requires_progress(|neca|::EFF_WAIT));
+    assert_true(|neca|::effect_requires_progress(|neca|::EFF_ACQUIRE));
+    assert_true(!|neca|::effect_requires_progress(|neca|::EFF_WRITE));
+
+    // NormalReturn::assume conflict, idempotence, and push.
+    mutable guards: [|neca|::GuardDecision; 1];
+    guards[0u64] = |neca|::GuardDecision {
+        selector_id: 10u64,
+        answer: true,
+        is_literal: false,
+        literal_answer: false
+    };
+    assert_true(|neca|::assume_decision(@guards[..], guards[0u64]) == |neca|::ASSUME_ALREADY_HELD);
+    let neg_g: |neca|::GuardDecision = |neca|::GuardDecision {
+        selector_id: 10u64,
+        answer: false,
+        is_literal: false,
+        literal_answer: false
+    };
+    assert_true(|neca|::assume_decision(@guards[..], neg_g) == |neca|::ASSUME_CONFLICT);
+    let new_g: |neca|::GuardDecision = |neca|::GuardDecision {
+        selector_id: 11u64,
+        answer: true,
+        is_literal: false,
+        literal_answer: false
+    };
+    assert_true(|neca|::assume_decision(@guards[..], new_g) == |neca|::ASSUME_PUSH);
+    let bad_lit: |neca|::GuardDecision = |neca|::GuardDecision {
+        selector_id: 12u64,
+        answer: true,
+        is_literal: true,
+        literal_answer: false
+    };
+    assert_true(|neca|::assume_decision(@guards[..], bad_lit) == |neca|::ASSUME_CONFLICT);
+
+    // append_call budget: raw exceeds limit, compacted fits, both exceed fails.
+    assert_true(|neca|::append_call_budget_step(4u64, 5u64, 3u64, 10u64) == 9u64);
+    assert_true(|neca|::append_call_budget_step(7u64, 5u64, 3u64, 10u64) == 10u64);
+    assert_true(|neca|::append_call_budget_step(8u64, 5u64, 3u64, 10u64) == 11u64);
+}
+
+public machine test_atomic_attempt_witness_partitioning()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Equal literals: goes only to matched, never mismatched.
+    let eq_lit: |neca|::CompareBranchRes = |neca|::compare_witness_branch(true, true, 5u64, true, 5u64);
+    assert_true(eq_lit.goes_matched && !eq_lit.goes_mismatched && eq_lit.matched_uses_expected_lit);
+
+    // Distinct literals: goes only to mismatched, never matched.
+    let ne_lit: |neca|::CompareBranchRes = |neca|::compare_witness_branch(true, true, 5u64, true, 6u64);
+    assert_true(!ne_lit.goes_matched && ne_lit.goes_mismatched);
+
+    // Literal expected vs symbolic observed: can go to BOTH, and matched refines to expected literal!
+    let sym_obs: |neca|::CompareBranchRes = |neca|::compare_witness_branch(true, true, 5u64, false, 1u64);
+    assert_true(sym_obs.goes_matched && sym_obs.goes_mismatched && sym_obs.matched_uses_expected_lit);
+
+    // Per-outcome resident selection.
+    assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_EXCHANGED, true, false) == |neca|::RES_COMMITTED);
+    assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_UNCOMMITTED, true, false) == |neca|::RES_MATCHED_PRIOR);
+    assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, true, false) == |neca|::RES_SKIP);
+    assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, false, true) == |neca|::RES_MISMATCHED_PRIOR);
+}

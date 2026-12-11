@@ -140,7 +140,7 @@ impl Attempt {
         let proposal = Stored::from(proposal);
         let mut result = None;
         let mut next = None;
-        let mut effects = Vec::new();
+        let mut effects = Vec::with_capacity(cases.len());
         for (case, schema) in cases.iter().zip(custody.outcome_identity.cases()) {
             let prior = match schema.case {
                 Outcome::Mismatched => &mismatched,
