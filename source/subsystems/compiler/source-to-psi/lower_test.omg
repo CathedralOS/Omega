@@ -1644,6 +1644,26 @@ machine lower_record_length_contract(
     ));
 }
 
+machine lower_quoted_constant_array_index(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: [u8; 441] = "const LOOKUP: [u8; 256] = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\\xff\"; machine read(byte: u8) -> u8 { let value: u8 = LOOKUP[byte as u64]; value } machine unchecked(index: u64) -> u8 { let value: u8 = LOOKUP[index]; value }";
+    mutable checker: |cst|::CheckState;
+    require_true(|index|::scan_file(@source[..], ts, prog) && lower_plain(@source[..], prog, mono, 2, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    ));
+    require_true(lower_plain(@source[..], prog, mono, 3, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker) && checker.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine lower_nested_recursive_record_transition(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
