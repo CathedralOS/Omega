@@ -48,27 +48,16 @@ machine push_frame(
     fsp: @mutable u64,
     ob: @mutable |pe|::OutBuf,
     fr: PrintFrame
-)
-    terminates?
-{
+) {
     let sp: u64 = $fsp;
     transition !ob.overflow && sp < frames.length {
-        true -> do_push(frames, fsp, sp, fr),
+        true -> {
+            frames[sp] = fr;
+            $fsp = sp + 1;
+        },
         _ -> {
             ob.overflow = true;
         }
-    }
-    machine do_push(
-        frames: @mutable [PrintFrame],
-        fsp: @mutable u64,
-        sp: u64,
-        fr: PrintFrame
-    )
-        requires sp < frames.length
-        terminates?
-    {
-        frames[sp] = fr;
-        $fsp = sp + 1;
     }
 }
 
@@ -89,9 +78,7 @@ machine start_inline_brace_block(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-)
-    terminates?
-{
+) {
     let rb1: u64 = |sc|::find_matching_delim(delim_match, lbrace, end);
     let rbrace: u64 = match rb1 > 0 {
         true -> rb1 - 1,
@@ -145,9 +132,7 @@ machine start_transition_expr(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-) -> u64
-    terminates?
-{
+) -> u64 {
     let lb1: u64 = |sc|::find_top_level(tokens, delim_match, |pe|::inc_idx(start), end, |st|::FK_LBRACE);
     transition lb1 == 0 {
         true -> {
@@ -228,9 +213,7 @@ machine start_multiline_list(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-)
-    terminates?
-{
+) {
     |pe|::emit_token_text(src, tokens, comments, open_idx, out, ob);
     |pe|::emit_trailing_comment(src, tokens, comments, open_idx, out, ob);
     |pe|::push_newline(out, ob);
@@ -272,9 +255,7 @@ machine start_machine_decl(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-) -> u64
-    terminates?
-{
+) -> u64 {
     |pe|::start_line(out, ob, indent);
     let mkw1: u64 = |pe|::inc_idx(machine_kw);
     let prev1_a: u64 = |pe|::emit_range_tokens(src, tokens, tok_cnt, comments, generic_close, rules, start, mkw1, 0, start, indent, out, ob);
@@ -535,9 +516,7 @@ machine start_decl_block_item(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-) -> u64
-    terminates?
-{
+) -> u64 {
     |pe|::start_line(out, ob, indent);
     let lb1: u64 = |sc|::find_decl_body_or_semi(tokens, delim_match, start, end);
     transition lb1 == 0 {
@@ -688,9 +667,7 @@ machine start_asm_stmt(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-) -> u64
-    terminates?
-{
+) -> u64 {
     |pe|::start_line(out, ob, indent);
     let lb1: u64 = |sc|::find_top_level(tokens, delim_match, |pe|::inc_idx(start), end, |st|::FK_LBRACE);
     transition lb1 == 0 {
@@ -787,9 +764,7 @@ machine start_statement(
     frames: @mutable [PrintFrame],
     fsp: @mutable u64,
     ob: @mutable |pe|::OutBuf
-) -> u64
-    terminates?
-{
+) -> u64 {
     let se: |sc|::StmtEnd = |sc|::find_statement_end(src, tokens, delim_match, start, end);
     push_frame(
         frames,
@@ -853,9 +828,7 @@ machine start_bracket_list(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-)
-    terminates?
-{
+) {
     let lb_next: u64 = |pe|::inc_idx(lbracket);
     let rb_next: u64 = |pe|::inc_idx(rbracket);
     let saved_top: u64 = $top;
@@ -909,9 +882,7 @@ machine start_record_or_block_brace(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-)
-    terminates?
-{
+) {
     let lb_next: u64 = |pe|::inc_idx(lbrace);
     let rb_next: u64 = |pe|::inc_idx(rbrace);
     let has_semi: bool = |sc|::find_top_level(tokens, delim_match, lb_next, rbrace, |st|::FK_SEMI) > 0;
@@ -973,9 +944,7 @@ machine start_paren_expr(
     fsp: @mutable u64,
     out: @mutable [u8],
     ob: @mutable |pe|::OutBuf
-)
-    terminates?
-{
+) {
     let lp_next: u64 = |pe|::inc_idx(lparen);
     let rp_next: u64 = |pe|::inc_idx(rparen);
     let saved_top: u64 = $top;
@@ -1043,9 +1012,7 @@ public machine print(
     scratch: @mutable [|sc|::ListItem],
     frames: @mutable [PrintFrame],
     out: @mutable [u8]
-) -> PrintResult
-    terminates?
-{
+) -> PrintResult {
     mutable ob: |pe|::OutBuf = |pe|::OutBuf { len: 0, line_start: 0, overflow: false };
     mutable scratch_top: u64 = 0;
     mutable fsp: u64 = 0;
@@ -1071,7 +1038,26 @@ public machine print(
         _ -> {
         }
     };
-    run_loop(src, tokens, meta.token_count, comments, delim_match, generic_close, rules, scratch, @mutable scratch_top, frames, @mutable fsp, out, @mutable ob);
+    let max_steps: u64 = match meta.token_count < 268435456 {
+        true -> meta.token_count * 16 + 64,
+        _ -> 4294967295
+    };
+    run_loop(
+        src,
+        tokens,
+        meta.token_count,
+        comments,
+        delim_match,
+        generic_close,
+        rules,
+        scratch,
+        @mutable scratch_top,
+        frames,
+        @mutable fsp,
+        out,
+        @mutable ob,
+        max_steps
+    );
     |pe|::emit_eof_comments(src, comments, meta, rules, out, @mutable ob);
     match ob.len > 0 && |pe|::last_byte(out, @ob) != 10 {
         true -> |pe|::push_byte(out, @mutable ob, 10),
@@ -1093,13 +1079,24 @@ public machine print(
         frames: @mutable [PrintFrame],
         fsp: @mutable u64,
         out: @mutable [u8],
-        ob: @mutable |pe|::OutBuf
+        ob: @mutable |pe|::OutBuf,
+        fuel: u64
     )
-        terminates?
+        terminates by fuel
     {
         let sp: u64 = $fsp;
         transition sp > 0 && sp <= frames.length && !ob.overflow {
-            true -> dispatch_frame(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, sp - 1, out, ob),
+            true -> {
+                transition fuel > 0 {
+                    true -> {
+                        dispatch_frame(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, sp - 1, out, ob);
+                        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob, fuel - 1)
+                    },
+                    _ -> {
+                        ob.overflow = true;
+                    }
+                }
+            },
             _ -> {
             }
         }
@@ -1122,7 +1119,6 @@ public machine print(
         ob: @mutable |pe|::OutBuf
     )
         requires pop_idx < frames.length
-        terminates?
     {
         let fr: PrintFrame = frames[pop_idx];
         $fsp = pop_idx;
@@ -1144,11 +1140,9 @@ public machine print(
                 step_stmt_semi(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, fr, scratch, top, frames, fsp, out, ob),
             fr.kind == FRM_TRANS_STMT_SEMI ->
                 step_trans_stmt_semi(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, fr, scratch, top, frames, fsp, out, ob),
-            fr.kind == FRM_PAREN_CLOSE -> {
-                |pe|::emit_token_text(src, tokens, comments, fr.a, out, ob);
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
-            },
-            _ -> run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
+            fr.kind == FRM_PAREN_CLOSE -> |pe|::emit_token_text(src, tokens, comments, fr.a, out, ob),
+            _ -> {
+            }
         }
     }
 
@@ -1167,20 +1161,16 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let pos: u64 = fr.a;
         let end: u64 = fr.b;
         let bkind: u8 = fr.subkind;
         let indent: u64 = fr.indent;
         let first_item: bool = fr.flags != 0;
         transition {
-            pos >= end -> run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob),
-            bkind == BLOCK_ASM_BODY -> {
-                |pe|::format_asm_body(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, pos, end, indent, out, ob);
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
+            pos >= end -> {
             },
+            bkind == BLOCK_ASM_BODY -> |pe|::format_asm_body(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, pos, end, indent, out, ob),
             _ -> {
                 |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, pos, indent, !first_item, out, ob);
                 let k: u8 = |sc|::tok_kind(tokens, pos);
@@ -1300,7 +1290,6 @@ public machine print(
                     _ -> pos + 1
                 };
                 patch_frame_a(frames, cont_sp, safe_next);
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
             }
         }
     }
@@ -1309,35 +1298,25 @@ public machine print(
         frames: @mutable [PrintFrame],
         idx: u64,
         val: u64
-    )
-        terminates?
-    {
+    ) {
         transition idx < frames.length {
-            true -> do_pa(frames, idx, val),
+            true -> {
+                let old: PrintFrame = frames[idx];
+                frames[idx] = PrintFrame {
+                    kind: old.kind,
+                    flags: old.flags,
+                    subkind: old.subkind,
+                    a: val,
+                    b: old.b,
+                    c: old.c,
+                    d: old.d,
+                    e: old.e,
+                    f: old.f,
+                    indent: old.indent
+                };
+            },
             _ -> {
             }
-        }
-        machine do_pa(
-            frames: @mutable [PrintFrame],
-            idx: u64,
-            val: u64
-        )
-            requires idx < frames.length
-            terminates?
-        {
-            let old: PrintFrame = frames[idx];
-            frames[idx] = PrintFrame {
-                kind: old.kind,
-                flags: old.flags,
-                subkind: old.subkind,
-                a: val,
-                b: old.b,
-                c: old.c,
-                d: old.d,
-                e: old.e,
-                f: old.f,
-                indent: old.indent
-            };
         }
     }
 
@@ -1345,35 +1324,25 @@ public machine print(
         frames: @mutable [PrintFrame],
         idx: u64,
         val: u64
-    )
-        terminates?
-    {
+    ) {
         transition idx < frames.length {
-            true -> do_pb(frames, idx, val),
+            true -> {
+                let old: PrintFrame = frames[idx];
+                frames[idx] = PrintFrame {
+                    kind: old.kind,
+                    flags: old.flags,
+                    subkind: old.subkind,
+                    a: old.a,
+                    b: val,
+                    c: old.c,
+                    d: old.d,
+                    e: old.e,
+                    f: old.f,
+                    indent: old.indent
+                };
+            },
             _ -> {
             }
-        }
-        machine do_pb(
-            frames: @mutable [PrintFrame],
-            idx: u64,
-            val: u64
-        )
-            requires idx < frames.length
-            terminates?
-        {
-            let old: PrintFrame = frames[idx];
-            frames[idx] = PrintFrame {
-                kind: old.kind,
-                flags: old.flags,
-                subkind: old.subkind,
-                a: old.a,
-                b: val,
-                c: old.c,
-                d: old.d,
-                e: old.e,
-                f: old.f,
-                indent: old.indent
-            };
         }
     }
 
@@ -1392,16 +1361,15 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let start: u64 = fr.a;
         let i: u64 = fr.b;
         let end: u64 = fr.c;
         let prev1: u64 = fr.d;
         let indent: u64 = fr.indent;
         transition i >= end {
-            true -> run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob),
+            true -> {
+            },
             _ -> {
                 let k: u8 = |sc|::tok_kind(tokens, i);
                 let cont_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
@@ -1627,7 +1595,6 @@ public machine print(
                         );
                     }
                 };
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
             }
         }
     }
@@ -1637,36 +1604,25 @@ public machine print(
         idx: u64,
         vb: u64,
         vd: u64
-    )
-        terminates?
-    {
+    ) {
         transition idx < frames.length {
-            true -> do_pbd(frames, idx, vb, vd),
+            true -> {
+                let old: PrintFrame = frames[idx];
+                frames[idx] = PrintFrame {
+                    kind: old.kind,
+                    flags: old.flags,
+                    subkind: old.subkind,
+                    a: old.a,
+                    b: vb,
+                    c: old.c,
+                    d: vd,
+                    e: old.e,
+                    f: old.f,
+                    indent: old.indent
+                };
+            },
             _ -> {
             }
-        }
-        machine do_pbd(
-            frames: @mutable [PrintFrame],
-            idx: u64,
-            vb: u64,
-            vd: u64
-        )
-            requires idx < frames.length
-            terminates?
-        {
-            let old: PrintFrame = frames[idx];
-            frames[idx] = PrintFrame {
-                kind: old.kind,
-                flags: old.flags,
-                subkind: old.subkind,
-                a: old.a,
-                b: vb,
-                c: old.c,
-                d: vd,
-                e: old.e,
-                f: old.f,
-                indent: old.indent
-            };
         }
     }
 
@@ -1685,9 +1641,7 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let lbrace: u64 = fr.a;
         let rbrace: u64 = fr.b;
         let indent: u64 = fr.indent;
@@ -1757,7 +1711,6 @@ public machine print(
             _ -> {
             }
         };
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 
     machine step_arm_list(
@@ -1775,148 +1728,90 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let saved_top: u64 = fr.a;
         let base: u64 = fr.b;
         let cnt: u64 = fr.c;
         let idx: u64 = fr.d;
         let indent: u64 = fr.indent;
         transition idx < cnt && base <= scratch.length && idx < scratch.length - base {
-            true ->
-                do_arm(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, saved_top, base, cnt, idx, indent, scratch, top, frames, fsp, out, ob),
-            _ -> {
-                $top = saved_top;
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
-            }
-        }
-    }
-
-    machine do_arm(
-        src: @[u8],
-        tokens: @[|st|::CodeToken],
-        tok_cnt: u64,
-        comments: @[|st|::Comment],
-        delim_match: @[u32],
-        generic_close: @[u32],
-        rules: |rl|::FormatRules,
-        saved_top: u64,
-        base: u64,
-        cnt: u64,
-        idx: u64,
-        indent: u64,
-        scratch: @mutable [|sc|::ListItem],
-        top: @mutable u64,
-        frames: @mutable [PrintFrame],
-        fsp: @mutable u64,
-        out: @mutable [u8],
-        ob: @mutable |pe|::OutBuf
-    )
-        requires base <= scratch.length, idx < scratch.length - base
-        terminates?
-    {
-        let it: |sc|::ListItem = scratch[base + idx];
-        let a_start: u64 = it.start as u64;
-        let a_end: u64 = it.end as u64;
-        let comma1: u64 = it.comma as u64;
-        let is_last: bool = idx + 1 == cnt;
-
-        |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, a_start, indent, idx > 0, out, ob);
-        |pe|::start_line(out, ob, indent);
-
-        push_frame(
-            frames,
-            fsp,
-            ob,
-            PrintFrame {
-                kind: FRM_ARM_LIST,
-                flags: 0,
-                subkind: 0,
-                a: saved_top,
-                b: base,
-                c: cnt,
-                d: idx + 1,
-                e: 0,
-                f: 0,
-                indent: indent
-            }
-        );
-        push_frame(
-            frames,
-            fsp,
-            ob,
-            PrintFrame {
-                kind: FRM_LIST_EPILOGUE,
-                flags: match is_last {
-                    true -> 1,
-                    _ -> 0
-                },
-                subkind: 0,
-                a: a_start,
-                b: a_end,
-                c: comma1,
-                d: 0,
-                e: 0,
-                f: 0,
-                indent: indent
-            }
-        );
-
-        let arrow1: u64 = |sc|::find_top_level(tokens, delim_match, a_start, a_end, |st|::FK_ARROW);
-        match arrow1 > 0 {
             true -> {
-                let arrow: u64 = arrow1 - 1;
-                |pe|::format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, a_start, arrow, indent, out, ob);
-                let prev_ba: u64 = match arrow > a_start {
-                    true -> arrow,
-                    _ -> 0
-                };
-                |pe|::emit_gap(src, tokens, tok_cnt, comments, generic_close, rules, prev_ba, arrow, indent, arrow == a_start, out, ob);
-                |pe|::emit_token_text(src, tokens, comments, arrow, out, ob);
-                let rhs_start: u64 = arrow1;
-                match rhs_start < a_end {
+                let it: |sc|::ListItem = scratch[base + idx];
+                let a_start: u64 = it.start as u64;
+                let a_end: u64 = it.end as u64;
+                let comma1: u64 = it.comma as u64;
+                let is_last: bool = idx + 1 == cnt;
+
+                |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, a_start, indent, idx > 0, out, ob);
+                |pe|::start_line(out, ob, indent);
+
+                push_frame(
+                    frames,
+                    fsp,
+                    ob,
+                    PrintFrame {
+                        kind: FRM_ARM_LIST,
+                        flags: 0,
+                        subkind: 0,
+                        a: saved_top,
+                        b: base,
+                        c: cnt,
+                        d: idx + 1,
+                        e: 0,
+                        f: 0,
+                        indent: indent
+                    }
+                );
+                push_frame(
+                    frames,
+                    fsp,
+                    ob,
+                    PrintFrame {
+                        kind: FRM_LIST_EPILOGUE,
+                        flags: match is_last {
+                            true -> 1,
+                            _ -> 0
+                        },
+                        subkind: 0,
+                        a: a_start,
+                        b: a_end,
+                        c: comma1,
+                        d: 0,
+                        e: 0,
+                        f: 0,
+                        indent: indent
+                    }
+                );
+
+                let arrow1: u64 = |sc|::find_top_level(tokens, delim_match, a_start, a_end, |st|::FK_ARROW);
+                match arrow1 > 0 {
                     true -> {
-                        let flat_rhs: u64 = |sc|::measure_inline_width(src, tokens, tok_cnt, comments, generic_close, rhs_start, a_end);
-                        let rhs_is_block: bool = |sc|::tok_kind(tokens, rhs_start) == |st|::FK_LBRACE;
-                        let rhs_is_ml: bool = |sc|::expr_wants_multiline(tokens, comments, rhs_start, a_end);
-                        let arr_tr: bool = |pe|::has_trailing(tokens, arrow);
-                        let rhs_ld: bool = |pe|::has_leading(tokens, rhs_start);
-                        let c_now: u64 = |pe|::col(ob);
-                        let fits: bool = rules.max_width > 0 && c_now <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - c_now;
-                        let rhs_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
-                        match {
-                            rhs_is_block && !arr_tr && !rhs_ld -> {
-                                |pe|::push_byte(out, ob, 32);
-                                start_inline_brace_block(src, tokens, comments, delim_match, rules, rhs_start, a_end, indent, frames, fsp, out, ob);
-                            },
-                            !rhs_is_block && !rhs_is_ml && !arr_tr && !rhs_ld && fits -> {
-                                |pe|::push_byte(out, ob, 32);
-                                push_frame(
-                                    frames,
-                                    fsp,
-                                    ob,
-                                    PrintFrame {
-                                        kind: FRM_EXPR_RANGE,
-                                        flags: 0,
-                                        subkind: 0,
-                                        a: rhs_start,
-                                        b: rhs_start,
-                                        c: a_end,
-                                        d: 0,
-                                        e: 0,
-                                        f: 0,
-                                        indent: rhs_ind
-                                    }
-                                );
-                            },
-                            _ -> {
-                                |pe|::emit_trailing_comment(src, tokens, comments, arrow, out, ob);
-                                |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, rhs_start, rhs_ind, false, out, ob);
-                                |pe|::start_line(out, ob, rhs_ind);
-                                match rhs_is_block {
-                                    true -> start_inline_brace_block(src, tokens, comments, delim_match, rules, rhs_start, a_end, rhs_ind, frames, fsp, out, ob),
-                                    _ ->
+                        let arrow: u64 = arrow1 - 1;
+                        |pe|::format_inline_tokens(src, tokens, tok_cnt, comments, generic_close, rules, a_start, arrow, indent, out, ob);
+                        let prev_ba: u64 = match arrow > a_start {
+                            true -> arrow,
+                            _ -> 0
+                        };
+                        |pe|::emit_gap(src, tokens, tok_cnt, comments, generic_close, rules, prev_ba, arrow, indent, arrow == a_start, out, ob);
+                        |pe|::emit_token_text(src, tokens, comments, arrow, out, ob);
+                        let rhs_start: u64 = arrow1;
+                        match rhs_start < a_end {
+                            true -> {
+                                let flat_rhs: u64 = |sc|::measure_inline_width(src, tokens, tok_cnt, comments, generic_close, rhs_start, a_end);
+                                let rhs_is_block: bool = |sc|::tok_kind(tokens, rhs_start) == |st|::FK_LBRACE;
+                                let rhs_is_ml: bool = |sc|::expr_wants_multiline(tokens, comments, rhs_start, a_end);
+                                let arr_tr: bool = |pe|::has_trailing(tokens, arrow);
+                                let rhs_ld: bool = |pe|::has_leading(tokens, rhs_start);
+                                let c_now: u64 = |pe|::col(ob);
+                                let fits: bool = rules.max_width > 0 && c_now <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - c_now;
+                                let rhs_ind: u64 = |pe|::add_indent(indent, rules.indent_width);
+                                match {
+                                    rhs_is_block && !arr_tr && !rhs_ld -> {
+                                        |pe|::push_byte(out, ob, 32);
+                                        start_inline_brace_block(src, tokens, comments, delim_match, rules, rhs_start, a_end, indent, frames, fsp, out, ob);
+                                    },
+                                    !rhs_is_block && !rhs_is_ml && !arr_tr && !rhs_ld && fits -> {
+                                        |pe|::push_byte(out, ob, 32);
                                         push_frame(
                                             frames,
                                             fsp,
@@ -1933,34 +1828,77 @@ public machine print(
                                                 f: 0,
                                                 indent: rhs_ind
                                             }
-                                        )
+                                        );
+                                    },
+                                    _ -> {
+                                        |pe|::emit_trailing_comment(src, tokens, comments, arrow, out, ob);
+                                        |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, rhs_start, rhs_ind, false, out, ob);
+                                        |pe|::start_line(out, ob, rhs_ind);
+                                        match rhs_is_block {
+                                            true ->
+                                                start_inline_brace_block(
+                                                    src,
+                                                    tokens,
+                                                    comments,
+                                                    delim_match,
+                                                    rules,
+                                                    rhs_start,
+                                                    a_end,
+                                                    rhs_ind,
+                                                    frames,
+                                                    fsp,
+                                                    out,
+                                                    ob
+                                                ),
+                                            _ ->
+                                                push_frame(
+                                                    frames,
+                                                    fsp,
+                                                    ob,
+                                                    PrintFrame {
+                                                        kind: FRM_EXPR_RANGE,
+                                                        flags: 0,
+                                                        subkind: 0,
+                                                        a: rhs_start,
+                                                        b: rhs_start,
+                                                        c: a_end,
+                                                        d: 0,
+                                                        e: 0,
+                                                        f: 0,
+                                                        indent: rhs_ind
+                                                    }
+                                                )
+                                        };
+                                    }
                                 };
-                            }
+                            },
+                            _ -> |pe|::emit_trailing_comment(src, tokens, comments, arrow, out, ob)
                         };
                     },
-                    _ -> |pe|::emit_trailing_comment(src, tokens, comments, arrow, out, ob)
+                    _ ->
+                        push_frame(
+                            frames,
+                            fsp,
+                            ob,
+                            PrintFrame {
+                                kind: FRM_EXPR_RANGE,
+                                flags: 0,
+                                subkind: 0,
+                                a: a_start,
+                                b: a_start,
+                                c: a_end,
+                                d: 0,
+                                e: 0,
+                                f: 0,
+                                indent: indent
+                            }
+                        )
                 };
             },
-            _ ->
-                push_frame(
-                    frames,
-                    fsp,
-                    ob,
-                    PrintFrame {
-                        kind: FRM_EXPR_RANGE,
-                        flags: 0,
-                        subkind: 0,
-                        a: a_start,
-                        b: a_start,
-                        c: a_end,
-                        d: 0,
-                        e: 0,
-                        f: 0,
-                        indent: indent
-                    }
-                )
-        };
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
+            _ -> {
+                $top = saved_top;
+            }
+        }
     }
 
     machine step_list_epilogue(
@@ -1978,12 +1916,9 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         |pe|::emit_list_item_comma_and_trailing(src, tokens, comments, rules, fr.a, fr.b, fr.c, fr.flags != 0, fr.indent, out, ob);
         |pe|::push_newline(out, ob);
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 
     machine step_ml_list_items(
@@ -2001,9 +1936,7 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let saved_top: u64 = fr.a;
         let close_idx: u64 = fr.b;
         let base: u64 = fr.c;
@@ -2012,109 +1945,59 @@ public machine print(
         let outer_ind: u64 = fr.f;
         let item_ind: u64 = fr.indent;
         transition idx < cnt && base <= scratch.length && idx < scratch.length - base {
-            true ->
-                do_ml_item(
-                    src,
-                    tokens,
-                    tok_cnt,
-                    comments,
-                    delim_match,
-                    generic_close,
-                    rules,
-                    saved_top,
-                    close_idx,
-                    base,
-                    cnt,
-                    idx,
-                    outer_ind,
-                    item_ind,
-                    scratch,
-                    top,
+            true -> {
+                let it: |sc|::ListItem = scratch[base + idx];
+                let s: u64 = it.start as u64;
+                let e: u64 = it.end as u64;
+                let is_last: bool = idx + 1 == cnt;
+                |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, s, item_ind, idx > 0, out, ob);
+                |pe|::start_line(out, ob, item_ind);
+                push_frame(
                     frames,
                     fsp,
-                    out,
-                    ob
-                ),
+                    ob,
+                    PrintFrame {
+                        kind: FRM_ML_LIST_ITEMS,
+                        flags: 0,
+                        subkind: 0,
+                        a: saved_top,
+                        b: close_idx,
+                        c: base,
+                        d: cnt,
+                        e: idx + 1,
+                        f: outer_ind,
+                        indent: item_ind
+                    }
+                );
+                push_frame(
+                    frames,
+                    fsp,
+                    ob,
+                    PrintFrame {
+                        kind: FRM_LIST_EPILOGUE,
+                        flags: match is_last {
+                            true -> 1,
+                            _ -> 0
+                        },
+                        subkind: 0,
+                        a: s,
+                        b: e,
+                        c: it.comma as u64,
+                        d: 0,
+                        e: 0,
+                        f: 0,
+                        indent: item_ind
+                    }
+                );
+                push_frame(frames, fsp, ob, PrintFrame { kind: FRM_EXPR_RANGE, flags: 0, subkind: 0, a: s, b: s, c: e, d: 0, e: 0, f: 0, indent: item_ind });
+            },
             _ -> {
                 |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, close_idx, item_ind, false, out, ob);
                 |pe|::start_line(out, ob, outer_ind);
                 |pe|::emit_token_text(src, tokens, comments, close_idx, out, ob);
                 $top = saved_top;
-                run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
             }
         }
-    }
-
-    machine do_ml_item(
-        src: @[u8],
-        tokens: @[|st|::CodeToken],
-        tok_cnt: u64,
-        comments: @[|st|::Comment],
-        delim_match: @[u32],
-        generic_close: @[u32],
-        rules: |rl|::FormatRules,
-        saved_top: u64,
-        close_idx: u64,
-        base: u64,
-        cnt: u64,
-        idx: u64,
-        outer_ind: u64,
-        item_ind: u64,
-        scratch: @mutable [|sc|::ListItem],
-        top: @mutable u64,
-        frames: @mutable [PrintFrame],
-        fsp: @mutable u64,
-        out: @mutable [u8],
-        ob: @mutable |pe|::OutBuf
-    )
-        requires base <= scratch.length, idx < scratch.length - base
-        terminates?
-    {
-        let it: |sc|::ListItem = scratch[base + idx];
-        let s: u64 = it.start as u64;
-        let e: u64 = it.end as u64;
-        let is_last: bool = idx + 1 == cnt;
-        |pe|::emit_leading_comments_and_blank(src, tokens, comments, rules, s, item_ind, idx > 0, out, ob);
-        |pe|::start_line(out, ob, item_ind);
-        push_frame(
-            frames,
-            fsp,
-            ob,
-            PrintFrame {
-                kind: FRM_ML_LIST_ITEMS,
-                flags: 0,
-                subkind: 0,
-                a: saved_top,
-                b: close_idx,
-                c: base,
-                d: cnt,
-                e: idx + 1,
-                f: outer_ind,
-                indent: item_ind
-            }
-        );
-        push_frame(
-            frames,
-            fsp,
-            ob,
-            PrintFrame {
-                kind: FRM_LIST_EPILOGUE,
-                flags: match is_last {
-                    true -> 1,
-                    _ -> 0
-                },
-                subkind: 0,
-                a: s,
-                b: e,
-                c: it.comma as u64,
-                d: 0,
-                e: 0,
-                f: 0,
-                indent: item_ind
-            }
-        );
-        push_frame(frames, fsp, ob, PrintFrame { kind: FRM_EXPR_RANGE, flags: 0, subkind: 0, a: s, b: s, c: e, d: 0, e: 0, f: 0, indent: item_ind });
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 
     machine step_close_brace(
@@ -2132,9 +2015,7 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let rbrace: u64 = fr.a;
         let body_ind: u64 = fr.b;
         let indent: u64 = fr.indent;
@@ -2151,7 +2032,6 @@ public machine print(
             _ -> {
             }
         };
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 
     machine step_stmt_semi(
@@ -2169,9 +2049,7 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let start: u64 = fr.a;
         let stmt_end: u64 = fr.b;
         let semi1: u64 = fr.c;
@@ -2211,7 +2089,6 @@ public machine print(
                 |pe|::push_newline(out, ob);
             }
         };
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 
     machine step_trans_stmt_semi(
@@ -2229,9 +2106,7 @@ public machine print(
         fsp: @mutable u64,
         out: @mutable [u8],
         ob: @mutable |pe|::OutBuf
-    )
-        terminates?
-    {
+    ) {
         let start: u64 = fr.a;
         let next: u64 = fr.b;
         let end: u64 = fr.c;
@@ -2270,6 +2145,5 @@ public machine print(
                 |pe|::push_newline(out, ob);
             }
         };
-        run_loop(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, scratch, top, frames, fsp, out, ob)
     }
 }

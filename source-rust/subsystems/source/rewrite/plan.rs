@@ -67,16 +67,16 @@ pub fn plan_file_edits(
     let parsed = source_syntax::parse_text(source)
         .map_err(|error| format!("cannot re-parse source for rewrite planning: {error:?}"))?;
 
-    let code_tokens: Vec<CodeTok<'_>> = parsed
-        .tokens
-        .iter()
-        .filter(|tok| !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment(_)))
-        .map(|tok| CodeTok {
-            kind: tok.kind,
-            text: &source[tok.span.start..tok.span.end],
-            span: tok.span,
-        })
-        .collect();
+    let mut code_tokens = Vec::with_capacity(parsed.tokens.len() / 2 + 1);
+    for tok in parsed.tokens.iter() {
+        if !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment(_)) {
+            code_tokens.push(CodeTok {
+                kind: tok.kind,
+                text: &source[tok.span.start..tok.span.end],
+                span: tok.span,
+            });
+        }
+    }
 
     let line_starts = compute_line_starts(source);
     let mut edits = Vec::with_capacity(candidates.len());
@@ -185,16 +185,18 @@ pub fn plan_file_edits(
 
     // Deduplicate identical byte edits (e.g. if multiple analysis views reported
     // the exact same span) and reject any partial overlap.
-    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
-    edits.dedup_by(|left_edit, right_edit| {
-        left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
-    });
-    for pair in edits.windows(2) {
-        if pair[0].span.end > pair[1].span.start {
-            return Err(format!(
-                "conflicting rewrite edits at bytes {}..{} and {}..{}",
-                pair[0].span.start, pair[0].span.end, pair[1].span.start, pair[1].span.end
-            ));
+    if edits.len() > 1 {
+        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        edits.dedup_by(|left_edit, right_edit| {
+            left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
+        });
+        for pair in edits.windows(2) {
+            if pair[0].span.end > pair[1].span.start {
+                return Err(format!(
+                    "conflicting rewrite edits at bytes {}..{} and {}..{}",
+                    pair[0].span.start, pair[0].span.end, pair[1].span.start, pair[1].span.end
+                ));
+            }
         }
     }
     Ok(edits)
@@ -244,7 +246,8 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
 }
 
 fn compute_line_starts(source: &str) -> Vec<usize> {
-    let mut line_starts = vec![0usize];
+    let mut line_starts = Vec::with_capacity(source.len() / 32 + 2);
+    line_starts.push(0);
     for (byte_index, &byte_value) in source.as_bytes().iter().enumerate() {
         if byte_value == b'\n' {
             line_starts.push(byte_index + 1);
@@ -307,7 +310,8 @@ fn resolve_call_marker_spans(
     // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
     // tokens inside the start of `call_span` and tokens immediately preceding it.
     let call_start_token_index = tokens.partition_point(|token| token.span.start < call_span.start);
-    let mut marker_indices: Vec<(usize, usize, bool)> = Vec::new(); // (marker_start_index, marker_end_index, is_suspend)
+    let mut deletions = Vec::with_capacity(2);
+    let mut found_any_marker = false;
 
     // 1. Scan forward from `call_start_token_index` for leading acknowledgement prefixes inside `call_span`.
     let mut token_index = call_start_token_index;
@@ -322,7 +326,14 @@ fn resolve_call_marker_spans(
             } else {
                 token_index
             };
-            marker_indices.push((token_index, marker_end_index, is_suspend));
+            found_any_marker = true;
+            if (is_suspend && strip_suspend) || (!is_suspend && strip_block) {
+                let raw = Span {
+                    start: tokens[token_index].span.start,
+                    end: tokens[marker_end_index].span.end,
+                };
+                deletions.push(expand_inline_prefix_deletion(source, raw));
+            }
             token_index = marker_end_index + 1;
         } else {
             break;
@@ -330,44 +341,39 @@ fn resolve_call_marker_spans(
     }
 
     // 2. If none were inside `call_span`, scan backward immediately before `call_start_token_index`.
-    if marker_indices.is_empty() {
+    if !found_any_marker {
         let mut backward_token_index = call_start_token_index;
         while backward_token_index > 0 {
             let previous_token_index = backward_token_index - 1;
-            if is_punct(tokens[previous_token_index], PunctuationKind::Question)
-                && previous_token_index > 0
-                && (is_ident(tokens[previous_token_index - 1], "suspends")
-                    || is_ident(tokens[previous_token_index - 1], "blocks"))
-                && tokens[previous_token_index].span.start
-                    == tokens[previous_token_index - 1].span.end
-            {
-                let is_suspend = tokens[previous_token_index - 1].text == "suspends";
-                marker_indices.push((previous_token_index - 1, previous_token_index, is_suspend));
-                backward_token_index = previous_token_index - 1;
-            } else if is_ident(tokens[previous_token_index], "suspends")
-                || is_ident(tokens[previous_token_index], "blocks")
-            {
-                let is_suspend = tokens[previous_token_index].text == "suspends";
-                marker_indices.push((previous_token_index, previous_token_index, is_suspend));
-                backward_token_index = previous_token_index;
-            } else {
-                break;
+            let (marker_start_index, marker_end_index, is_suspend) =
+                if is_punct(tokens[previous_token_index], PunctuationKind::Question)
+                    && previous_token_index > 0
+                    && (is_ident(tokens[previous_token_index - 1], "suspends")
+                        || is_ident(tokens[previous_token_index - 1], "blocks"))
+                    && tokens[previous_token_index].span.start
+                        == tokens[previous_token_index - 1].span.end
+                {
+                    let is_suspend = tokens[previous_token_index - 1].text == "suspends";
+                    backward_token_index = previous_token_index - 1;
+                    (previous_token_index - 1, previous_token_index, is_suspend)
+                } else if is_ident(tokens[previous_token_index], "suspends")
+                    || is_ident(tokens[previous_token_index], "blocks")
+                {
+                    let is_suspend = tokens[previous_token_index].text == "suspends";
+                    backward_token_index = previous_token_index;
+                    (previous_token_index, previous_token_index, is_suspend)
+                } else {
+                    break;
+                };
+            if (is_suspend && strip_suspend) || (!is_suspend && strip_block) {
+                let raw = Span {
+                    start: tokens[marker_start_index].span.start,
+                    end: tokens[marker_end_index].span.end,
+                };
+                deletions.push(expand_inline_prefix_deletion(source, raw));
             }
         }
-        marker_indices.reverse();
-    }
-
-    let mut deletions = Vec::new();
-    for (marker_start_index, marker_end_index, is_suspend) in marker_indices {
-        let should_strip = (is_suspend && strip_suspend) || (!is_suspend && strip_block);
-        if !should_strip {
-            continue;
-        }
-        let raw = Span {
-            start: tokens[marker_start_index].span.start,
-            end: tokens[marker_end_index].span.end,
-        };
-        deletions.push(expand_inline_prefix_deletion(source, raw));
+        deletions.reverse();
     }
 
     if deletions.is_empty() {

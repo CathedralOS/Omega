@@ -22,9 +22,7 @@ public machine verify_preserved(
     fmt_src: @[u8],
     new_tokens: @mutable [|st|::CodeToken],
     new_comments: @mutable [|st|::Comment]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let new_meta: |st|::TokenModelMeta = |st|::build_token_model(fmt_src, new_tokens, new_comments);
     transition !new_meta.ok {
         true -> VERIFY_ERR_RELEX,
@@ -48,9 +46,7 @@ public machine verify_preserved(
         fmt_src: @[u8],
         nc: @[|st|::Comment],
         nn: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition on == nn {
             true -> walk_c(orig_src, oc, fmt_src, nc, on, 0),
             _ -> false
@@ -63,30 +59,20 @@ public machine verify_preserved(
             n: u64,
             i: u64
         ) -> bool
-            terminates?
+            requires i <= n
+            terminates by n - i
         {
             transition i < n && i < oc.length && i < nc.length {
-                true -> step_c(orig_src, oc, fmt_src, nc, n, i),
+                true -> {
+                    let a: |st|::Comment = oc[i];
+                    let b: |st|::Comment = nc[i];
+                    let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
+                    transition same {
+                        true -> walk_c(orig_src, oc, fmt_src, nc, n, i + 1),
+                        _ -> false
+                    }
+                },
                 _ -> (i == n)
-            }
-        }
-        machine step_c(
-            orig_src: @[u8],
-            oc: @[|st|::Comment],
-            fmt_src: @[u8],
-            nc: @[|st|::Comment],
-            n: u64,
-            i: u64
-        ) -> bool
-            requires i < oc.length, i < nc.length
-            terminates?
-        {
-            let a: |st|::Comment = oc[i];
-            let b: |st|::Comment = nc[i];
-            let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
-            transition same {
-                true -> walk_c(orig_src, oc, fmt_src, nc, n, i + 1),
-                _ -> false
             }
         }
     }
@@ -95,22 +81,13 @@ public machine verify_preserved(
         ot: @[|st|::CodeToken],
         on: u64,
         i: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition on >= 2 && ot.length >= 2 && i <= on - 2 && i <= ot.length - 2 {
-            true -> chk_tc(ot, i),
+            true -> {
+                let nk: u8 = ot[i + 1].kind;
+                ot[i].kind == |st|::FK_COMMA && (nk == |st|::FK_RPAREN || nk == |st|::FK_RBRACKET || nk == |st|::FK_RBRACE)
+            },
             _ -> false
-        }
-        machine chk_tc(
-            ot: @[|st|::CodeToken],
-            i: u64
-        ) -> bool
-            requires ot.length >= 2, i <= ot.length - 2
-            terminates?
-        {
-            let nk: u8 = ot[i + 1].kind;
-            ot[i].kind == |st|::FK_COMMA && (nk == |st|::FK_RPAREN || nk == |st|::FK_RBRACKET || nk == |st|::FK_RBRACE)
         }
     }
 
@@ -119,9 +96,7 @@ public machine verify_preserved(
         ot: @[|st|::CodeToken],
         on: u64,
         as_idx: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition as_idx >= 4 && on >= 3 && ot.length >= 3 && as_idx <= on - 3 && as_idx <= ot.length - 3 {
             true -> chk_ria(orig_src, ot, as_idx),
             _ -> false
@@ -132,7 +107,6 @@ public machine verify_preserved(
             as_idx: u64
         ) -> bool
             requires as_idx >= 4, ot.length >= 3, as_idx <= ot.length - 3
-            terminates?
         {
             let s_omg: [u8; 3] = "omg";
             let ok_local: bool = ot[as_idx].kind == |st|::FK_KW_AS && ot[as_idx + 1].kind == |st|::FK_IDENT && ot[as_idx + 2].kind == |st|::FK_SEMI
@@ -156,7 +130,7 @@ public machine verify_preserved(
             k: u64
         ) -> bool
             requires k < ot.length
-            terminates?
+            terminates by k
         {
             let tk: u8 = ot[k].kind;
             transition {
@@ -174,7 +148,6 @@ public machine verify_preserved(
             idx: u64
         ) -> bool
             requires idx < ot.length
-            terminates?
         {
             let pk: u8 = ot[idx].kind;
             pk == |st|::FK_SEMI || pk == |st|::FK_LBRACE || pk == |st|::FK_RBRACE
@@ -188,9 +161,7 @@ public machine verify_preserved(
         fmt_src: @[u8],
         nt: @[|st|::CodeToken],
         nn: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         walk_t(orig_src, ot, on, fmt_src, nt, nn, 0, 0)
         machine walk_t(
             orig_src: @[u8],
@@ -202,34 +173,23 @@ public machine verify_preserved(
             i: u64,
             j: u64
         ) -> bool
-            terminates?
+            requires i <= on, j <= nn
+            terminates by on - i
         {
             transition i < on && j < nn && i < ot.length && j < nt.length {
-                true -> step_t(orig_src, ot, on, fmt_src, nt, nn, i, j),
+                true -> {
+                    let a: |st|::CodeToken = ot[i];
+                    let b: |st|::CodeToken = nt[j];
+                    let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
+                    transition {
+                        same -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j + 1),
+                        is_trailing_comma(ot, on, i) -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j),
+                        i < 4294967294u64 && i + 2 <= on && is_redundant_import_alias(orig_src, ot, on, i) ->
+                            walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 2, j),
+                        _ -> false
+                    }
+                },
                 _ -> drain_tail(ot, on, i, j, nn)
-            }
-        }
-        machine step_t(
-            orig_src: @[u8],
-            ot: @[|st|::CodeToken],
-            on: u64,
-            fmt_src: @[u8],
-            nt: @[|st|::CodeToken],
-            nn: u64,
-            i: u64,
-            j: u64
-        ) -> bool
-            requires i < ot.length, j < nt.length
-            terminates?
-        {
-            let a: |st|::CodeToken = ot[i];
-            let b: |st|::CodeToken = nt[j];
-            let same: bool = a.kind == b.kind && |st|::spans_eq(orig_src, a.start as u64, a.len as u64, fmt_src, b.start as u64, b.len as u64);
-            transition {
-                same -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j + 1),
-                is_trailing_comma(ot, on, i) -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 1, j),
-                i < 4294967294u64 && is_redundant_import_alias(orig_src, ot, on, i) -> walk_t(orig_src, ot, on, fmt_src, nt, nn, i + 2, j),
-                _ -> false
             }
         }
         machine drain_tail(
@@ -239,7 +199,8 @@ public machine verify_preserved(
             j: u64,
             nn: u64
         ) -> bool
-            terminates?
+            requires i <= on
+            terminates by on - i
         {
             transition i < on && is_trailing_comma(ot, on, i) {
                 true -> drain_tail(ot, on, i + 1, j, nn),
