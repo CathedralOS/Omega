@@ -375,7 +375,7 @@ machine lower_contract_atom(
             terminates?
         {
             let rhs: |lcor|::ExprResult = lower_contract_operand(src, prog, ts, lhs.next_tok + 1, base, lhs.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
-            let comb: |lcor|::ExprResult = emit_cbin(lhs, rhs, k, pos, ir);
+            let comb: |lcor|::ExprResult = emit_arith_op(prog, lhs, rhs, k, pos, ir);
             transition comb.val_id > 0 && comb.next_tok > lhs.next_tok {
                 true -> loop_mul(src, prog, ts, comb, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> comb
@@ -445,44 +445,10 @@ machine lower_contract_atom(
                 true -> loop_mul(src, prog, ts, rhs, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> rhs
             };
-            let comb: |lcor|::ExprResult = emit_cbin(lhs, grouped, k, pos, ir);
+            let comb: |lcor|::ExprResult = emit_arith_op(prog, lhs, grouped, k, pos, ir);
             transition comb.val_id > 0 && comb.next_tok > lhs.next_tok {
                 true -> loop_b(src, prog, ts, comb, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
                 _ -> comb
-            }
-        }
-        machine emit_cbin(
-            lhs: |lcor|::ExprResult,
-            rhs: |lcor|::ExprResult,
-            k: u16,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            terminates?
-        {
-            let op: u8 = match k == |lex|::TOK_PLUS {
-                true -> |psi|::OP_ADD_TRAP,
-                _ ->
-                    match k == |lex|::TOK_MINUS {
-                        true -> |psi|::OP_SUB_TRAP,
-                        _ ->
-                            match k == |lex|::TOK_STAR {
-                                true -> |psi|::OP_MUL_TRAP,
-                                _ ->
-                                    match k == |lex|::TOK_PERCENT {
-                                        true -> |psi|::OP_MOD_TRAP,
-                                        _ -> |psi|::OP_DIV_TRAP
-                                    }
-                            }
-                    }
-            };
-            let vid: u64 = match lhs.val_id > 0 && rhs.val_id > 0 && rhs.type_id == lhs.type_id {
-                true -> |lcor|::emit_val_inst_local(op, lhs.type_id, lhs.val_id, rhs.val_id, 0, pos, ir),
-                _ -> 0
-            };
-            transition vid > 0 {
-                true -> |lcor|::ExprResult { val_id: vid, type_id: lhs.type_id, next_tok: rhs.next_tok },
-                _ -> |lcor|::err_expr_d(ir, 113, pos)
             }
         }
     }
@@ -761,6 +727,93 @@ machine arithmetic_precedence(
     }
 }
 
+machine emit_arith_op(
+    prog: @|pops|::ProgramArena,
+    acc: |lcor|::ExprResult,
+    rhs: |lcor|::ExprResult,
+    k: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let left: u16 = |psi|::strip_domains(prog, acc.type_id);
+    let right: u16 = |psi|::strip_domains(prog, rhs.type_id);
+    let lm: u64 = operand_policy(prog, ir, acc.val_id);
+    let rm: u64 = operand_policy(prog, ir, rhs.val_id);
+    let mask: u64 = lm | rm;
+    let is_m: bool = |psi|::is_math_num_type(left);
+    let op: u8 = match is_m {
+        true -> |psi|::OP_MATH_BINOP,
+        _ ->
+            match k == |lex|::TOK_PLUS {
+                true -> |psi|::OP_ADD_TRAP,
+                _ ->
+                    match k == |lex|::TOK_MINUS {
+                        true -> |psi|::OP_SUB_TRAP,
+                        _ ->
+                            match k == |lex|::TOK_STAR {
+                                true -> |psi|::OP_MUL_TRAP,
+                                _ ->
+                                    match k == |lex|::TOK_PERCENT {
+                                        true -> |psi|::OP_MOD_TRAP,
+                                        _ -> |psi|::OP_DIV_TRAP
+                                    }
+                            }
+                    }
+            }
+    };
+    let imm: u64 = match is_m {
+        true ->
+            match k == |lex|::TOK_PLUS {
+                true -> |psi|::MATH_OP_ADD,
+                _ ->
+                    match k == |lex|::TOK_MINUS {
+                        true -> |psi|::MATH_OP_SUB,
+                        _ ->
+                            match k == |lex|::TOK_STAR {
+                                true -> |psi|::MATH_OP_MUL,
+                                _ ->
+                                    match k == |lex|::TOK_SLASH {
+                                        true -> |psi|::MATH_OP_DIV,
+                                        _ -> 0
+                                    }
+                            }
+                    }
+            },
+        _ -> |psi|::policy_mode_from_mask(mask)
+    };
+    let out_ty: u16 = match {
+        is_m && k == |lex|::TOK_SLASH -> |psi|::TY_RAT,
+        is_m || mask == 0 -> left,
+        _ -> |psi|::lookup_qual_type(prog, left, mask)
+    };
+    let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE && !|arena|::has_policy_conflict(mask) {
+        true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> |lcor|::ExprResult {
+                val_id: vid,
+                type_id: |psi|::strip_domains(prog, out_ty),
+                next_tok: rhs.next_tok
+            },
+        _ -> |lcor|::err_expr_d(ir, 114, pos)
+    }
+}
+machine operand_policy(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    value: u64
+) -> u64
+    terminates?
+{
+    match value > 0 && value < |psi|::MAX_VALS {
+        true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64),
+        _ -> 0
+    }
+}
+
 machine lower_contract_arith_sub(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -780,92 +833,6 @@ machine lower_contract_arith_sub(
     transition lhs.val_id > 0 {
         true -> walk(src, prog, ts, lhs, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         _ -> lhs
-    }
-    machine emit_arith_op(
-        prog: @|pops|::ProgramArena,
-        acc: |lcor|::ExprResult,
-        rhs: |lcor|::ExprResult,
-        k: u16,
-        pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let left: u16 = |psi|::strip_domains(prog, acc.type_id);
-        let right: u16 = |psi|::strip_domains(prog, rhs.type_id);
-        let lm: u64 = operand_policy(prog, ir, acc.val_id);
-        let rm: u64 = operand_policy(prog, ir, rhs.val_id);
-        let mask: u64 = lm | rm;
-        let is_m: bool = |psi|::is_math_num_type(left);
-        let op: u8 = match is_m {
-            true -> |psi|::OP_MATH_BINOP,
-            _ ->
-                match k == |lex|::TOK_PLUS {
-                    true -> |psi|::OP_ADD_TRAP,
-                    _ ->
-                        match k == |lex|::TOK_MINUS {
-                            true -> |psi|::OP_SUB_TRAP,
-                            _ ->
-                                match k == |lex|::TOK_STAR {
-                                    true -> |psi|::OP_MUL_TRAP,
-                                    _ ->
-                                        match k == |lex|::TOK_PERCENT {
-                                            true -> |psi|::OP_MOD_TRAP,
-                                            _ -> |psi|::OP_DIV_TRAP
-                                        }
-                                }
-                        }
-                }
-        };
-        let imm: u64 = match is_m {
-            true ->
-                match k == |lex|::TOK_PLUS {
-                    true -> |psi|::MATH_OP_ADD,
-                    _ ->
-                        match k == |lex|::TOK_MINUS {
-                            true -> |psi|::MATH_OP_SUB,
-                            _ ->
-                                match k == |lex|::TOK_STAR {
-                                    true -> |psi|::MATH_OP_MUL,
-                                    _ ->
-                                        match k == |lex|::TOK_SLASH {
-                                            true -> |psi|::MATH_OP_DIV,
-                                            _ -> 0
-                                        }
-                                }
-                        }
-                },
-            _ -> |psi|::policy_mode_from_mask(mask)
-        };
-        let out_ty: u16 = match {
-            is_m && k == |lex|::TOK_SLASH -> |psi|::TY_RAT,
-            is_m || mask == 0 -> left,
-            _ -> |psi|::lookup_qual_type(prog, left, mask)
-        };
-        let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE && !|arena|::has_policy_conflict(mask) {
-            true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult {
-                    val_id: vid,
-                    type_id: |psi|::strip_domains(prog, out_ty),
-                    next_tok: rhs.next_tok
-                },
-            _ -> |lcor|::err_expr_d(ir, 114, pos)
-        }
-    }
-    machine operand_policy(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        value: u64
-    ) -> u64
-        terminates?
-    {
-        match value > 0 && value < |psi|::MAX_VALS {
-            true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64),
-            _ -> 0
-        }
     }
     machine walk_mul(
         src: @[u8],
@@ -2325,16 +2292,31 @@ machine lower_contract_arith_cmp(
             |lcor|::ctok_len(ts, lhs.next_tok + 3),
             "length"
         );
-        // A record field named length keeps its declared carrier. Only a slice
-        // length permits comparing a narrower index with a u64 extent.
-        let rhs_exp: u16 = match rhs_is_len {
+        // Infer named arithmetic at its source width in erased comparisons.
+        // Widen only after both operands have been lowered and checked.
+        let infer_unsigned_right_operand: bool = lhs_narrow_u && (ir.erased_mode & |psi|::INST_ERASED) != 0 && has_no_arithmetic_policy(prog, ir, lhs.val_id)
+            && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT;
+        let rhs_exp: u16 = match rhs_is_len || infer_unsigned_right_operand {
             true -> |psi|::TY_NONE,
             _ -> lhs.type_id
         };
         let rhs: |lcor|::ExprResult = lower_contract_arith_sub(src, prog, ts, lhs.next_tok + 1, base, rhs_exp, subst_did, subst_ca, res_vid, rval_sub, ir);
         let slice_length_cmp: bool = rhs_is_len && slice_extent_origin(ir, rhs.val_id, |psi|::MAX_INSTS);
         let signed_length_cmp: bool = slice_length_cmp && signed_in_contract && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4;
-        emit_cmp_pair(prog, lhs, rhs, k, slice_length_cmp && lhs_narrow_u, signed_length_cmp, pos, ir)
+        let widen_unsigned: bool = infer_unsigned_right_operand && rhs.type_id == |psi|::TY_U64 && has_no_arithmetic_policy(prog, ir, rhs.val_id);
+        emit_cmp_pair(prog, lhs, rhs, k, (slice_length_cmp && lhs_narrow_u) || widen_unsigned, signed_length_cmp, pos, ir)
+    }
+    machine has_no_arithmetic_policy(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        match value > 0 && value < |psi|::MAX_VALS {
+            true -> (|psi|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64) == 0,
+            _ -> false
+        }
     }
     // The source begins with subject.length. Follow the left operand of any
     // enclosing arithmetic to tell a slice extent from a record field read.
@@ -2374,7 +2356,7 @@ machine lower_contract_arith_cmp(
         lhs: |lcor|::ExprResult,
         rhs: |lcor|::ExprResult,
         k: u16,
-        unsigned_length_cmp: bool,
+        widen_unsigned_left: bool,
         signed_length_cmp: bool,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -2383,7 +2365,7 @@ machine lower_contract_arith_cmp(
     {
         let lt: u16 = |psi|::strip_domains(prog, lhs.type_id);
         let rt: u16 = |psi|::strip_domains(prog, rhs.type_id);
-        let widen_l: bool = unsigned_length_cmp && rhs.val_id > 0 && rt == |psi|::TY_U64;
+        let widen_l: bool = widen_unsigned_left && rhs.val_id > 0 && rt == |psi|::TY_U64;
         let lv: u64 = match widen_l {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, lhs.val_id, 0, 0, pos, ir),
             _ -> lhs.val_id
@@ -4548,32 +4530,42 @@ public machine lower_rank_endpoint(
 
 // Stage 01 records the selected member in const_val. A defaulted operation
 // may carry a conformance declaration in that field, so check the row's owner.
-machine resolve_machine_satisfies_sig(prog: @|pops|::ProgramArena, did: u64) -> u64
+machine resolve_machine_satisfies_sig(
+    prog: @|pops|::ProgramArena,
+    did: u64
+) -> u64
     terminates?
 {
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> read_member(prog, prog.decls[did]),
         _ -> 0
     }
-    machine read_member(prog: @|pops|::ProgramArena, machine_decl: |ptab|::Decl) -> u64
+    machine read_member(
+        prog: @|pops|::ProgramArena,
+        machine_decl: |ptab|::Decl
+    ) -> u64
         terminates?
     {
         let member: u64 = machine_decl.const_val;
-        transition machine_decl.kind == |arena|::DECL_MACHINE && machine_decl.alias_type_len > 0
-            && member > 0 && member <= prog.decl_count && member < |arena|::MAX_DECLS {
+        transition machine_decl.kind == |arena|::DECL_MACHINE && machine_decl.alias_type_len > 0 && member > 0 && member <= prog.decl_count && member < |arena|::MAX_DECLS {
             true -> checked_owner(prog, member, prog.decls[member]),
             _ -> 0
         }
     }
-    machine checked_owner(prog: @|pops|::ProgramArena, member: u64, declaration: |ptab|::Decl) -> u64
+    machine checked_owner(
+        prog: @|pops|::ProgramArena,
+        member: u64,
+        declaration: |ptab|::Decl
+    ) -> u64
         terminates?
     {
         let owner: u64 = declaration.parent_decl;
         transition declaration.kind == |arena|::DECL_MACHINE && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS {
-            true -> match prog.decls[owner].kind == |arena|::DECL_TRAIT || prog.decls[owner].kind == |arena|::DECL_BOUNDARY {
-                true -> member,
-                _ -> 0
-            },
+            true ->
+                match prog.decls[owner].kind == |arena|::DECL_TRAIT || prog.decls[owner].kind == |arena|::DECL_BOUNDARY {
+                    true -> member,
+                    _ -> 0
+                },
             _ -> 0
         }
     }
