@@ -1,0 +1,335 @@
+/*
+    Symbol substitution, sorted handle memoization, generic-origin range lookup,
+    zero-clone payload rewrite guards, and receiving-application conflict checks
+    matching `symbol-resolved-trees/nodes/values/expression/symbol_copies.rs`.
+*/
+
+public const INVALID_HANDLE: u32 = 0u32;
+
+public const EXPR_KIND_LEAF: u8 = 0u8;
+public const EXPR_KIND_CHILDREN_ONLY: u8 = 1u8;
+public const EXPR_KIND_TYPE_SLOT: u8 = 2u8;
+public const EXPR_KIND_MEMBER: u8 = 3u8;
+public const EXPR_KIND_MEMBERSHIP: u8 = 4u8;
+public const EXPR_KIND_CAST: u8 = 5u8;
+public const EXPR_KIND_REQUIREMENT_BINDING: u8 = 6u8;
+public const EXPR_KIND_NAME: u8 = 7u8;
+public const EXPR_KIND_STRUCT_LITERAL: u8 = 8u8;
+public const EXPR_KIND_MATCH: u8 = 9u8;
+public const EXPR_KIND_CALL_PLAIN: u8 = 10u8;
+public const EXPR_KIND_CALL_STATIC_ARGS: u8 = 11u8;
+
+public data HandlePair [copy] {
+    original: u32;
+    replacement: u32;
+}
+
+public data HandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SortedCopyEntry [copy] {
+    key: HandleKey;
+    copied: u32;
+}
+
+public data SortedOriginEntry [copy] {
+    instance_key: HandleKey;
+    application: u32;
+}
+
+public data IndexRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    value: u32;
+}
+
+public data ReceivingApplicationState [copy] {
+    selected: u32;
+    has_conflict: bool;
+    attempted_declaration: u32;
+}
+
+public machine handle_key_less(
+    left: HandleKey,
+    right: HandleKey
+) -> bool {
+    match left.arena_index < right.arena_index {
+        true -> true,
+        false -> left.arena_index == right.arena_index && left.generation < right.generation
+    }
+}
+
+public machine handle_key_equal(
+    left: HandleKey,
+    right: HandleKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+/*
+    Simultaneous first-match symbol substitution: an invalid handle (`0`) stays
+    invalid, and substituting `3 -> 4` with a later `(4, 5)` row stops at `4`.
+*/
+machine remap_symbol_loop(
+    substitutions: @[HandlePair],
+    len: u64,
+    idx: u64,
+    source: u32
+) -> u32
+    requires len <= substitutions.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> source,
+        true -> {
+            let entry: HandlePair = substitutions[idx];
+            match entry.original == source {
+                true -> entry.replacement,
+                false -> remap_symbol_loop(substitutions, len, idx + 1u64, source)
+            }
+        }
+    }
+}
+
+public machine remap_symbol_handle(
+    substitutions: @[HandlePair],
+    len: u64,
+    source: u32
+) -> u32
+    requires len <= substitutions.length
+{
+    match source == INVALID_HANDLE || len == 0u64 {
+        true -> source,
+        false -> remap_symbol_loop(substitutions, len, 0u64, source)
+    }
+}
+
+/*
+    O(log N) binary search lower bound on a sorted copy table.
+*/
+machine lower_bound_copy_step(
+    entries: @[SortedCopyEntry],
+    limit: u64,
+    target: HandleKey,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires limit <= entries.length
+    requires lo <= hi
+    requires hi <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match handle_key_less(entries[mid].key, target) {
+                        true -> lower_bound_copy_step(entries, limit, target, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_copy_step(entries, limit, target, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_copy(
+    entries: @[SortedCopyEntry],
+    len: u64,
+    target: HandleKey
+) -> LookupResult
+    requires len <= entries.length
+{
+    let pos: u64 = lower_bound_copy_step(entries, len, target, 0u64, len, len);
+    match pos < len {
+        false -> LookupResult { found: false, value: INVALID_HANDLE },
+        true -> {
+            let entry: SortedCopyEntry = entries[pos];
+            match handle_key_equal(entry.key, target) {
+                true -> LookupResult { found: true, value: entry.copied },
+                false -> LookupResult { found: false, value: INVALID_HANDLE }
+            }
+        }
+    }
+}
+
+machine shift_copy_entries_right(
+    entries: @mutable [SortedCopyEntry],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor
+    requires cursor < entries.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {
+        },
+        true -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_copy_entries_right(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+/*
+    Insert `(key, copied)` into a sorted copy table only if `key` is absent,
+    preserving first-entry semantics matching `SymbolCopy::type_span`.
+*/
+public machine insert_sorted_copy_if_absent(
+    entries: @mutable [SortedCopyEntry],
+    len: u64,
+    key: HandleKey,
+    copied: u32
+) -> u64
+    requires len < entries.length
+    ensures result <= len + 1u64
+    ensures result <= entries.length
+{
+    let pos: u64 = lower_bound_copy_step(entries, len, key, 0u64, len, len);
+    let exists: bool = match pos < len {
+        true -> handle_key_equal(entries[pos].key, key),
+        false -> false
+    };
+    match exists {
+        true -> len,
+        false -> {
+            shift_copy_entries_right(entries, pos, len);
+            entries[pos] = SortedCopyEntry { key: key, copied: copied };
+            len + 1u64
+        }
+    }
+}
+
+/*
+    O(log G) range lookup in a sorted `generic_application_origins` snapshot
+    keyed by `instance_key`.
+*/
+machine lower_bound_origin_step(
+    entries: @[SortedOriginEntry],
+    limit: u64,
+    target: HandleKey,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires limit <= entries.length
+    requires lo <= hi
+    requires hi <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match handle_key_less(entries[mid].instance_key, target) {
+                        true -> lower_bound_origin_step(entries, limit, target, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_origin_step(entries, limit, target, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine scan_origin_range_end(
+    entries: @[SortedOriginEntry],
+    limit: u64,
+    target: HandleKey,
+    cursor: u64
+) -> u64
+    requires limit <= entries.length
+    requires cursor <= limit
+    ensures result <= limit
+    terminates by limit - cursor
+{
+    match cursor < limit {
+        false -> cursor,
+        true ->
+            match handle_key_equal(entries[cursor].instance_key, target) {
+                true -> scan_origin_range_end(entries, limit, target, cursor + 1u64),
+                false -> cursor
+            }
+    }
+}
+
+public machine lookup_origin_range(
+    entries: @[SortedOriginEntry],
+    len: u64,
+    instance_key: HandleKey
+) -> IndexRange
+    requires len <= entries.length
+{
+    let start: u64 = lower_bound_origin_step(entries, len, instance_key, 0u64, len, len);
+    let end: u64 = scan_origin_range_end(entries, len, instance_key, start);
+    IndexRange { start: start, end: end }
+}
+
+/*
+    Whether rewriting `copied`'s expression payloads requires cloning the node
+    or can traverse/update handles in place without cloning `ExpressionNode`.
+*/
+public machine expression_node_requires_node_clone(
+    kind: u8
+) -> bool {
+    kind == EXPR_KIND_CALL_STATIC_ARGS
+}
+
+public machine expression_node_needs_table_writeback(
+    kind: u8,
+    handles_changed: bool
+) -> bool {
+    match kind {
+        0u8 -> false,
+        1u8 -> false,
+        9u8 -> false,
+        11u8 -> true,
+        _ -> handles_changed
+    }
+}
+
+/*
+    Preserve receiving-application conflict recording when a substituted symbol
+    conflicts with the retained selected declaration.
+*/
+public machine resolve_receiving_application_conflict(
+    retained: ReceivingApplicationState,
+    has_selected: bool,
+    selected: u32
+) -> ReceivingApplicationState {
+    match has_selected && retained.selected != INVALID_HANDLE && retained.selected != selected {
+        true -> ReceivingApplicationState {
+                selected: retained.selected,
+                has_conflict: true,
+                attempted_declaration: selected
+            },
+        false -> retained
+    }
+}
+
+/*
+    Skip scanning `authored_service_reach_rows` when there are no rows or when
+    the signature's symbol did not change (every copied row would already be
+    present under the same owner).
+*/
+public machine should_scan_service_reach_rows(
+    row_count: u64,
+    source_symbol: u32,
+    copied_symbol: u32
+) -> bool {
+    row_count > 0u64 && source_symbol != copied_symbol
+}

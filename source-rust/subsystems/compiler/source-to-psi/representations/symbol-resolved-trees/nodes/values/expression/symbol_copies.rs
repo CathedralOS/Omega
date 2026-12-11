@@ -18,16 +18,7 @@ impl SymbolResolvedTrees {
         source: ExpressionHandle,
         substitutions: &[(SymbolHandle, SymbolHandle)],
     ) -> ExpressionHandle {
-        SymbolCopy {
-            program: self,
-            substitutions,
-            type_arguments: &[],
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
-            visited_payloads: Vec::new(),
-        }
-        .expression(source)
+        SymbolCopy::new(self, substitutions, &[]).expression(source)
     }
 
     pub fn copy_proof_fact_with_symbols(
@@ -35,16 +26,7 @@ impl SymbolResolvedTrees {
         source: Handle<ProofFact>,
         substitutions: &[(SymbolHandle, SymbolHandle)],
     ) -> Handle<ProofFact> {
-        SymbolCopy {
-            program: self,
-            substitutions,
-            type_arguments: &[],
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
-            visited_payloads: Vec::new(),
-        }
-        .proof_fact(source)
+        SymbolCopy::new(self, substitutions, &[]).proof_fact(source)
     }
 
     /// Copy a selected declaration's type operands into an application.
@@ -65,16 +47,7 @@ impl SymbolResolvedTrees {
                 }
             })
             .collect::<Vec<_>>();
-        SymbolCopy {
-            program: self,
-            substitutions: &substitutions,
-            type_arguments,
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
-            visited_payloads: Vec::new(),
-        }
-        .type_span(source)
+        SymbolCopy::new(self, &substitutions, type_arguments).type_span(source)
     }
 
     /// Transport the complete callable type to another declaration's
@@ -133,16 +106,7 @@ impl SymbolResolvedTrees {
                 None
             }
         }));
-        SymbolCopy {
-            program: self,
-            substitutions: &substitutions,
-            type_arguments,
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
-            visited_payloads: Vec::new(),
-        }
-        .signature(source)
+        SymbolCopy::new(self, &substitutions, type_arguments).signature(source)
     }
 
     /// Copy `source`'s parameter types, return type, and contract clauses into
@@ -183,15 +147,7 @@ impl SymbolResolvedTrees {
             }
         }));
         let contracts = self.signature_contracts(source.contracts).to_vec();
-        let mut copy = SymbolCopy {
-            program: self,
-            substitutions: &substitutions,
-            type_arguments,
-            types: Vec::new(),
-            callables: Vec::new(),
-            lifetime_owners: Vec::new(),
-            visited_payloads: Vec::new(),
-        };
+        let mut copy = SymbolCopy::new(self, &substitutions, type_arguments);
         let parameter_types = source_parameters
             .into_iter()
             .map(|parameter| copy.type_payload(parameter.type_reference))
@@ -219,6 +175,32 @@ impl SymbolResolvedTrees {
     }
 }
 
+#[inline]
+fn handle_order_key<T>(handle: Handle<T>) -> (u32, u32) {
+    (handle.arena_index(), handle.generation())
+}
+
+fn lookup_sorted_copy<T>(entries: &[(Handle<T>, Handle<T>)], key: Handle<T>) -> Option<Handle<T>> {
+    entries
+        .binary_search_by_key(&handle_order_key(key), |&(original, _)| {
+            handle_order_key(original)
+        })
+        .ok()
+        .map(|slot| entries[slot].1)
+}
+
+fn insert_sorted_copy_if_absent<T>(
+    entries: &mut Vec<(Handle<T>, Handle<T>)>,
+    key: Handle<T>,
+    value: Handle<T>,
+) {
+    if let Err(slot) = entries.binary_search_by_key(&handle_order_key(key), |&(original, _)| {
+        handle_order_key(original)
+    }) {
+        entries.insert(slot, (key, value));
+    }
+}
+
 struct SymbolCopy<'program, 'substitutions> {
     program: &'program mut SymbolResolvedTrees,
     substitutions: &'substitutions [(SymbolHandle, SymbolHandle)],
@@ -229,7 +211,27 @@ struct SymbolCopy<'program, 'substitutions> {
         crate::source_resolved::callable_values::RuntimeCallableContractHandle,
     )>,
     lifetime_owners: Vec<(OperandLifetimeOwnerHandle, OperandLifetimeOwnerHandle)>,
+    generic_origins: Option<Vec<((u32, u32), Handle<TypeReference>)>>,
     visited_payloads: Vec<ExpressionHandle>,
+}
+
+impl<'program, 'substitutions> SymbolCopy<'program, 'substitutions> {
+    fn new(
+        program: &'program mut SymbolResolvedTrees,
+        substitutions: &'substitutions [(SymbolHandle, SymbolHandle)],
+        type_arguments: &'substitutions [(SymbolHandle, TypeReference)],
+    ) -> Self {
+        Self {
+            program,
+            substitutions,
+            type_arguments,
+            types: Vec::new(),
+            callables: Vec::new(),
+            lifetime_owners: Vec::new(),
+            generic_origins: None,
+            visited_payloads: Vec::new(),
+        }
+    }
 }
 
 impl SymbolCopy<'_, '_> {
@@ -239,19 +241,23 @@ impl SymbolCopy<'_, '_> {
     ) -> crate::source_resolved::signature::StateSignature {
         let mut copied = source.clone();
         copied.symbol = self.symbol(source.symbol);
-        let parameters = self
-            .program
-            .data_type_parameters(source.type_parameters)
-            .to_vec();
-        let parameters = parameters
-            .into_iter()
-            .map(|parameter| self.parameter(parameter))
-            .collect::<Vec<_>>();
-        copied.type_parameters = self
-            .program
-            .declarations_mut()
-            .data_type_parameters
-            .insert_many(parameters);
+        if source.type_parameters.is_empty() {
+            copied.type_parameters = HandleSpan::empty();
+        } else {
+            let parameters = self
+                .program
+                .data_type_parameters(source.type_parameters)
+                .to_vec();
+            let parameters = parameters
+                .into_iter()
+                .map(|parameter| self.parameter(parameter))
+                .collect::<Vec<_>>();
+            copied.type_parameters = self
+                .program
+                .declarations_mut()
+                .data_type_parameters
+                .insert_many(parameters);
+        }
         for bound in &mut copied.conformance_bounds {
             bound.binder = self.symbol(bound.binder);
             bound.trait_symbol = self.symbol(bound.trait_symbol);
@@ -262,54 +268,64 @@ impl SymbolCopy<'_, '_> {
             .return_type
             .clone()
             .map(|reference| self.type_payload(reference));
-        let invokes = self.program.signature_invokes(source.invokes).to_vec();
-        copied.invokes = self
-            .program
-            .declarations_mut()
-            .signature_invokes
-            .insert_many(invokes);
-        let contracts = self.program.signature_contracts(source.contracts).to_vec();
-        let contracts = contracts
-            .into_iter()
-            .map(|mut contract| {
-                if let crate::source_resolved::signature::SignatureContractKind::EnsuresForResultCase {
-                    result_data,
-                    result_case,
-                } = &mut contract.kind
-                {
-                    *result_data = self.symbol(*result_data);
-                    *result_case = self.symbol(*result_case);
-                }
-                contract.facts = self.proof_span(contract.facts);
-                contract
-            })
-            .collect::<Vec<_>>();
-        copied.contracts = self
-            .program
-            .declarations_mut()
-            .signature_contracts
-            .insert_many(contracts);
+        if source.invokes.is_empty() {
+            copied.invokes = HandleSpan::empty();
+        } else {
+            let invokes = self.program.signature_invokes(source.invokes).to_vec();
+            copied.invokes = self
+                .program
+                .declarations_mut()
+                .signature_invokes
+                .insert_many(invokes);
+        }
+        if source.contracts.is_empty() {
+            copied.contracts = HandleSpan::empty();
+        } else {
+            let contracts = self.program.signature_contracts(source.contracts).to_vec();
+            let contracts = contracts
+                .into_iter()
+                .map(|mut contract| {
+                    if let crate::source_resolved::signature::SignatureContractKind::EnsuresForResultCase {
+                        result_data,
+                        result_case,
+                    } = &mut contract.kind
+                    {
+                        *result_data = self.symbol(*result_data);
+                        *result_case = self.symbol(*result_case);
+                    }
+                    contract.facts = self.proof_span(contract.facts);
+                    contract
+                })
+                .collect::<Vec<_>>();
+            copied.contracts = self
+                .program
+                .declarations_mut()
+                .signature_contracts
+                .insert_many(contracts);
+        }
         // One pass reads the source's rows and the rows the copy already
         // owns; only a row with the copy's owner can equal a rewritten one,
         // so the duplicate check never rescans the whole table.
-        let mut rows = Vec::new();
-        let mut copied_rows = Vec::new();
-        for row in self.program.authored_service_reach_rows.iter() {
-            if row.owner == source.symbol {
-                rows.push(row.clone());
+        if !self.program.authored_service_reach_rows.is_empty() && copied.symbol != source.symbol {
+            let mut rows = Vec::new();
+            let mut copied_rows = Vec::new();
+            for row in self.program.authored_service_reach_rows.iter() {
+                if row.owner == source.symbol {
+                    rows.push(row.clone());
+                }
+                if row.owner == copied.symbol {
+                    copied_rows.push(row.clone());
+                }
             }
-            if row.owner == copied.symbol {
-                copied_rows.push(row.clone());
-            }
-        }
-        for mut row in rows {
-            row.owner = copied.symbol;
-            // Runtime rows can share their formal namespace while their
-            // supplying scope changes. Preserve each distinct authored
-            // row without duplicating an unchanged declaration record.
-            if !copied_rows.contains(&row) {
-                copied_rows.push(row.clone());
-                self.program.authored_service_reach_rows.push(row);
+            for mut row in rows {
+                row.owner = copied.symbol;
+                // Runtime rows can share their formal namespace while their
+                // supplying scope changes. Preserve each distinct authored
+                // row without duplicating an unchanged declaration record.
+                if !copied_rows.contains(&row) {
+                    copied_rows.push(row.clone());
+                    self.program.authored_service_reach_rows.push(row);
+                }
             }
         }
         copied
@@ -319,6 +335,9 @@ impl SymbolCopy<'_, '_> {
         &mut self,
         source: HandleSpan<crate::source_resolved::signature::StateParameter>,
     ) -> HandleSpan<crate::source_resolved::signature::StateParameter> {
+        if source.is_empty() {
+            return HandleSpan::empty();
+        }
         let parameters = self.program.state_parameters(source).to_vec();
         let parameters = parameters
             .into_iter()
@@ -426,7 +445,7 @@ impl SymbolCopy<'_, '_> {
     }
 
     fn symbol(&self, source: SymbolHandle) -> SymbolHandle {
-        if !source.is_valid() {
+        if !source.is_valid() || self.substitutions.is_empty() {
             return source;
         }
         self.substitutions
@@ -462,87 +481,380 @@ impl SymbolCopy<'_, '_> {
             .expression_table()
             .materialization_source(copied);
         self.expression_payloads(authored);
-        let mut node = self.program.expression_table().expression(copied).clone();
-        match &mut node {
-            ExpressionNode::Match(dispatch) => {
-                let subjects = self
-                    .program
-                    .expression_table()
-                    .match_subject_values(*dispatch)
-                    .collect::<Vec<_>>();
-                for subject in subjects {
-                    self.expression_payloads(subject);
+        match self.program.expression_table().expression(copied) {
+            ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::SavedSubject(_) => {}
+            // A block's statements stay with their body; only executable
+            // bodies hold blocks, and typing refuses one anywhere else.
+            ExpressionNode::Block(block) => {
+                let tail = block.tail;
+                self.expression_payloads(tail);
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                let elements = *elements;
+                self.expression_span_payloads(elements);
+            }
+            ExpressionNode::Atomic(atomic) => {
+                let (value, result) = (atomic.value, atomic.result);
+                self.expression_payloads(value);
+                self.expression_payloads(result);
+            }
+            ExpressionNode::Binary(binary) => {
+                let (left, right) = (binary.left, binary.right);
+                self.expression_payloads(left);
+                self.expression_payloads(right);
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let (collection, index) = (indexed.collection, indexed.index);
+                self.expression_payloads(collection);
+                self.expression_payloads(index);
+            }
+            ExpressionNode::Borrow(borrow) => {
+                let target = borrow.target;
+                self.expression_payloads(target);
+            }
+            ExpressionNode::Range(range) => {
+                let (start, end) = (range.start, range.end);
+                self.expression_payloads(start);
+                self.expression_payloads(end);
+            }
+            ExpressionNode::Unary(unary) => {
+                let operand = unary.operand;
+                self.expression_payloads(operand);
+            }
+            ExpressionNode::TypeExpression(reference) => {
+                let original = *reference;
+                let next = self.type_reference(original);
+                if next != original
+                    && let ExpressionNode::TypeExpression(slot) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    *slot = next;
                 }
-                let arms = self
-                    .program
-                    .expression_table()
-                    .match_arms(dispatch.arms)
-                    .to_vec();
-                for (ordinal, mut arm) in arms.into_iter().enumerate() {
-                    let mut patterns = self
+            }
+            ExpressionNode::ZeroValue(reference) => {
+                let original = *reference;
+                let next = self.type_reference(original);
+                if next != original
+                    && let ExpressionNode::ZeroValue(slot) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    *slot = next;
+                }
+            }
+            ExpressionNode::Member(member) => {
+                let (receiver, member_symbol) = (member.receiver, member.member_symbol);
+                self.expression_payloads(receiver);
+                let next_member_symbol = self.symbol(member_symbol);
+                if next_member_symbol != member_symbol
+                    && let ExpressionNode::Member(member) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    member.member_symbol = next_member_symbol;
+                }
+            }
+            ExpressionNode::Membership(membership) => {
+                let (value, domain_symbol, case_type_symbol, case_symbol) = (
+                    membership.value,
+                    membership.domain_symbol,
+                    membership.case_type_symbol,
+                    membership.case_symbol,
+                );
+                self.expression_payloads(value);
+                let next_domain = self.symbol(domain_symbol);
+                let next_case_type = self.symbol(case_type_symbol);
+                let next_case = self.symbol(case_symbol);
+                if (next_domain != domain_symbol
+                    || next_case_type != case_type_symbol
+                    || next_case != case_symbol)
+                    && let ExpressionNode::Membership(membership) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    membership.domain_symbol = next_domain;
+                    membership.case_type_symbol = next_case_type;
+                    membership.case_symbol = next_case;
+                }
+            }
+            ExpressionNode::Cast(cast) => {
+                let (value, target_type, semantic_domain_arguments, semantic_domain_symbol) = (
+                    cast.value,
+                    cast.target_type,
+                    cast.semantic_domain_arguments,
+                    cast.semantic_domain_symbol,
+                );
+                self.expression_payloads(value);
+                let next_target_type = self.type_reference(target_type);
+                let next_domain_arguments = self.type_span(semantic_domain_arguments);
+                let next_domain_symbol = self.symbol(semantic_domain_symbol);
+                if (next_target_type != target_type
+                    || next_domain_arguments != semantic_domain_arguments
+                    || next_domain_symbol != semantic_domain_symbol)
+                    && let ExpressionNode::Cast(cast) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    cast.target_type = next_target_type;
+                    cast.semantic_domain_arguments = next_domain_arguments;
+                    cast.semantic_domain_symbol = next_domain_symbol;
+                }
+            }
+            ExpressionNode::RequirementBinding(binding) => {
+                let (
+                    machine,
+                    trait_symbol,
+                    declaring_trait_symbol,
+                    requirement_symbol,
+                    trait_arguments,
+                ) = (
+                    binding.machine,
+                    binding.trait_symbol,
+                    binding.declaring_trait_symbol,
+                    binding.requirement_symbol,
+                    binding.trait_arguments,
+                );
+                self.expression_payloads(machine);
+                let next_trait = self.symbol(trait_symbol);
+                let next_declaring = self.symbol(declaring_trait_symbol);
+                let next_requirement = self.symbol(requirement_symbol);
+                let next_arguments = self.type_span(trait_arguments);
+                if (next_trait != trait_symbol
+                    || next_declaring != declaring_trait_symbol
+                    || next_requirement != requirement_symbol
+                    || next_arguments != trait_arguments)
+                    && let ExpressionNode::RequirementBinding(binding) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    binding.trait_symbol = next_trait;
+                    binding.declaring_trait_symbol = next_declaring;
+                    binding.requirement_symbol = next_requirement;
+                    binding.trait_arguments = next_arguments;
+                }
+            }
+            ExpressionNode::Name(path) => {
+                let (static_application, head_symbol, symbol, reserved_result_of, member_symbols) = (
+                    path.static_application,
+                    path.head_symbol,
+                    path.symbol,
+                    path.reserved_result_of,
+                    path.member_symbols,
+                );
+                if static_application.is_valid()
+                    && let Some(mut application) = self
                         .program
                         .expression_table()
-                        .match_patterns(arm.patterns)
-                        .to_vec();
-                    for component in &mut patterns {
-                        match *component {
+                        .static_member(static_application)
+                        .cloned()
+                {
+                    self.static_argument(&mut application);
+                    *self
+                        .program
+                        .expression_table_mut()
+                        .static_member_mut(static_application)
+                        .expect("declaration application remains in its owning table") =
+                        application;
+                }
+                let next_head = self.symbol(head_symbol);
+                let next_symbol = self.symbol(symbol);
+                let next_reserved = self.symbol(reserved_result_of);
+                if (next_head != head_symbol
+                    || next_symbol != symbol
+                    || next_reserved != reserved_result_of)
+                    && let ExpressionNode::Name(path) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    path.head_symbol = next_head;
+                    path.symbol = next_symbol;
+                    path.reserved_result_of = next_reserved;
+                }
+                if !self.substitutions.is_empty() {
+                    for position in 0..member_symbols.count() {
+                        let source = self
+                            .program
+                            .expression_table()
+                            .name_path_member_symbols(member_symbols)
+                            [position as usize];
+                        let replacement = self.symbol(source);
+                        if replacement != source {
+                            self.program
+                                .expression_table_mut()
+                                .set_name_path_member_symbol_at_offset(
+                                    member_symbols,
+                                    position,
+                                    replacement,
+                                );
+                        }
+                    }
+                }
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                let (application_type, type_symbol, case_symbol, fields) = (
+                    literal.application_type,
+                    literal.type_symbol,
+                    literal.case_symbol,
+                    literal.fields,
+                );
+                let next_app = self.type_reference(application_type);
+                let next_type = self.symbol(type_symbol);
+                let next_case = case_symbol.map(|symbol| self.symbol(symbol));
+                if (next_app != application_type
+                    || next_type != type_symbol
+                    || next_case != case_symbol)
+                    && let ExpressionNode::StructLiteral(literal) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    literal.application_type = next_app;
+                    literal.type_symbol = next_type;
+                    literal.case_symbol = next_case;
+                }
+                for position in 0..fields.count() {
+                    let mut field = self.program.expression_table().struct_fields(fields)
+                        [position as usize]
+                        .clone();
+                    self.expression_payloads(field.value);
+                    let next_field_symbol = self.symbol(field.field_symbol);
+                    if next_field_symbol != field.field_symbol {
+                        field.field_symbol = next_field_symbol;
+                        self.program
+                            .expression_table_mut()
+                            .set_struct_field_at_offset(fields, position, field);
+                    }
+                }
+            }
+            ExpressionNode::Match(dispatch) => {
+                let dispatch = *dispatch;
+                for position in 0..dispatch.subjects.count() {
+                    let capture =
+                        self.program.expression_table().match_captures(dispatch)[position as usize];
+                    let subject = self
+                        .program
+                        .expression_table()
+                        .match_subject(capture)
+                        .subject;
+                    self.expression_payloads(subject);
+                }
+                for ordinal in 0..dispatch.arms.count() {
+                    let (arm_patterns, arm_guard, arm_value) = {
+                        let arm = &self.program.expression_table().match_arms(dispatch.arms)
+                            [ordinal as usize];
+                        (arm.patterns, arm.guard, arm.value)
+                    };
+                    let mut rewritten_patterns: Option<Vec<MatchPattern>> = None;
+                    for pattern_pos in 0..arm_patterns.count() {
+                        let component =
+                            self.program.expression_table().match_patterns(arm_patterns)
+                                [pattern_pos as usize];
+                        match component {
                             MatchPattern::Value(pattern) => self.expression_payloads(pattern),
                             MatchPattern::Wildcard => {}
                             MatchPattern::Destructure(mut pattern) => {
-                                pattern.application_type =
-                                    self.type_reference(pattern.application_type);
-                                *component = MatchPattern::Destructure(pattern);
+                                let next_app = self.type_reference(pattern.application_type);
+                                if next_app != pattern.application_type {
+                                    let patterns = rewritten_patterns.get_or_insert_with(|| {
+                                        self.program
+                                            .expression_table()
+                                            .match_patterns(arm_patterns)
+                                            .to_vec()
+                                    });
+                                    pattern.application_type = next_app;
+                                    patterns[pattern_pos as usize] =
+                                        MatchPattern::Destructure(pattern);
+                                }
                                 self.expression_payloads(pattern.head);
                                 self.expression_payloads(pattern.guard);
-                                let fields = self
-                                    .program
-                                    .expression_table()
-                                    .match_fields(pattern.fields)
-                                    .to_vec();
-                                for (ordinal, mut field) in fields.into_iter().enumerate() {
-                                    field.field_symbol = self.symbol(field.field_symbol);
-                                    if let super::MatchFieldAction::Equal(value) = field.action {
+                                for field_ordinal in 0..pattern.fields.count() {
+                                    let (field_symbol, equal_value) = {
+                                        let field = &self
+                                            .program
+                                            .expression_table()
+                                            .match_fields(pattern.fields)
+                                            [field_ordinal as usize];
+                                        (
+                                            field.field_symbol,
+                                            match field.action {
+                                                super::MatchFieldAction::Equal(value) => {
+                                                    Some(value)
+                                                }
+                                                _ => None,
+                                            },
+                                        )
+                                    };
+                                    let next_field_symbol = self.symbol(field_symbol);
+                                    if let Some(value) = equal_value {
                                         self.expression_payloads(value);
                                     }
-                                    *self.program.expression_table_mut().match_field_mut(
-                                        pattern.fields.handle_at(ordinal as u32),
-                                    ) = field;
+                                    if next_field_symbol != field_symbol {
+                                        self.program
+                                            .expression_table_mut()
+                                            .match_field_mut(
+                                                pattern.fields.handle_at(field_ordinal),
+                                            )
+                                            .field_symbol = next_field_symbol;
+                                    }
                                 }
                             }
                         }
                     }
-                    arm.patterns = self
-                        .program
-                        .expression_table_mut()
-                        .insert_match_patterns(patterns);
-                    self.expression_payloads(arm.guard);
-                    self.expression_payloads(arm.value);
-                    self.program
-                        .expression_table_mut()
-                        .match_arm_mut(dispatch.arms.handle_at(ordinal as u32))
-                        .patterns = arm.patterns;
+                    if let Some(patterns) = rewritten_patterns {
+                        let next_patterns = self
+                            .program
+                            .expression_table_mut()
+                            .insert_match_patterns(patterns);
+                        self.program
+                            .expression_table_mut()
+                            .match_arm_mut(dispatch.arms.handle_at(ordinal))
+                            .patterns = next_patterns;
+                    }
+                    self.expression_payloads(arm_guard);
+                    self.expression_payloads(arm_value);
                 }
             }
-            // A block's statements stay with their body; only executable
-            // bodies hold blocks, and typing refuses one anywhere else.
-            ExpressionNode::Block(block) => self.expression_payloads(block.tail),
-            ExpressionNode::SavedSubject(_) => {}
-            ExpressionNode::ArrayLiteral(elements) => self.expression_span_payloads(*elements),
-            ExpressionNode::Atomic(atomic) => {
-                self.expression_payloads(atomic.value);
-                self.expression_payloads(atomic.result);
-            }
-            ExpressionNode::Binary(binary) => {
-                self.expression_payloads(binary.left);
-                self.expression_payloads(binary.right);
-            }
-            ExpressionNode::Cast(cast) => {
-                self.expression_payloads(cast.value);
-                cast.target_type = self.type_reference(cast.target_type);
-                cast.semantic_domain_arguments = self.type_span(cast.semantic_domain_arguments);
-                cast.semantic_domain_symbol = self.symbol(cast.semantic_domain_symbol);
+            ExpressionNode::Call(call) if call.machine_arguments.is_empty() => {
+                let (
+                    callee,
+                    receiver,
+                    arguments,
+                    target_symbol,
+                    callback_result_relation,
+                    requirement_application,
+                    authored_selected,
+                ) = (
+                    call.callee,
+                    call.receiver,
+                    call.arguments,
+                    call.target_symbol,
+                    call.callback_result_relation,
+                    call.requirement_application,
+                    call.authored_call_binding.map(|binding| binding.selected),
+                );
+                self.expression_payloads(callee);
+                self.expression_payloads(receiver);
+                self.expression_span_payloads(arguments);
+                let next_target = self.symbol(target_symbol);
+                let next_relation = self.symbol(callback_result_relation);
+                let next_req = self.type_reference(requirement_application);
+                let next_selected = authored_selected.map(|selected| self.symbol(selected));
+                if (next_target != target_symbol
+                    || next_relation != callback_result_relation
+                    || next_req != requirement_application
+                    || next_selected != authored_selected)
+                    && let ExpressionNode::Call(call) =
+                        self.program.expression_table_mut().expression_mut(copied)
+                {
+                    call.target_symbol = next_target;
+                    call.callback_result_relation = next_relation;
+                    call.requirement_application = next_req;
+                    if let (Some(binding), Some(selected)) =
+                        (&mut call.authored_call_binding, next_selected)
+                    {
+                        binding.selected = selected;
+                    }
+                }
             }
             ExpressionNode::Call(call) => {
+                let mut call = call.clone();
                 self.expression_payloads(call.callee);
                 self.expression_payloads(call.receiver);
                 self.expression_span_payloads(call.arguments);
@@ -555,104 +867,18 @@ impl SymbolCopy<'_, '_> {
                 for argument in call.machine_arguments.iter_mut() {
                     self.static_argument(argument);
                 }
+                *self.program.expression_table_mut().expression_mut(copied) =
+                    ExpressionNode::Call(call);
             }
-            ExpressionNode::Indexed(indexed) => {
-                self.expression_payloads(indexed.collection);
-                self.expression_payloads(indexed.index);
-            }
-            ExpressionNode::Membership(membership) => {
-                self.expression_payloads(membership.value);
-                membership.domain_symbol = self.symbol(membership.domain_symbol);
-                membership.case_type_symbol = self.symbol(membership.case_type_symbol);
-                membership.case_symbol = self.symbol(membership.case_symbol);
-            }
-            ExpressionNode::Member(member) => {
-                self.expression_payloads(member.receiver);
-                member.member_symbol = self.symbol(member.member_symbol);
-            }
-            ExpressionNode::RequirementBinding(binding) => {
-                self.expression_payloads(binding.machine);
-                binding.trait_symbol = self.symbol(binding.trait_symbol);
-                binding.declaring_trait_symbol = self.symbol(binding.declaring_trait_symbol);
-                binding.requirement_symbol = self.symbol(binding.requirement_symbol);
-                binding.trait_arguments = self.type_span(binding.trait_arguments);
-            }
-            ExpressionNode::Borrow(borrow) => self.expression_payloads(borrow.target),
-            ExpressionNode::Name(path) => {
-                if let Some(mut application) = self
-                    .program
-                    .expression_table()
-                    .static_member(path.static_application)
-                    .cloned()
-                {
-                    self.static_argument(&mut application);
-                    *self
-                        .program
-                        .expression_table_mut()
-                        .static_member_mut(path.static_application)
-                        .expect("declaration application remains in its owning table") =
-                        application;
-                }
-                path.head_symbol = self.symbol(path.head_symbol);
-                path.symbol = self.symbol(path.symbol);
-                path.reserved_result_of = self.symbol(path.reserved_result_of);
-                let symbols = self
-                    .program
-                    .expression_table()
-                    .name_path_member_symbols(path.member_symbols)
-                    .to_vec();
-                for (position, source) in (0..path.member_symbols.count()).zip(symbols) {
-                    let replacement = self.symbol(source);
-                    self.program
-                        .expression_table_mut()
-                        .set_name_path_member_symbol_at_offset(
-                            path.member_symbols,
-                            position,
-                            replacement,
-                        );
-                }
-            }
-            ExpressionNode::Range(range) => {
-                self.expression_payloads(range.start);
-                self.expression_payloads(range.end);
-            }
-            ExpressionNode::StructLiteral(literal) => {
-                literal.application_type = self.type_reference(literal.application_type);
-                literal.type_symbol = self.symbol(literal.type_symbol);
-                literal.case_symbol = literal.case_symbol.map(|symbol| self.symbol(symbol));
-                let fields = self
-                    .program
-                    .expression_table()
-                    .struct_fields(literal.fields)
-                    .to_vec();
-                for (position, mut field) in (0..literal.fields.count()).zip(fields) {
-                    self.expression_payloads(field.value);
-                    field.field_symbol = self.symbol(field.field_symbol);
-                    self.program
-                        .expression_table_mut()
-                        .set_struct_field_at_offset(literal.fields, position, field);
-                }
-            }
-            ExpressionNode::Unary(unary) => self.expression_payloads(unary.operand),
-            ExpressionNode::TypeExpression(reference) | ExpressionNode::ZeroValue(reference) => {
-                *reference = self.type_reference(*reference)
-            }
-            ExpressionNode::Boolean(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::String(_) => {}
         }
-        *self.program.expression_table_mut().expression_mut(copied) = node;
     }
 
     fn expression_span_payloads(&mut self, expressions: HandleSpan<ExpressionHandle>) {
-        let children = self
-            .program
-            .expression_table()
-            .expression_handles(expressions)
-            .to_vec();
-        for child in children {
+        for position in 0..expressions.count() {
+            let child = self
+                .program
+                .expression_table()
+                .expression_handles(expressions)[position as usize];
             self.expression_payloads(child);
         }
     }
@@ -693,8 +919,8 @@ impl SymbolCopy<'_, '_> {
         if !source.is_valid() {
             return source;
         }
-        if let Some((_, copied)) = self.types.iter().find(|(original, _)| *original == source) {
-            return *copied;
+        if let Some(copied) = lookup_sorted_copy(&self.types, source) {
+            return copied;
         }
         let reference = self
             .program
@@ -707,7 +933,7 @@ impl SymbolCopy<'_, '_> {
             .declarations_mut()
             .child_type_references
             .insert(TypeReference::Unit);
-        self.types.push((source, copied));
+        insert_sorted_copy_if_absent(&mut self.types, source, copied);
         let reference = self.type_payload(reference);
         *self
             .program
@@ -719,16 +945,56 @@ impl SymbolCopy<'_, '_> {
     }
 
     fn type_origins(&mut self, source: Handle<TypeReference>, copied: Handle<TypeReference>) {
-        let origins = self
-            .program
-            .tables
-            .types
-            .generic_application_origins
+        if self.generic_origins.is_none() {
+            if self
+                .program
+                .tables
+                .types
+                .generic_application_origins
+                .is_empty()
+            {
+                return;
+            }
+            let mut origins =
+                Vec::with_capacity(self.program.tables.types.generic_application_origins.len());
+            for (_, origin) in self.program.tables.types.generic_application_origins.iter() {
+                origins.push((handle_order_key(origin.instance), origin.application));
+            }
+            origins.sort_by_key(|&(key, _)| key);
+            self.generic_origins = Some(origins);
+        }
+        let target = handle_order_key(source);
+        let (start, end) = {
+            let origins = self.generic_origins.as_deref().unwrap();
+            let start = origins.partition_point(|&(key, _)| key < target);
+            let mut end = start;
+            while end < origins.len() && origins[end].0 == target {
+                end += 1;
+            }
+            (start, end)
+        };
+        if start == end {
+            return;
+        }
+        if end - start == 1 {
+            let application = self.generic_origins.as_deref().unwrap()[start].1;
+            let application = self.type_reference(application);
+            self.program
+                .tables
+                .types
+                .generic_application_origins
+                .insert(GenericApplicationOrigin {
+                    instance: copied,
+                    application,
+                });
+            return;
+        }
+        let applications = self.generic_origins.as_deref().unwrap()[start..end]
             .iter()
-            .filter_map(|(_, origin)| (origin.instance == source).then_some(origin.clone()))
+            .map(|&(_, application)| application)
             .collect::<Vec<_>>();
-        for origin in origins {
-            let application = self.type_reference(origin.application);
+        for application in applications {
+            let application = self.type_reference(application);
             self.program
                 .tables
                 .types
@@ -741,6 +1007,9 @@ impl SymbolCopy<'_, '_> {
     }
 
     fn type_span(&mut self, source: HandleSpan<TypeReference>) -> HandleSpan<TypeReference> {
+        if source.is_empty() {
+            return HandleSpan::empty();
+        }
         let references = self
             .program
             .declarations()
@@ -754,13 +1023,7 @@ impl SymbolCopy<'_, '_> {
             .insert_many(references.iter().map(|_| TypeReference::Unit));
         for position in 0..source.count() {
             let original = source.handle_at(position);
-            if !self
-                .types
-                .iter()
-                .any(|(candidate, _)| *candidate == original)
-            {
-                self.types.push((original, copied.handle_at(position)));
-            }
+            insert_sorted_copy_if_absent(&mut self.types, original, copied.handle_at(position));
         }
         for (position, reference) in (0..source.count()).zip(references) {
             let destination = copied.handle_at(position);
@@ -795,19 +1058,15 @@ impl SymbolCopy<'_, '_> {
                 .declaration;
             let copied = self.symbol(declaration);
             if copied != declaration {
-                let owner = match self
-                    .lifetime_owners
-                    .iter()
-                    .find(|(original, _)| *original == owner)
-                {
-                    Some((_, copied)) => *copied,
+                let owner = match lookup_sorted_copy(&self.lifetime_owners, owner) {
+                    Some(copied) => copied,
                     None => {
                         let copied = self.program.tables.types.operand_lifetime_owners.insert(
                             OperandLifetimeOwner {
                                 declaration: copied,
                             },
                         );
-                        self.lifetime_owners.push((owner, copied));
+                        insert_sorted_copy_if_absent(&mut self.lifetime_owners, owner, copied);
                         copied
                     }
                 };
@@ -820,18 +1079,23 @@ impl SymbolCopy<'_, '_> {
             }
             TypeReference::Constrained(constrained) => {
                 constrained.base_type = self.type_reference(constrained.base_type);
-                let constraints = self
-                    .program
-                    .tables
-                    .types
-                    .constraints
-                    .span_or_empty(constrained.constraints)
-                    .to_vec();
-                let copied = constraints
-                    .into_iter()
-                    .map(|constraint| self.constraint(constraint))
-                    .collect::<Vec<_>>();
-                constrained.constraints = self.program.tables.types.constraints.insert_many(copied);
+                if constrained.constraints.is_empty() {
+                    constrained.constraints = HandleSpan::empty();
+                } else {
+                    let constraints = self
+                        .program
+                        .tables
+                        .types
+                        .constraints
+                        .span_or_empty(constrained.constraints)
+                        .to_vec();
+                    let copied = constraints
+                        .into_iter()
+                        .map(|constraint| self.constraint(constraint))
+                        .collect::<Vec<_>>();
+                    constrained.constraints =
+                        self.program.tables.types.constraints.insert_many(copied);
+                }
             }
             TypeReference::FixedArray(array) => {
                 array.element_type = self.type_reference(array.element_type);
@@ -881,12 +1145,8 @@ impl SymbolCopy<'_, '_> {
         &mut self,
         source: crate::source_resolved::callable_values::RuntimeCallableContractHandle,
     ) -> crate::source_resolved::callable_values::RuntimeCallableContractHandle {
-        if let Some((_, copied)) = self
-            .callables
-            .iter()
-            .find(|(original, _)| *original == source)
-        {
-            return *copied;
+        if let Some(copied) = lookup_sorted_copy(&self.callables, source) {
+            return copied;
         }
         let mut declaration = self
             .program
@@ -901,7 +1161,7 @@ impl SymbolCopy<'_, '_> {
             .declarations
             .runtime_callable_contracts
             .append(Default::default());
-        self.callables.push((source, copied));
+        insert_sorted_copy_if_absent(&mut self.callables, source, copied);
         declaration.lexical_owner = self.symbol(declaration.lexical_owner);
         declaration.signature = self.signature(&declaration.signature);
         *self
@@ -914,11 +1174,17 @@ impl SymbolCopy<'_, '_> {
     }
 
     fn proof_span(&mut self, source: HandleSpan<ProofFact>) -> HandleSpan<ProofFact> {
-        let facts = source
-            .handles()
-            .map(|handle| self.proof_fact_payload(handle))
-            .collect::<Vec<_>>();
-        let (facts, spans): (Vec<_>, Vec<_>) = facts.into_iter().unzip();
+        if source.is_empty() {
+            return HandleSpan::empty();
+        }
+        let count = source.count() as usize;
+        let mut facts = Vec::with_capacity(count);
+        let mut spans = Vec::with_capacity(count);
+        for handle in source.handles() {
+            let (fact, source_span) = self.proof_fact_payload(handle);
+            facts.push(fact);
+            spans.push(source_span);
+        }
         let copied = self
             .program
             .tables
