@@ -53,6 +53,10 @@ impl ForwardedConsts {
         signatures: &IdTable<MachineId, Signature>,
         scopes: impl Iterator<Item = (MachineId, &'a [ConstBinding])>,
     ) -> Checked<Self> {
+        let mut result = Self(signatures.map(|_, _| Vec::new()));
+        if !components.callee_first().any(|(_, cyclic)| cyclic) {
+            return Ok(result);
+        }
         let mut static_slots = vec![Vec::new(); signatures.len()];
         for (machine, inputs) in scopes {
             if inputs.is_empty() || components.members(machine)?.is_empty() {
@@ -73,8 +77,8 @@ impl ForwardedConsts {
                 .collect::<Vec<_>>();
             static_slots[index(machine)] = slots;
         }
-        let mut result = Self(signatures.map(|_, _| Vec::new()));
         let mut selected = vec![None; signatures.len()];
+        let mut pending = Vec::new();
         for (members, cyclic) in components.callee_first() {
             if !cyclic {
                 continue;
@@ -85,7 +89,8 @@ impl ForwardedConsts {
                     selected[index(member)] = None;
                 }
                 selected[index(first)] = Some(input);
-                let mut pending = vec![(first, input)];
+                pending.clear();
+                pending.push((first, input));
                 // The component is strongly connected. Starting at one formal
                 // and following every incoming transfer visits every member.
                 while let Some((callee, position)) = pending.pop() {

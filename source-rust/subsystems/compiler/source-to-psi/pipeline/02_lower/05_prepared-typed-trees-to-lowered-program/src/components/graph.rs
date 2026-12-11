@@ -202,15 +202,20 @@ impl Components {
             let unranked = self.components[component].cyclic && !ranked;
             self.components[component].unranked = unranked;
             let mut reaches_cycle = unranked;
-            for &member in members {
-                for site in calls.calls(index(member)) {
-                    #[cfg(test)]
-                    {
-                        self.discovery_edge_visits += 1;
+            if !reaches_cycle {
+                'edges: for &member in members {
+                    for site in calls.calls(index(member)) {
+                        #[cfg(test)]
+                        {
+                            self.discovery_edge_visits += 1;
+                        }
+                        let callee_component = self.machine_components[index(site.callee)];
+                        debug_assert!(callee_component >= component);
+                        if self.components[callee_component].reaches_unranked_cycle {
+                            reaches_cycle = true;
+                            break 'edges;
+                        }
                     }
-                    let callee_component = self.machine_components[index(site.callee)];
-                    debug_assert!(callee_component >= component);
-                    reaches_cycle |= self.components[callee_component].reaches_unranked_cycle;
                 }
             }
             self.components[component].reaches_unranked_cycle = reaches_cycle;

@@ -1,0 +1,138 @@
+// Stage 05 folded-component frame type/field/case binary-search mapping and path rebinding.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/components/{frame_types.rs,graph.rs}.
+
+public const PATH_SEGMENT_FIELD: u32 = 0u32;
+public const PATH_SEGMENT_CASE: u32 = 1u32;
+public const PATH_SEGMENT_OTHER: u32 = 2u32;
+
+public data IdentifierMappingEntry [copy] {
+    source_identifier: u32;
+    target_identifier: u32;
+}
+
+public data CanonicalPathSegment [copy] {
+    segment_kind: u32;
+    segment_identifier: u32;
+}
+
+// Binary search a sorted `(source_identifier, target_identifier)` mapping table,
+// returning `source_identifier` unchanged when absent.
+public machine lookup_mapped_identifier(
+    sorted_entries: @[IdentifierMappingEntry],
+    source_identifier: u32
+) -> u32
+    terminates?
+{
+    search_entries(sorted_entries, source_identifier, 0u64, sorted_entries.length)
+
+    machine search_entries(
+        sorted_entries: @[IdentifierMappingEntry],
+        source_identifier: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> source_identifier,
+            false -> {
+                let middle: u64 = low +% ((high - low) >> 1u64);
+                transition middle >= sorted_entries.length {
+                    true -> source_identifier,
+                    false -> {
+                        let entry: IdentifierMappingEntry = sorted_entries[middle];
+                        match entry.source_identifier == source_identifier {
+                            true -> entry.target_identifier,
+                            false ->
+                                match entry.source_identifier < source_identifier {
+                                    true -> search_entries(sorted_entries, source_identifier, middle +% 1u64, high),
+                                    false -> search_entries(sorted_entries, source_identifier, low, middle)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check whether any Field or Case segment in `segments` would change under the
+// sorted field/case maps, allowing callers to skip path allocation when false.
+public machine path_needs_rebinding(
+    segments: @[CanonicalPathSegment],
+    sorted_field_map: @[IdentifierMappingEntry],
+    sorted_case_map: @[IdentifierMappingEntry]
+) -> bool
+    terminates?
+{
+    scan_segments(segments, sorted_field_map, sorted_case_map, 0u64)
+
+    machine scan_segments(
+        segments: @[CanonicalPathSegment],
+        sorted_field_map: @[IdentifierMappingEntry],
+        sorted_case_map: @[IdentifierMappingEntry],
+        segment_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition segment_index >= segments.length {
+            true -> false,
+            false -> {
+                let segment: CanonicalPathSegment = segments[segment_index];
+                let changed: bool = match segment.segment_kind {
+                    0u32 -> lookup_mapped_identifier(sorted_field_map, segment.segment_identifier) != segment.segment_identifier,
+                    1u32 -> lookup_mapped_identifier(sorted_case_map, segment.segment_identifier) != segment.segment_identifier,
+                    _ -> false
+                };
+                match changed {
+                    true -> true,
+                    false -> scan_segments(segments, sorted_field_map, sorted_case_map, segment_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Rebind all Field and Case segments of `segments` in place using the sorted maps.
+public machine rebind_path_segments_in_place(
+    segments: @mutable [CanonicalPathSegment],
+    sorted_field_map: @[IdentifierMappingEntry],
+    sorted_case_map: @[IdentifierMappingEntry]
+) -> u32
+    terminates?
+{
+    rewrite_segments(segments, sorted_field_map, sorted_case_map, 0u64, 0u32)
+
+    machine rewrite_segments(
+        segments: @mutable [CanonicalPathSegment],
+        sorted_field_map: @[IdentifierMappingEntry],
+        sorted_case_map: @[IdentifierMappingEntry],
+        segment_index: u64,
+        changed_count: u32
+    ) -> u32
+        terminates?
+    {
+        transition segment_index >= segments.length {
+            true -> changed_count,
+            false -> {
+                let segment: CanonicalPathSegment = segments[segment_index];
+                let rebound_identifier: u32 = match segment.segment_kind {
+                    0u32 -> lookup_mapped_identifier(sorted_field_map, segment.segment_identifier),
+                    1u32 -> lookup_mapped_identifier(sorted_case_map, segment.segment_identifier),
+                    _ -> segment.segment_identifier
+                };
+                let next_changed: u32 = match rebound_identifier != segment.segment_identifier {
+                    true -> {
+                        segments[segment_index] = CanonicalPathSegment {
+                            segment_kind: segment.segment_kind,
+                            segment_identifier: rebound_identifier
+                        };
+                        changed_count +% 1u32
+                    },
+                    false -> changed_count
+                };
+                rewrite_segments(segments, sorted_field_map, sorted_case_map, segment_index +% 1u64, next_changed)
+            }
+        }
+    }
+}
