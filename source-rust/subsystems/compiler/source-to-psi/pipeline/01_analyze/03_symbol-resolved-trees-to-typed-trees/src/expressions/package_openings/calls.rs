@@ -117,6 +117,16 @@ fn reborrows_witness(
     field: &OpenedPackageField,
     formal: TypeReferenceHandle,
 ) -> bool {
+    let opening = program.package_opening(field.opening);
+    // A scalar argument could still alias a mutable index in this subject.
+    if opening
+        .subject
+        .steps
+        .iter()
+        .any(|step| matches!(step, PackageSubjectStep::IndexBinding(_)))
+    {
+        return false;
+    }
     let types = &program.type_reference_table;
     let referent = |ty| match types.type_reference(unconstrained_type_reference(program, ty)?) {
         TypeReferenceNode::Reference { referee, .. } => types.unconstrained_named_symbol(*referee),
@@ -125,9 +135,9 @@ fn reborrows_witness(
     let Some(witness) = referent(field.result_type) else {
         return false;
     };
-    let opening = program.package_opening(field.opening);
     referent(formal) == Some(witness)
-        && opening.witnesses.iter().any(|&(_, ty)| types.unconstrained_named_symbol(ty) == Some(witness))
-        // A scalar argument could still alias a mutable index in this subject.
-        && !opening.subject.steps.iter().any(|step| matches!(step, PackageSubjectStep::IndexBinding(_)))
+        && opening
+            .witnesses
+            .iter()
+            .any(|&(_, ty)| types.unconstrained_named_symbol(ty) == Some(witness))
 }

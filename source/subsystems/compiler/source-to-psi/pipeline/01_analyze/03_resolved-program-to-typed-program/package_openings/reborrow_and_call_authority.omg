@@ -1,0 +1,153 @@
+// Stage 03 closed-call signature authority, scalar buffer argument peeling,
+// and reborrowed package opening selection across call arguments.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/expressions/package_openings/calls.rs.
+
+public const REBORROW_ABSENT: u32 = 4294967295u32;
+
+public const ARGUMENT_TYPE_PRIMITIVE: u32 = 0u32;
+public const ARGUMENT_TYPE_CONSTRAINED: u32 = 1u32;
+public const ARGUMENT_TYPE_REFERENCE: u32 = 2u32;
+public const ARGUMENT_TYPE_ARRAY_OR_SLICE: u32 = 3u32;
+public const ARGUMENT_TYPE_OTHER: u32 = 4u32;
+
+public data CallableAuthoritySummary [copy] {
+    is_callable_contract: bool;
+    blocks: bool;
+    suspends: bool;
+    reaches_is_open: bool;
+    service_reach_installation_bound: bool;
+    has_valid_reach_row: bool;
+    has_abstract_bound: bool;
+    has_services: bool;
+    has_authored_service_targets: bool;
+    has_invokes: bool;
+}
+
+public data ArgumentTypeNode [copy] {
+    node_kind: u32;
+    inner_type_node: u32;
+}
+
+public data CallArgumentReborrowRow [copy] {
+    parameter_is_scalar_or_buffer: bool;
+    has_package_projection: bool;
+    opening_handle: u32;
+    opening_is_live: bool;
+    opening_has_index_binding: bool;
+    witness_referent_matches_formal: bool;
+}
+
+// Verify that a callee has no external service, suspension, blocking, or invoke
+// authority, so any storage mutation must come solely through its arguments.
+public machine is_closed_call_signature(
+    summary: CallableAuthoritySummary
+) -> bool {
+    summary.is_callable_contract && (summary.blocks == false) && (summary.suspends == false) && (summary.reaches_is_open == false) && (summary.service_reach_installation_bound == false)
+        && summary.has_valid_reach_row && (summary.has_abstract_bound == false) && (summary.has_services == false) && (summary.has_authored_service_targets == false)
+        && (summary.has_invokes == false)
+}
+
+machine peel_constrained(
+    type_nodes: @[ArgumentTypeNode],
+    current_node: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (current_node as u64) >= type_nodes.length {
+        true -> REBORROW_ABSENT,
+        false -> {
+            let node: ArgumentTypeNode = type_nodes[current_node as u64];
+            match node.node_kind == ARGUMENT_TYPE_CONSTRAINED {
+                true -> peel_constrained(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                false -> current_node
+            }
+        }
+    }
+}
+
+machine peel_array_or_slice_to_primitive(
+    type_nodes: @[ArgumentTypeNode],
+    current_node: u32,
+    remaining_steps: u32
+) -> bool
+    terminates?
+{
+    transition remaining_steps == 0u32 {
+        true -> false,
+        false -> {
+            let peeled: u32 = peel_constrained(type_nodes, current_node, 16u32);
+            let peeled_slot: u64 = peeled as u64;
+            transition peeled_slot >= type_nodes.length {
+                true -> false,
+                false -> {
+                    let node: ArgumentTypeNode = type_nodes[peeled_slot];
+                    match node.node_kind {
+                        0u32 -> true,
+                        3u32 -> peel_array_or_slice_to_primitive(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A primitive scalar or a reference to a scalar/nested-buffer of scalars cannot
+// hold a package or its reference slots.
+public machine is_scalar_or_scalar_buffer_argument(
+    type_nodes: @[ArgumentTypeNode],
+    root_type_node: u32
+) -> bool
+    terminates?
+{
+    let peeled: u32 = peel_constrained(type_nodes, root_type_node, 16u32);
+    let peeled_slot: u64 = peeled as u64;
+    transition peeled_slot >= type_nodes.length {
+        true -> false,
+        false -> {
+            let node: ArgumentTypeNode = type_nodes[peeled_slot];
+            match node.node_kind {
+                0u32 -> true,
+                2u32 -> peel_array_or_slice_to_primitive(type_nodes, node.inner_type_node, 16u32),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Determine the unique live package opening reborrowed across all non-scalar
+// arguments of a closed call, or `REBORROW_ABSENT` if none can be spared.
+public machine select_reborrowed_opening(
+    arguments: @[CallArgumentReborrowRow]
+) -> u32
+    terminates?
+{
+    scan_arguments(arguments, 0u64, REBORROW_ABSENT)
+
+    machine scan_arguments(
+        arguments: @[CallArgumentReborrowRow],
+        argument_index: u64,
+        selected_opening: u32
+    ) -> u32
+        terminates?
+    {
+        transition argument_index >= arguments.length {
+            true -> selected_opening,
+            false -> {
+                let row: CallArgumentReborrowRow = arguments[argument_index];
+                match row.parameter_is_scalar_or_buffer {
+                    true -> scan_arguments(arguments, argument_index +% 1u64, selected_opening),
+                    false -> {
+                        let valid_reborrow: bool = row.has_package_projection && row.opening_is_live && (row.opening_has_index_binding == false)
+                            && row.witness_referent_matches_formal && (selected_opening == REBORROW_ABSENT || selected_opening == row.opening_handle);
+                        match valid_reborrow {
+                            false -> REBORROW_ABSENT,
+                            true -> scan_arguments(arguments, argument_index +% 1u64, row.opening_handle)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

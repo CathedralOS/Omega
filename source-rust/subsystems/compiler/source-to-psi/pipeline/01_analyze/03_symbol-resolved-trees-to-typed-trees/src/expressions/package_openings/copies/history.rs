@@ -47,10 +47,16 @@ impl CopyHistory {
         left: &PackageSubject,
         right: &PackageSubject,
     ) -> bool {
+        if left == right {
+            return true;
+        }
+        if head.is_none() {
+            return false;
+        }
         let mut paths = vec![(head, left.clone(), right.clone())];
         // A common predecessor of two arms can be visited twice with the same
         // pair. Expand each distinct question at a join only once.
-        let mut joins: Vec<Vec<(PackageSubject, PackageSubject)>> = Vec::new();
+        let mut visited_joins: Vec<(usize, PackageSubject, PackageSubject)> = Vec::new();
         while let Some((mut point, mut left, mut right)) = paths.pop() {
             while left != right {
                 let Some(index) = point else { return false };
@@ -64,14 +70,15 @@ impl CopyHistory {
                         }
                     }
                     ChangeKind::Join(other) => {
-                        if joins.len() <= index {
-                            joins.resize_with(index + 1, Vec::new);
-                        }
-                        let pair = (left.clone(), right.clone());
-                        if joins[index].contains(&pair) {
+                        if visited_joins
+                            .iter()
+                            .any(|(join_point, seen_left, seen_right)| {
+                                *join_point == index && seen_left == &left && seen_right == &right
+                            })
+                        {
                             break;
                         }
-                        joins[index].push(pair);
+                        visited_joins.push((index, left.clone(), right.clone()));
                         paths.push((Some(*other), left.clone(), right.clone()));
                     }
                 }

@@ -1,0 +1,214 @@
+use copy_history_and_invalidation.omg;
+use reborrow_and_call_authority.omg;
+
+public trait Stage03PackageOpeningsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Copy history traces two places backward across assignments and a diamond join.
+public machine test_copy_history_relation_across_assignments_and_join()
+    satisfies Stage03PackageOpeningsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Point 0: Assign place 2 = place 1 (prev: ABSENT)
+    // Point 1: Assign place 3 = place 1 (prev: 0)
+    // Point 2: Join(prev: 0, other: 1)
+    mutable changes: [|copy_history_and_invalidation|::CopyHistoryChangeRow; 3];
+    changes[0u64] = |copy_history_and_invalidation|::CopyHistoryChangeRow {
+        previous_point: |copy_history_and_invalidation|::HISTORY_ABSENT,
+        change_kind: |copy_history_and_invalidation|::CHANGE_KIND_ASSIGN,
+        destination_place: 2u32,
+        source_place: 1u32,
+        other_join_point: |copy_history_and_invalidation|::HISTORY_ABSENT
+    };
+    changes[1u64] = |copy_history_and_invalidation|::CopyHistoryChangeRow {
+        previous_point: 0u32,
+        change_kind: |copy_history_and_invalidation|::CHANGE_KIND_ASSIGN,
+        destination_place: 3u32,
+        source_place: 1u32,
+        other_join_point: |copy_history_and_invalidation|::HISTORY_ABSENT
+    };
+    changes[2u64] = |copy_history_and_invalidation|::CopyHistoryChangeRow {
+        previous_point: 0u32,
+        change_kind: |copy_history_and_invalidation|::CHANGE_KIND_JOIN,
+        destination_place: |copy_history_and_invalidation|::HISTORY_ABSENT,
+        source_place: |copy_history_and_invalidation|::HISTORY_ABSENT,
+        other_join_point: 1u32
+    };
+    mutable work_stack: [|copy_history_and_invalidation|::HistoryWorkItem; 8];
+    mutable visited_joins: [|copy_history_and_invalidation|::VisitedJoinRow; 8];
+
+    // Equal places return true immediately even with ABSENT head.
+    assert_equal_bool(
+        |copy_history_and_invalidation|::copy_history_places_related(
+            @changes[..],
+            |copy_history_and_invalidation|::HISTORY_ABSENT,
+            7u32,
+            7u32,
+            @mutable work_stack[..],
+            @mutable visited_joins[..]
+        ),
+        true
+    );
+    // At join point 2, place 2 and place 1 are related on BOTH arms (0 and 1->0).
+    assert_equal_bool(
+        |copy_history_and_invalidation|::copy_history_places_related(@changes[..], 2u32, 2u32, 1u32, @mutable work_stack[..], @mutable visited_joins[..]),
+        true
+    );
+    // Place 3 is only assigned on arm 1, not arm 0 -> NOT related at join point 2.
+    assert_equal_bool(
+        |copy_history_and_invalidation|::copy_history_places_related(@changes[..], 2u32, 3u32, 1u32, @mutable work_stack[..], @mutable visited_joins[..]),
+        false
+    );
+}
+
+// 2. Opening invalidation survival and named-opening conflict detection.
+public machine test_opening_survival_and_named_opening_conflicts()
+    satisfies Stage03PackageOpeningsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(true, false, true, true), true);
+    assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(false, true, false, false), true);
+    assert_equal_bool(|copy_history_and_invalidation|::opening_survives_invalidation(false, true, false, true), false);
+
+    mutable rows: [|copy_history_and_invalidation|::SortedNamedOpeningRow; 2];
+    rows[0u64] = |copy_history_and_invalidation|::SortedNamedOpeningRow { owner_symbol: 10u32, witness_signature_hash: 111u64 };
+    rows[1u64] = |copy_history_and_invalidation|::SortedNamedOpeningRow { owner_symbol: 10u32, witness_signature_hash: 111u64 };
+    assert_equal_bool(|copy_history_and_invalidation|::has_conflicting_named_openings(@rows[..]), false);
+
+    rows[1u64] = |copy_history_and_invalidation|::SortedNamedOpeningRow { owner_symbol: 10u32, witness_signature_hash: 222u64 };
+    assert_equal_bool(|copy_history_and_invalidation|::has_conflicting_named_openings(@rows[..]), true);
+}
+
+// 3. Closed call signature authority and scalar-buffer argument peeling.
+public machine test_closed_call_authority_and_scalar_buffer_peeling()
+    satisfies Stage03PackageOpeningsTests::run
+    crashes? Trap
+    terminates?
+{
+    let clean_callee: |reborrow_and_call_authority|::CallableAuthoritySummary = |reborrow_and_call_authority|::CallableAuthoritySummary {
+        is_callable_contract: true,
+        blocks: false,
+        suspends: false,
+        reaches_is_open: false,
+        service_reach_installation_bound: false,
+        has_valid_reach_row: true,
+        has_abstract_bound: false,
+        has_services: false,
+        has_authored_service_targets: false,
+        has_invokes: false
+    };
+    assert_equal_bool(|reborrow_and_call_authority|::is_closed_call_signature(clean_callee), true);
+
+    let suspending_callee: |reborrow_and_call_authority|::CallableAuthoritySummary = |reborrow_and_call_authority|::CallableAuthoritySummary {
+        is_callable_contract: true,
+        blocks: false,
+        suspends: true,
+        reaches_is_open: false,
+        service_reach_installation_bound: false,
+        has_valid_reach_row: true,
+        has_abstract_bound: false,
+        has_services: false,
+        has_authored_service_targets: false,
+        has_invokes: false
+    };
+    assert_equal_bool(|reborrow_and_call_authority|::is_closed_call_signature(suspending_callee), false);
+
+    // Type 0: Reference -> Type 1: Slice -> Type 2: Primitive (scalar buffer!)
+    // Type 3: Reference -> Type 4: Other (non-scalar!)
+    mutable type_nodes: [|reborrow_and_call_authority|::ArgumentTypeNode; 5];
+    type_nodes[0u64] = |reborrow_and_call_authority|::ArgumentTypeNode {
+        node_kind: |reborrow_and_call_authority|::ARGUMENT_TYPE_REFERENCE,
+        inner_type_node: 1u32
+    };
+    type_nodes[1u64] = |reborrow_and_call_authority|::ArgumentTypeNode {
+        node_kind: |reborrow_and_call_authority|::ARGUMENT_TYPE_ARRAY_OR_SLICE,
+        inner_type_node: 2u32
+    };
+    type_nodes[2u64] = |reborrow_and_call_authority|::ArgumentTypeNode {
+        node_kind: |reborrow_and_call_authority|::ARGUMENT_TYPE_PRIMITIVE,
+        inner_type_node: |reborrow_and_call_authority|::REBORROW_ABSENT
+    };
+    type_nodes[3u64] = |reborrow_and_call_authority|::ArgumentTypeNode {
+        node_kind: |reborrow_and_call_authority|::ARGUMENT_TYPE_REFERENCE,
+        inner_type_node: 4u32
+    };
+    type_nodes[4u64] = |reborrow_and_call_authority|::ArgumentTypeNode {
+        node_kind: |reborrow_and_call_authority|::ARGUMENT_TYPE_OTHER,
+        inner_type_node: |reborrow_and_call_authority|::REBORROW_ABSENT
+    };
+
+    assert_equal_bool(|reborrow_and_call_authority|::is_scalar_or_scalar_buffer_argument(@type_nodes[..], 0u32), true);
+    assert_equal_bool(|reborrow_and_call_authority|::is_scalar_or_scalar_buffer_argument(@type_nodes[..], 3u32), false);
+}
+
+// 4. Reborrowed opening selection requires one live non-index-bound opening across non-scalar arguments.
+public machine test_reborrowed_opening_selection_across_arguments()
+    satisfies Stage03PackageOpeningsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|reborrow_and_call_authority|::CallArgumentReborrowRow; 2];
+    rows[0u64] = |reborrow_and_call_authority|::CallArgumentReborrowRow {
+        parameter_is_scalar_or_buffer: true,
+        has_package_projection: false,
+        opening_handle: |reborrow_and_call_authority|::REBORROW_ABSENT,
+        opening_is_live: false,
+        opening_has_index_binding: false,
+        witness_referent_matches_formal: false
+    };
+    rows[1u64] = |reborrow_and_call_authority|::CallArgumentReborrowRow {
+        parameter_is_scalar_or_buffer: false,
+        has_package_projection: true,
+        opening_handle: 42u32,
+        opening_is_live: true,
+        opening_has_index_binding: false,
+        witness_referent_matches_formal: true
+    };
+    assert_equal_u32(|reborrow_and_call_authority|::select_reborrowed_opening(@rows[..]), 42u32);
+
+    // Adding an index binding disqualifies reborrowing.
+    rows[1u64] = |reborrow_and_call_authority|::CallArgumentReborrowRow {
+        parameter_is_scalar_or_buffer: false,
+        has_package_projection: true,
+        opening_handle: 42u32,
+        opening_is_live: true,
+        opening_has_index_binding: true,
+        witness_referent_matches_formal: true
+    };
+    assert_equal_u32(|reborrow_and_call_authority|::select_reborrowed_opening(@rows[..]), |reborrow_and_call_authority|::REBORROW_ABSENT);
+}
