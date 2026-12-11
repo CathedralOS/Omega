@@ -1,0 +1,473 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi-to-native/driver/inputs/inputs.rs,
+// source-rust/subsystems/compiler/psi-to-native/driver/inputs/scalars.rs, and
+// source-rust/subsystems/compiler/psi-to-native/driver/observations.rs.
+//
+// Validates installation environment assumptions (program/target match,
+// root/advertised callback entry membership, retained interrupt registration
+// membership, per-kind (entry, installation) uniqueness), matches private
+// entry RAM initializers to declared access-view inputs, determines scalar
+// application completion necessity, and tracks per-stage pipeline observations.
+
+public const OK: u32 = 0u32;
+public const ERR_INVALID_DESCRIPTION: u32 = 1u32;
+public const ERR_PROGRAM_OR_TARGET_MISMATCH: u32 = 2u32;
+public const ERR_UNKNOWN_ENTRY: u32 = 3u32;
+public const ERR_UNKNOWN_INSTALLATION: u32 = 4u32;
+public const ERR_DUPLICATE_ASSUMPTION: u32 = 5u32;
+public const ERR_CAPACITY_EXCEEDED: u32 = 6u32;
+public const ERR_PRIVATE_ENTRY_RAM_UNDECLARED: u32 = 7u32;
+
+public const ASSUMPTION_BOOTSTRAP: u8 = 0u8;
+public const ASSUMPTION_INTERRUPT_DELIVERY: u8 = 1u8;
+
+public const UNIT_APPLICATION: u8 = 0u8;
+public const UNIT_CALLABLE: u8 = 1u8;
+
+// NativePipelineStage indices (0..=8), matching observations.rs 1:1.
+public const STAGE_TARGET_BOUND_TO_ABSTRACT: u64 = 0u64;
+public const STAGE_ABSTRACT_TO_TARGET: u64 = 1u64;
+public const STAGE_INSTRUCTION_SELECTION: u64 = 2u64;
+public const STAGE_SELECTED_OPTIMIZATION: u64 = 3u64;
+public const STAGE_REGISTER_ALLOCATION: u64 = 4u64;
+public const STAGE_SELECTED_FORM_ENCODING: u64 = 5u64;
+public const STAGE_RESOLVED_LAYOUT: u64 = 6u64;
+public const STAGE_FRAGMENT_EMISSION: u64 = 7u64;
+public const STAGE_IMAGE_EMISSION: u64 = 8u64;
+
+public data InstallationAssumptionRow [copy] {
+    kind: u8;
+    description_valid: bool;
+    psi_id: u64;
+    profile_id: u32;
+    entry_machine_id: u32;
+    installation_op_id: u32;
+}
+
+public data AccessViewInputRow [copy] {
+    machine_id: u32;
+    position: u32;
+    view_id: u32;
+}
+
+public data PrivateEntryRamInitRow [copy] {
+    position: u32;
+    byte_len: u64;
+}
+
+public data KeyPair [copy] {
+    entry_id: u32;
+    installation_id: u32;
+}
+
+public data ValidateResult [copy] {
+    code: u32;
+    bootstrap_count: u64;
+    delivery_count: u64;
+}
+
+public data MatchRamResult [copy] {
+    code: u32;
+    matched_count: u64;
+}
+
+public data PipelineObservation [copy] {
+    profile_id: u32;
+    unit: u8;
+    counts: [u64; 9];
+    completed: bool;
+}
+
+public machine needs_scalar_completion(
+    demand_count: u64,
+    condition_count: u64
+) -> bool {
+    // Scalar conditions must be discharged even when no reachable code reads a scalar.
+    demand_count != 0u64 || condition_count != 0u64
+}
+
+public machine new_observation(
+    profile_id: u32,
+    unit: u8
+) -> PipelineObservation {
+    PipelineObservation {
+        profile_id: profile_id,
+        unit: unit,
+        counts: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        completed: false
+    }
+}
+
+public machine enter_stage(
+    obs: @mutable PipelineObservation,
+    stage: u64
+) {
+    match stage < 9u64 {
+        false -> {
+        },
+        true -> {
+            obs.counts[stage] = obs.counts[stage] +% 1u64;
+        }
+    }
+}
+
+public machine complete_observation(
+    obs: @mutable PipelineObservation
+) {
+    obs.completed = true;
+}
+
+public machine stage_count(
+    obs: @PipelineObservation,
+    stage: u64
+) -> u64 {
+    match stage < 9u64 {
+        false -> 0u64,
+        true -> obs.counts[stage]
+    }
+}
+
+machine contains_u32(
+    items: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u32(items, target, idx + 1u64)
+            }
+    }
+}
+
+machine key_pair_lt(
+    a: KeyPair,
+    b: KeyPair
+) -> bool {
+    match a.entry_id < b.entry_id {
+        true -> true,
+        false -> a.entry_id == b.entry_id && a.installation_id < b.installation_id
+    }
+}
+
+machine key_pair_eq(
+    a: KeyPair,
+    b: KeyPair
+) -> bool {
+    a.entry_id == b.entry_id && a.installation_id == b.installation_id
+}
+
+data PairSearch [copy] {
+    found: bool;
+    pos: u64;
+}
+
+machine search_pair(
+    keys: @[KeyPair],
+    lo: u64,
+    hi: u64,
+    target: KeyPair,
+    steps: u64
+) -> PairSearch
+    requires lo <= hi
+    requires hi <= keys.length
+    terminates by steps
+{
+    match lo < hi {
+        false -> PairSearch { found: false, pos: lo },
+        true ->
+            match steps == 0u64 {
+                true -> PairSearch { found: false, pos: lo },
+                false -> {
+                    let span: u64 = hi - lo;
+                    let half: u64 = span / 2u64;
+                    let mid: u64 = lo + half;
+                    let cur: KeyPair = keys[mid];
+                    match key_pair_eq(cur, target) {
+                        true -> PairSearch { found: true, pos: mid },
+                        false ->
+                            match key_pair_lt(cur, target) {
+                                true -> search_pair(keys, mid + 1u64, hi, target, steps - 1u64),
+                                false -> search_pair(keys, lo, mid, target, steps - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine shift_right_pairs(
+    buf: @mutable [KeyPair],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur
+    requires cur < buf.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        false -> {
+        },
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_right_pairs(buf, pos, cur - 1u64)
+        }
+    }
+}
+
+machine validate_loop(
+    artifact_psi_id: u64,
+    target_profile_id: u32,
+    root_entry_id: u32,
+    callback_entries: @[u32],
+    interrupt_ops: @[u32],
+    assumptions: @[InstallationAssumptionRow],
+    idx: u64,
+    bootstrap_keys: @mutable [KeyPair],
+    boot_len: u64,
+    delivery_keys: @mutable [KeyPair],
+    deliv_len: u64
+) -> ValidateResult
+    requires idx <= assumptions.length
+    requires boot_len <= bootstrap_keys.length
+    requires deliv_len <= delivery_keys.length
+    terminates by assumptions.length - idx
+{
+    match idx < assumptions.length {
+        false -> ValidateResult {
+                code: OK,
+                bootstrap_count: boot_len,
+                delivery_count: deliv_len
+            },
+        true -> {
+            let row: InstallationAssumptionRow = assumptions[idx];
+            match !row.description_valid {
+                true -> ValidateResult {
+                        code: ERR_INVALID_DESCRIPTION,
+                        bootstrap_count: boot_len,
+                        delivery_count: deliv_len
+                    },
+                false ->
+                    match row.psi_id != artifact_psi_id || row.profile_id != target_profile_id {
+                        true -> ValidateResult {
+                                code: ERR_PROGRAM_OR_TARGET_MISMATCH,
+                                bootstrap_count: boot_len,
+                                delivery_count: deliv_len
+                            },
+                        false -> {
+                            let valid_entry: bool = row.entry_machine_id == root_entry_id || contains_u32(callback_entries, row.entry_machine_id, 0u64);
+                            match !valid_entry {
+                                true -> ValidateResult {
+                                        code: ERR_UNKNOWN_ENTRY,
+                                        bootstrap_count: boot_len,
+                                        delivery_count: deliv_len
+                                    },
+                                false ->
+                                    match !contains_u32(interrupt_ops, row.installation_op_id, 0u64) {
+                                        true -> ValidateResult {
+                                                code: ERR_UNKNOWN_INSTALLATION,
+                                                bootstrap_count: boot_len,
+                                                delivery_count: deliv_len
+                                            },
+                                        false -> {
+                                            let key: KeyPair = KeyPair {
+                                                entry_id: row.entry_machine_id,
+                                                installation_id: row.installation_op_id
+                                            };
+                                            match row.kind == ASSUMPTION_BOOTSTRAP {
+                                                true -> {
+                                                    let sr: PairSearch = search_pair(@bootstrap_keys[..], 0u64, boot_len, key, boot_len);
+                                                    match sr.found {
+                                                        true ->
+                                                            ValidateResult {
+                                                                code: ERR_DUPLICATE_ASSUMPTION,
+                                                                bootstrap_count: boot_len,
+                                                                delivery_count: deliv_len
+                                                            },
+                                                        false ->
+                                                            match boot_len < bootstrap_keys.length {
+                                                                false ->
+                                                                    ValidateResult {
+                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                        bootstrap_count: boot_len,
+                                                                        delivery_count: deliv_len
+                                                                    },
+                                                                true ->
+                                                                    match sr.pos <= boot_len {
+                                                                        false ->
+                                                                            ValidateResult {
+                                                                                code: ERR_CAPACITY_EXCEEDED,
+                                                                                bootstrap_count: boot_len,
+                                                                                delivery_count: deliv_len
+                                                                            },
+                                                                        true -> {
+                                                                            shift_right_pairs(bootstrap_keys, sr.pos, boot_len);
+                                                                            bootstrap_keys[sr.pos] = key;
+                                                                            validate_loop(
+                                                                                artifact_psi_id,
+                                                                                target_profile_id,
+                                                                                root_entry_id,
+                                                                                callback_entries,
+                                                                                interrupt_ops,
+                                                                                assumptions,
+                                                                                idx + 1u64,
+                                                                                bootstrap_keys,
+                                                                                boot_len + 1u64,
+                                                                                delivery_keys,
+                                                                                deliv_len
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let sr: PairSearch = search_pair(@delivery_keys[..], 0u64, deliv_len, key, deliv_len);
+                                                    match sr.found {
+                                                        true ->
+                                                            ValidateResult {
+                                                                code: ERR_DUPLICATE_ASSUMPTION,
+                                                                bootstrap_count: boot_len,
+                                                                delivery_count: deliv_len
+                                                            },
+                                                        false ->
+                                                            match deliv_len < delivery_keys.length {
+                                                                false ->
+                                                                    ValidateResult {
+                                                                        code: ERR_CAPACITY_EXCEEDED,
+                                                                        bootstrap_count: boot_len,
+                                                                        delivery_count: deliv_len
+                                                                    },
+                                                                true ->
+                                                                    match sr.pos <= deliv_len {
+                                                                        false ->
+                                                                            ValidateResult {
+                                                                                code: ERR_CAPACITY_EXCEEDED,
+                                                                                bootstrap_count: boot_len,
+                                                                                delivery_count: deliv_len
+                                                                            },
+                                                                        true -> {
+                                                                            shift_right_pairs(delivery_keys, sr.pos, deliv_len);
+                                                                            delivery_keys[sr.pos] = key;
+                                                                            validate_loop(
+                                                                                artifact_psi_id,
+                                                                                target_profile_id,
+                                                                                root_entry_id,
+                                                                                callback_entries,
+                                                                                interrupt_ops,
+                                                                                assumptions,
+                                                                                idx + 1u64,
+                                                                                bootstrap_keys,
+                                                                                boot_len,
+                                                                                delivery_keys,
+                                                                                deliv_len + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_installation_environment_inputs(
+    artifact_psi_id: u64,
+    target_profile_id: u32,
+    root_entry_id: u32,
+    callback_entries: @[u32],
+    interrupt_ops: @[u32],
+    assumptions: @[InstallationAssumptionRow],
+    bootstrap_keys: @mutable [KeyPair],
+    delivery_keys: @mutable [KeyPair]
+) -> ValidateResult {
+    validate_loop(
+        artifact_psi_id,
+        target_profile_id,
+        root_entry_id,
+        callback_entries,
+        interrupt_ops,
+        assumptions,
+        0u64,
+        bootstrap_keys,
+        0u64,
+        delivery_keys,
+        0u64
+    )
+}
+
+machine find_access_view_input(
+    access_views: @[AccessViewInputRow],
+    entry_id: u32,
+    position: u32,
+    idx: u64
+) -> PairSearch
+    requires idx <= access_views.length
+    terminates by access_views.length - idx
+{
+    match idx < access_views.length {
+        false -> PairSearch { found: false, pos: 0u64 },
+        true -> {
+            let row: AccessViewInputRow = access_views[idx];
+            match row.machine_id == entry_id && row.position == position {
+                true -> PairSearch { found: true, pos: idx },
+                false -> find_access_view_input(access_views, entry_id, position, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine match_ram_loop(
+    root_entry_id: u32,
+    access_views: @[AccessViewInputRow],
+    initializers: @[PrivateEntryRamInitRow],
+    idx: u64,
+    matched_view_ids: @mutable [u32]
+) -> MatchRamResult
+    requires idx <= initializers.length
+    terminates by initializers.length - idx
+{
+    match idx < initializers.length {
+        false -> MatchRamResult { code: OK, matched_count: idx },
+        true -> {
+            let init: PrivateEntryRamInitRow = initializers[idx];
+            let found: PairSearch = find_access_view_input(access_views, root_entry_id, init.position, 0u64);
+            match !found.found {
+                true -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: idx },
+                false ->
+                    match found.pos < access_views.length {
+                        false -> MatchRamResult { code: ERR_PRIVATE_ENTRY_RAM_UNDECLARED, matched_count: idx },
+                        true ->
+                            match idx < matched_view_ids.length {
+                                false -> MatchRamResult { code: ERR_CAPACITY_EXCEEDED, matched_count: idx },
+                                true -> {
+                                    matched_view_ids[idx] = access_views[found.pos].view_id;
+                                    match_ram_loop(root_entry_id, access_views, initializers, idx + 1u64, matched_view_ids)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine match_private_entry_ram_inputs(
+    root_entry_id: u32,
+    access_views: @[AccessViewInputRow],
+    initializers: @[PrivateEntryRamInitRow],
+    matched_view_ids: @mutable [u32]
+) -> MatchRamResult {
+    match_ram_loop(root_entry_id, access_views, initializers, 0u64, matched_view_ids)
+}
