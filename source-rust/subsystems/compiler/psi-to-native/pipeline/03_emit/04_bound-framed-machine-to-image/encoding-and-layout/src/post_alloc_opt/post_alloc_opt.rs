@@ -55,12 +55,33 @@ pub(crate) fn replay_optimized_source(
     Ok(optimized)
 }
 
-fn is_region_eligible(row: &FunctionFragmentInstructionSpan, architecture: Architecture) -> bool {
+fn row_belongs_to_foreign_call(
+    row: &FunctionFragmentInstructionSpan,
+    foreign_sites: &[semantic_vocabulary::InvocationSite],
+) -> bool {
+    foreign_sites.iter().any(|site| match *site {
+        semantic_vocabulary::InvocationSite::Operation(operation) => {
+            row.provenance.operations.contains(&operation)
+        }
+        semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+        | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+        | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
+            row.provenance.edges.contains(&edge)
+        }
+    })
+}
+
+fn is_region_eligible(
+    row: &FunctionFragmentInstructionSpan,
+    architecture: Architecture,
+    foreign_sites: &[semantic_vocabulary::InvocationSite],
+) -> bool {
     if row.branch.is_some()
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
+        || (!foreign_sites.is_empty() && row_belongs_to_foreign_call(row, foreign_sites))
     {
         return false;
     }
@@ -75,17 +96,26 @@ fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
 ) -> bool {
+    let mut foreign_sites = Vec::new();
+    for row in rows.iter() {
+        if let FunctionFragmentControlProvenance::NormalizedForeignCall {
+            invocation_site, ..
+        } = row.control
+        {
+            foreign_sites.push(invocation_site);
+        }
+    }
     let mut changed = false;
     let len = rows.len();
     let mut start = 0;
 
     while start < len {
-        if !is_region_eligible(&rows[start], architecture) {
+        if !is_region_eligible(&rows[start], architecture, &foreign_sites) {
             start += 1;
             continue;
         }
         let mut end = start + 1;
-        while end < len && is_region_eligible(&rows[end], architecture) {
+        while end < len && is_region_eligible(&rows[end], architecture, &foreign_sites) {
             end += 1;
         }
         changed |= optimize_region(&mut rows[start..end], architecture);

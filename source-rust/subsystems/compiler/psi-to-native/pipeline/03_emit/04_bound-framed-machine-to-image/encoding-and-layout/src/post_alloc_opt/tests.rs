@@ -470,3 +470,78 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
         assert_eq!(f_row.bytes, r_row.bytes);
     }
 }
+
+#[test]
+fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_contiguity() {
+    use semantic_vocabulary::{BoundaryMachineId, InvocationSite, OperationId};
+
+    let call_op = OperationId::new(8).unwrap();
+    // Win64-shaped sequence before a foreign call:
+    //   0: mov r8, [rbx]          (4-cycle load)
+    //   1: lea rax, [rsp + 32]    (foreign stack-arg address, op 8)
+    //   2: mov [rax], r8d         (foreign stack-arg store, op 8)
+    //   3: mov r9d, 0x12345678    (independent imm32 mov that scheduler would
+    //                              otherwise move between 1 and 2 to hide load latency)
+    //   4: call rel32             (NormalizedForeignCall, op 8)
+    let code: [&[u8]; 5] = [
+        &[0x4c, 0x8b, 0x03],                   // mov r8, [rbx]
+        &[0x48, 0x8d, 0x44, 0x24, 0x20],       // lea rax, [rsp + 0x20]
+        &[0x44, 0x89, 0x00],                   // mov [rax], r8d
+        &[0x41, 0xb9, 0x78, 0x56, 0x34, 0x12], // mov r9d, 0x12345678
+        &[0xe8, 0x00, 0x00, 0x00, 0x00],       // call rel32
+    ];
+    let bytes = code.concat();
+    let mut offset = 0u64;
+    let mut instructions = Vec::with_capacity(code.len());
+    for (id, insn_bytes) in code.iter().enumerate() {
+        let control = if id == 4 {
+            FunctionFragmentControlProvenance::NormalizedForeignCall {
+                invocation_site: InvocationSite::Operation(call_op),
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                ordinal: 0,
+            }
+        } else {
+            FunctionFragmentControlProvenance::None
+        };
+        let mut row = make_row(id as u32, offset, insn_bytes.to_vec(), control);
+        if matches!(id, 1 | 2 | 4) {
+            row.provenance.operations.push(call_op);
+        }
+        offset += insn_bytes.len() as u64;
+        instructions.push(row);
+    }
+    let mut fragment = FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: offset,
+        bytes: bytes.clone(),
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: offset,
+            instructions,
+        }],
+    };
+    let original_unframed = fragment.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64).unwrap();
+    let replayed = replay_optimized_source(&original_unframed, Architecture::X86_64).unwrap();
+
+    // Rows 1 (`lea`) and 2 (`mov [rax], r8d`) must stay strictly adjacent and
+    // contiguous so `place_foreign_call` finds an exact contiguous span.
+    let rows = &fragment.blocks[0].instructions;
+    let lea_pos = rows
+        .iter()
+        .position(|r| r.instruction == SelectedInstructionId(1))
+        .unwrap();
+    let store_pos = rows
+        .iter()
+        .position(|r| r.instruction == SelectedInstructionId(2))
+        .unwrap();
+    assert_eq!(store_pos, lea_pos + 1);
+    assert_eq!(
+        rows[lea_pos].offset + rows[lea_pos].bytes.len() as u64,
+        rows[store_pos].offset
+    );
+    assert_eq!(fragment.bytes, replayed.bytes);
+}
