@@ -1,0 +1,199 @@
+// Aggregate resource ceilings and cumulative comparison budget.
+// Mirrors `source-rust/subsystems/package-manager/review/compare/limits.rs` 1:1.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const DEFAULT_MAX_PACKAGES: u64 = 4096u64;
+public const DEFAULT_MAX_ROWS: u64 = 131072u64;
+public const DEFAULT_MAX_PROJECTION_OWNED_BYTES: u64 = 268435456u64; // 256 MiB
+public const DEFAULT_MAX_PROJECTION_ELEMENTS: u64 = 8388608u64; // 8M
+public const DEFAULT_MAX_CHANGED_ROWS: u64 = 65536u64;
+public const DEFAULT_MAX_CHANGED_OWNED_BYTES: u64 = 67108864u64; // 64 MiB
+public const DEFAULT_MAX_DEPENDENCY_PATH_STEPS: u64 = 1024u64;
+public const DEFAULT_MAX_CONTEXT_BYTES: u64 = 134217728u64; // 128 MiB
+
+// Slot accounting sizes mirroring Rust `size_of::<T>()` charges.
+public const ROW_CHANGE_SLOT_BYTES: u64 = 256u64;
+public const PACKAGE_CHANGE_SLOT_BYTES: u64 = 256u64;
+
+public const CMP_OK: u8 = 0u8;
+public const CMP_ERR_LIMIT_CONTEXT: u8 = 1u8;
+public const CMP_ERR_LIMIT_PACKAGES: u8 = 2u8;
+public const CMP_ERR_LIMIT_ROWS: u8 = 3u8;
+public const CMP_ERR_LIMIT_PROJ_BYTES: u8 = 4u8;
+public const CMP_ERR_LIMIT_PROJ_ELEMS: u8 = 5u8;
+public const CMP_ERR_LIMIT_CHANGED_ROWS: u8 = 6u8;
+public const CMP_ERR_LIMIT_CHANGED_BYTES: u8 = 7u8;
+public const CMP_ERR_ALLOC_OVERFLOW: u8 = 8u8;
+public const CMP_ERR_CAPACITY: u8 = 9u8;
+
+public data PackagePolicyChangeLimits [copy] {
+    maximum_packages: u64;
+    maximum_rows: u64;
+    maximum_projection_owned_bytes: u64;
+    maximum_projection_elements: u64;
+    maximum_changed_rows: u64;
+    maximum_changed_owned_bytes: u64;
+    maximum_dependency_path_steps: u64;
+    maximum_context_bytes: u64;
+}
+
+public data Budget [copy] {
+    limits: PackagePolicyChangeLimits;
+    context: u64;
+    rows: u64;
+    owned: u64;
+    elements: u64;
+    changed_rows: u64;
+    changed_owned: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= b {
+        true -> a,
+        _ -> b
+    }
+}
+
+public machine default_limits(
+) -> PackagePolicyChangeLimits {
+    PackagePolicyChangeLimits {
+        maximum_packages: DEFAULT_MAX_PACKAGES,
+        maximum_rows: DEFAULT_MAX_ROWS,
+        maximum_projection_owned_bytes: DEFAULT_MAX_PROJECTION_OWNED_BYTES,
+        maximum_projection_elements: DEFAULT_MAX_PROJECTION_ELEMENTS,
+        maximum_changed_rows: DEFAULT_MAX_CHANGED_ROWS,
+        maximum_changed_owned_bytes: DEFAULT_MAX_CHANGED_OWNED_BYTES,
+        maximum_dependency_path_steps: DEFAULT_MAX_DEPENDENCY_PATH_STEPS,
+        maximum_context_bytes: DEFAULT_MAX_CONTEXT_BYTES
+    }
+}
+
+// Clamps each limit to the built-in ceiling (`PackagePolicyChangeLimits::bounded`).
+public machine bounded_limits(
+    raw: PackagePolicyChangeLimits
+) -> PackagePolicyChangeLimits {
+    PackagePolicyChangeLimits {
+        maximum_packages: min_u64(raw.maximum_packages, DEFAULT_MAX_PACKAGES),
+        maximum_rows: min_u64(raw.maximum_rows, DEFAULT_MAX_ROWS),
+        maximum_projection_owned_bytes: min_u64(raw.maximum_projection_owned_bytes, DEFAULT_MAX_PROJECTION_OWNED_BYTES),
+        maximum_projection_elements: min_u64(raw.maximum_projection_elements, DEFAULT_MAX_PROJECTION_ELEMENTS),
+        maximum_changed_rows: min_u64(raw.maximum_changed_rows, DEFAULT_MAX_CHANGED_ROWS),
+        maximum_changed_owned_bytes: min_u64(raw.maximum_changed_owned_bytes, DEFAULT_MAX_CHANGED_OWNED_BYTES),
+        maximum_dependency_path_steps: min_u64(raw.maximum_dependency_path_steps, DEFAULT_MAX_DEPENDENCY_PATH_STEPS),
+        maximum_context_bytes: min_u64(raw.maximum_context_bytes, DEFAULT_MAX_CONTEXT_BYTES)
+    }
+}
+
+public machine budget_new(
+    limits: PackagePolicyChangeLimits
+) -> Budget {
+    Budget {
+        limits: bounded_limits(limits),
+        context: 0u64,
+        rows: 0u64,
+        owned: 0u64,
+        elements: 0u64,
+        changed_rows: 0u64,
+        changed_owned: 0u64
+    }
+}
+
+public machine budget_charge_context(
+    b: @mutable Budget,
+    amount: u64
+) -> u8 {
+    match amount <= U64_MAX - b.context && b.context + amount <= b.limits.maximum_context_bytes {
+        true -> {
+            b.context = b.context + amount;
+            CMP_OK
+        },
+        _ -> CMP_ERR_LIMIT_CONTEXT
+    }
+}
+
+public machine budget_charge_package_slots(
+    b: @mutable Budget,
+    count: u64
+) -> u8 {
+    match count > b.limits.maximum_packages {
+        true -> CMP_ERR_LIMIT_PACKAGES,
+        _ ->
+            match count <= U64_MAX / PACKAGE_CHANGE_SLOT_BYTES {
+                false -> CMP_ERR_ALLOC_OVERFLOW,
+                _ -> budget_charge_context(b, count * PACKAGE_CHANGE_SLOT_BYTES)
+            }
+    }
+}
+
+public machine budget_charge_projected(
+    b: @mutable Budget,
+    rows: u64,
+    owned_bytes: u64,
+    sequence_elements: u64
+) -> u8 {
+    match rows <= U64_MAX - b.rows && b.rows + rows <= b.limits.maximum_rows {
+        false -> CMP_ERR_LIMIT_ROWS,
+        _ ->
+            match owned_bytes <= U64_MAX - b.owned && b.owned + owned_bytes <= b.limits.maximum_projection_owned_bytes {
+                false -> CMP_ERR_LIMIT_PROJ_BYTES,
+                _ ->
+                    match sequence_elements <= U64_MAX - b.elements && b.elements + sequence_elements <= b.limits.maximum_projection_elements {
+                        false -> CMP_ERR_LIMIT_PROJ_ELEMS,
+                        _ -> {
+                            b.rows = b.rows + rows;
+                            b.owned = b.owned + owned_bytes;
+                            b.elements = b.elements + sequence_elements;
+                            CMP_OK
+                        }
+                    }
+            }
+    }
+}
+
+public machine budget_charge_changed(
+    b: @mutable Budget,
+    rows: u64,
+    bytes: u64
+) -> u8 {
+    match rows <= U64_MAX - b.changed_rows && b.changed_rows + rows <= b.limits.maximum_changed_rows {
+        false -> CMP_ERR_LIMIT_CHANGED_ROWS,
+        _ ->
+            match rows <= U64_MAX / ROW_CHANGE_SLOT_BYTES {
+                false -> CMP_ERR_ALLOC_OVERFLOW,
+                _ -> {
+                    let slots: u64 = rows * ROW_CHANGE_SLOT_BYTES;
+                    match slots <= U64_MAX - bytes {
+                        false -> CMP_ERR_ALLOC_OVERFLOW,
+                        _ -> {
+                            let total_bytes: u64 = bytes + slots;
+                            match total_bytes <= U64_MAX - b.changed_owned && b.changed_owned + total_bytes <= b.limits.maximum_changed_owned_bytes {
+                                false -> CMP_ERR_LIMIT_CHANGED_BYTES,
+                                _ -> {
+                                    b.changed_rows = b.changed_rows + rows;
+                                    b.changed_owned = b.changed_owned + total_bytes;
+                                    CMP_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine budget_charge_source_replacements(
+    b: @mutable Budget,
+    count: u64
+) -> u8 {
+    match count <= U64_MAX - b.changed_rows && b.changed_rows + count <= b.limits.maximum_changed_rows {
+        true -> {
+            b.changed_rows = b.changed_rows + count;
+            CMP_OK
+        },
+        _ -> CMP_ERR_LIMIT_CHANGED_ROWS
+    }
+}

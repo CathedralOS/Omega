@@ -1,0 +1,613 @@
+// Two-pointer sorted acceptance-row diff and merge with pre-charged budget.
+// Mirrors `source-rust/subsystems/package-manager/review/compare/merge.rs` 1:1.
+
+use limits.omg as lim;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const CHANGE_ADDED: u8 = 1u8;
+public const CHANGE_REMOVED: u8 = 2u8;
+public const CHANGE_CHANGED: u8 = 3u8;
+
+public const MAX_TARGET_LEN: u64 = 32u64;
+public const MAX_KEY_LEN: u64 = 32u64;
+public const MAX_CANONICAL_LEN: u64 = 64u64;
+
+public data CheckedContextSummary [copy] {
+    present: bool;
+    purpose: u8;
+    target_len: u64;
+    target: [u8; 32];
+    has_build_profile: bool;
+    build_profile_len: u64;
+    build_profile: [u8; 32];
+}
+
+public data AcceptanceRowRecord [copy] {
+    kind_tag: u8;
+    key_len: u64;
+    key_bytes: [u8; 32];
+    canonical_bytes_len: u64;
+    canonical_bytes: [u8; 64];
+    canonical_text_len: u64;
+    canonical_text: [u8; 64];
+    initial_requires_decision: bool;
+    update_requires_decision: bool;
+    audit_recommended_when_present: bool;
+    audit_recommended_on_change: bool;
+}
+
+public data PolicyRowChangeRecord [copy] {
+    has_baseline: bool;
+    has_candidate: bool;
+    baseline_context: CheckedContextSummary;
+    candidate_context: CheckedContextSummary;
+    baseline: AcceptanceRowRecord;
+    candidate: AcceptanceRowRecord;
+    change_kind: u8;
+    requires_decision: bool;
+    audit_recommended: bool;
+    fingerprint: [u8; 32];
+}
+
+public data MergeRowsResult [copy] {
+    status: u8;
+    written: u64;
+}
+
+data CountCharge [copy] {
+    status: u8;
+    count: u64;
+    bytes: u64;
+}
+
+public machine bytes_cmp_bounded(
+    a: @[u8],
+    a_len: u64,
+    b: @[u8],
+    b_len: u64
+) -> i8 {
+    let al: u64 = match a_len <= a.length {
+        true -> a_len,
+        _ -> a.length
+    };
+    let bl: u64 = match b_len <= b.length {
+        true -> b_len,
+        _ -> b.length
+    };
+    let n: u64 = match al <= bl {
+        true -> al,
+        _ -> bl
+    };
+    scan(a, b, n, al, bl, 0u64)
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        al: u64,
+        bl: u64,
+        i: u64
+    ) -> i8
+        requires n <= a.length && n <= b.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, n, al, bl, i + 1u64)
+                        }
+                },
+            _ ->
+                match al < bl {
+                    true -> -1i8,
+                    _ ->
+                        match al > bl {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine checked_context_eq(
+    a: @CheckedContextSummary,
+    b: @CheckedContextSummary
+) -> bool {
+    match a.present != b.present {
+        true -> false,
+        _ ->
+            match !a.present {
+                true -> true,
+                _ ->
+                    a.purpose == b.purpose && bytes_cmp_bounded(@a.target [..], a.target_len, @b.target [..], b.target_len) == 0i8 && a.has_build_profile == b.has_build_profile
+                        && (!a.has_build_profile || bytes_cmp_bounded(@a.build_profile[..], a.build_profile_len, @b.build_profile[..], b.build_profile_len) == 0i8)
+            }
+    }
+}
+
+public machine acceptance_row_key_cmp(
+    a: @AcceptanceRowRecord,
+    b: @AcceptanceRowRecord
+) -> i8 {
+    match a.kind_tag < b.kind_tag {
+        true -> -1i8,
+        _ ->
+            match a.kind_tag > b.kind_tag {
+                true -> 1i8,
+                _ -> bytes_cmp_bounded(@a.key_bytes[..], a.key_len, @b.key_bytes[..], b.key_len)
+            }
+    }
+}
+
+public machine acceptance_row_eq(
+    a: @AcceptanceRowRecord,
+    b: @AcceptanceRowRecord
+) -> bool {
+    a.kind_tag == b.kind_tag && a.initial_requires_decision == b.initial_requires_decision && a.update_requires_decision == b.update_requires_decision
+        && a.audit_recommended_when_present == b.audit_recommended_when_present && a.audit_recommended_on_change == b.audit_recommended_on_change
+        && bytes_cmp_bounded(@a.key_bytes[..], a.key_len, @b.key_bytes[..], b.key_len) == 0i8 && bytes_cmp_bounded(
+        @a.canonical_bytes[..],
+        a.canonical_bytes_len,
+        @b.canonical_bytes[..],
+        b.canonical_bytes_len
+    ) == 0i8 && bytes_cmp_bounded(@a.canonical_text[..], a.canonical_text_len, @b.canonical_text[..], b.canonical_text_len) == 0i8
+}
+
+machine row_byte_charge(
+    row: @AcceptanceRowRecord
+) -> u64
+    ensures result <= 160u64
+{
+    let kl: u64 = match row.key_len <= MAX_KEY_LEN {
+        true -> row.key_len,
+        _ -> MAX_KEY_LEN
+    };
+    let cbl: u64 = match row.canonical_bytes_len <= MAX_CANONICAL_LEN {
+        true -> row.canonical_bytes_len,
+        _ -> MAX_CANONICAL_LEN
+    };
+    let ctl: u64 = match row.canonical_text_len <= MAX_CANONICAL_LEN {
+        true -> row.canonical_text_len,
+        _ -> MAX_CANONICAL_LEN
+    };
+    kl + cbl + ctl
+}
+
+public machine empty_context(
+) -> CheckedContextSummary {
+    mutable z: [u8; 32];
+    CheckedContextSummary {
+        present: false,
+        purpose: 0u8,
+        target_len: 0u64,
+        target: z,
+        has_build_profile: false,
+        build_profile_len: 0u64,
+        build_profile: z
+    }
+}
+
+public machine empty_row(
+) -> AcceptanceRowRecord {
+    mutable zk: [u8; 32];
+    mutable zc: [u8; 64];
+    AcceptanceRowRecord {
+        kind_tag: 0u8,
+        key_len: 0u64,
+        key_bytes: zk,
+        canonical_bytes_len: 0u64,
+        canonical_bytes: zc,
+        canonical_text_len: 0u64,
+        canonical_text: zc,
+        initial_requires_decision: false,
+        update_requires_decision: false,
+        audit_recommended_when_present: false,
+        audit_recommended_on_change: false
+    }
+}
+
+// Mirrors `merge.rs::append_rows`:
+// 1. Walks sorted `(baseline, candidate)` to count changed rows and bytes,
+//    charging `budget_charge_changed` before mutating `out`.
+// 2. Walks again to emit `PolicyRowChangeRecord` entries, keeping identical
+//    rows when `baseline_context != candidate_context`.
+public machine append_rows(
+    baseline: @[AcceptanceRowRecord],
+    candidate: @[AcceptanceRowRecord],
+    existing_package: bool,
+    baseline_context: CheckedContextSummary,
+    candidate_context: CheckedContextSummary,
+    budget: @mutable |lim|::Budget,
+    out: @mutable [PolicyRowChangeRecord],
+    out_offset: u64
+) -> MergeRowsResult
+    requires out_offset <= out.length
+    ensures result.written <= out.length
+{
+    let occurrence_changed: bool = !checked_context_eq(@baseline_context, @candidate_context);
+    match baseline.length <= |lim|::U64_MAX - candidate.length {
+        false -> MergeRowsResult { status: |lim|::CMP_ERR_ALLOC_OVERFLOW, written: 0u64 },
+        _ -> {
+            let total_steps: u64 = baseline.length + candidate.length;
+            let measured: CountCharge = count_walk(baseline, candidate, occurrence_changed, 0u64, 0u64, total_steps, 0u64, 0u64);
+            match measured.status != |lim|::CMP_OK {
+                true -> MergeRowsResult { status: measured.status, written: 0u64 },
+                _ -> {
+                    let charge_status: u8 = |lim|::budget_charge_changed(budget, measured.count, measured.bytes);
+                    match charge_status != |lim|::CMP_OK {
+                        true -> MergeRowsResult { status: charge_status, written: 0u64 },
+                        _ ->
+                            match measured.count > out.length - out_offset {
+                                true -> MergeRowsResult { status: |lim|::CMP_ERR_CAPACITY, written: 0u64 },
+                                _ -> {
+                                    let out_len: u64 = out.length;
+                                    let dst: @mutable [PolicyRowChangeRecord] = @mutable out[out_offset..out_len];
+                                    let emitted: u64 = emit_walk(
+                                        baseline,
+                                        candidate,
+                                        existing_package,
+                                        occurrence_changed,
+                                        baseline_context,
+                                        candidate_context,
+                                        dst,
+                                        0u64,
+                                        0u64,
+                                        total_steps,
+                                        0u64
+                                    );
+                                    MergeRowsResult { status: |lim|::CMP_OK, written: emitted }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_walk(
+        baseline: @[AcceptanceRowRecord],
+        candidate: @[AcceptanceRowRecord],
+        occurrence_changed: bool,
+        li: u64,
+        ri: u64,
+        rem: u64,
+        count: u64,
+        bytes: u64
+    ) -> CountCharge
+        requires li <= baseline.length && ri <= candidate.length
+        terminates by rem
+    {
+        transition rem > 0u64 && (li < baseline.length || ri < candidate.length) {
+            true ->
+                match li < baseline.length && ri < candidate.length {
+                    true -> {
+                        let cmp: i8 = acceptance_row_key_cmp(@baseline[li], @candidate[ri]);
+                        match cmp < 0i8 {
+                            true -> {
+                                let rb: u64 = row_byte_charge(@baseline[li]);
+                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, rem - 1u64, count + 1u64, bytes + rb),
+                                    _ -> CountCharge {
+                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            count: 0u64,
+                                            bytes: 0u64
+                                        }
+                                }
+                            },
+                            _ ->
+                                match cmp > 0i8 {
+                                    true -> {
+                                        let rb: u64 = row_byte_charge(@candidate[ri]);
+                                        match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                            true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, rem - 1u64, count + 1u64, bytes + rb),
+                                            _ -> CountCharge {
+                                                    status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                                    count: 0u64,
+                                                    bytes: 0u64
+                                                }
+                                        }
+                                    },
+                                    _ ->
+                                        match acceptance_row_eq(@baseline[li], @candidate[ri]) && !occurrence_changed {
+                                            true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, rem - 1u64, count, bytes),
+                                            _ -> {
+                                                let rb: u64 = row_byte_charge(@baseline[li]) + row_byte_charge(@candidate[ri]);
+                                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                                    true ->
+                                                        count_walk(
+                                                            baseline,
+                                                            candidate,
+                                                            occurrence_changed,
+                                                            li + 1u64,
+                                                            ri + 1u64,
+                                                            rem - 1u64,
+                                                            count + 1u64,
+                                                            bytes + rb
+                                                        ),
+                                                    _ -> CountCharge {
+                                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                                            count: 0u64,
+                                                            bytes: 0u64
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    },
+                    _ ->
+                        match li < baseline.length {
+                            true -> {
+                                let rb: u64 = row_byte_charge(@baseline[li]);
+                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, rem - 1u64, count + 1u64, bytes + rb),
+                                    _ -> CountCharge {
+                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            count: 0u64,
+                                            bytes: 0u64
+                                        }
+                                }
+                            },
+                            _ -> {
+                                let rb: u64 = row_byte_charge(@candidate[ri]);
+                                match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, rem - 1u64, count + 1u64, bytes + rb),
+                                    _ -> CountCharge {
+                                            status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
+                                            count: 0u64,
+                                            bytes: 0u64
+                                        }
+                                }
+                            }
+                        }
+                },
+            _ -> CountCharge { status: |lim|::CMP_OK, count: count, bytes: bytes }
+        }
+    }
+
+    machine emit_walk(
+        baseline: @[AcceptanceRowRecord],
+        candidate: @[AcceptanceRowRecord],
+        existing_package: bool,
+        occurrence_changed: bool,
+        baseline_context: CheckedContextSummary,
+        candidate_context: CheckedContextSummary,
+        dst: @mutable [PolicyRowChangeRecord],
+        li: u64,
+        ri: u64,
+        rem: u64,
+        written: u64
+    ) -> u64
+        requires written <= dst.length && li <= baseline.length && ri <= candidate.length
+        ensures result <= dst.length
+        terminates by rem
+    {
+        transition rem > 0u64 && (li < baseline.length || ri < candidate.length) {
+            true ->
+                match li < baseline.length && ri < candidate.length {
+                    true -> {
+                        let cmp: i8 = acceptance_row_key_cmp(@baseline[li], @candidate[ri]);
+                        match cmp < 0i8 {
+                            true -> {
+                                let prev: AcceptanceRowRecord = baseline[li];
+                                let req_dec: bool = existing_package && prev.update_requires_decision;
+                                match written < dst.length {
+                                    true -> {
+                                        mutable zfp: [u8; 32];
+                                        dst[written] = PolicyRowChangeRecord {
+                                            has_baseline: true,
+                                            has_candidate: false,
+                                            baseline_context: baseline_context,
+                                            candidate_context: empty_context(),
+                                            baseline: prev,
+                                            candidate: empty_row(),
+                                            change_kind: CHANGE_REMOVED,
+                                            requires_decision: req_dec,
+                                            audit_recommended: prev.audit_recommended_on_change,
+                                            fingerprint: zfp
+                                        };
+                                        emit_walk(
+                                            baseline,
+                                            candidate,
+                                            existing_package,
+                                            occurrence_changed,
+                                            baseline_context,
+                                            candidate_context,
+                                            dst,
+                                            li + 1u64,
+                                            ri,
+                                            rem - 1u64,
+                                            written + 1u64
+                                        )
+                                    },
+                                    _ -> written
+                                }
+                            },
+                            _ ->
+                                match cmp > 0i8 {
+                                    true -> {
+                                        let cur: AcceptanceRowRecord = candidate[ri];
+                                        let req_dec: bool = match existing_package {
+                                            true -> cur.update_requires_decision,
+                                            _ -> cur.initial_requires_decision
+                                        };
+                                        match written < dst.length {
+                                            true -> {
+                                                mutable zfp: [u8; 32];
+                                                dst[written] = PolicyRowChangeRecord {
+                                                    has_baseline: false,
+                                                    has_candidate: true,
+                                                    baseline_context: empty_context(),
+                                                    candidate_context: candidate_context,
+                                                    baseline: empty_row(),
+                                                    candidate: cur,
+                                                    change_kind: CHANGE_ADDED,
+                                                    requires_decision: req_dec,
+                                                    audit_recommended: cur.audit_recommended_on_change,
+                                                    fingerprint: zfp
+                                                };
+                                                emit_walk(
+                                                    baseline,
+                                                    candidate,
+                                                    existing_package,
+                                                    occurrence_changed,
+                                                    baseline_context,
+                                                    candidate_context,
+                                                    dst,
+                                                    li,
+                                                    ri + 1u64,
+                                                    rem - 1u64,
+                                                    written + 1u64
+                                                )
+                                            },
+                                            _ -> written
+                                        }
+                                    },
+                                    _ ->
+                                        match acceptance_row_eq(@baseline[li], @candidate[ri]) && !occurrence_changed {
+                                            true ->
+                                                emit_walk(
+                                                    baseline,
+                                                    candidate,
+                                                    existing_package,
+                                                    occurrence_changed,
+                                                    baseline_context,
+                                                    candidate_context,
+                                                    dst,
+                                                    li + 1u64,
+                                                    ri + 1u64,
+                                                    rem - 1u64,
+                                                    written
+                                                ),
+                                            _ -> {
+                                                let prev: AcceptanceRowRecord = baseline[li];
+                                                let cur: AcceptanceRowRecord = candidate[ri];
+                                                let req_dec: bool = match existing_package {
+                                                    true -> prev.update_requires_decision || cur.update_requires_decision,
+                                                    _ -> cur.initial_requires_decision
+                                                };
+                                                let aud: bool = prev.audit_recommended_on_change || cur.audit_recommended_on_change;
+                                                match written < dst.length {
+                                                    true -> {
+                                                        mutable zfp: [u8; 32];
+                                                        dst[written] = PolicyRowChangeRecord {
+                                                            has_baseline: true,
+                                                            has_candidate: true,
+                                                            baseline_context: baseline_context,
+                                                            candidate_context: candidate_context,
+                                                            baseline: prev,
+                                                            candidate: cur,
+                                                            change_kind: CHANGE_CHANGED,
+                                                            requires_decision: req_dec,
+                                                            audit_recommended: aud,
+                                                            fingerprint: zfp
+                                                        };
+                                                        emit_walk(
+                                                            baseline,
+                                                            candidate,
+                                                            existing_package,
+                                                            occurrence_changed,
+                                                            baseline_context,
+                                                            candidate_context,
+                                                            dst,
+                                                            li + 1u64,
+                                                            ri + 1u64,
+                                                            rem - 1u64,
+                                                            written + 1u64
+                                                        )
+                                                    },
+                                                    _ -> written
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    },
+                    _ ->
+                        match li < baseline.length {
+                            true -> {
+                                let prev: AcceptanceRowRecord = baseline[li];
+                                let req_dec: bool = existing_package && prev.update_requires_decision;
+                                match written < dst.length {
+                                    true -> {
+                                        mutable zfp: [u8; 32];
+                                        dst[written] = PolicyRowChangeRecord {
+                                            has_baseline: true,
+                                            has_candidate: false,
+                                            baseline_context: baseline_context,
+                                            candidate_context: empty_context(),
+                                            baseline: prev,
+                                            candidate: empty_row(),
+                                            change_kind: CHANGE_REMOVED,
+                                            requires_decision: req_dec,
+                                            audit_recommended: prev.audit_recommended_on_change,
+                                            fingerprint: zfp
+                                        };
+                                        emit_walk(
+                                            baseline,
+                                            candidate,
+                                            existing_package,
+                                            occurrence_changed,
+                                            baseline_context,
+                                            candidate_context,
+                                            dst,
+                                            li + 1u64,
+                                            ri,
+                                            rem - 1u64,
+                                            written + 1u64
+                                        )
+                                    },
+                                    _ -> written
+                                }
+                            },
+                            _ -> {
+                                let cur: AcceptanceRowRecord = candidate[ri];
+                                let req_dec: bool = match existing_package {
+                                    true -> cur.update_requires_decision,
+                                    _ -> cur.initial_requires_decision
+                                };
+                                match written < dst.length {
+                                    true -> {
+                                        mutable zfp: [u8; 32];
+                                        dst[written] = PolicyRowChangeRecord {
+                                            has_baseline: false,
+                                            has_candidate: true,
+                                            baseline_context: empty_context(),
+                                            candidate_context: candidate_context,
+                                            baseline: empty_row(),
+                                            candidate: cur,
+                                            change_kind: CHANGE_ADDED,
+                                            requires_decision: req_dec,
+                                            audit_recommended: cur.audit_recommended_on_change,
+                                            fingerprint: zfp
+                                        };
+                                        emit_walk(
+                                            baseline,
+                                            candidate,
+                                            existing_package,
+                                            occurrence_changed,
+                                            baseline_context,
+                                            candidate_context,
+                                            dst,
+                                            li,
+                                            ri + 1u64,
+                                            rem - 1u64,
+                                            written + 1u64
+                                        )
+                                    },
+                                    _ -> written
+                                }
+                            }
+                        }
+                },
+            _ -> written
+        }
+    }
+}
