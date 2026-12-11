@@ -175,49 +175,49 @@ impl OwnedTextInterner {
 impl TextInternerStorage {
     pub(super) fn intern(&self, text: &str, capacity: usize) -> usize {
         let tag = text_tag(text);
-        if let Probe::Found(slot) = self.current_index().probe(tag, text, self) {
-            return slot;
+        if let Probe::Found(text_slot) = self.current_index().probe(tag, text, self) {
+            return text_slot;
         }
         let mut minted = self
             .minted
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let generation = self.generation.load(Ordering::Acquire);
-        let index = self.index(generation);
-        let vacant = match index.probe(tag, text, self) {
-            Probe::Found(slot) => return slot,
-            Probe::Vacant(position) => position,
+        let text_index = self.index(generation);
+        let vacant_index_slot = match text_index.probe(tag, text, self) {
+            Probe::Found(text_slot) => return text_slot,
+            Probe::Vacant(index_slot) => index_slot,
         };
-        let slot = *minted;
-        assert!(slot < capacity, "text interner slot space exhausted");
+        let text_slot = *minted;
+        assert!(text_slot < capacity, "text interner slot space exhausted");
         *minted += 1;
-        let (page, offset) = text_position(slot);
-        let published = self.texts[page].get_or_init(|| {
-            (0..FIRST_TEXT_PAGE << page)
+        let (text_page_index, text_page_offset) = text_position(text_slot);
+        let published = self.texts[text_page_index].get_or_init(|| {
+            (0..FIRST_TEXT_PAGE << text_page_index)
                 .map(|_| OnceLock::new())
                 .collect()
-        })[offset]
+        })[text_page_offset]
             .set(text.into());
         debug_assert!(published.is_ok(), "a text slot is minted once");
-        let word = index_word(tag, slot);
-        if *minted * 2 > index.words.len() {
-            let grown = TextIndex::with_words(index.words.len() * 2);
-            for word in index.words.iter() {
-                let word = word.load(Ordering::Relaxed);
-                if word != 0 {
-                    grown.insert(word);
+        let encoded_index_entry = encode_index_entry(tag, text_slot);
+        if *minted * 2 > text_index.words.len() {
+            let grown_index = TextIndex::with_words(text_index.words.len() * 2);
+            for entry in text_index.words.iter() {
+                let existing_index_entry = entry.load(Ordering::Relaxed);
+                if existing_index_entry != 0 {
+                    grown_index.insert(existing_index_entry);
                 }
             }
-            grown.insert(word);
+            grown_index.insert(encoded_index_entry);
             assert!(
-                self.indexes[generation + 1].set(grown).is_ok(),
+                self.indexes[generation + 1].set(grown_index).is_ok(),
                 "only minting grows the index"
             );
             self.generation.store(generation + 1, Ordering::Release);
         } else {
-            index.words[vacant].store(word, Ordering::Release);
+            text_index.words[vacant_index_slot].store(encoded_index_entry, Ordering::Release);
         }
-        slot
+        text_slot
     }
 
     pub fn text(&self, slot: usize) -> Option<&str> {
@@ -273,37 +273,37 @@ impl TextIndex {
     }
 
     fn probe(&self, tag: u32, text: &str, interner: &TextInternerStorage) -> Probe {
-        let mask = self.words.len() - 1;
-        let mut position = index_start(tag, mask);
+        let index_mask = self.words.len() - 1;
+        let mut index_slot = index_start(tag, index_mask);
         loop {
-            let word = self.words[position].load(Ordering::Acquire);
-            if word == 0 {
-                return Probe::Vacant(position);
+            let encoded_entry = self.words[index_slot].load(Ordering::Acquire);
+            if encoded_entry == 0 {
+                return Probe::Vacant(index_slot);
             }
-            let slot = (word as u32 - 1) as usize;
-            if (word >> 32) as u32 == tag && interner.text(slot) == Some(text) {
-                return Probe::Found(slot);
+            let text_slot = (encoded_entry as u32 - 1) as usize;
+            if (encoded_entry >> 32) as u32 == tag && interner.text(text_slot) == Some(text) {
+                return Probe::Found(text_slot);
             }
-            position = (position + 1) & mask;
+            index_slot = (index_slot + 1) & index_mask;
         }
     }
 
-    fn insert(&self, word: u64) {
-        let mask = self.words.len() - 1;
-        let mut position = index_start((word >> 32) as u32, mask);
-        while self.words[position].load(Ordering::Relaxed) != 0 {
-            position = (position + 1) & mask;
+    fn insert(&self, encoded_entry: u64) {
+        let index_mask = self.words.len() - 1;
+        let mut index_slot = index_start((encoded_entry >> 32) as u32, index_mask);
+        while self.words[index_slot].load(Ordering::Relaxed) != 0 {
+            index_slot = (index_slot + 1) & index_mask;
         }
-        self.words[position].store(word, Ordering::Relaxed);
+        self.words[index_slot].store(encoded_entry, Ordering::Relaxed);
     }
 }
 
-fn index_word(tag: u32, slot: usize) -> u64 {
-    (u64::from(tag) << 32) | (slot as u64 + 1)
+fn encode_index_entry(tag: u32, text_slot: usize) -> u64 {
+    (u64::from(tag) << 32) | (text_slot as u64 + 1)
 }
 
-fn index_start(tag: u32, mask: usize) -> usize {
-    (u64::from(tag).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask
+fn index_start(tag: u32, index_mask: usize) -> usize {
+    (u64::from(tag).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & index_mask
 }
 
 fn text_position(slot: usize) -> (usize, usize) {
