@@ -678,9 +678,7 @@ public data CheckRefusalLog {
 
 public machine reset_refusal_log(
     log: @mutable CheckRefusalLog
-)
-    terminates?
-{
+) {
     log.count = 0;
     log.overflow = 0;
 }
@@ -691,9 +689,7 @@ public machine record_refusal(
     err_kind: u8,
     err_inst: u64,
     err_pos: u64
-)
-    terminates?
-{
+) {
     let idx: u64 = log.count;
     transition idx < MAX_REFUSALS {
         true -> store(log, decl_id, err_kind, err_inst, err_pos, idx),
@@ -713,7 +709,6 @@ public machine record_refusal(
         idx: u64
     )
         requires idx < MAX_REFUSALS
-        terminates?
     {
         log.decl_ids[idx] = decl_id;
         log.err_kinds[idx] = err_kind;

@@ -521,8 +521,8 @@ pub(in crate::record::calling::application::validation) fn callback_ranges(
 /// declared terms appear iff the result type carries a `declared-domain(...)`
 /// constraint (covering refinements and domain aliases).
 fn result_dispatch_matches_result_type(result_dispatch: &str, result_type: Option<&str>) -> bool {
-    let mut expected_arithmetic = Vec::new();
-    let mut expected_compiler = Vec::new();
+    let mut expected_arithmetic: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+    let mut expected_compiler: Vec<&str> = Vec::new();
     let mut has_declared = false;
     if let Some(result_type) = result_type {
         collect_result_type_constraints(
@@ -532,17 +532,18 @@ fn result_dispatch_matches_result_type(result_dispatch: &str, result_type: Optio
             &mut has_declared,
         );
     }
-    expected_arithmetic.sort();
-    expected_arithmetic.dedup();
-    expected_compiler.sort();
-    expected_compiler.dedup();
+    sort_and_dedup(&mut expected_arithmetic);
+    sort_and_dedup(&mut expected_compiler);
     if expected_arithmetic.is_empty() && expected_compiler.is_empty() && !has_declared {
         return result_dispatch.is_empty();
     }
     if result_dispatch.is_empty() {
         return false;
     }
-    let mut parsed: Vec<(u8, &str)> = Vec::new();
+    let mut prev: Option<(u8, &str)> = None;
+    let mut arithmetic_index = 0usize;
+    let mut compiler_index = 0usize;
+    let mut has_actual_declared = false;
     for term in result_dispatch.split('&') {
         let entry = if let Some(name) = term.strip_prefix("arithmetic:")
             && !name.is_empty()
@@ -559,37 +560,50 @@ fn result_dispatch_matches_result_type(result_dispatch: &str, result_type: Optio
         } else {
             return false;
         };
-        parsed.push(entry);
+        if let Some(previous) = prev
+            && previous >= entry
+        {
+            return false;
+        }
+        prev = Some(entry);
+        match entry.0 {
+            0 => {
+                if expected_arithmetic
+                    .get(arithmetic_index)
+                    .map(std::borrow::Cow::as_ref)
+                    != Some(entry.1)
+                {
+                    return false;
+                }
+                arithmetic_index += 1;
+            }
+            1 => {
+                if expected_compiler.get(compiler_index).copied() != Some(entry.1) {
+                    return false;
+                }
+                compiler_index += 1;
+            }
+            2 => has_actual_declared = true,
+            _ => unreachable!(),
+        }
     }
-    if parsed.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return false;
-    }
-    let actual_arithmetic: Vec<&str> = parsed
-        .iter()
-        .filter(|(kind, _)| *kind == 0)
-        .map(|(_, value)| *value)
-        .collect();
-    let actual_compiler: Vec<&str> = parsed
-        .iter()
-        .filter(|(kind, _)| *kind == 1)
-        .map(|(_, value)| *value)
-        .collect();
-    let has_actual_declared = parsed.iter().any(|(kind, _)| *kind == 2);
-    actual_arithmetic
-        .iter()
-        .copied()
-        .eq(expected_arithmetic.iter().map(String::as_str))
-        && actual_compiler
-            .iter()
-            .copied()
-            .eq(expected_compiler.iter().map(String::as_str))
+    arithmetic_index == expected_arithmetic.len()
+        && compiler_index == expected_compiler.len()
         && has_actual_declared == has_declared
 }
 
-fn collect_result_type_constraints(
-    mut current: &str,
-    arithmetic: &mut Vec<String>,
-    compiler: &mut Vec<String>,
+fn sort_and_dedup<T: Ord>(values: &mut Vec<T>) {
+    if values.len() <= 1 || values.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    values.sort_unstable();
+    values.dedup();
+}
+
+fn collect_result_type_constraints<'a>(
+    mut current: &'a str,
+    arithmetic: &mut Vec<std::borrow::Cow<'a, str>>,
+    compiler: &mut Vec<&'a str>,
     has_declared: &mut bool,
 ) {
     loop {
@@ -597,14 +611,14 @@ fn collect_result_type_constraints(
             .or_else(|| strip_compound(current, "mut-ref"))
             .or_else(|| strip_compound(current, "write-ref"))
         {
-            let Some(referee) = split_top_level_args(inner).into_iter().next() else {
+            let Some(referee) = TopLevelArgs::new(inner).next() else {
                 return;
             };
             current = referee;
             continue;
         }
         if let Some(inner) = strip_compound(current, "constrained") {
-            let mut args = split_top_level_args(inner).into_iter();
+            let mut args = TopLevelArgs::new(inner);
             let Some(base) = args.next() else {
                 return;
             };
@@ -614,7 +628,7 @@ fn collect_result_type_constraints(
                 {
                     arithmetic.push(name);
                 } else if strip_compound(constraint, "compiler-domain").is_some() {
-                    compiler.push(constraint.to_owned());
+                    compiler.push(constraint);
                 } else if strip_compound(constraint, "declared-domain").is_some() {
                     *has_declared = true;
                 }
@@ -631,49 +645,84 @@ fn strip_compound<'a>(input: &'a str, tag: &str) -> Option<&'a str> {
     rest.strip_suffix(')')
 }
 
-fn strip_atom(input: &str, tag: &str) -> Option<String> {
+fn strip_atom<'a>(input: &'a str, tag: &str) -> Option<std::borrow::Cow<'a, str>> {
     let body = strip_compound(input, tag)?;
-    let mut output = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(character) = chars.next() {
-        if character == '\\' {
-            let escaped = chars.next()?;
-            if !matches!(escaped, '\\' | '(' | ')' | ',') {
-                return None;
-            }
-            output.push(escaped);
-        } else if matches!(character, '(' | ')' | ',') {
+    let bytes = body.as_bytes();
+    if let Some(first_special) = bytes
+        .iter()
+        .position(|&byte| matches!(byte, b'\\' | b'(' | b')' | b','))
+    {
+        if bytes[first_special] != b'\\' {
             return None;
-        } else {
-            output.push(character);
         }
+        let mut output = String::with_capacity(body.len());
+        output.push_str(&body[..first_special]);
+        let mut chars = body[first_special..].chars();
+        while let Some(character) = chars.next() {
+            if character == '\\' {
+                let escaped = chars.next()?;
+                if !matches!(escaped, '\\' | '(' | ')' | ',') {
+                    return None;
+                }
+                output.push(escaped);
+            } else if matches!(character, '(' | ')' | ',') {
+                return None;
+            } else {
+                output.push(character);
+            }
+        }
+        Some(std::borrow::Cow::Owned(output))
+    } else {
+        Some(std::borrow::Cow::Borrowed(body))
     }
-    Some(output)
 }
 
-fn split_top_level_args(input: &str) -> Vec<&str> {
-    let mut args = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let mut chars = input.char_indices();
-    while let Some((index, character)) = chars.next() {
-        match character {
-            '\\' => {
-                let _ = chars.next();
-            }
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(&input[start..index]);
-                start = index + 1;
-            }
-            _ => {}
+struct TopLevelArgs<'a> {
+    input: &'a str,
+    position: usize,
+}
+
+impl<'a> TopLevelArgs<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input, position: 0 }
+    }
+}
+
+impl<'a> Iterator for TopLevelArgs<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.position >= self.input.len() {
+            return None;
         }
+        let start = self.position;
+        let bytes = self.input.as_bytes();
+        let mut depth = 0usize;
+        let mut index = start;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\\' => {
+                    index += 1;
+                    if index < bytes.len() {
+                        // Advance past one full UTF-8 character after '\'.
+                        let ch_len = self.input[index..].chars().next().map_or(1, char::len_utf8);
+                        index += ch_len;
+                    }
+                    continue;
+                }
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    self.position = index + 1;
+                    return Some(&self.input[start..index]);
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        self.position = self.input.len();
+        Some(&self.input[start..])
     }
-    if start < input.len() {
-        args.push(&input[start..]);
-    }
-    args
 }
 
 #[cfg(test)]
@@ -733,6 +782,27 @@ mod result_dispatch_tests {
         assert!(!result_dispatch_matches_result_type(
             "declared:Wrapping",
             Some(ref_arithmetic)
+        ));
+
+        let multi_constrained = "mut-ref(constrained(named(name(u64)),arithmetic-domain(name(Wrapping)),arithmetic-domain(name(Saturating)),arithmetic-domain(name(Wrapping)),compiler-domain(name(Finite)),declared-domain(name(Custom))),region(0))";
+        assert!(result_dispatch_matches_result_type(
+            "arithmetic:Saturating&arithmetic:Wrapping&compiler:compiler-domain(name(Finite))&declared:Custom",
+            Some(multi_constrained)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "arithmetic:Saturating&compiler:compiler-domain(name(Finite))&declared:Custom",
+            Some(multi_constrained)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "arithmetic:Saturating&arithmetic:Wrapping&declared:Custom",
+            Some(multi_constrained)
+        ));
+
+        let escaped_arithmetic =
+            "constrained(named(name(u64)),arithmetic-domain(name(Wrap\\(1\\))))";
+        assert!(result_dispatch_matches_result_type(
+            "arithmetic:Wrap(1)",
+            Some(escaped_arithmetic)
         ));
     }
 }

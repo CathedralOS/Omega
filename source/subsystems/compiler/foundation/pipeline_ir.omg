@@ -11,7 +11,6 @@ All handles are dense 32-bit indices where `0` is the permanent ZII sentinel
 between machines so the working set stays L2-resident with zero whole-program
 body AST retention.
 */
-
 /*
 Scope Boundary
 
@@ -20,51 +19,154 @@ additive side-table POD containers, `PipelineStats`, `DUMP_*` flags, and their
 fail-closed reset/append/update helpers. Performs no parsing, checking,
 lowering, emission, or host OS syscalls.
 */
-
 // --- Canonical Dense u32 Handles (0 = ZII sentinel / None) ---
 
 public const HANDLE_NONE: u32 = 0;
 
-public data FileId [copy] { raw: u32; }
-public data DeclId [copy] { raw: u32; }
-public data ExprId [copy] { raw: u32; }
-public data StmtId [copy] { raw: u32; }
-public data TypeSyntaxId [copy] { raw: u32; }
-public data SymbolId [copy] { raw: u32; }
-public data TypeId [copy] { raw: u32; }
-public data SpecId [copy] { raw: u32; }
+public data FileId [copy] {
+    raw: u32;
+}
+public data DeclId [copy] {
+    raw: u32;
+}
+public data ExprId [copy] {
+    raw: u32;
+}
+public data StmtId [copy] {
+    raw: u32;
+}
+public data TypeSyntaxId [copy] {
+    raw: u32;
+}
+public data SymbolId [copy] {
+    raw: u32;
+}
+public data TypeId [copy] {
+    raw: u32;
+}
+public data SpecId [copy] {
+    raw: u32;
+}
 
-public machine file_id_none() -> FileId terminates? { FileId { raw: 0 } }
-public machine file_id_of(v: u32) -> FileId terminates? { FileId { raw: v } }
-public machine file_id_is_none(id: FileId) -> bool terminates? { id.raw == 0 }
+public machine file_id_none(
+) -> FileId {
+    FileId { raw: 0 }
+}
+public machine file_id_of(
+    v: u32
+) -> FileId {
+    FileId { raw: v }
+}
+public machine file_id_is_none(
+    id: FileId
+) -> bool {
+    id.raw == 0
+}
 
-public machine decl_id_none() -> DeclId terminates? { DeclId { raw: 0 } }
-public machine decl_id_of(v: u32) -> DeclId terminates? { DeclId { raw: v } }
-public machine decl_id_is_none(id: DeclId) -> bool terminates? { id.raw == 0 }
+public machine decl_id_none(
+) -> DeclId {
+    DeclId { raw: 0 }
+}
+public machine decl_id_of(
+    v: u32
+) -> DeclId {
+    DeclId { raw: v }
+}
+public machine decl_id_is_none(
+    id: DeclId
+) -> bool {
+    id.raw == 0
+}
 
-public machine expr_id_none() -> ExprId terminates? { ExprId { raw: 0 } }
-public machine expr_id_of(v: u32) -> ExprId terminates? { ExprId { raw: v } }
-public machine expr_id_is_none(id: ExprId) -> bool terminates? { id.raw == 0 }
+public machine expr_id_none(
+) -> ExprId {
+    ExprId { raw: 0 }
+}
+public machine expr_id_of(
+    v: u32
+) -> ExprId {
+    ExprId { raw: v }
+}
+public machine expr_id_is_none(
+    id: ExprId
+) -> bool {
+    id.raw == 0
+}
 
-public machine stmt_id_none() -> StmtId terminates? { StmtId { raw: 0 } }
-public machine stmt_id_of(v: u32) -> StmtId terminates? { StmtId { raw: v } }
-public machine stmt_id_is_none(id: StmtId) -> bool terminates? { id.raw == 0 }
+public machine stmt_id_none(
+) -> StmtId {
+    StmtId { raw: 0 }
+}
+public machine stmt_id_of(
+    v: u32
+) -> StmtId {
+    StmtId { raw: v }
+}
+public machine stmt_id_is_none(
+    id: StmtId
+) -> bool {
+    id.raw == 0
+}
 
-public machine type_syntax_id_none() -> TypeSyntaxId terminates? { TypeSyntaxId { raw: 0 } }
-public machine type_syntax_id_of(v: u32) -> TypeSyntaxId terminates? { TypeSyntaxId { raw: v } }
-public machine type_syntax_id_is_none(id: TypeSyntaxId) -> bool terminates? { id.raw == 0 }
+public machine type_syntax_id_none(
+) -> TypeSyntaxId {
+    TypeSyntaxId { raw: 0 }
+}
+public machine type_syntax_id_of(
+    v: u32
+) -> TypeSyntaxId {
+    TypeSyntaxId { raw: v }
+}
+public machine type_syntax_id_is_none(
+    id: TypeSyntaxId
+) -> bool {
+    id.raw == 0
+}
 
-public machine symbol_id_none() -> SymbolId terminates? { SymbolId { raw: 0 } }
-public machine symbol_id_of(v: u32) -> SymbolId terminates? { SymbolId { raw: v } }
-public machine symbol_id_is_none(id: SymbolId) -> bool terminates? { id.raw == 0 }
+public machine symbol_id_none(
+) -> SymbolId {
+    SymbolId { raw: 0 }
+}
+public machine symbol_id_of(
+    v: u32
+) -> SymbolId {
+    SymbolId { raw: v }
+}
+public machine symbol_id_is_none(
+    id: SymbolId
+) -> bool {
+    id.raw == 0
+}
 
-public machine type_id_none() -> TypeId terminates? { TypeId { raw: 0 } }
-public machine type_id_of(v: u32) -> TypeId terminates? { TypeId { raw: v } }
-public machine type_id_is_none(id: TypeId) -> bool terminates? { id.raw == 0 }
+public machine type_id_none(
+) -> TypeId {
+    TypeId { raw: 0 }
+}
+public machine type_id_of(
+    v: u32
+) -> TypeId {
+    TypeId { raw: v }
+}
+public machine type_id_is_none(
+    id: TypeId
+) -> bool {
+    id.raw == 0
+}
 
-public machine spec_id_none() -> SpecId terminates? { SpecId { raw: 0 } }
-public machine spec_id_of(v: u32) -> SpecId terminates? { SpecId { raw: v } }
-public machine spec_id_is_none(id: SpecId) -> bool terminates? { id.raw == 0 }
+public machine spec_id_none(
+) -> SpecId {
+    SpecId { raw: 0 }
+}
+public machine spec_id_of(
+    v: u32
+) -> SpecId {
+    SpecId { raw: v }
+}
+public machine spec_id_is_none(
+    id: SpecId
+) -> bool {
+    id.raw == 0
+}
 
 // --- Per-Machine Flat Frozen BodyAst + Cold Spans (Slot 0 = ZII sentinel) ---
 
@@ -128,7 +230,11 @@ public data BodyAst {
     err_pos: u32;
 }
 
-public machine body_ast_reset(ast: @mutable BodyAst, decl: DeclId, file: FileId) terminates? {
+public machine body_ast_reset(
+    ast: @mutable BodyAst,
+    decl: DeclId,
+    file: FileId
+) {
     ast.decl_id = decl;
     ast.file_id = file;
     ast.root_stmt = stmt_id_none();
@@ -145,13 +251,18 @@ public machine body_ast_push_expr(
     ast: @mutable BodyAst,
     node: AstExprNode,
     span: ByteSpan
-) -> ExprId terminates? {
+) -> ExprId {
     transition ast.ok && ast.expr_count < 1023 {
         true -> do_push(ast, node, span),
         _ -> fail_push(ast, span.start_byte)
     }
-    machine do_push(ast: @mutable BodyAst, node: AstExprNode, span: ByteSpan) -> ExprId
-    requires ast.expr_count < 1023 terminates? {
+    machine do_push(
+        ast: @mutable BodyAst,
+        node: AstExprNode,
+        span: ByteSpan
+    ) -> ExprId
+        requires ast.expr_count < 1023
+    {
         let next: u32 = ast.expr_count + 1;
         let idx: u64 = next as u64;
         ast.exprs[idx] = node;
@@ -159,7 +270,10 @@ public machine body_ast_push_expr(
         ast.expr_count = next;
         ExprId { raw: next }
     }
-    machine fail_push(ast: @mutable BodyAst, pos: u32) -> ExprId terminates? {
+    machine fail_push(
+        ast: @mutable BodyAst,
+        pos: u32
+    ) -> ExprId {
         ast.ok = false;
         ast.err_kind = AST_ERR_CAPACITY;
         ast.err_pos = pos;
@@ -171,13 +285,18 @@ public machine body_ast_push_stmt(
     ast: @mutable BodyAst,
     node: AstStmtNode,
     span: ByteSpan
-) -> StmtId terminates? {
+) -> StmtId {
     transition ast.ok && ast.stmt_count < 511 {
         true -> do_push(ast, node, span),
         _ -> fail_push(ast, span.start_byte)
     }
-    machine do_push(ast: @mutable BodyAst, node: AstStmtNode, span: ByteSpan) -> StmtId
-    requires ast.stmt_count < 511 terminates? {
+    machine do_push(
+        ast: @mutable BodyAst,
+        node: AstStmtNode,
+        span: ByteSpan
+    ) -> StmtId
+        requires ast.stmt_count < 511
+    {
         let next: u32 = ast.stmt_count + 1;
         let idx: u64 = next as u64;
         ast.stmts[idx] = node;
@@ -185,7 +304,10 @@ public machine body_ast_push_stmt(
         ast.stmt_count = next;
         StmtId { raw: next }
     }
-    machine fail_push(ast: @mutable BodyAst, pos: u32) -> StmtId terminates? {
+    machine fail_push(
+        ast: @mutable BodyAst,
+        pos: u32
+    ) -> StmtId {
         ast.ok = false;
         ast.err_kind = AST_ERR_CAPACITY;
         ast.err_pos = pos;
@@ -193,20 +315,29 @@ public machine body_ast_push_stmt(
     }
 }
 
-public machine body_ast_push_extra(ast: @mutable BodyAst, val: u32) -> u32 terminates? {
+public machine body_ast_push_extra(
+    ast: @mutable BodyAst,
+    val: u32
+) -> u32 {
     transition ast.ok && ast.extra_count < 2047 {
         true -> do_push(ast, val),
         _ -> fail_push(ast)
     }
-    machine do_push(ast: @mutable BodyAst, val: u32) -> u32
-    requires ast.extra_count < 2047 terminates? {
+    machine do_push(
+        ast: @mutable BodyAst,
+        val: u32
+    ) -> u32
+        requires ast.extra_count < 2047
+    {
         let next: u32 = ast.extra_count + 1;
         let idx: u64 = next as u64;
         ast.extra[idx] = val;
         ast.extra_count = next;
         next
     }
-    machine fail_push(ast: @mutable BodyAst) -> u32 terminates? {
+    machine fail_push(
+        ast: @mutable BodyAst
+    ) -> u32 {
         ast.ok = false;
         ast.err_kind = AST_ERR_CAPACITY;
         0
@@ -217,13 +348,18 @@ public machine body_ast_push_ty(
     ast: @mutable BodyAst,
     node: AstTypeSyntaxNode,
     span: ByteSpan
-) -> TypeSyntaxId terminates? {
+) -> TypeSyntaxId {
     transition ast.ok && ast.ty_count < 255 {
         true -> do_push(ast, node, span),
         _ -> fail_push(ast, span.start_byte)
     }
-    machine do_push(ast: @mutable BodyAst, node: AstTypeSyntaxNode, span: ByteSpan) -> TypeSyntaxId
-    requires ast.ty_count < 255 terminates? {
+    machine do_push(
+        ast: @mutable BodyAst,
+        node: AstTypeSyntaxNode,
+        span: ByteSpan
+    ) -> TypeSyntaxId
+        requires ast.ty_count < 255
+    {
         let next: u32 = ast.ty_count + 1;
         let idx: u64 = next as u64;
         ast.ty_nodes[idx] = node;
@@ -231,7 +367,10 @@ public machine body_ast_push_ty(
         ast.ty_count = next;
         TypeSyntaxId { raw: next }
     }
-    machine fail_push(ast: @mutable BodyAst, pos: u32) -> TypeSyntaxId terminates? {
+    machine fail_push(
+        ast: @mutable BodyAst,
+        pos: u32
+    ) -> TypeSyntaxId {
         ast.ok = false;
         ast.err_kind = AST_ERR_CAPACITY;
         ast.err_pos = pos;
@@ -250,60 +389,98 @@ public data BodySymbols {
     ok: bool;
 }
 
-public machine body_symbols_reset(syms: @mutable BodySymbols, expr_count: u32, ty_count: u32) terminates? {
-    let ec: u32 = match expr_count < 1024 { true -> expr_count, _ -> 1023 };
-    let tc: u32 = match ty_count < 256 { true -> ty_count, _ -> 255 };
+public machine body_symbols_reset(
+    syms: @mutable BodySymbols,
+    expr_count: u32,
+    ty_count: u32
+) {
+    let ec: u32 = match expr_count < 1024 {
+        true -> expr_count,
+        _ -> 1023
+    };
+    let tc: u32 = match ty_count < 256 {
+        true -> ty_count,
+        _ -> 255
+    };
     clear_exprs(syms, 0, ec);
     clear_tys(syms, 0, tc);
     syms.expr_count = ec;
     syms.ty_count = tc;
     syms.ok = true;
 
-    machine clear_exprs(syms: @mutable BodySymbols, i: u32, lim: u32)
-    requires lim < 1024 terminates? {
+    machine clear_exprs(
+        syms: @mutable BodySymbols,
+        i: u32,
+        lim: u32
+    )
+        requires lim < 1024, i <= 1024
+        terminates by 1024 - i
+    {
         transition i <= lim {
-            true -> step_e(syms, i, lim),
-            _ -> {}
+            true -> {
+                syms.expr_syms[i as u64] = SymbolId { raw: 0 };
+                clear_exprs(syms, i + 1, lim)
+            },
+            _ -> {
+            }
         }
     }
-    machine step_e(syms: @mutable BodySymbols, i: u32, lim: u32)
-    requires i <= lim, lim < 1024 terminates? {
-        syms.expr_syms[i as u64] = SymbolId { raw: 0 };
-        transition { _ -> clear_exprs(syms, i + 1, lim) }
-    }
-    machine clear_tys(syms: @mutable BodySymbols, i: u32, lim: u32)
-    requires lim < 256 terminates? {
+    machine clear_tys(
+        syms: @mutable BodySymbols,
+        i: u32,
+        lim: u32
+    )
+        requires lim < 256, i <= 256
+        terminates by 256 - i
+    {
         transition i <= lim {
-            true -> step_t(syms, i, lim),
-            _ -> {}
+            true -> {
+                syms.ty_syms[i as u64] = SymbolId { raw: 0 };
+                clear_tys(syms, i + 1, lim)
+            },
+            _ -> {
+            }
         }
-    }
-    machine step_t(syms: @mutable BodySymbols, i: u32, lim: u32)
-    requires i <= lim, lim < 256 terminates? {
-        syms.ty_syms[i as u64] = SymbolId { raw: 0 };
-        transition { _ -> clear_tys(syms, i + 1, lim) }
     }
 }
 
-public machine body_symbols_set_expr(syms: @mutable BodySymbols, eid: ExprId, sym: SymbolId) -> bool terminates? {
+public machine body_symbols_set_expr(
+    syms: @mutable BodySymbols,
+    eid: ExprId,
+    sym: SymbolId
+) -> bool {
     transition eid.raw > 0 && eid.raw <= syms.expr_count && eid.raw < 1024 {
         true -> wr(syms, eid.raw as u64, sym),
         _ -> false
     }
-    machine wr(syms: @mutable BodySymbols, idx: u64, sym: SymbolId) -> bool
-    requires idx < 1024 terminates? {
+    machine wr(
+        syms: @mutable BodySymbols,
+        idx: u64,
+        sym: SymbolId
+    ) -> bool
+        requires idx < 1024
+    {
         syms.expr_syms[idx] = sym;
         true
     }
 }
 
-public machine body_symbols_set_ty(syms: @mutable BodySymbols, tid: TypeSyntaxId, sym: SymbolId) -> bool terminates? {
+public machine body_symbols_set_ty(
+    syms: @mutable BodySymbols,
+    tid: TypeSyntaxId,
+    sym: SymbolId
+) -> bool {
     transition tid.raw > 0 && tid.raw <= syms.ty_count && tid.raw < 256 {
         true -> wr(syms, tid.raw as u64, sym),
         _ -> false
     }
-    machine wr(syms: @mutable BodySymbols, idx: u64, sym: SymbolId) -> bool
-    requires idx < 256 terminates? {
+    machine wr(
+        syms: @mutable BodySymbols,
+        idx: u64,
+        sym: SymbolId
+    ) -> bool
+        requires idx < 256
+    {
         syms.ty_syms[idx] = sym;
         true
     }
@@ -320,34 +497,54 @@ public data BodyTypes {
     ok: bool;
 }
 
-public machine body_types_reset(tys: @mutable BodyTypes, expr_count: u32) terminates? {
-    let ec: u32 = match expr_count < 1024 { true -> expr_count, _ -> 1023 };
+public machine body_types_reset(
+    tys: @mutable BodyTypes,
+    expr_count: u32
+) {
+    let ec: u32 = match expr_count < 1024 {
+        true -> expr_count,
+        _ -> 1023
+    };
     clear_exprs(tys, 0, ec);
     tys.expr_count = ec;
     tys.coercion_count = 0;
     tys.ok = true;
 
-    machine clear_exprs(tys: @mutable BodyTypes, i: u32, lim: u32)
-    requires lim < 1024 terminates? {
+    machine clear_exprs(
+        tys: @mutable BodyTypes,
+        i: u32,
+        lim: u32
+    )
+        requires lim < 1024, i <= 1024
+        terminates by 1024 - i
+    {
         transition i <= lim {
-            true -> step_e(tys, i, lim),
-            _ -> {}
+            true -> {
+                tys.expr_types[i as u64] = TypeId { raw: 0 };
+                clear_exprs(tys, i + 1, lim)
+            },
+            _ -> {
+            }
         }
-    }
-    machine step_e(tys: @mutable BodyTypes, i: u32, lim: u32)
-    requires i <= lim, lim < 1024 terminates? {
-        tys.expr_types[i as u64] = TypeId { raw: 0 };
-        transition { _ -> clear_exprs(tys, i + 1, lim) }
     }
 }
 
-public machine body_types_set_expr(tys: @mutable BodyTypes, eid: ExprId, ty: TypeId) -> bool terminates? {
+public machine body_types_set_expr(
+    tys: @mutable BodyTypes,
+    eid: ExprId,
+    ty: TypeId
+) -> bool {
     transition eid.raw > 0 && eid.raw <= tys.expr_count && eid.raw < 1024 {
         true -> wr(tys, eid.raw as u64, ty),
         _ -> false
     }
-    machine wr(tys: @mutable BodyTypes, idx: u64, ty: TypeId) -> bool
-    requires idx < 1024 terminates? {
+    machine wr(
+        tys: @mutable BodyTypes,
+        idx: u64,
+        ty: TypeId
+    ) -> bool
+        requires idx < 1024
+    {
         tys.expr_types[idx] = ty;
         true
     }
@@ -358,13 +555,22 @@ public machine body_types_push_coercion(
     eid: ExprId,
     kind: u16,
     target: TypeId
-) -> bool terminates? {
+) -> bool {
     transition tys.ok && tys.coercion_count < 127 {
         true -> wr(tys, eid, kind, target),
-        _ -> { tys.ok = false; false }
+        _ -> {
+            tys.ok = false;
+            false
+        }
     }
-    machine wr(tys: @mutable BodyTypes, eid: ExprId, kind: u16, target: TypeId) -> bool
-    requires tys.coercion_count < 127 terminates? {
+    machine wr(
+        tys: @mutable BodyTypes,
+        eid: ExprId,
+        kind: u16,
+        target: TypeId
+    ) -> bool
+        requires tys.coercion_count < 127
+    {
         let next: u32 = tys.coercion_count + 1;
         let idx: u64 = next as u64;
         tys.coercion_expr[idx] = eid;
@@ -404,8 +610,11 @@ public machine body_prepared_reset(
     spec: SpecId,
     origin: DeclId,
     expr_count: u32
-) terminates? {
-    let ec: u32 = match expr_count < 1024 { true -> expr_count, _ -> 1023 };
+) {
+    let ec: u32 = match expr_count < 1024 {
+        true -> expr_count,
+        _ -> 1023
+    };
     clear_slots(prep, 0, ec);
     prep.spec_id = spec;
     prep.origin_decl = origin;
@@ -413,19 +622,24 @@ public machine body_prepared_reset(
     prep.const_count = 0;
     prep.ok = true;
 
-    machine clear_slots(prep: @mutable BodyPrepared, i: u32, lim: u32)
-    requires lim < 1024 terminates? {
+    machine clear_slots(
+        prep: @mutable BodyPrepared,
+        i: u32,
+        lim: u32
+    )
+        requires lim < 1024, i <= 1024
+        terminates by 1024 - i
+    {
         transition i <= lim {
-            true -> step(prep, i, lim),
-            _ -> {}
+            true -> {
+                let idx: u64 = i as u64;
+                prep.spec_expr_types[idx] = TypeId { raw: 0 };
+                prep.spec_expr_syms[idx] = SymbolId { raw: 0 };
+                clear_slots(prep, i + 1, lim)
+            },
+            _ -> {
+            }
         }
-    }
-    machine step(prep: @mutable BodyPrepared, i: u32, lim: u32)
-    requires i <= lim, lim < 1024 terminates? {
-        let idx: u64 = i as u64;
-        prep.spec_expr_types[idx] = TypeId { raw: 0 };
-        prep.spec_expr_syms[idx] = SymbolId { raw: 0 };
-        transition { _ -> clear_slots(prep, i + 1, lim) }
     }
 }
 
@@ -434,13 +648,19 @@ public machine body_prepared_set_expr(
     eid: ExprId,
     ty: TypeId,
     sym: SymbolId
-) -> bool terminates? {
+) -> bool {
     transition eid.raw > 0 && eid.raw <= prep.expr_count && eid.raw < 1024 {
         true -> wr(prep, eid.raw as u64, ty, sym),
         _ -> false
     }
-    machine wr(prep: @mutable BodyPrepared, idx: u64, ty: TypeId, sym: SymbolId) -> bool
-    requires idx < 1024 terminates? {
+    machine wr(
+        prep: @mutable BodyPrepared,
+        idx: u64,
+        ty: TypeId,
+        sym: SymbolId
+    ) -> bool
+        requires idx < 1024
+    {
         prep.spec_expr_types[idx] = ty;
         prep.spec_expr_syms[idx] = sym;
         true
@@ -451,13 +671,21 @@ public machine body_prepared_push_const(
     prep: @mutable BodyPrepared,
     eid: ExprId,
     val: u64
-) -> bool terminates? {
+) -> bool {
     transition prep.ok && prep.const_count < 127 {
         true -> wr(prep, eid, val),
-        _ -> { prep.ok = false; false }
+        _ -> {
+            prep.ok = false;
+            false
+        }
     }
-    machine wr(prep: @mutable BodyPrepared, eid: ExprId, val: u64) -> bool
-    requires prep.const_count < 127 terminates? {
+    machine wr(
+        prep: @mutable BodyPrepared,
+        eid: ExprId,
+        val: u64
+    ) -> bool
+        requires prep.const_count < 127
+    {
         let next: u32 = prep.const_count + 1;
         let idx: u64 = next as u64;
         prep.const_expr[idx] = eid;
@@ -469,14 +697,14 @@ public machine body_prepared_push_const(
 
 // --- Stage Observability: `--dump-*` Bitmask & `--stats` Currencies ---
 
-public const DUMP_NONE: u32      = 0;
-public const DUMP_AST: u32       = 1;
-public const DUMP_SYMBOLS: u32   = 2;
-public const DUMP_TYPES: u32     = 4;
-public const DUMP_SPECS: u32     = 8;
-public const DUMP_PSI: u32       = 16;
-public const DUMP_CHECKED: u32   = 32;
-public const DUMP_PSI_OPT: u32   = 64;
+public const DUMP_NONE: u32 = 0;
+public const DUMP_AST: u32 = 1;
+public const DUMP_SYMBOLS: u32 = 2;
+public const DUMP_TYPES: u32 = 4;
+public const DUMP_SPECS: u32 = 8;
+public const DUMP_PSI: u32 = 16;
+public const DUMP_CHECKED: u32 = 32;
+public const DUMP_PSI_OPT: u32 = 64;
 public const DUMP_PUBLISHED: u32 = 128;
 
 public data PipelineStats [copy] {
@@ -505,7 +733,8 @@ public data PipelineStats [copy] {
     opt_bypassed: bool;
 }
 
-public machine pipeline_stats_init() -> PipelineStats terminates? {
+public machine pipeline_stats_init(
+) -> PipelineStats {
     PipelineStats {
         source_bytes: 0,
         files_count: 0,
@@ -533,13 +762,20 @@ public machine pipeline_stats_init() -> PipelineStats terminates? {
     }
 }
 
-public machine sat_add_u64(a: u64, b: u64) -> u64 terminates? {
+public machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
     transition a <= 18446744073709551615 - b {
         true -> do_add(a, b),
         _ -> 18446744073709551615
     }
-    machine do_add(a: u64, b: u64) -> u64
-    requires a <= 18446744073709551615 - b terminates? {
+    machine do_add(
+        a: u64,
+        b: u64
+    ) -> u64
+        requires a <= 18446744073709551615 - b
+    {
         a + b
     }
 }
@@ -550,24 +786,30 @@ public machine pipeline_stats_record_ir(
     ops: u64,
     checked: bool,
     optimized: bool
-) terminates? {
+) {
     st.bodies_lowered = sat_add_u64(st.bodies_lowered, 1);
     st.psi_blocks_count = sat_add_u64(st.psi_blocks_count, blocks);
     st.psi_ops_count = sat_add_u64(st.psi_ops_count, ops);
     match checked {
-        true -> { st.bodies_checked = sat_add_u64(st.bodies_checked, 1); },
-        _ -> {}
+        true -> {
+            st.bodies_checked = sat_add_u64(st.bodies_checked, 1);
+        },
+        _ -> {
+        }
     };
     match optimized {
-        true -> { st.bodies_optimized = sat_add_u64(st.bodies_optimized, 1); },
-        _ -> {}
+        true -> {
+            st.bodies_optimized = sat_add_u64(st.bodies_optimized, 1);
+        },
+        _ -> {
+        }
     };
 }
 
 public machine pipeline_stats_record_emit(
     st: @mutable PipelineStats,
     emitted_bytes: u64
-) terminates? {
+) {
     st.bodies_emitted = sat_add_u64(st.bodies_emitted, 1);
     st.code_bytes = sat_add_u64(st.code_bytes, emitted_bytes);
 }
@@ -576,26 +818,39 @@ public machine pipeline_stats_record_alloc(
     st: @mutable PipelineStats,
     bytes: u64,
     live_bytes: u64
-) terminates? {
+) {
     st.allocated_bytes = sat_add_u64(st.allocated_bytes, bytes);
     match live_bytes > st.peak_live_bytes {
-        true -> { st.peak_live_bytes = live_bytes; },
-        _ -> {}
+        true -> {
+            st.peak_live_bytes = live_bytes;
+        },
+        _ -> {
+        }
     };
 }
 
 // Compute source throughput in KiB/s (`source_bytes * 1000000 / (total_us * 1024)`).
-public machine pipeline_stats_throughput_kib_s(source_bytes: u64, total_us: u64) -> u64 terminates? {
+public machine pipeline_stats_throughput_kib_s(
+    source_bytes: u64,
+    total_us: u64
+) -> u64 {
     transition total_us > 0 && source_bytes <= 18000000000000u64 {
         true -> calc_fast(source_bytes, total_us),
         _ -> calc_slow(source_bytes, total_us)
     }
-    machine calc_fast(bytes: u64, us: u64) -> u64
-    requires us > 0, bytes <= 18000000000000u64 terminates? {
+    machine calc_fast(
+        bytes: u64,
+        us: u64
+    ) -> u64
+        requires us > 0, bytes <= 18000000000000u64
+    {
         let num: u64 = bytes * 976u64;
         num / us
     }
-    machine calc_slow(bytes: u64, us: u64) -> u64 terminates? {
+    machine calc_slow(
+        bytes: u64,
+        us: u64
+    ) -> u64 {
         let kib: u64 = bytes / 1024u64;
         let ms: u64 = us / 1000u64;
         transition ms > 0 && kib <= 18000000000000000u64 {
@@ -603,8 +858,12 @@ public machine pipeline_stats_throughput_kib_s(source_bytes: u64, total_us: u64)
             _ -> 0
         }
     }
-    machine div_nz(a: u64, d: u64) -> u64
-    requires d > 0 terminates? {
+    machine div_nz(
+        a: u64,
+        d: u64
+    ) -> u64
+        requires d > 0
+    {
         a / d
     }
 }
