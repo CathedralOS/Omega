@@ -71,10 +71,12 @@ impl Converter<'_, '_> {
             return Ok(self.signature.arena.apply_arguments(former, &arguments));
         }
         if data.properties != DataProperties::default()
-            || !parameters.iter().all(|param|
-                param.bounds == DataProperties::default())
-            || !typed.data_members(data).iter().all(|member|
-                matches!(member, DataMember::Variant(case) if case.requires_facts.is_empty()))
+            || !parameters
+                .iter()
+                .all(|param| param.bounds == DataProperties::default())
+            || !members.iter().all(|member| {
+                matches!(member, DataMember::Variant(case) if case.requires_facts.is_empty())
+            })
         {
             return Err(reject_signature(
                 id,
@@ -138,9 +140,10 @@ impl Converter<'_, '_> {
         let typed = self.program.typed;
         let (_, scope) = self.named_binders(id, typed.data_type_parameters(data).iter())?;
         let domains: Vec<_> = scope.iter().map(|binder| binder.ty).collect();
-        let mut fields = Vec::new();
+        let members = typed.data_members(data);
+        let mut fields = Vec::with_capacity(members.len());
         let mut level = Level::Constant(0);
-        for member in typed.data_members(data) {
+        for member in members {
             let DataMember::Field(field) = member else {
                 return Err(foreign_signature(
                     id,
@@ -297,13 +300,9 @@ impl Converter<'_, '_> {
             ));
         }
         let typed = self.program.typed;
-        let fields: Vec<_> = typed
-            .data_payload_fields(declaration)
-            .iter()
-            .map(|field| field.symbol)
-            .collect();
+        let payload_fields = typed.data_payload_fields(declaration);
         let supplied = typed.expression_table.struct_fields(literal.fields);
-        if supplied.len() != fields.len() {
+        if supplied.len() != payload_fields.len() {
             return Err(reject_signature(
                 id,
                 "case construction must supply each payload field",
@@ -311,10 +310,11 @@ impl Converter<'_, '_> {
         }
         let domains = self.named_payload_types(id, &sum, ty, at)?;
         let mut arguments = sum.arguments;
-        for (field, domain) in fields.into_iter().zip(domains) {
+        arguments.reserve(payload_fields.len());
+        for (field, domain) in payload_fields.iter().zip(domains) {
             let source = supplied
                 .iter()
-                .find(|given| given.field_symbol == field)
+                .find(|given| given.field_symbol == field.symbol)
                 .ok_or_else(|| {
                     reject_signature(id, "constructor needs its declared payload fields")
                 })?;
@@ -468,14 +468,12 @@ impl Converter<'_, '_> {
                     "mathematical match repeats a constructor arm",
                 ));
             }
-            let fields: Vec<_> = typed
-                .data_payload_fields(declaration)
-                .iter()
-                .map(|field| field.symbol)
-                .collect();
+            let payload_fields = typed.data_payload_fields(declaration);
             if listed.iter().any(|given| {
                 given.component != language_core::PatternComponent::Fields
-                    || !fields.contains(&given.field_symbol)
+                    || !payload_fields
+                        .iter()
+                        .any(|field| field.symbol == given.field_symbol)
             }) {
                 return Err(reject_signature(
                     id,
@@ -483,9 +481,12 @@ impl Converter<'_, '_> {
                 ));
             }
             let domains = self.named_payload_types(id, &sum, ty, at)?;
-            let mut under_case = scope.to_owned();
-            for (i, (field, domain)) in fields.into_iter().zip(domains).enumerate() {
-                let mut selected = listed.iter().filter(|given| given.field_symbol == field);
+            let mut under_case = Vec::with_capacity(scope.len() + payload_fields.len());
+            under_case.extend_from_slice(scope);
+            for (i, (field, domain)) in payload_fields.iter().zip(domains).enumerate() {
+                let mut selected = listed
+                    .iter()
+                    .filter(|given| given.field_symbol == field.symbol);
                 let bound = match (selected.next().map(|given| &given.action), selected.next()) {
                     (Some(MatchFieldAction::Bind(_)), None) => true,
                     (Some(MatchFieldAction::Waive), None) => false,
@@ -501,7 +502,7 @@ impl Converter<'_, '_> {
                 let ty = shift(&mut self.signature.arena, domain, 0, index(id, i)?);
                 under_case.push(NamedBinder {
                     symbol: if field_of.is_some() {
-                        field
+                        field.symbol
                     } else {
                         SymbolHandle::default()
                     },
@@ -574,6 +575,7 @@ impl Converter<'_, '_> {
             body: motive_body,
         });
         let mut arguments = sum.arguments;
+        arguments.reserve(branches.len() + 2);
         arguments.push(motive);
         for branch in branches {
             arguments.push(branch.ok_or_else(|| {

@@ -399,13 +399,13 @@ impl<'p> Converter<'p, '_> {
         }
         // Each parameter binds one argument of the stored mathematical function.
         if let ValueType::Scalar(ScalarType::Callable(contract), _) = value_type {
-            let signature = self
+            let signature = &self
                 .program
                 .callables
                 .contracts
                 .get(contract)
-                .map(|row| row.signature.clone())
-                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?;
+                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?
+                .signature;
             let Some(result) = signature.result else {
                 return Err(reject_signature(
                     id,
@@ -440,13 +440,15 @@ impl<'p> Converter<'p, '_> {
                 "mathematical use needs a checked argument witness for a routed input membership",
             ));
         }
-        let named = self
-            .program
-            .symbols
-            .get(id)
-            .and_then(|symbol| self.program.typed.machine_by_symbol(*symbol))
-            .is_some_and(|machine| self.program.named_law_clause(machine).is_some());
-        if (!signature.erased.is_empty() && !named) || !signature.borrowed.is_empty() {
+        if !signature.borrowed.is_empty()
+            || (!signature.erased.is_empty()
+                && !self
+                    .program
+                    .symbols
+                    .get(id)
+                    .and_then(|symbol| self.program.typed.machine_by_symbol(*symbol))
+                    .is_some_and(|machine| self.program.named_law_clause(machine).is_some()))
+        {
             return Err(reject_signature(
                 id,
                 "mathematical machine with an erased or borrowed formal",
@@ -464,9 +466,8 @@ impl<'p> Converter<'p, '_> {
         }
         signature
             .parameters
-            .clone()
-            .into_iter()
-            .map(|formal| self.value_ty(id, formal))
+            .iter()
+            .map(|&formal| self.value_ty(id, formal))
             .collect()
     }
 
@@ -585,14 +586,13 @@ impl<'p> Converter<'p, '_> {
         function: bool,
         cycle: &'static str,
     ) -> Checked<Option<Read>> {
-        let state = self
+        let slot = self
             .track(function)
-            .get(id)
-            .cloned()
+            .get_mut(id)
             .ok_or_else(|| foreign_signature(id, "mathematical machine outside this reader"))?;
-        match state {
+        match slot {
             Read::Unread => {
-                *self.track(function).get_mut(id).expect("row read above") = Read::Reading;
+                *slot = Read::Reading;
                 Ok(None)
             }
             Read::Reading => Err(reject_signature(id, cycle)),
@@ -600,7 +600,7 @@ impl<'p> Converter<'p, '_> {
                 id,
                 "use of a mathematical machine that is refused above",
             )),
-            known => Ok(Some(known)),
+            known => Ok(Some(known.clone())),
         }
     }
 
