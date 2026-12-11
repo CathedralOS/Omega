@@ -9,19 +9,17 @@ public data ComponentDescriptionTestBufs [copy] {
     wire: [u8; 4096];
 }
 
-public data ComponentDescriptionTestFn = machine(bufs: @mutable ComponentDescriptionTestBufs) crashes? Trap terminates?;
+public data ComponentDescriptionTestFn = machine(bufs: @mutable ComponentDescriptionTestBufs) crashes? Trap;
 
 public trait ComponentDescriptionTests {
     machine run(
         bufs: @mutable ComponentDescriptionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine with_component_description_bufs<const Test: ComponentDescriptionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ComponentDescriptionTestBufs;
     Test(@mutable bufs);
@@ -32,7 +30,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -47,7 +44,6 @@ machine make_digest(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
-    terminates?
 {
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
@@ -59,7 +55,7 @@ machine make_digest(
         i: u64
     )
         requires dst.length == 32u64 && seed <= 200u8 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         match i < 32u64 {
             true -> {
@@ -74,9 +70,7 @@ machine make_digest(
 
 machine populate_full_description(
     desc: @mutable |r|::ComponentDescription
-)
-    terminates?
-{
+) {
     desc.schema = |r|::COMPONENT_DESCRIPTION_SCHEMA_V3;
     desc.frontier = |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE;
     desc.artifact_bytes[0u64] = 0x50u8;
@@ -219,7 +213,6 @@ machine test_wire_tag_tables_and_non_contiguous_tags(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     // Verify frontier tags: 1, 2, 3 only.
     require_true(|r|::frontier_tag_valid(1u8));
@@ -254,7 +247,6 @@ machine test_omgcpm_v3_round_trip_all_nine_rosters(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     populate_full_description(@mutable bufs.src);
     let enc: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
@@ -298,7 +290,6 @@ machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     populate_full_description(@mutable bufs.src);
     let enc: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
@@ -350,7 +341,6 @@ machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     populate_full_description(@mutable bufs.src);
 
@@ -387,7 +377,6 @@ machine test_verify_entries_exports_and_assumptions(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     populate_full_description(@mutable bufs.src);
     populate_full_description(@mutable bufs.dst);
@@ -430,7 +419,6 @@ machine test_verify_imports_obligations_and_providers(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     populate_full_description(@mutable bufs.src);
 
@@ -502,7 +490,6 @@ public machine test_realized_permissions_and_assumption_binding_index(
 )
     satisfies ComponentDescriptionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.src.provider_count = 0u64;
 

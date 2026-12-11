@@ -107,21 +107,21 @@ public machine sorted_u64_contains(
     needle: u64
 ) -> bool
     requires count <= items.length
-    terminates?
 {
-    bsearch(items, 0u64, count, needle)
+    bsearch(items, 0u64, count, count, needle)
 
     machine bsearch(
         items: @[u64],
         lo: u64,
         hi: u64,
+        remaining: u64,
         needle: u64
     ) -> bool
         requires hi <= items.length
         requires lo <= hi
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let v: u64 = items[mid];
@@ -129,8 +129,8 @@ public machine sorted_u64_contains(
                     true -> true,
                     _ -> {
                         transition v < needle {
-                            true -> bsearch(items, mid + 1u64, hi, needle),
-                            _ -> bsearch(items, lo, mid, needle)
+                            true -> bsearch(items, mid + 1u64, hi, remaining - 1u64, needle),
+                            _ -> bsearch(items, lo, mid, remaining - 1u64, needle)
                         }
                     }
                 }
@@ -143,9 +143,7 @@ public machine sorted_u64_contains(
 public machine excludes_service(
     ex: BehaviorExclusions,
     service_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = ex.service_count;
     transition n > MAX_EXCLUDED_SERVICES {
         true -> false,
@@ -187,7 +185,6 @@ machine insert_sorted_unique_16(
     value: u64
 ) -> u64
     requires count <= 16u64
-    terminates?
 {
     let pos: u64 = find_pos(@arr[..], count, value, 0u64);
     transition pos < count && arr[pos] == value {
@@ -212,7 +209,7 @@ machine insert_sorted_unique_16(
     ) -> u64
         requires count <= arr.length
         requires i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -232,7 +229,7 @@ machine insert_sorted_unique_16(
     )
         requires pos <= k
         requires k < 16u64
-        terminates?
+        terminates by k - pos
     {
         transition k > pos {
             true -> {
@@ -249,9 +246,7 @@ machine insert_sorted_unique_16(
 public machine exclusions_with_service(
     ex: BehaviorExclusions,
     service_id: u64
-) -> BehaviorExclusions
-    terminates?
-{
+) -> BehaviorExclusions {
     mutable svcs: [u64; 16] = ex.services;
     let n: u64 = ex.service_count;
     transition n > 16u64 {
@@ -273,9 +268,7 @@ public machine exclusions_with_service(
 public machine exclusions_with_absent_service(
     ex: BehaviorExclusions,
     identity_token: u64
-) -> BehaviorExclusions
-    terminates?
-{
+) -> BehaviorExclusions {
     mutable abs: [u64; 16] = ex.absent_services;
     let n: u64 = ex.absent_service_count;
     transition n > 16u64 {
@@ -297,9 +290,7 @@ public machine exclusions_with_absent_service(
 public machine exclusions_union(
     left: BehaviorExclusions,
     right: BehaviorExclusions
-) -> BehaviorExclusions
-    terminates?
-{
+) -> BehaviorExclusions {
     let base: BehaviorExclusions = BehaviorExclusions {
         crash_mask: left.crash_mask | right.crash_mask,
         physical_mask: left.physical_mask | right.physical_mask,
@@ -327,7 +318,7 @@ public machine exclusions_union(
     ) -> BehaviorExclusions
         requires n <= src.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> merge_svcs(exclusions_with_service(acc, src[i]), src, n, i + 1u64),
@@ -343,7 +334,7 @@ public machine exclusions_union(
     ) -> BehaviorExclusions
         requires n <= src.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> merge_abs(exclusions_with_absent_service(acc, src[i]), src, n, i + 1u64),
@@ -356,9 +347,7 @@ public machine exclusions_union(
 public machine service_for_exclusion(
     services: @[ServiceDeclRow],
     identity_token: u64
-) -> ServiceLookupResult
-    terminates?
-{
+) -> ServiceLookupResult {
     scan(services, identity_token, 0u64, false, 0u64)
 
     machine scan(
@@ -369,7 +358,7 @@ public machine service_for_exclusion(
         found_id: u64
     ) -> ServiceLookupResult
         requires i <= services.length
-        terminates?
+        terminates by services.length - i
     {
         transition i < services.length {
             true -> {

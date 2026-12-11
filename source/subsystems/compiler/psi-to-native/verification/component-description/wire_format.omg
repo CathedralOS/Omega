@@ -28,7 +28,6 @@ machine is_valid_utf8(
     len: u64
 ) -> bool
     requires start <= bytes.length && len <= bytes.length - start
-    terminates?
 {
     scan(bytes, start, start + len, 0u8, 128u8, 191u8)
 
@@ -41,7 +40,7 @@ machine is_valid_utf8(
         hi: u8
     ) -> bool
         requires pos <= end && end <= bytes.length
-        terminates?
+        terminates by end - pos
     {
         match pos < end {
             false -> need == 0u8,
@@ -99,7 +98,6 @@ machine write_span(
     sp: |r|::ByteSpan
 ) -> |cb|::WriteResult
     requires pos <= out.length && pool.length == |r|::CAP_TEXT_POOL
-    terminates?
 {
     let s: u64 = sp.start as u64;
     let l: u64 = sp.len as u64;
@@ -121,7 +119,6 @@ machine write_raw32(
     digest: @[u8]
 ) -> |cb|::WriteResult
     requires pos <= out.length && digest.length == 32u64
-    terminates?
 {
     |cb|::write_bytes(out, pos, digest)
 }
@@ -129,9 +126,7 @@ machine write_raw32(
 public machine encode_component_description(
     desc: @|r|::ComponentDescription,
     out: @mutable [u8]
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MAGIC_PREFIX[..]);
     match w0.ok && w0.next_pos <= out.length {
         false -> EncodeResult { ok: false, written: 0u64 },
@@ -162,7 +157,6 @@ public machine encode_component_description(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length && desc.artifact_len <= |r|::CAP_ARTIFACT_BYTES
-        terminates?
     {
         let wa_len: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.artifact_len as u32);
         match wa_len.ok && wa_len.next_pos <= out.length {
@@ -183,7 +177,6 @@ public machine encode_component_description(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r1: |cb|::WriteResult = encode_imports(desc, out, pos);
         match r1.ok && r1.next_pos <= out.length {
@@ -210,7 +203,6 @@ public machine encode_component_description(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r4: |cb|::WriteResult = encode_outgoing(desc, out, pos);
         match r4.ok && r4.next_pos <= out.length {
@@ -237,7 +229,6 @@ public machine encode_component_description(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         let r7: |cb|::WriteResult = encode_providers(desc, out, pos);
         match r7.ok && r7.next_pos <= out.length {
@@ -270,7 +261,6 @@ public machine encode_component_description(
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
-        terminates?
     {
         match desc.has_realization_identity {
             true -> {
@@ -296,7 +286,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.import_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -317,7 +306,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -351,7 +340,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.export_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -372,7 +360,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -393,7 +381,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.entry_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -414,7 +401,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -458,7 +445,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.outgoing_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -479,7 +465,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -523,7 +509,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.service_bound_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -545,7 +530,7 @@ public machine encode_component_description(
             j: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && start <= |r|::CAP_SERVICE_IDS && len <= |r|::CAP_SERVICE_IDS - start && j <= len
-            terminates?
+            terminates by len - j
         {
             match j < len {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -567,7 +552,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -603,7 +588,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.custody_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -624,7 +608,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -668,7 +652,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.provider_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -690,7 +673,7 @@ public machine encode_component_description(
             j: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && start <= |r|::CAP_REQ_SPANS && len <= |r|::CAP_REQ_SPANS - start && j <= len
-            terminates?
+            terminates by len - j
         {
             match j < len {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -712,7 +695,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -760,7 +743,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.obligation_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -781,7 +763,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -815,7 +797,6 @@ public machine encode_component_description(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match desc.assumption_count <= |r|::CAP_ROSTER {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -836,7 +817,7 @@ public machine encode_component_description(
             i: u64
         ) -> |cb|::WriteResult
             requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -855,9 +836,7 @@ public machine encode_component_description(
 machine read_digest32(
     c: @mutable |cur|::Cursor,
     bytes: @[u8]
-) -> DecodeDigestResult
-    terminates?
-{
+) -> DecodeDigestResult {
     let tr: |cur|::TakeRangeResult = |cur|::cursor_take(bytes, c, 32u64);
     mutable d: [u8; 32];
     match tr.ok && tr.start <= tr.end && tr.end <= bytes.length {
@@ -880,7 +859,7 @@ machine read_digest32(
         i: u64
     )
         requires dst.length == 32u64 && src.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         match i < 32u64 {
             true -> {
@@ -897,9 +876,7 @@ machine read_identity_span(
     c: @mutable |cur|::Cursor,
     bytes: @[u8],
     desc: @mutable |r|::ComponentDescription
-) -> DecodeSpanResult
-    terminates?
-{
+) -> DecodeSpanResult {
     let lr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
     let empty: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 0u32 };
     match lr.ok {
@@ -932,9 +909,7 @@ machine read_raw_span(
     c: @mutable |cur|::Cursor,
     bytes: @[u8],
     desc: @mutable |r|::ComponentDescription
-) -> DecodeSpanResult
-    terminates?
-{
+) -> DecodeSpanResult {
     let lr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
     let empty: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 0u32 };
     match lr.ok {
@@ -968,7 +943,6 @@ machine check_magic(
     slice: @[u8]
 ) -> bool
     requires slice.length == 8u64
-    terminates?
 {
     slice[0u64] == MAGIC_PREFIX[0u64] && slice[1u64] == MAGIC_PREFIX[1u64] && slice[2u64] == MAGIC_PREFIX[2u64] && slice[3u64] == MAGIC_PREFIX[3u64]
         && slice[4u64] == MAGIC_PREFIX[4u64] && slice[5u64] == MAGIC_PREFIX[5u64] && slice[6u64] == MAGIC_PREFIX[6u64] && slice[7u64] == 0u8
@@ -986,7 +960,6 @@ machine cmp_service_bound_slices(
         && a_len <= |r|::CAP_SERVICE_IDS - a_start
         && b_start <= |r|::CAP_SERVICE_IDS
         && b_len <= |r|::CAP_SERVICE_IDS - b_start
-    terminates?
 {
     loop_c(sids, a_start, a_len, b_start, b_len, 0u64)
 
@@ -1005,7 +978,7 @@ machine cmp_service_bound_slices(
             && b_l <= |r|::CAP_SERVICE_IDS - b_s
             && i <= a_l
             && i <= b_l
-        terminates?
+        terminates by a_l - i
     {
         match i < a_l && i < b_l {
             true -> {
@@ -1036,9 +1009,7 @@ machine cmp_service_bound_slices(
 public machine decode_component_description(
     bytes: @[u8],
     out: @mutable |r|::ComponentDescription
-) -> u8
-    terminates?
-{
+) -> u8 {
     match bytes.length > |r|::MAX_COMPONENT_DESCRIPTION_BYTES {
         true -> |r|::DEC_ERR_ROSTER_BOUND,
         _ -> {
@@ -1065,9 +1036,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let mr: |cur|::TakeRangeResult = |cur|::cursor_take(bytes, c, 8u64);
         match mr.ok && mr.start <= mr.end && mr.end <= bytes.length {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1117,7 +1086,7 @@ public machine decode_component_description(
         i: u64
     )
         requires len <= dst.length && start <= src.length && len <= src.length - start && i <= len
-        terminates?
+        terminates by len - i
     {
         match i < len {
             true -> {
@@ -1133,9 +1102,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let alr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match alr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1164,9 +1131,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let e1: u8 = decode_imports(c, bytes, out);
         match e1 == |r|::DEC_OK {
             false -> e1,
@@ -1190,9 +1155,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let e4: u8 = decode_outgoing(c, bytes, out);
         match e4 == |r|::DEC_OK {
             false -> e4,
@@ -1216,9 +1179,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let e7: u8 = decode_providers(c, bytes, out);
         match e7 == |r|::DEC_OK {
             false -> e7,
@@ -1249,9 +1210,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let rpres: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
         match rpres.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1288,9 +1247,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1315,7 +1272,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1368,9 +1325,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1395,7 +1350,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1427,9 +1382,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1454,7 +1407,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1532,9 +1485,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1559,7 +1510,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1637,9 +1588,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1665,7 +1614,7 @@ public machine decode_component_description(
             j: u64
         ) -> u8
             requires start <= |r|::CAP_SERVICE_IDS && bcount <= |r|::CAP_SERVICE_IDS - start && j <= bcount
-            terminates?
+            terminates by bcount - j
         {
             match j < bcount {
                 false -> {
@@ -1703,7 +1652,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1770,9 +1719,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1797,7 +1744,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -1875,9 +1822,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -1903,7 +1848,7 @@ public machine decode_component_description(
             j: u64
         ) -> u8
             requires start <= |r|::CAP_REQ_SPANS && rcount <= |r|::CAP_REQ_SPANS - start && j <= rcount
-            terminates?
+            terminates by rcount - j
         {
             match j < rcount {
                 false -> {
@@ -1941,7 +1886,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -2004,9 +1949,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -2031,7 +1974,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,
@@ -2090,9 +2033,7 @@ public machine decode_component_description(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
         out: @mutable |r|::ComponentDescription
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
             false -> |r|::DEC_ERR_CORRUPT,
@@ -2117,7 +2058,7 @@ public machine decode_component_description(
             i: u64
         ) -> u8
             requires count <= |r|::CAP_ROSTER && i <= count
-            terminates?
+            terminates by count - i
         {
             match i < count {
                 false -> |r|::DEC_OK,

@@ -16,15 +16,13 @@ public trait BehaviorExclusionsTests {
     machine run(
         bufs: @mutable BehaviorExclusionsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BehaviorExclusionsTestFn = machine(bufs: @mutable BehaviorExclusionsTestBufs) crashes? Trap terminates?;
+public data BehaviorExclusionsTestFn = machine(bufs: @mutable BehaviorExclusionsTestBufs) crashes? Trap;
 
 public machine with_behavior_exclusions_bufs<const Test: BehaviorExclusionsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BehaviorExclusionsTestBufs;
     Test(@mutable bufs);
@@ -88,7 +86,6 @@ machine test_service_lookup_and_exclusion_sets(
 )
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|ex|::ServiceDeclRow; 3] = [
         |ex|::ServiceDeclRow { id: 1u64, identity_token: 10u64 },
@@ -125,7 +122,6 @@ machine test_physical_authority_closure_validation(
 )
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
-    terminates?
 {
     let port_and_tx: u16 = |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) | |auth|::authority_class_bit(|auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
     let device_tx: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: port_and_tx } }];
@@ -159,7 +155,6 @@ machine test_semantic_scope_and_boundary_reach_closure(
 )
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `native_admission_checks_selected_preoptimization_bodies_and_missing_evidence`.
     let ops: [|clo|::BehaviorOpNode; 2] = [
@@ -322,7 +317,6 @@ machine test_receipt_sealing_integrity_and_saved_publication(
 )
     satisfies BehaviorExclusionsTests::run
     crashes? Trap
-    terminates?
 {
     let text_pool: [u8; 20] = "linux_x64linux_arm64";
     let t_x64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 9u64 };

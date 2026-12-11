@@ -93,9 +93,7 @@ public machine zero_digest32(
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     step(a, b, 0u64)
 
     machine step(
@@ -104,7 +102,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -123,9 +121,7 @@ machine span_bytes_eq(
     a: ByteSpan,
     pool_b: @[u8],
     b: ByteSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let as_: u64 = a.start;
     let al: u64 = a.len;
     let bs_: u64 = b.start;
@@ -148,7 +144,7 @@ machine span_bytes_eq(
         requires bs_ <= pool_b.length
         requires len <= pool_b.length - bs_
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -178,9 +174,7 @@ public machine canonical_set_covers(
     super_pool: @[u8],
     required: CanonicalBehaviorExclusionSet,
     req_pool: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (superset.crash_mask & required.crash_mask) != required.crash_mask || (superset.physical_mask & required.physical_mask) != required.physical_mask {
         true -> false,
         _ -> {
@@ -203,7 +197,7 @@ public machine canonical_set_covers(
     ) -> bool
         requires sn <= spans.length
         requires j <= sn
-        terminates?
+        terminates by sn - j
     {
         transition j < sn {
             true -> {
@@ -228,7 +222,7 @@ public machine canonical_set_covers(
         requires sn <= super_spans.length
         requires rn <= req_spans.length
         requires i <= rn
-        terminates?
+        terminates by rn - i
     {
         transition i < rn {
             true -> {
@@ -263,7 +257,7 @@ machine count_bits_u16(
 ) -> u64
     requires bit <= 16u8
     requires acc <= bit as u64
-    terminates?
+    terminates by 16u8 - bit
 {
     transition bit < 16u8 {
         true -> {
@@ -282,9 +276,7 @@ public machine compute_receipt_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     receipt: BehaviorExclusionReceipt,
     text_pool: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 35] = "omega.behavior-exclusion-receipt.v1";
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_u32(enc, receipt.schema);
@@ -321,9 +313,7 @@ public machine compute_receipt_digest(
         enc: @mutable |dde|::DomainDigestEncoder,
         pool: @[u8],
         sp: ByteSpan
-    )
-        terminates?
-    {
+    ) {
         let s: u64 = sp.start;
         let l: u64 = sp.len;
         transition s <= pool.length && l <= pool.length - s {
@@ -336,9 +326,7 @@ public machine compute_receipt_digest(
         enc: @mutable |dde|::DomainDigestEncoder,
         present: bool,
         id: [u8; 32]
-    )
-        terminates?
-    {
+    ) {
         transition present {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
@@ -353,9 +341,7 @@ public machine compute_receipt_digest(
         mask: u8,
         bit: u8,
         tag: u8
-    )
-        terminates?
-    {
+    ) {
         transition (mask & bit) != 0u8 {
             true -> |dde|::dde_byte(enc, tag),
             _ -> {
@@ -371,7 +357,7 @@ public machine compute_receipt_digest(
     )
         requires n <= machines.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -392,7 +378,7 @@ public machine compute_receipt_digest(
     )
         requires n <= spans.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -408,9 +394,7 @@ public machine compute_receipt_digest(
         enc: @mutable |dde|::DomainDigestEncoder,
         mask: u16,
         tag: u8
-    )
-        terminates?
-    {
+    ) {
         transition (mask & |auth|::authority_class_bit(tag)) != 0u16 {
             true -> |dde|::dde_byte(enc, tag),
             _ -> {
@@ -424,7 +408,7 @@ public machine compute_receipt_digest(
         tag: u8
     )
         requires tag <= 16u8
-        terminates?
+        terminates by 16u8 - tag
     {
         transition tag < 16u8 {
             true -> {
@@ -452,9 +436,7 @@ public machine receipt_seal(
     realization_identity: [u8; 32],
     exclusions: CanonicalBehaviorExclusionSet,
     text_pool: @[u8]
-) -> BehaviorExclusionReceipt
-    terminates?
-{
+) -> BehaviorExclusionReceipt {
     let draft: BehaviorExclusionReceipt = BehaviorExclusionReceipt {
         schema: BEHAVIOR_EXCLUSION_SCHEMA_V1,
         artifact_identity: artifact_identity,
@@ -494,9 +476,7 @@ public machine receipt_verify_integrity(
     enc: @mutable |dde|::DomainDigestEncoder,
     receipt: BehaviorExclusionReceipt,
     text_pool: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition receipt.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
         true -> RCPT_ERR_UNSUPPORTED_SCHEMA,
         _ -> {
@@ -517,7 +497,6 @@ machine u64_slices_eq(
 ) -> bool
     requires na <= a.length
     requires nb <= b.length
-    terminates?
 {
     transition na != nb {
         true -> false,
@@ -533,7 +512,7 @@ machine u64_slices_eq(
         requires n <= a.length
         requires n <= b.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -569,9 +548,7 @@ public machine verify_saved_publication_claim(
     claimed: BehaviorExclusionReceipt,
     required: CanonicalBehaviorExclusionSet,
     text_pool: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let integ: u8 = receipt_verify_integrity(enc, claimed, text_pool);
     transition integ != RCPT_OK {
         true -> integ,

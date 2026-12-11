@@ -192,9 +192,7 @@ public machine obligation_kind_tag_valid(
 public machine desc_intern_bytes(
     desc: @mutable ComponentDescription,
     src: @[u8]
-) -> ByteSpan
-    terminates?
-{
+) -> ByteSpan {
     let start: u64 = desc.text_len;
     let len: u64 = src.length;
     match start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start {
@@ -214,7 +212,7 @@ public machine desc_intern_bytes(
         i: u64
     )
         requires start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start && len <= src.length && i <= len
-        terminates?
+        terminates by len - i
     {
         match i < len {
             true -> {
@@ -233,7 +231,6 @@ public machine span_cmp(
     b: ByteSpan
 ) -> i8
     requires pool.length == CAP_TEXT_POOL
-    terminates?
 {
     let a_s: u64 = a.start as u64;
     let a_l: u64 = a.len as u64;
@@ -259,7 +256,7 @@ public machine span_cmp(
             && b_l <= CAP_TEXT_POOL - b_s
             && i <= a_l
             && i <= b_l
-        terminates?
+        terminates by a_l - i
     {
         match i < a_l && i < b_l {
             true -> {
@@ -292,7 +289,6 @@ public machine digest32_cmp(
     b: @[u8]
 ) -> i8
     requires a.length == 32u64 && b.length == 32u64
-    terminates?
 {
     cmp_loop(a, b, 0u64)
 
@@ -302,7 +298,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         match i < 32u64 {
             true ->
