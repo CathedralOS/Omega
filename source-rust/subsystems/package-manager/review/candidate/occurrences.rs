@@ -110,7 +110,7 @@ impl<'pass> PackageReviewPass<'pass> {
                 },
             ));
         }
-        let mut packages = Vec::new();
+        let mut packages = Vec::with_capacity(closure.graph().packages().len());
         for key in dependency_first_package_order(closure) {
             let missing = || {
                 CompileResolvedPackageReviewsError::new(
@@ -206,15 +206,16 @@ impl<'pass> PackageReviewPass<'pass> {
         source_bindings: &'round mut PackageSourceBindings,
         retain_source_reviews: bool,
     ) -> PackageReviewRound<'round> {
+        let occurrence_count = self.roster.occurrence_count();
         PackageReviewRound {
             closure: self.closure,
             execution_profile: self.execution_profile,
             semantic_bindings_by_consumer: self.semantic_bindings_by_consumer,
             root_build_snapshot: self.root_build_snapshot,
             source_bindings,
-            reviews: Vec::with_capacity(self.roster.occurrence_count()),
+            reviews: Vec::with_capacity(occurrence_count),
             review_positions: vec![[None; 2]; self.closure.graph().packages().len()],
-            occurrences: Vec::new(),
+            occurrences: Vec::with_capacity(occurrence_count),
             carried_occurrences: 0,
             reused_source_occurrences: 0,
             retain_source_reviews,
@@ -362,83 +363,88 @@ impl<'pass> PackageReviewRound<'pass> {
             .compilation_inputs_reusing(&mut self.source_bindings.root_bindings[position])
             .and_then(|inputs| inputs.with_compilation_purpose(purpose))
             .map_err(refused)?;
-        let semantic_bindings = self
-            .semantic_bindings_by_consumer
-            .binary_search_by(|((candidate, candidate_purpose), _)| {
-                candidate
-                    .cmp(key)
-                    .then_with(|| candidate_purpose.cmp(&purpose))
-            })
-            .ok()
-            .map(|index| self.semantic_bindings_by_consumer[index].1.clone())
-            .unwrap_or_default();
+        let semantic_bindings = if self.semantic_bindings_by_consumer.is_empty() {
+            Vec::new()
+        } else {
+            self.semantic_bindings_by_consumer
+                .binary_search_by(|((candidate, candidate_purpose), _)| {
+                    candidate
+                        .cmp(key)
+                        .then_with(|| candidate_purpose.cmp(&purpose))
+                })
+                .ok()
+                .map(|index| self.semantic_bindings_by_consumer[index].1.clone())
+                .unwrap_or_default()
+        };
         let inputs = inputs
             .with_accepted_semantic_bindings(semantic_bindings)
             .map_err(refused)?;
         let required_instances = inputs.required_dependency_source_instances();
         let mut dependency_bundles = Vec::with_capacity(required_instances.len());
         let mut component_descriptions = Vec::new();
-        for dependency in scope
-            .packages()
-            .iter()
-            .filter(|dependency| *dependency != key)
-        {
-            for dependency_purpose in DependencyPurpose::ALL {
-                if !required_instances.contains(&(dependency.identity(), dependency_purpose)) {
-                    continue;
-                }
-                let dependency_position =
-                    closure
+        if !required_instances.is_empty() {
+            for dependency in scope
+                .packages()
+                .iter()
+                .filter(|dependency| *dependency != key)
+            {
+                for dependency_purpose in DependencyPurpose::ALL {
+                    if !required_instances.contains(&(dependency.identity(), dependency_purpose)) {
+                        continue;
+                    }
+                    let dependency_position = closure
                         .graph()
                         .package_position(dependency)
                         .and_then(|position| {
                             self.review_positions[position][purpose_slot(dependency_purpose)]
                         });
-                let dependency_review =
-                    dependency_position.and_then(|position| self.reviews.get(position));
-                let review =
-                    dependency_review.ok_or(PackageCompilationInputError::MissingBuildHandoff {
-                        package: dependency.identity(),
-                    });
-                let review = review.map_err(|error| refused(vec![error]))?;
-                let custody = closure
-                    .custody(dependency)
-                    .ok_or(PackageCompilationInputError::ForeignBuildHandoff {
-                        package: dependency.identity(),
-                    })
-                    .map_err(|error| refused(vec![error]))?;
-                let bundle = review.build_handoff();
-                if review.resolution() != custody.resolution()
-                    || bundle.package() != dependency.identity()
-                    || bundle.purpose() != dependency_purpose
-                    || bundle.source_consumption_commitment()
-                        != review.handoff_source_consumption_commitment()
-                    || (dependency_purpose.is_product()
-                        && bundle.source_consumption_commitment()
-                            != review.source_consumption_commitment())
-                {
-                    return Err(refused(vec![
-                        PackageCompilationInputError::BuildHandoffCustodyMismatch {
+                    let dependency_review =
+                        dependency_position.and_then(|position| self.reviews.get(position));
+                    let review = dependency_review.ok_or(
+                        PackageCompilationInputError::MissingBuildHandoff {
                             package: dependency.identity(),
                         },
-                    ]));
-                }
-                if dependency_purpose.is_product()
-                    && bundle.target() == occurrence.checked_target
-                    && let Some(description) = dependency_position
-                        .and_then(|index| self.occurrences.get(index))
-                        .and_then(|entry| entry.compilation.component_description.as_ref())
-                {
-                    if description.package() != dependency.identity() {
+                    );
+                    let review = review.map_err(|error| refused(vec![error]))?;
+                    let custody = closure
+                        .custody(dependency)
+                        .ok_or(PackageCompilationInputError::ForeignBuildHandoff {
+                            package: dependency.identity(),
+                        })
+                        .map_err(|error| refused(vec![error]))?;
+                    let bundle = review.build_handoff();
+                    if review.resolution() != custody.resolution()
+                        || bundle.package() != dependency.identity()
+                        || bundle.purpose() != dependency_purpose
+                        || bundle.source_consumption_commitment()
+                            != review.handoff_source_consumption_commitment()
+                        || (dependency_purpose.is_product()
+                            && bundle.source_consumption_commitment()
+                                != review.source_consumption_commitment())
+                    {
                         return Err(refused(vec![
                             PackageCompilationInputError::BuildHandoffCustodyMismatch {
                                 package: dependency.identity(),
                             },
                         ]));
                     }
-                    component_descriptions.push(description.clone());
+                    if dependency_purpose.is_product()
+                        && bundle.target() == occurrence.checked_target
+                        && let Some(description) = dependency_position
+                            .and_then(|index| self.occurrences.get(index))
+                            .and_then(|entry| entry.compilation.component_description.as_ref())
+                    {
+                        if description.package() != dependency.identity() {
+                            return Err(refused(vec![
+                                PackageCompilationInputError::BuildHandoffCustodyMismatch {
+                                    package: dependency.identity(),
+                                },
+                            ]));
+                        }
+                        component_descriptions.push(description.clone());
+                    }
+                    dependency_bundles.push(bundle.clone());
                 }
-                dependency_bundles.push(bundle.clone());
             }
         }
         let inputs = inputs
@@ -576,46 +582,70 @@ impl<'pass> PackageReviewRound<'pass> {
         mut self,
     ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
         let root = self.closure.graph().root();
-        let services = self
-            .reviews
-            .iter()
-            .find(|review| &review.key == root && review.build_handoff.purpose().is_product())
+        let root_review_index = self
+            .closure
+            .graph()
+            .package_position(root)
+            .and_then(|pos| self.review_positions[pos][purpose_slot(DependencyPurpose::Product)])
+            .filter(|&index| {
+                self.reviews.get(index).is_some_and(|review| {
+                    &review.key == root && review.build_handoff.purpose().is_product()
+                })
+            })
             .ok_or_else(|| {
                 CompileResolvedPackageReviewsError::new(
                     crate::review::CompileResolvedPackageReviewCause::IdentityMismatch {
                         package: root.clone(),
                     },
                 )
-            })?
-            .policy
-            .service_audits()
-            .to_vec();
-        let mut total = 0;
-        for (occurrence, review) in self.occurrences.iter_mut().zip(&mut self.reviews) {
-            let length = if review.policy.service_audits() != services {
-                review.policy.apply_service_audit_policy(&services);
-                let encoded =
-                    super::review_set::encode_policy(&review.policy).map_err(|error| {
-                        CompileResolvedPackageReviewsError::new(
-                            crate::review::CompileResolvedPackageReviewCause::Encoding {
-                                package: review.key.clone(),
-                                error,
-                            },
-                        )
-                    })?;
-                review.policy_rows = encoded.rows;
-                review.policy_commitment = encoded.commitment;
-                encoded.bytes.len()
-            } else {
-                occurrence.policy_canonical_bytes
-            };
-            total = reserve(total, length).ok_or_else(|| {
-                CompileResolvedPackageReviewsError::new(crate::review::CompileResolvedPackageReviewCause::RetainedPolicyCanonicalBudget {
-                    package: review.key.clone(),
-                    maximum_bytes: MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
-                })
             })?;
-            occurrence.policy_canonical_bytes = length;
+        let root_services = self.reviews[root_review_index].policy.service_audits();
+        let needs_audit_update = self
+            .reviews
+            .iter()
+            .any(|review| review.policy.service_audits() != root_services);
+        let mut total = 0;
+        if needs_audit_update {
+            let services = root_services.to_vec();
+            for (occurrence, review) in self.occurrences.iter_mut().zip(&mut self.reviews) {
+                let length = if review.policy.service_audits() != services {
+                    review.policy.apply_service_audit_policy(&services);
+                    let encoded =
+                        super::review_set::encode_policy(&review.policy).map_err(|error| {
+                            CompileResolvedPackageReviewsError::new(
+                                crate::review::CompileResolvedPackageReviewCause::Encoding {
+                                    package: review.key.clone(),
+                                    error,
+                                },
+                            )
+                        })?;
+                    review.policy_rows = encoded.rows;
+                    review.policy_commitment = encoded.commitment;
+                    encoded.byte_len
+                } else {
+                    occurrence.policy_canonical_bytes
+                };
+                total = reserve(total, length).ok_or_else(|| {
+                    CompileResolvedPackageReviewsError::new(
+                        crate::review::CompileResolvedPackageReviewCause::RetainedPolicyCanonicalBudget {
+                            package: review.key.clone(),
+                            maximum_bytes: MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
+                        },
+                    )
+                })?;
+                occurrence.policy_canonical_bytes = length;
+            }
+        } else {
+            for (occurrence, review) in self.occurrences.iter().zip(&self.reviews) {
+                total = reserve(total, occurrence.policy_canonical_bytes).ok_or_else(|| {
+                    CompileResolvedPackageReviewsError::new(
+                        crate::review::CompileResolvedPackageReviewCause::RetainedPolicyCanonicalBudget {
+                            package: review.key.clone(),
+                            maximum_bytes: MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
+                        },
+                    )
+                })?;
+            }
         }
         Ok(self.into_retained())
     }

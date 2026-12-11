@@ -61,6 +61,7 @@ fn review_candidate(
     let _requested = timings::requested(source_bindings.collect_timings);
     let _stage = timings::stage("candidate_compilation");
     source_bindings.size_for(target_closure.source_closure());
+    let roster = derive_pass_roster(target_closure)?;
     let preliminary = {
         let _pass = timings::subject_stage(|| {
             format!(
@@ -74,8 +75,9 @@ fn review_candidate(
             )
         });
         note_pass_accounting("discovery", || {
-            review_pass(
+            review_pass_with_roster(
                 target_closure,
+                &roster,
                 &[],
                 root_build_snapshot,
                 None,
@@ -107,8 +109,9 @@ fn review_candidate(
         )
     });
     note_pass_accounting("bound", || {
-        review_pass(
+        review_pass_with_roster(
             target_closure,
+            &roster,
             &discovered,
             root_build_snapshot,
             Some(preliminary),
@@ -136,17 +139,10 @@ fn note_pass_accounting(
     Ok(result)
 }
 
-fn review_pass(
+fn derive_pass_roster(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
-    bindings: &[ConsumerScopedSemanticBindingReviewInput],
-    root_build_snapshot: Option<&BuildSnapshotRequest>,
-    prior: Option<RetainedPackageReviews>,
-    retain_source_reviews: bool,
-    source_bindings: &mut PackageSourceBindings,
-    builds: &crate::project::PackageReviewBuilds,
-) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
+) -> Result<crate::lock::PackageOccurrenceRoster, CompileResolvedPackageReviewsError> {
     let closure = target_closure.source_closure();
-    let execution_profile = target::TargetProfile::host_if_supported();
     let source = CanonicalSourceClosureSubject::from_resolved(target_closure, Default::default())
         .map_err(|error| {
         CompileResolvedPackageReviewsError::new(
@@ -159,7 +155,7 @@ fn review_pass(
             },
         )
     })?;
-    let roster = crate::lock::PackageOccurrenceRoster::derive(&source).map_err(|error| {
+    crate::lock::PackageOccurrenceRoster::derive(&source).map_err(|error| {
         CompileResolvedPackageReviewsError::new(
             crate::review::CompileResolvedPackageReviewCause::Projection {
                 package: closure.graph().root().clone(),
@@ -169,17 +165,53 @@ fn review_pass(
                 ],
             },
         )
-    })?;
+    })
+}
+
+fn review_pass_with_roster(
+    target_closure: &ExactTargetPackageSourceClosure<'_>,
+    roster: &crate::lock::PackageOccurrenceRoster,
+    bindings: &[ConsumerScopedSemanticBindingReviewInput],
+    root_build_snapshot: Option<&BuildSnapshotRequest>,
+    prior: Option<RetainedPackageReviews>,
+    retain_source_reviews: bool,
+    source_bindings: &mut PackageSourceBindings,
+    builds: &crate::project::PackageReviewBuilds,
+) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
+    let execution_profile = target::TargetProfile::host_if_supported();
     let bindings =
-        semantic_bindings_by_consumer(target_closure, execution_profile, &roster, bindings)?;
+        semantic_bindings_by_consumer(target_closure, execution_profile, roster, bindings)?;
     let plan = PackageReviewPass::admit(
         target_closure,
         execution_profile,
-        &roster,
+        roster,
         &bindings,
         root_build_snapshot,
     )?;
     plan.review(source_bindings, builds, prior, retain_source_reviews)
+}
+
+#[cfg(test)]
+fn review_pass(
+    target_closure: &ExactTargetPackageSourceClosure<'_>,
+    bindings: &[ConsumerScopedSemanticBindingReviewInput],
+    root_build_snapshot: Option<&BuildSnapshotRequest>,
+    prior: Option<RetainedPackageReviews>,
+    retain_source_reviews: bool,
+    source_bindings: &mut PackageSourceBindings,
+    builds: &crate::project::PackageReviewBuilds,
+) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
+    let roster = derive_pass_roster(target_closure)?;
+    review_pass_with_roster(
+        target_closure,
+        &roster,
+        bindings,
+        root_build_snapshot,
+        prior,
+        retain_source_reviews,
+        source_bindings,
+        builds,
+    )
 }
 
 pub(crate) fn build_observation_commitment(
@@ -421,7 +453,9 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
         let mismatched_purpose_inputs = preliminary.occurrences[0]
             .inputs
             .clone()
-            .with_compilation_purpose(package_compilation::build_declarations::DependencyPurpose::Build)
+            .with_compilation_purpose(
+                package_compilation::build_declarations::DependencyPurpose::Build,
+            )
             .unwrap();
         let mut probe_product = project
             .builds

@@ -1,0 +1,440 @@
+/*
+Candidate package review pass orchestration, occurrence roster derivation,
+build-handoff custody verification, and prior-pass reuse decisions.
+
+1:1 port of:
+  - `lockfile/occurrences.rs` (`PackageOccurrenceRoster::derive` bitmask propagation,
+    empty-edges fast path, reachability validation, occurrence count)
+  - `review/candidate/occurrences.rs` (`reserve` canonical byte budget, `admit`
+    build execution profile checks, `assemble_occurrence_inputs` handoff custody checks,
+    `review_occurrence` carry-forward vs source-reuse decision, `finish_reviews`
+    service-audit convergence check)
+  - `review/candidate/occurrences/fresh.rs` (`compile_occurrence` post-compile
+    commitment/target/purpose/observation invariants)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+// Dependency purpose tags and bitmask bits (`lockfile/occurrences.rs`)
+public const PURPOSE_PRODUCT: u8 = 0;
+public const PURPOSE_BUILD: u8 = 1;
+public const PURPOSE_PRODUCT_BIT: u8 = 1;
+public const PURPOSE_BUILD_BIT: u8 = 2;
+
+// Roster derivation status codes (`PackageOccurrenceRosterError`)
+public const ROSTER_OK: u8 = 0;
+public const ROSTER_ERR_UNKNOWN_PACKAGE: u8 = 1;
+public const ROSTER_ERR_UNREACHABLE: u8 = 2;
+public const ROSTER_ERR_WORKLIST_CAPACITY: u8 = 3;
+
+// Maximum retained canonical policy bytes (`occurrences.rs::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES`)
+public const MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES: u64 = 67108864;
+
+// Prior occurrence reuse decisions (`occurrences.rs::review_occurrence`)
+public const PRIOR_ACTION_COMPILE_FRESH: u8 = 0;
+public const PRIOR_ACTION_CARRY_FORWARD: u8 = 1;
+public const PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS: u8 = 2;
+public const PRIOR_ACTION_REUSE_SOURCE_ONLY: u8 = 3;
+
+// Pass admission status (`occurrences.rs::PackageReviewPass::admit`)
+public const ADMIT_OK: u8 = 0;
+public const ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION: u8 = 1;
+
+public data DependencyEdge [copy] {
+    requester_idx: u64;
+    selected_idx: u64;
+    purpose: u8;
+}
+
+public data RosterResult [copy] {
+    status: u8;
+    occurrence_count: u64;
+}
+
+public data BudgetResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+public data AdmitResult [copy] {
+    status: u8;
+    offending_pkg_idx: u64;
+}
+
+public data HandoffCustodyCheck [copy] {
+    resolution_matches: bool;
+    bundle_package_id: u64;
+    expected_package_id: u64;
+    bundle_purpose: u8;
+    expected_purpose: u8;
+    bundle_source_commit: u64;
+    review_handoff_commit: u64;
+    review_source_commit: u64;
+}
+
+public data CompiledOccurrenceCheck [copy] {
+    key_id: u64;
+    subject_root_id: u64;
+    handoff_root_id: u64;
+    purpose: u8;
+    source_commit: u64;
+    handoff_commit: u64;
+    bundle_pkg_id: u64;
+    bundle_commit: u64;
+    bundle_target: u64;
+    expected_target: u64;
+    bundle_purpose: u8;
+    bundle_exec_profile_present: bool;
+    bundle_exec_profile: u64;
+    expected_exec_profile_present: bool;
+    expected_exec_profile: u64;
+    has_selection_observation: bool;
+    selection_observation_digest: u64;
+    has_observation_summary: bool;
+    observation_summary_digest: u64;
+}
+
+public data PriorMatchFacts [copy] {
+    has_prior: bool;
+    same_position: bool;
+    same_purpose: bool;
+    same_build_snapshot: bool;
+    same_resolution: bool;
+    same_restricted_requests: bool;
+    same_eval_usage: bool;
+    same_observation_summary: bool;
+    same_preparations: bool;
+    same_build_handoff: bool;
+    same_full_inputs: bool;
+    same_source_inputs: bool;
+    same_provider_inputs: bool;
+    has_retained_source: bool;
+}
+
+// =========================================================================
+// 1. Occurrence roster derivation (`lockfile/occurrences.rs`)
+// =========================================================================
+
+machine zero_u8_prefix(
+    buf: @mutable [u8],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= buf.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            buf[idx] = 0;
+            zero_u8_prefix(buf, len, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine mask_bit_count(
+    mask: u8
+) -> u64
+    ensures result <= 2
+{
+    match mask == 3 {
+        true -> 2,
+        false ->
+            match mask == 1 || mask == 2 {
+                true -> 1,
+                false -> 0
+            }
+    }
+}
+
+machine propagate_edges_for_requester(
+    package_count: u64,
+    requester_idx: u64,
+    requester_mask: u8,
+    edges: @[DependencyEdge],
+    edge_idx: u64,
+    masks: @mutable [u8],
+    worklist: @mutable [u64],
+    worklist_len: u64
+) -> RosterResult
+    requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length
+    ensures result.occurrence_count <= worklist.length
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        true -> {
+            let edge: DependencyEdge = edges[edge_idx];
+            match edge.requester_idx == requester_idx {
+                true -> {
+                    transition edge.selected_idx < package_count {
+                        true -> {
+                            let contrib: u8 = match edge.purpose == PURPOSE_PRODUCT {
+                                true -> requester_mask,
+                                false -> PURPOSE_BUILD_BIT
+                            };
+                            let cur: u8 = masks[edge.selected_idx];
+                            let next_mask: u8 = cur | contrib;
+                            match next_mask != cur {
+                                true -> {
+                                    masks[edge.selected_idx] = next_mask;
+                                    transition worklist_len < worklist.length {
+                                        true -> {
+                                            worklist[worklist_len] = edge.selected_idx;
+                                            propagate_edges_for_requester(
+                                                package_count,
+                                                requester_idx,
+                                                requester_mask,
+                                                edges,
+                                                edge_idx + 1,
+                                                masks,
+                                                worklist,
+                                                worklist_len + 1
+                                            )
+                                        },
+                                        false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }
+                                    }
+                                },
+                                false ->
+                                    propagate_edges_for_requester(
+                                        package_count,
+                                        requester_idx,
+                                        requester_mask,
+                                        edges,
+                                        edge_idx + 1,
+                                        masks,
+                                        worklist,
+                                        worklist_len
+                                    )
+                            }
+                        },
+                        false -> RosterResult { status: ROSTER_ERR_UNKNOWN_PACKAGE, occurrence_count: 0 }
+                    }
+                },
+                false -> propagate_edges_for_requester(package_count, requester_idx, requester_mask, edges, edge_idx + 1, masks, worklist, worklist_len)
+            }
+        },
+        false -> RosterResult { status: ROSTER_OK, occurrence_count: worklist_len }
+    }
+}
+
+machine run_roster_worklist(
+    package_count: u64,
+    edges: @[DependencyEdge],
+    masks: @mutable [u8],
+    worklist: @mutable [u64],
+    worklist_len: u64,
+    rem: u64
+) -> u8
+    requires package_count <= masks.length, worklist_len <= worklist.length
+    terminates by rem
+{
+    transition worklist_len > 0 && rem > 0 {
+        true -> {
+            let next_len: u64 = worklist_len - 1;
+            let requester: u64 = worklist[next_len];
+            transition requester < package_count {
+                true -> {
+                    let req_mask: u8 = masks[requester];
+                    let step: RosterResult = propagate_edges_for_requester(package_count, requester, req_mask, edges, 0, masks, worklist, next_len);
+                    match step.status == ROSTER_OK {
+                        true -> run_roster_worklist(package_count, edges, masks, worklist, step.occurrence_count, rem - 1),
+                        false -> step.status
+                    }
+                },
+                false -> ROSTER_ERR_UNKNOWN_PACKAGE
+            }
+        },
+        false -> ROSTER_OK
+    }
+}
+
+machine validate_and_count_masks(
+    masks: @[u8],
+    package_count: u64,
+    idx: u64,
+    acc: u64
+) -> RosterResult
+    requires package_count <= masks.length, idx <= package_count, package_count <= 1000000, acc <= idx + idx
+    terminates by package_count - idx
+{
+    transition idx < package_count {
+        true -> {
+            let m: u8 = masks[idx];
+            match m == 0 {
+                true -> RosterResult { status: ROSTER_ERR_UNREACHABLE, occurrence_count: 0 },
+                false -> {
+                    let bits: u64 = mask_bit_count(m);
+                    validate_and_count_masks(masks, package_count, idx + 1, acc + bits)
+                }
+            }
+        },
+        false -> RosterResult { status: ROSTER_OK, occurrence_count: acc }
+    }
+}
+
+public machine derive_occurrence_roster(
+    package_count: u64,
+    root_idx: u64,
+    edges: @[DependencyEdge],
+    out_masks: @mutable [u8],
+    worklist: @mutable [u64]
+) -> RosterResult
+    requires package_count <= out_masks.length, package_count <= 1000000
+{
+    transition root_idx < package_count {
+        true -> {
+            let _z: u64 = zero_u8_prefix(out_masks, package_count, 0);
+            out_masks[root_idx] = PURPOSE_PRODUCT_BIT;
+            transition edges.length == 0 {
+                true -> validate_and_count_masks(out_masks, package_count, 0, 0),
+                false -> {
+                    transition worklist.length >= 1 {
+                        true -> {
+                            worklist[0] = root_idx;
+                            let fuel: u64 = package_count * 2 + 1;
+                            let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, fuel);
+                            match st == ROSTER_OK {
+                                true -> validate_and_count_masks(out_masks, package_count, 0, 0),
+                                false -> RosterResult { status: st, occurrence_count: 0 }
+                            }
+                        },
+                        false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }
+                    }
+                }
+            }
+        },
+        false -> RosterResult { status: ROSTER_ERR_UNKNOWN_PACKAGE, occurrence_count: 0 }
+    }
+}
+
+// =========================================================================
+// 2. Canonical policy budget & pass admission (`occurrences.rs`)
+// =========================================================================
+
+public machine reserve_policy_budget(
+    current: u64,
+    additional: u64
+) -> BudgetResult {
+    transition current <= MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES && additional <= MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES - current {
+        true -> BudgetResult { ok: true, total: current + additional },
+        false -> BudgetResult { ok: false, total: current }
+    }
+}
+
+machine find_build_purpose_pkg(
+    masks: @[u8],
+    package_count: u64,
+    idx: u64
+) -> AdmitResult
+    requires package_count <= masks.length, idx <= package_count
+    terminates by package_count - idx
+{
+    transition idx < package_count {
+        true -> {
+            match (masks[idx] & PURPOSE_BUILD_BIT) != 0 {
+                true -> AdmitResult {
+                        status: ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION,
+                        offending_pkg_idx: idx
+                    },
+                false -> find_build_purpose_pkg(masks, package_count, idx + 1)
+            }
+        },
+        false -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 }
+    }
+}
+
+public machine check_build_activation_admitted(
+    has_execution_profile: bool,
+    masks: @[u8],
+    package_count: u64
+) -> AdmitResult
+    requires package_count <= masks.length
+{
+    match has_execution_profile {
+        true -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 },
+        false -> find_build_purpose_pkg(masks, package_count, 0)
+    }
+}
+
+// =========================================================================
+// 3. Handoff custody & compiled occurrence invariants (`occurrences.rs`, `fresh.rs`)
+// =========================================================================
+
+public machine verify_dependency_handoff_custody(
+    c: HandoffCustodyCheck
+) -> bool {
+    let product_commit_ok: bool = match c.expected_purpose == PURPOSE_PRODUCT {
+        true -> c.bundle_source_commit == c.review_source_commit,
+        false -> true
+    };
+    c.resolution_matches && c.bundle_package_id == c.expected_package_id && c.bundle_purpose == c.expected_purpose && c.bundle_source_commit == c.review_handoff_commit
+        && product_commit_ok
+}
+
+public machine verify_compiled_occurrence_invariants(
+    c: CompiledOccurrenceCheck
+) -> bool {
+    let product_commit_ok: bool = match c.purpose == PURPOSE_PRODUCT {
+        true -> c.handoff_commit == c.source_commit,
+        false -> true
+    };
+    let exec_profile_ok: bool = c.bundle_exec_profile_present == c.expected_exec_profile_present && (!c.bundle_exec_profile_present || c.bundle_exec_profile == c.expected_exec_profile);
+    let obs_ok: bool = match c.has_selection_observation {
+        true -> c.has_observation_summary && c.selection_observation_digest == c.observation_summary_digest,
+        false -> true
+    };
+    c.subject_root_id == c.key_id && c.handoff_root_id == c.subject_root_id && product_commit_ok && c.bundle_pkg_id == c.subject_root_id && c.bundle_commit == c.handoff_commit
+        && c.bundle_target == c.expected_target && c.bundle_purpose == c.purpose && exec_profile_ok && obs_ok
+}
+
+// =========================================================================
+// 4. Prior pass reuse & service-audit convergence (`occurrences.rs`)
+// =========================================================================
+
+public machine decide_prior_occurrence_action(
+    f: PriorMatchFacts
+) -> u8 {
+    let prior_build_matches: bool = f.has_prior && f.same_position && f.same_purpose && f.same_build_snapshot && f.same_resolution && f.same_restricted_requests
+        && f.same_eval_usage && f.same_observation_summary && f.same_preparations && f.same_build_handoff;
+    match prior_build_matches {
+        true ->
+            match f.same_full_inputs {
+                true -> PRIOR_ACTION_CARRY_FORWARD,
+                false ->
+                    match f.same_source_inputs && f.has_retained_source {
+                        true ->
+                            match f.same_provider_inputs {
+                                true -> PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS,
+                                false -> PRIOR_ACTION_REUSE_SOURCE_ONLY
+                            },
+                        false -> PRIOR_ACTION_COMPILE_FRESH
+                    }
+            },
+        false -> PRIOR_ACTION_COMPILE_FRESH
+    }
+}
+
+machine all_audits_match_loop(
+    review_audit_hashes: @[u64],
+    root_audit_hash: u64,
+    idx: u64
+) -> bool
+    requires idx <= review_audit_hashes.length
+    terminates by review_audit_hashes.length - idx
+{
+    transition idx < review_audit_hashes.length {
+        true -> {
+            match review_audit_hashes[idx] == root_audit_hash {
+                true -> all_audits_match_loop(review_audit_hashes, root_audit_hash, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine service_audits_already_converged(
+    review_audit_hashes: @[u64],
+    root_audit_hash: u64
+) -> bool {
+    all_audits_match_loop(review_audit_hashes, root_audit_hash, 0)
+}

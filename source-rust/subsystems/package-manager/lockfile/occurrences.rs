@@ -84,25 +84,27 @@ impl PackageOccurrenceRoster {
         };
         let root = position(source.root().selected().key())?;
         purposes[root] = purpose_mask_bit(DependencyPurpose::Product);
-        let mut pending = Vec::new();
-        crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
-        pending.push(root);
-        while let Some(requester) = pending.pop() {
-            let start =
-                requests.partition_point(|request| request.requester() < packages[requester].key());
-            let end = start
-                + requests[start..]
-                    .partition_point(|request| request.requester() == packages[requester].key());
-            for request in &requests[start..end] {
-                let contribution = if request.purpose().is_product() {
-                    purposes[requester]
-                } else {
-                    purpose_mask_bit(DependencyPurpose::Build)
-                };
-                let selected = position(request.selected().key())?;
-                if purposes[selected] & contribution != contribution {
-                    purposes[selected] |= contribution;
-                    pending.push(selected);
+        if !requests.is_empty() {
+            let mut pending = Vec::new();
+            crate::reserve!(pending, packages.len(), PackageOccurrenceRosterError);
+            pending.push(root);
+            while let Some(requester) = pending.pop() {
+                let requester_key = packages[requester].key();
+                let start = requests.partition_point(|request| request.requester() < requester_key);
+                let end = start
+                    + requests[start..]
+                        .partition_point(|request| request.requester() == requester_key);
+                for request in &requests[start..end] {
+                    let contribution = if request.purpose().is_product() {
+                        purposes[requester]
+                    } else {
+                        purpose_mask_bit(DependencyPurpose::Build)
+                    };
+                    let selected = position(request.selected().key())?;
+                    if purposes[selected] & contribution != contribution {
+                        purposes[selected] |= contribution;
+                        pending.push(selected);
+                    }
                 }
             }
         }
