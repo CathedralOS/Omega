@@ -1,12 +1,15 @@
 // 1:1 Omega port of `dependencies/graph/subject/catalog.rs`:
+// - `project_catalog_dependencies`:
+//   - sorted binary-search coordinate deduplication, custody-disagreement rejection,
+//     limit enforcement, and canonical-order insertion without a trailing sort
 // - `validate_catalog_dependencies`:
 //   - empty-dependencies fast path (matching Rust backport)
 //   - flat provider / same target / Package root-role gate
 //   - aggregate package & dependency-request limit accounting
 //   - strict canonical coordinate `(observer, prep_ordinal, purpose, ordinal)` order
 //   - preparation successor consistency across same `(observer, prep_ordinal)`
-//   - Workspace observer Git-resolution pre-check + anchored member check
-//   - global immutable custody consistency across subject, catalog observers, and providers
+//   - Workspace observer Git-resolution pre-check + O(1) repeated-workspace anchoring fast path
+//   - O(N) sorted fast path + insertion-sort fallback + O(N) adjacent custody conflict check
 
 public const CAT_OK: u64 = 0u64;
 public const CAT_ERR_PROVIDER_SHAPE: u64 = 1u64;
@@ -17,6 +20,11 @@ public const CAT_ERR_PREP_SUCCESSOR: u64 = 5u64;
 public const CAT_ERR_UNANCHORED_GIT_ROOT: u64 = 6u64;
 public const CAT_ERR_LEDGER_DISAGREE: u64 = 7u64;
 public const CAT_ERR_CUSTODY_CONFLICT: u64 = 8u64;
+public const CAT_ERR_OBSERVATION_DISAGREES: u64 = 9u64;
+
+const COMPARE_LESS: u64 = 0u64;
+const COMPARE_EQUAL: u64 = 1u64;
+const COMPARE_GREATER: u64 = 2u64;
 
 public const OBS_WORKSPACE: u64 = 0u64;
 public const OBS_MEMBER: u64 = 1u64;
@@ -51,6 +59,25 @@ public data SourceCustodyEntry [copy] {
     resolution_id: u64;
     is_member_nav: bool;
     nav_id: u64;
+}
+
+public data ProjectedCatalogDependency [copy] {
+    observer_id: u64;
+    has_preparation: bool;
+    preparation_ordinal: u64;
+    purpose: u64;
+    ordinal: u64;
+    custody_digest: u64;
+}
+
+public data CatalogProjectionSummary [copy] {
+    status: u64;
+    projected_count: u64;
+}
+
+data CoordinateSearchResult [copy] {
+    found: bool;
+    slot_index: u64;
 }
 
 machine bool_to_u64(
@@ -123,28 +150,27 @@ machine has_anchored_member_loop(
     }
 }
 
-machine has_custody_conflict_inner(
+machine sources_sorted_by_key_id_loop(
     sources: @[SourceCustodyEntry; 32],
-    src_len: u64,
-    a: SourceCustodyEntry,
-    j: u64,
+    source_count: u64,
+    source_index: u64,
+    has_previous: bool,
+    previous_key_id: u64,
     fuel: u64
 ) -> bool
     terminates by fuel
 {
     transition (fuel == 0u64) {
-        true -> false,
+        true -> true,
         false -> {
-            transition (j < src_len && j < 32u64) {
-                false -> false,
+            transition (source_index < source_count && source_index < 32u64) {
+                false -> true,
                 true -> {
-                    let b: SourceCustodyEntry = sources[j];
-                    let conflicts: bool = a.key_id == b.key_id && (a.lineage != b.lineage || a.resolution_id != b.resolution_id || a.is_member_nav != b.is_member_nav
-                        || a.nav_id != b.nav_id);
-                    transition (conflicts) {
-                        true -> true,
+                    let current_key_id: u64 = sources[source_index].key_id;
+                    transition (has_previous && current_key_id < previous_key_id) {
+                        true -> false,
                         false -> {
-                            has_custody_conflict_inner(sources, src_len, a, j + 1u64, fuel - 1u64)
+                            sources_sorted_by_key_id_loop(sources, source_count, source_index + 1u64, true, current_key_id, fuel - 1u64)
                         }
                     }
                 }
@@ -153,10 +179,12 @@ machine has_custody_conflict_inner(
     }
 }
 
-machine has_custody_conflict_outer(
+machine has_adjacent_custody_conflict_loop(
     sources: @[SourceCustodyEntry; 32],
-    src_len: u64,
-    i: u64,
+    source_count: u64,
+    source_index: u64,
+    has_previous: bool,
+    previous_entry: SourceCustodyEntry,
     fuel: u64
 ) -> bool
     terminates by fuel
@@ -164,17 +192,133 @@ machine has_custody_conflict_outer(
     transition (fuel == 0u64) {
         true -> false,
         false -> {
-            transition (i < src_len && i < 32u64) {
+            transition (source_index < source_count && source_index < 32u64) {
                 false -> false,
                 true -> {
-                    transition (has_custody_conflict_inner(sources, src_len, sources[i], i + 1u64, 33u64)) {
+                    let current_entry: SourceCustodyEntry = sources[source_index];
+                    let conflicts: bool = has_previous && previous_entry.key_id == current_entry.key_id && (previous_entry.lineage != current_entry.lineage
+                        || previous_entry.resolution_id != current_entry.resolution_id || previous_entry.is_member_nav != current_entry.is_member_nav
+                        || previous_entry.nav_id != current_entry.nav_id);
+                    transition (conflicts) {
                         true -> true,
                         false -> {
-                            has_custody_conflict_outer(sources, src_len, i + 1u64, fuel - 1u64)
+                            has_adjacent_custody_conflict_loop(sources, source_count, source_index + 1u64, true, current_entry, fuel - 1u64)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine insert_sorted_source_shift_loop(
+    sorted_sources: @mutable [SourceCustodyEntry; 32],
+    entry: SourceCustodyEntry,
+    slot_index: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition (fuel == 0u64 || slot_index >= 32u64) {
+        true -> {
+        },
+        false -> {
+            transition (slot_index == 0u64) {
+                true -> {
+                    sorted_sources[0u64] = entry;
+                },
+                false -> {
+                    let predecessor: SourceCustodyEntry = sorted_sources[slot_index - 1u64];
+                    transition (entry.key_id < predecessor.key_id) {
+                        true -> {
+                            sorted_sources[slot_index] = predecessor;
+                            insert_sorted_source_shift_loop(sorted_sources, entry, slot_index - 1u64, fuel - 1u64)
+                        },
+                        false -> {
+                            sorted_sources[slot_index] = entry;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_sorted_sources_loop(
+    sources: @[SourceCustodyEntry; 32],
+    source_count: u64,
+    source_index: u64,
+    sorted_sources: @mutable [SourceCustodyEntry; 32],
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+        },
+        false -> {
+            transition (source_index < source_count && source_index < 32u64) {
+                false -> {
+                },
+                true -> {
+                    insert_sorted_source_shift_loop(sorted_sources, sources[source_index], source_index, 33u64);
+                    build_sorted_sources_loop(sources, source_count, source_index + 1u64, sorted_sources, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_custody_conflict(
+    sources: @[SourceCustodyEntry; 32],
+    source_count: u64
+) -> bool {
+    let empty_entry: SourceCustodyEntry = SourceCustodyEntry {
+        key_id: 0u64,
+        lineage: 0u64,
+        resolution_id: 0u64,
+        is_member_nav: false,
+        nav_id: 0u64
+    };
+    transition (sources_sorted_by_key_id_loop(sources, source_count, 0u64, false, 0u64, 33u64)) {
+        true -> has_adjacent_custody_conflict_loop(sources, source_count, 0u64, false, empty_entry, 33u64),
+        false -> {
+            mutable sorted_sources: [SourceCustodyEntry; 32] = [
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry,
+                empty_entry
+            ];
+            build_sorted_sources_loop(sources, source_count, 0u64, @mutable sorted_sources, 33u64);
+            has_adjacent_custody_conflict_loop(@sorted_sources, source_count, 0u64, false, empty_entry, 33u64)
         }
     }
 }
@@ -190,6 +334,9 @@ machine validate_deps_loop(
     idx: u64,
     acc_pkgs: u64,
     acc_reqs: u64,
+    has_previous_anchored_workspace: bool,
+    previous_anchored_lineage: u64,
+    previous_anchored_resolution_id: u64,
     fuel: u64
 ) -> u64
     terminates by fuel
@@ -225,23 +372,55 @@ machine validate_deps_loop(
                                                             transition (order_err != CAT_OK) {
                                                                 true -> order_err,
                                                                 false -> {
-                                                                    let obs_err: u64 = check_observer_and_ledger(d, sources, src_len);
+                                                                    let obs_err: u64 = check_observer_and_ledger(
+                                                                        d,
+                                                                        sources,
+                                                                        src_len,
+                                                                        has_previous_anchored_workspace,
+                                                                        previous_anchored_lineage,
+                                                                        previous_anchored_resolution_id
+                                                                    );
                                                                     transition (obs_err != CAT_OK) {
                                                                         true -> obs_err,
                                                                         false -> {
-                                                                            validate_deps_loop(
-                                                                                deps,
-                                                                                dep_len,
-                                                                                sources,
-                                                                                src_len,
-                                                                                subject_target,
-                                                                                max_pkgs,
-                                                                                max_reqs,
-                                                                                idx + 1u64,
-                                                                                next_pkgs,
-                                                                                next_reqs,
-                                                                                fuel - 1u64
-                                                                            )
+                                                                            transition (d.observer_kind == OBS_WORKSPACE) {
+                                                                                true -> {
+                                                                                    validate_deps_loop(
+                                                                                        deps,
+                                                                                        dep_len,
+                                                                                        sources,
+                                                                                        src_len,
+                                                                                        subject_target,
+                                                                                        max_pkgs,
+                                                                                        max_reqs,
+                                                                                        idx + 1u64,
+                                                                                        next_pkgs,
+                                                                                        next_reqs,
+                                                                                        true,
+                                                                                        d.observer_lineage,
+                                                                                        d.observer_resolution_id,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> {
+                                                                                    validate_deps_loop(
+                                                                                        deps,
+                                                                                        dep_len,
+                                                                                        sources,
+                                                                                        src_len,
+                                                                                        subject_target,
+                                                                                        max_pkgs,
+                                                                                        max_reqs,
+                                                                                        idx + 1u64,
+                                                                                        next_pkgs,
+                                                                                        next_reqs,
+                                                                                        has_previous_anchored_workspace,
+                                                                                        previous_anchored_lineage,
+                                                                                        previous_anchored_resolution_id,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -289,7 +468,10 @@ machine check_prev_dep(
 machine check_observer_and_ledger(
     d: CatalogDepRow,
     sources: @[SourceCustodyEntry; 32],
-    src_len: u64
+    src_len: u64,
+    has_previous_anchored_workspace: bool,
+    previous_anchored_lineage: u64,
+    previous_anchored_resolution_id: u64
 ) -> u64 {
     transition (d.observer_kind == OBS_WORKSPACE) {
         true -> {
@@ -297,9 +479,15 @@ machine check_observer_and_ledger(
             transition (!d.observer_resolution_is_git) {
                 true -> CAT_ERR_UNANCHORED_GIT_ROOT,
                 false -> {
-                    transition (has_anchored_member_loop(sources, src_len, d.observer_lineage, d.observer_resolution_id, 0u64, 33u64)) {
+                    let matches_previous: bool = has_previous_anchored_workspace && previous_anchored_lineage == d.observer_lineage && previous_anchored_resolution_id == d.observer_resolution_id;
+                    transition (matches_previous) {
                         true -> CAT_OK,
-                        false -> CAT_ERR_UNANCHORED_GIT_ROOT
+                        false -> {
+                            transition (has_anchored_member_loop(sources, src_len, d.observer_lineage, d.observer_resolution_id, 0u64, 33u64)) {
+                                true -> CAT_OK,
+                                false -> CAT_ERR_UNANCHORED_GIT_ROOT
+                            }
+                        }
                     }
                 }
             }
@@ -329,11 +517,26 @@ public machine validate_catalog_dependencies(
     transition (dep_len == 0u64) {
         true -> CAT_OK,
         false -> {
-            let err: u64 = validate_deps_loop(deps, dep_len, sources, src_len, subject_target, max_pkgs, max_reqs, 0u64, subject_pkgs, subject_reqs, 17u64);
+            let err: u64 = validate_deps_loop(
+                deps,
+                dep_len,
+                sources,
+                src_len,
+                subject_target,
+                max_pkgs,
+                max_reqs,
+                0u64,
+                subject_pkgs,
+                subject_reqs,
+                false,
+                0u64,
+                0u64,
+                17u64
+            );
             transition (err != CAT_OK) {
                 true -> err,
                 false -> {
-                    transition (has_custody_conflict_outer(sources, src_len, 0u64, 33u64)) {
+                    transition (has_custody_conflict(sources, src_len)) {
                         true -> CAT_ERR_CUSTODY_CONFLICT,
                         false -> CAT_OK
                     }
@@ -341,4 +544,181 @@ public machine validate_catalog_dependencies(
             }
         }
     }
+}
+
+machine compare_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    transition (left_value < right_value) {
+        true -> COMPARE_LESS,
+        false -> {
+            transition (left_value > right_value) {
+                true -> COMPARE_GREATER,
+                false -> COMPARE_EQUAL
+            }
+        }
+    }
+}
+
+machine compare_projected_coordinate(
+    left_dependency: ProjectedCatalogDependency,
+    right_dependency: ProjectedCatalogDependency
+) -> u64 {
+    let observer_order: u64 = compare_u64(left_dependency.observer_id, right_dependency.observer_id);
+    transition (observer_order != COMPARE_EQUAL) {
+        true -> observer_order,
+        false -> {
+            let preparation_tag_order: u64 = compare_u64(bool_to_u64(left_dependency.has_preparation), bool_to_u64(right_dependency.has_preparation));
+            transition (preparation_tag_order != COMPARE_EQUAL) {
+                true -> preparation_tag_order,
+                false -> {
+                    transition (left_dependency.has_preparation) {
+                        true -> {
+                            let preparation_order: u64 = compare_u64(left_dependency.preparation_ordinal, right_dependency.preparation_ordinal);
+                            transition (preparation_order != COMPARE_EQUAL) {
+                                true -> preparation_order,
+                                false -> {
+                                    let purpose_order: u64 = compare_u64(left_dependency.purpose, right_dependency.purpose);
+                                    transition (purpose_order != COMPARE_EQUAL) {
+                                        true -> purpose_order,
+                                        false -> compare_u64(left_dependency.ordinal, right_dependency.ordinal)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let purpose_order: u64 = compare_u64(left_dependency.purpose, right_dependency.purpose);
+                            transition (purpose_order != COMPARE_EQUAL) {
+                                true -> purpose_order,
+                                false -> compare_u64(left_dependency.ordinal, right_dependency.ordinal)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_projected_coordinate_loop(
+    projected: @[ProjectedCatalogDependency; 16],
+    target: ProjectedCatalogDependency,
+    low_index: u64,
+    high_index: u64,
+    fuel: u64
+) -> CoordinateSearchResult
+    terminates by fuel
+{
+    transition (fuel == 0u64 || low_index >= high_index) {
+        true -> CoordinateSearchResult { found: false, slot_index: low_index },
+        false -> {
+            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+            transition (middle_index >= 16u64) {
+                true -> CoordinateSearchResult { found: false, slot_index: low_index },
+                false -> {
+                    let ordering: u64 = compare_projected_coordinate(projected[middle_index], target);
+                    transition (ordering == COMPARE_EQUAL) {
+                        true -> CoordinateSearchResult { found: true, slot_index: middle_index },
+                        false -> {
+                            transition (ordering == COMPARE_LESS) {
+                                true -> binary_search_projected_coordinate_loop(projected, target, middle_index + 1u64, high_index, fuel - 1u64),
+                                false -> binary_search_projected_coordinate_loop(projected, target, low_index, middle_index, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_projected_right_loop(
+    projected: @mutable [ProjectedCatalogDependency; 16],
+    insert_index: u64,
+    cursor_index: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition (fuel == 0u64 || cursor_index <= insert_index || cursor_index >= 16u64) {
+        true -> {
+        },
+        false -> {
+            projected[cursor_index] = projected[cursor_index - 1u64];
+            shift_projected_right_loop(projected, insert_index, cursor_index - 1u64, fuel - 1u64)
+        }
+    }
+}
+
+machine project_catalog_dependencies_loop(
+    observations: @[ProjectedCatalogDependency; 16],
+    observation_count: u64,
+    observation_index: u64,
+    maximum_dependency_requests: u64,
+    projected: @mutable [ProjectedCatalogDependency; 16],
+    projected_count: u64,
+    fuel: u64
+) -> CatalogProjectionSummary
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
+        false -> {
+            transition (observation_index < observation_count && observation_index < 16u64) {
+                false -> CatalogProjectionSummary { status: CAT_OK, projected_count: projected_count },
+                true -> {
+                    let candidate: ProjectedCatalogDependency = observations[observation_index];
+                    let search: CoordinateSearchResult = binary_search_projected_coordinate_loop(projected, candidate, 0u64, projected_count, 17u64);
+                    transition (search.found) {
+                        true -> {
+                            transition (search.slot_index < 16u64 && projected[search.slot_index].custody_digest == candidate.custody_digest) {
+                                true ->
+                                    project_catalog_dependencies_loop(
+                                        observations,
+                                        observation_count,
+                                        observation_index + 1u64,
+                                        maximum_dependency_requests,
+                                        projected,
+                                        projected_count,
+                                        fuel - 1u64
+                                    ),
+                                false -> CatalogProjectionSummary {
+                                        status: CAT_ERR_OBSERVATION_DISAGREES,
+                                        projected_count: projected_count
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
+                                true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
+                                false -> {
+                                    shift_projected_right_loop(projected, search.slot_index, projected_count, 17u64);
+                                    projected[search.slot_index] = candidate;
+                                    project_catalog_dependencies_loop(
+                                        observations,
+                                        observation_count,
+                                        observation_index + 1u64,
+                                        maximum_dependency_requests,
+                                        projected,
+                                        projected_count + 1u64,
+                                        fuel - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine project_catalog_dependencies(
+    observations: @[ProjectedCatalogDependency; 16],
+    observation_count: u64,
+    maximum_dependency_requests: u64,
+    projected: @mutable [ProjectedCatalogDependency; 16]
+) -> CatalogProjectionSummary {
+    project_catalog_dependencies_loop(observations, observation_count, 0u64, maximum_dependency_requests, projected, 0u64, 17u64)
 }
