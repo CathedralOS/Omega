@@ -7,7 +7,7 @@
 
 use super::BuildStagedOutputTree;
 use crate::build_output::materialization::{retained_native_path, validate_retained_tree};
-use crate::build_output::portable_paths::{canonical_symlink_target, reserve_path_bytes};
+use crate::build_output::portable_paths::{reserve_path_bytes, validate_canonical_symlink_target};
 use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES, RetainedStagedOutputEntry,
     RetainedStagedOutputEntryKind, commitment_for_retained_entries, diagnostics,
@@ -269,22 +269,12 @@ pub(crate) fn from_entries(
                 )
             }
             OutputTreeEntry::SymbolicLink { target, .. } => {
-                let target_spelling = std::str::from_utf8(target).map_err(|_| {
-                    diagnostics(format!(
-                        "build output symlink `{}` has a non-UTF-8 target",
-                        String::from_utf8_lossy(relative_path),
-                    ))
-                })?;
-                let canonical_target = canonical_symlink_target(
-                    std::path::Path::new(target_spelling),
-                    relative_path,
-                    &relative_native,
-                )?;
-                total_path_bytes = reserve_path_bytes(total_path_bytes, canonical_target.len())?;
+                validate_canonical_symlink_target(target, relative_path, &relative_native)?;
+                total_path_bytes = reserve_path_bytes(total_path_bytes, target.len())?;
                 (
                     NamespaceEntryKind::SymbolicLink,
                     RetainedStagedOutputEntryKind::Symlink {
-                        target: canonical_target,
+                        target: target.to_vec(),
                     },
                 )
             }

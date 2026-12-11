@@ -41,25 +41,27 @@ pub(crate) fn canonical_relative_path(
     Ok(output)
 }
 
-pub(crate) fn canonical_symlink_target(
-    target: &Path,
+pub(crate) fn validate_canonical_symlink_target(
+    bytes: &[u8],
     link_relative_path: &[u8],
     diagnostic_path: &Path,
-) -> Result<Vec<u8>, Vec<Diagnostic>> {
-    let target = target.to_str().ok_or_else(|| {
-        diagnostics(format!(
+) -> Result<(), Vec<Diagnostic>> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(diagnostics(format!(
             "build staged-output symlink `{}` has a non-UTF-8 target",
             diagnostic_path.display()
-        ))
-    })?;
-    let bytes = target.as_bytes();
+        )));
+    }
     if bytes.is_empty() || bytes.starts_with(b"/") || bytes.contains(&b'\\') || bytes.contains(&0) {
         return Err(diagnostics(format!(
             "build staged-output symlink `{}` must have a nonempty relative slash-separated target",
             diagnostic_path.display()
         )));
     }
-    let mut resolved_depth = link_relative_path.split(|byte| *byte == b'/').count() - 1;
+    let mut resolved_depth = link_relative_path
+        .iter()
+        .filter(|&&byte| byte == b'/')
+        .count();
     for component in bytes.split(|byte| *byte == b'/') {
         if component.is_empty() || component == b"." {
             return Err(diagnostics(format!(
@@ -80,7 +82,7 @@ pub(crate) fn canonical_symlink_target(
             resolved_depth += 1;
         }
     }
-    Ok(bytes.to_vec())
+    Ok(())
 }
 
 pub(crate) fn validate_portable_component(

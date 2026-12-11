@@ -58,10 +58,16 @@ public data LookupResult [copy] {
     index: u64;
 }
 
+data EntryHashStep [copy] {
+    ok: bool;
+    status: u8;
+    path_bytes: u64;
+    distinct_count: u64;
+    file_bytes: u64;
+}
+
 public machine zero_commitment(
-) -> BuildStagedOutputTreeCommitment
-    terminates?
-{
+) -> BuildStagedOutputTreeCommitment {
     BuildStagedOutputTreeCommitment {
         digest: [
             0u8,
@@ -103,9 +109,7 @@ public machine zero_commitment(
 }
 
 public machine commitment_domain(
-) -> [u8; 31]
-    terminates?
-{
+) -> [u8; 31] {
     [
         79u8,
         77u8,
@@ -145,28 +149,26 @@ public machine commitment_domain(
 public machine cmp_bytes(
     a: @[u8],
     b: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8],
         y: @[u8],
-        i: u64
+        byte_index: u64
     ) -> i8
-        requires i <= x.length
-        requires i <= y.length
-        terminates?
+        requires byte_index <= x.length
+        requires byte_index <= y.length
+        terminates by x.length - byte_index
     {
-        transition i < x.length && i < y.length {
+        transition byte_index < x.length && byte_index < y.length {
             true ->
-                match x[i] < y[i] {
+                match x[byte_index] < y[byte_index] {
                     true -> -1i8,
                     _ ->
-                        match x[i] > y[i] {
+                        match x[byte_index] > y[byte_index] {
                             true -> 1i8,
-                            _ -> scan(x, y, i + 1)
+                            _ -> scan(x, y, byte_index + 1)
                         }
                 },
             _ ->
@@ -185,23 +187,21 @@ public machine cmp_bytes(
 machine digest_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32
-        terminates?
+        requires byte_index <= 32
+        terminates by 32u64 - byte_index
     {
-        transition i < 32 {
+        transition byte_index < 32 {
             true ->
-                match x[i] == y[i] {
-                    true -> scan(x, y, i + 1),
+                match x[byte_index] == y[byte_index] {
+                    true -> scan(x, y, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -211,27 +211,25 @@ machine digest_eq(
 
 machine rfind_slash(
     s: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(s, 0, s.length)
 
     machine scan(
         bytes: @[u8],
-        i: u64,
+        byte_index: u64,
         last: u64
     ) -> u64
-        requires i <= bytes.length
+        requires byte_index <= bytes.length
         requires last <= bytes.length
-        terminates?
+        terminates by bytes.length - byte_index
     {
-        transition i < bytes.length {
+        transition byte_index < bytes.length {
             true -> {
-                let next_last: u64 = match bytes[i] == 47u8 {
-                    true -> i,
+                let next_last: u64 = match bytes[byte_index] == 47u8 {
+                    true -> byte_index,
                     _ -> last
                 };
-                scan(bytes, i + 1, next_last)
+                scan(bytes, byte_index + 1, next_last)
             },
             _ -> last
         }
@@ -243,9 +241,7 @@ public machine lookup_entry(
     entries: @[TreeEntryRef],
     paths: @[u8],
     relative_path: @[u8]
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     bsearch(entries, paths, relative_path, 0, entries.length)
 
     machine bsearch(
@@ -257,11 +253,11 @@ public machine lookup_entry(
     ) -> LookupResult
         requires lo <= hi
         requires hi <= es.length
-        terminates?
+        terminates by hi - lo
     {
         transition lo < hi {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let mid: u64 = lo + ((hi - lo) / 2u64);
                 let e: TreeEntryRef = es[mid];
                 match e.path_start <= ps.length && e.path_len <= ps.length - e.path_start && e.path_start <= U64_MAX - e.path_len {
                     true -> {
@@ -270,8 +266,19 @@ public machine lookup_entry(
                             true -> LookupResult { found: true, index: mid },
                             _ ->
                                 match cmp < 0i8 {
-                                    true -> bsearch(es, ps, target, mid + 1, hi),
-                                    _ -> bsearch(es, ps, target, lo, mid)
+                                    true -> {
+                                        let next_lo: u64 = mid + 1;
+                                        transition hi - next_lo < hi - lo {
+                                            true -> bsearch(es, ps, target, next_lo, hi),
+                                            _ -> LookupResult { found: false, index: lo }
+                                        }
+                                    },
+                                    _ -> {
+                                        transition mid - lo < hi - lo {
+                                            true -> bsearch(es, ps, target, lo, mid),
+                                            _ -> LookupResult { found: false, index: lo }
+                                        }
+                                    }
                                 }
                         }
                     },
@@ -292,7 +299,6 @@ machine distinct_contains(
 ) -> bool
     requires count <= digests.length
     requires count <= lens.length
-    terminates?
 {
     scan(digests, lens, count, digest, length, 0)
 
@@ -302,18 +308,18 @@ machine distinct_contains(
         n: u64,
         d: @[u8; 32],
         len: u64,
-        i: u64
+        entry_index: u64
     ) -> bool
         requires n <= ds.length
         requires n <= ls.length
-        requires i <= n
-        terminates?
+        requires entry_index <= n
+        terminates by n - entry_index
     {
-        transition i < n {
+        transition entry_index < n {
             true ->
-                match ls[i] == len && digest_eq(@ds[i], d) {
+                match ls[entry_index] == len && digest_eq(@ds[entry_index], d) {
                     true -> true,
-                    _ -> scan(ds, ls, n, d, len, i + 1)
+                    _ -> scan(ds, ls, n, d, len, entry_index + 1)
                 },
             _ -> false
         }
@@ -322,10 +328,23 @@ machine distinct_contains(
 
 machine fail_commitment(
     status: u8
-) -> CommitmentResult
-    terminates?
-{
+) -> CommitmentResult {
     CommitmentResult { ok: false, status: status, commitment: zero_commitment() }
+}
+
+machine fail_hash_step(
+    status: u8,
+    distinct_count: u64
+) -> EntryHashStep
+    ensures result.distinct_count <= distinct_count
+{
+    EntryHashStep {
+        ok: false,
+        status: status,
+        path_bytes: 0,
+        distinct_count: distinct_count,
+        file_bytes: 0
+    }
 }
 
 // Validates retained tree invariants (entry ceiling, strict canonical path order,
@@ -338,9 +357,7 @@ public machine checked_retained_commitment(
     payloads: @[u8],
     scratch_digests: @mutable [[u8; 32]],
     scratch_lens: @mutable [u64]
-) -> CommitmentResult
-    terminates?
-{
+) -> CommitmentResult {
     match entries.length > MAX_STAGED_OUTPUT_ENTRIES {
         true -> fail_commitment(TREE_TOO_MANY_ENTRIES),
         _ ->
@@ -365,26 +382,26 @@ public machine checked_retained_commitment(
         enc: @mutable |de|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        i: u64,
+        entry_index: u64,
         total_path_bytes: u64,
         distinct_count: u64,
         file_bytes: u64
     ) -> CommitmentResult
-        requires i <= es.length
+        requires entry_index <= es.length
         requires es.length <= s_digests.length
         requires es.length <= s_lens.length
-        requires distinct_count <= i
-        terminates?
+        requires distinct_count <= entry_index
+        terminates by es.length - entry_index
     {
-        transition i < es.length {
+        transition entry_index < es.length {
             true -> {
-                let e: TreeEntryRef = es[i];
+                let e: TreeEntryRef = es[entry_index];
                 match e.path_start <= ps.length && e.path_len <= ps.length - e.path_start && e.path_start <= U64_MAX - e.path_len {
                     true -> {
                         let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
-                        let ordered: bool = match i > 0 {
+                        let ordered: bool = match entry_index > 0 {
                             true -> {
-                                let prev: TreeEntryRef = es[i - 1];
+                                let prev: TreeEntryRef = es[entry_index - 1];
                                 match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
                                     true -> cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], path) < 0i8,
                                     _ -> false
@@ -398,7 +415,41 @@ public machine checked_retained_commitment(
                                     true -> {
                                         let pb1: |pp|::ReservePathResult = |pp|::reserve_path_bytes(total_path_bytes, path.length);
                                         match pb1.ok {
-                                            true -> check_parent(es, ps, pl, enc, s_digests, s_lens, i, e, pb1.total, distinct_count, file_bytes),
+                                            true ->
+                                                match parent_is_directory(es, ps, entry_index, path) {
+                                                    true -> {
+                                                        let hashed: EntryHashStep = hash_one_entry(
+                                                            ps,
+                                                            pl,
+                                                            enc,
+                                                            s_digests,
+                                                            s_lens,
+                                                            entry_index,
+                                                            es.length,
+                                                            e,
+                                                            pb1.total,
+                                                            distinct_count,
+                                                            file_bytes
+                                                        );
+                                                        match hashed.ok {
+                                                            true ->
+                                                                step(
+                                                                    es,
+                                                                    ps,
+                                                                    pl,
+                                                                    enc,
+                                                                    s_digests,
+                                                                    s_lens,
+                                                                    entry_index + 1,
+                                                                    hashed.path_bytes,
+                                                                    hashed.distinct_count,
+                                                                    hashed.file_bytes
+                                                                ),
+                                                            _ -> fail_commitment(hashed.status)
+                                                        }
+                                                    },
+                                                    _ -> fail_commitment(TREE_MISSING_DIRECTORY_PARENT)
+                                                },
                                             _ -> fail_commitment(TREE_PATH_CEILING_EXCEEDED)
                                         }
                                     },
@@ -423,67 +474,48 @@ public machine checked_retained_commitment(
         }
     }
 
-    machine check_parent(
+    machine parent_is_directory(
         es: @[TreeEntryRef],
         ps: @[u8],
-        pl: @[u8],
-        enc: @mutable |de|::DomainDigestEncoder,
-        s_digests: @mutable [[u8; 32]],
-        s_lens: @mutable [u64],
-        i: u64,
-        e: TreeEntryRef,
-        path_bytes: u64,
-        distinct_count: u64,
-        file_bytes: u64
-    ) -> CommitmentResult
-        requires i < es.length
-        requires es.length <= s_digests.length
-        requires es.length <= s_lens.length
-        requires distinct_count <= i
-        requires e.path_start <= ps.length
-        requires e.path_len <= ps.length - e.path_start
-        requires e.path_start <= U64_MAX - e.path_len
-        terminates?
+        entry_index: u64,
+        path: @[u8]
+    ) -> bool
+        requires entry_index < es.length
     {
-        let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
         let sep: u64 = rfind_slash(path);
-        let parent_ok: bool = match sep < path.length {
+        match sep < path.length {
             true -> {
-                let res: LookupResult = lookup_entry(@es[0..i], ps, @path[0..sep]);
-                match res.found && res.index < i {
+                let res: LookupResult = lookup_entry(@es[0..entry_index], ps, @path[0..sep]);
+                match res.found && res.index < entry_index {
                     true -> es[res.index].kind == ENTRY_DIRECTORY,
                     _ -> false
                 }
             },
             _ -> true
-        };
-        match parent_ok {
-            true -> hash_entry(es, ps, pl, enc, s_digests, s_lens, i, e, path_bytes, distinct_count, file_bytes),
-            _ -> fail_commitment(TREE_MISSING_DIRECTORY_PARENT)
         }
     }
 
-    machine hash_entry(
-        es: @[TreeEntryRef],
+    machine hash_one_entry(
         ps: @[u8],
         pl: @[u8],
         enc: @mutable |de|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        i: u64,
+        entry_index: u64,
+        entry_count: u64,
         e: TreeEntryRef,
         path_bytes: u64,
         distinct_count: u64,
         file_bytes: u64
-    ) -> CommitmentResult
-        requires i < es.length
-        requires es.length <= s_digests.length
-        requires es.length <= s_lens.length
-        requires distinct_count <= i
+    ) -> EntryHashStep
+        requires entry_index < entry_count
+        requires entry_count <= s_digests.length
+        requires entry_count <= s_lens.length
+        requires distinct_count <= entry_index
         requires e.path_start <= ps.length
         requires e.path_len <= ps.length - e.path_start
         requires e.path_start <= U64_MAX - e.path_len
-        terminates?
+        ensures result.distinct_count <= entry_index + 1
     {
         let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
         |de|::dde_bytes(enc, path);
@@ -491,7 +523,13 @@ public machine checked_retained_commitment(
             0u8 -> {
                 |de|::dde_byte(enc, 0u8);
                 |de|::dde_u32(enc, DIRECTORY_MODE);
-                step(es, ps, pl, enc, s_digests, s_lens, i + 1, path_bytes, distinct_count, file_bytes)
+                EntryHashStep {
+                    ok: true,
+                    status: TREE_OK,
+                    path_bytes: path_bytes,
+                    distinct_count: distinct_count,
+                    file_bytes: file_bytes
+                }
             },
             1u8 ->
                 match e.payload_start <= pl.length && e.payload_len <= pl.length - e.payload_start && e.payload_start <= U64_MAX - e.payload_len {
@@ -510,21 +548,34 @@ public machine checked_retained_commitment(
                                 |de|::dde_u64(enc, e.payload_len);
                                 |de|::dde_raw(enc, @content_digest[..]);
                                 match seen {
-                                    true -> step(es, ps, pl, enc, s_digests, s_lens, i + 1, path_bytes, distinct_count, file_bytes),
+                                    true ->
+                                        EntryHashStep {
+                                            ok: true,
+                                            status: TREE_OK,
+                                            path_bytes: path_bytes,
+                                            distinct_count: distinct_count,
+                                            file_bytes: file_bytes
+                                        },
                                     _ ->
                                         match file_bytes <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES && e.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES - file_bytes {
                                             true -> {
                                                 s_digests[distinct_count] = content_digest;
                                                 s_lens[distinct_count] = e.payload_len;
-                                                step(es, ps, pl, enc, s_digests, s_lens, i + 1, path_bytes, distinct_count + 1, file_bytes + e.payload_len)
+                                                EntryHashStep {
+                                                    ok: true,
+                                                    status: TREE_OK,
+                                                    path_bytes: path_bytes,
+                                                    distinct_count: distinct_count + 1,
+                                                    file_bytes: file_bytes + e.payload_len
+                                                }
                                             },
-                                            _ -> fail_commitment(TREE_FILE_CEILING_EXCEEDED)
+                                            _ -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
                                         }
                                 }
                             },
-                            _ -> fail_commitment(TREE_FILE_CEILING_EXCEEDED)
+                            _ -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
                         },
-                    _ -> fail_commitment(TREE_INVALID_ENTRY_RANGE)
+                    _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
             2u8 ->
                 match e.payload_start <= pl.length && e.payload_len <= pl.length - e.payload_start && e.payload_start <= U64_MAX - e.payload_len {
@@ -538,17 +589,23 @@ public machine checked_retained_commitment(
                                         |de|::dde_byte(enc, 2u8);
                                         |de|::dde_u32(enc, SYMLINK_MODE);
                                         |de|::dde_bytes(enc, target);
-                                        step(es, ps, pl, enc, s_digests, s_lens, i + 1, pb2.total, distinct_count, file_bytes)
+                                        EntryHashStep {
+                                            ok: true,
+                                            status: TREE_OK,
+                                            path_bytes: pb2.total,
+                                            distinct_count: distinct_count,
+                                            file_bytes: file_bytes
+                                        }
                                     },
-                                    _ -> fail_commitment(TREE_PATH_CEILING_EXCEEDED)
+                                    _ -> fail_hash_step(TREE_PATH_CEILING_EXCEEDED, distinct_count)
                                 }
                             },
-                            _ -> fail_commitment(TREE_INVALID_SYMLINK)
+                            _ -> fail_hash_step(TREE_INVALID_SYMLINK, distinct_count)
                         }
                     },
-                    _ -> fail_commitment(TREE_INVALID_ENTRY_RANGE)
+                    _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
-            _ -> fail_commitment(TREE_INVALID_ENTRY_RANGE)
+            _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
         }
     }
 }

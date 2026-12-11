@@ -61,9 +61,7 @@ public data SnapshotListResult [copy] {
 public machine snapshot_path_is_canonical(
     path: @[u8],
     allow_empty: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition path.length == 0u64 {
         true -> allow_empty,
         _ -> |pp|::validate_canonical_relative_path(path) == |pp|::PATH_OK
@@ -89,9 +87,7 @@ public machine captured_source_lookup(
     entries: @[|sot|::TreeEntryRef],
     paths: @[u8],
     path: @[u8]
-) -> SnapshotLookupResult
-    terminates?
-{
+) -> SnapshotLookupResult {
     transition !snapshot_path_is_canonical(path, true) {
         true -> empty_lookup(SNAP_ERR_INVALID_PATH),
         _ -> {
@@ -138,22 +134,22 @@ public machine captured_source_lookup(
         ents: @[|sot|::TreeEntryRef],
         pbuf: @[u8],
         q: @[u8],
-        i: u64
+        byte_index: u64
     ) -> u8
-        requires i <= q.length
-        terminates?
+        requires byte_index <= q.length
+        terminates by q.length - byte_index
     {
-        transition i < q.length {
+        transition byte_index < q.length {
             true -> {
-                transition q[i] == 47u8 {
+                transition q[byte_index] == 47u8 {
                     true -> {
-                        let prefix: @[u8] = q[0u64..i];
+                        let prefix: @[u8] = q[0u64..byte_index];
                         let lk: |sot|::LookupResult = |sot|::lookup_entry(ents, pbuf, prefix);
                         transition lk.found && lk.index < ents.length {
                             true -> {
                                 let kind: u8 = ents[lk.index].kind;
                                 transition kind == |sot|::ENTRY_DIRECTORY {
-                                    true -> check_parents(ents, pbuf, q, i + 1u64),
+                                    true -> check_parents(ents, pbuf, q, byte_index + 1u64),
                                     _ -> {
                                         transition kind == |sot|::ENTRY_SYMLINK {
                                             true -> SNAP_ERR_SYMLINK_TRAVERSAL,
@@ -165,7 +161,7 @@ public machine captured_source_lookup(
                             _ -> SNAP_ERR_NOT_FOUND
                         }
                     },
-                    _ -> check_parents(ents, pbuf, q, i + 1u64)
+                    _ -> check_parents(ents, pbuf, q, byte_index + 1u64)
                 }
             },
             _ -> SNAP_OK
@@ -178,9 +174,7 @@ public machine captured_source_metadata(
     entries: @[|sot|::TreeEntryRef],
     paths: @[u8],
     path: @[u8]
-) -> SnapshotMetadataResult
-    terminates?
-{
+) -> SnapshotMetadataResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
     transition lk.status != SNAP_OK {
         true -> SnapshotMetadataResult { status: lk.status, kind: 0u8, byte_length: 0u64 },
@@ -195,9 +189,7 @@ public machine captured_source_read(
     path: @[u8],
     offset: u64,
     count: u64
-) -> SnapshotReadResult
-    terminates?
-{
+) -> SnapshotReadResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
     transition lk.status != SNAP_OK {
         true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
@@ -235,9 +227,7 @@ public machine captured_source_read_link(
     entries: @[|sot|::TreeEntryRef],
     paths: @[u8],
     path: @[u8]
-) -> SnapshotReadResult
-    terminates?
-{
+) -> SnapshotReadResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
     transition lk.status != SNAP_OK {
         true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
@@ -256,16 +246,16 @@ public machine captured_source_read_link(
 
 machine slice_contains_slash(
     buf: @[u8],
-    i: u64
+    byte_index: u64
 ) -> bool
-    requires i <= buf.length
-    terminates?
+    requires byte_index <= buf.length
+    terminates by buf.length - byte_index
 {
-    transition i < buf.length {
+    transition byte_index < buf.length {
         true -> {
-            transition buf[i] == 47u8 {
+            transition buf[byte_index] == 47u8 {
                 true -> true,
-                _ -> slice_contains_slash(buf, i + 1u64)
+                _ -> slice_contains_slash(buf, byte_index + 1u64)
             }
         },
         _ -> false
@@ -275,9 +265,7 @@ machine slice_contains_slash(
 machine slice_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition haystack.length < prefix.length {
         true -> false,
         _ -> scan_eq(haystack, prefix, 0u64)
@@ -286,16 +274,16 @@ machine slice_starts_with(
     machine scan_eq(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires b.length <= a.length
-        requires i <= b.length
-        terminates?
+        requires byte_index <= b.length
+        terminates by b.length - byte_index
     {
-        transition i < b.length {
+        transition byte_index < b.length {
             true -> {
-                transition a[i] == b[i] {
-                    true -> scan_eq(a, b, i + 1u64),
+                transition a[byte_index] == b[byte_index] {
+                    true -> scan_eq(a, b, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -310,7 +298,7 @@ machine upper_bound_entry(
     paths: @[u8],
     target: @[u8]
 ) -> u64
-    terminates?
+    ensures result <= entries.length
 {
     bsearch(entries, paths, target, 0u64, entries.length)
 
@@ -323,11 +311,12 @@ machine upper_bound_entry(
     ) -> u64
         requires lo <= hi
         requires hi <= ents.length
-        terminates?
+        ensures result <= ents.length
+        terminates by hi - lo
     {
         transition lo < hi {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
+                let mid: u64 = lo + ((hi - lo) / 2u64);
                 let e: |sot|::TreeEntryRef = ents[mid];
                 let ps: u64 = e.path_start;
                 let pl: u64 = e.path_len;
@@ -339,8 +328,19 @@ machine upper_bound_entry(
                                 let cmp: i8 = |sot|::cmp_bytes(mp, q);
                                 // cmp: -1 = less, 0 = equal, 1 = greater
                                 transition cmp > 0i8 {
-                                    true -> bsearch(ents, pbuf, q, lo, mid),
-                                    _ -> bsearch(ents, pbuf, q, mid + 1u64, hi)
+                                    true -> {
+                                        transition mid - lo < hi - lo {
+                                            true -> bsearch(ents, pbuf, q, lo, mid),
+                                            _ -> hi
+                                        }
+                                    },
+                                    _ -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        transition hi - next_lo < hi - lo {
+                                            true -> bsearch(ents, pbuf, q, next_lo, hi),
+                                            _ -> hi
+                                        }
+                                    }
                                 }
                             },
                             _ -> hi
@@ -362,9 +362,7 @@ public machine captured_source_list(
     paths: @[u8],
     path: @[u8],
     out_indices: @mutable [u64]
-) -> SnapshotListResult
-    terminates?
-{
+) -> SnapshotListResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
     transition lk.status != SNAP_OK {
         true -> SnapshotListResult { status: lk.status, count: 0u64 },
@@ -388,14 +386,15 @@ public machine captured_source_list(
         ents: @[|sot|::TreeEntryRef],
         pbuf: @[u8],
         out: @mutable [u64],
-        i: u64,
+        entry_index: u64,
         written: u64
     ) -> SnapshotListResult
-        terminates?
+        requires entry_index <= ents.length
+        terminates by ents.length - entry_index
     {
-        transition i < ents.length {
+        transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[i];
+                let e: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = e.path_start;
                 let pl: u64 = e.path_len;
                 transition ps <= pbuf.length {
@@ -407,13 +406,13 @@ public machine captured_source_list(
                                     true -> {
                                         transition written < out.length {
                                             true -> {
-                                                out[written] = i;
-                                                scan_root(ents, pbuf, out, i + 1u64, written + 1u64)
+                                                out[written] = entry_index;
+                                                scan_root(ents, pbuf, out, entry_index + 1u64, written + 1u64)
                                             },
                                             _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
                                         }
                                     },
-                                    _ -> scan_root(ents, pbuf, out, i + 1u64, written)
+                                    _ -> scan_root(ents, pbuf, out, entry_index + 1u64, written)
                                 }
                             },
                             _ -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: written }
@@ -431,14 +430,15 @@ public machine captured_source_list(
         pbuf: @[u8],
         prefix: @[u8],
         out: @mutable [u64],
-        i: u64,
+        entry_index: u64,
         written: u64
     ) -> SnapshotListResult
-        terminates?
+        requires entry_index <= ents.length
+        terminates by ents.length - entry_index
     {
-        transition i < ents.length {
+        transition entry_index < ents.length {
             true -> {
-                let e: |sot|::TreeEntryRef = ents[i];
+                let e: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = e.path_start;
                 let pl: u64 = e.path_len;
                 transition ps <= pbuf.length {
@@ -460,24 +460,24 @@ public machine captured_source_list(
                                                             true -> {
                                                                 transition written < out.length {
                                                                     true -> {
-                                                                        out[written] = i;
-                                                                        scan_subtree(ents, pbuf, prefix, out, i + 1u64, written + 1u64)
+                                                                        out[written] = entry_index;
+                                                                        scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written + 1u64)
                                                                     },
                                                                     _ -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: written }
                                                                 }
                                                             },
-                                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                                            _ -> scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written)
                                                         }
                                                     },
                                                     _ -> {
                                                         transition sep > 47u8 {
                                                             true -> SnapshotListResult { status: SNAP_OK, count: written },
-                                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                                            _ -> scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written)
                                                         }
                                                     }
                                                 }
                                             },
-                                            _ -> scan_subtree(ents, pbuf, prefix, out, i + 1u64, written)
+                                            _ -> scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written)
                                         }
                                     }
                                 }
@@ -502,9 +502,7 @@ public machine captured_source_is_subset_of(
     full_entries: @[|sot|::TreeEntryRef],
     full_paths: @[u8],
     full_payloads: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition sub_entries.length > full_entries.length {
         true -> false,
         _ -> merge_check(sub_entries, sub_paths, sub_payloads, full_entries, full_paths, full_payloads, 0u64, 0u64)
@@ -517,9 +515,7 @@ public machine captured_source_is_subset_of(
         b: @[u8],
         b_start: u64,
         b_len: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition a_len != b_len {
             true -> false,
             _ -> {
@@ -553,17 +549,19 @@ public machine captured_source_is_subset_of(
         fe: @[|sot|::TreeEntryRef],
         fp: @[u8],
         fb: @[u8],
-        si: u64,
-        fi: u64
+        sub_index: u64,
+        full_index: u64
     ) -> bool
-        terminates?
+        requires sub_index <= se.length
+        requires full_index <= fe.length
+        terminates by fe.length - full_index
     {
-        transition si < se.length {
+        transition sub_index < se.length {
             true -> {
-                transition fi < fe.length {
+                transition full_index < fe.length {
                     true -> {
-                        let a: |sot|::TreeEntryRef = se[si];
-                        let b: |sot|::TreeEntryRef = fe[fi];
+                        let a: |sot|::TreeEntryRef = se[sub_index];
+                        let b: |sot|::TreeEntryRef = fe[full_index];
                         let aps: u64 = a.path_start;
                         let apl: u64 = a.path_len;
                         let bps: u64 = b.path_start;
@@ -589,14 +587,14 @@ public machine captured_source_is_subset_of(
                                                                     b.payload_len
                                                                 );
                                                                 transition kind_ok && bytes_ok {
-                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, si + 1u64, fi + 1u64),
+                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, sub_index + 1u64, full_index + 1u64),
                                                                     _ -> false
                                                                 }
                                                             },
                                                             _ -> {
-                                                                // cmp > 0i8 means sub path > full path: advance fi.
+                                                                // cmp > 0i8 means sub path > full path: advance full_index.
                                                                 transition cmp > 0i8 {
-                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, si, fi + 1u64),
+                                                                    true -> merge_check(se, sp, sb, fe, fp, fb, sub_index, full_index + 1u64),
                                                                     _ -> false
                                                                 }
                                                             }
