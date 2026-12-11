@@ -1754,9 +1754,15 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     index: i32, slice: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
-    transition self.value_kinds[slice] {
-        OmegaCheckedValueKind::ForwardedReference -> forward(self.value_payloads[slice])
-        _ -> length(self.known_slice_length(source, slice))
+    transition (strict == 0) && (self.interval_literal(index) == 0) {
+        true -> return 1
+        _ -> dispatch()
+    }
+    machine dispatch() {
+        transition self.value_kinds[slice] {
+            OmegaCheckedValueKind::ForwardedReference -> forward(self.value_payloads[slice])
+            _ -> length(self.known_slice_length(source, slice))
+        }
     }
     machine length(count: i32) {
         transition count >= strict {
@@ -1774,7 +1780,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     let literal: i32 = self.slice_range_bound(source, 1, index, 0);
     transition (literal >= 0) && (literal <= 2147483647 - strict) {
         true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, literal + strict, -1, guard, truth)
-        _ -> direct()
+        _ -> same_length()
+    }
+    machine same_length() {
+        transition (strict == 0) && (self.slice_length_operand(index, slot) == 1) {
+            true -> return 1
+            _ -> direct()
+        }
     }
     machine direct() {
         transition self.parameter_order(source, state_index, before,
@@ -2074,12 +2086,15 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_kind() {
         transition self.value_kinds[index] {
+            OmegaCheckedValueKind::Call -> rf_len_call(-1, self.value_payloads[index],
+                self.parser.call_expressions[self.parser.expressions[index].payload0])
             OmegaCheckedValueKind::Place -> rf_len_place(self.place_roots[index], self.place_fields[index])
             _ -> return 0
         }
     }
     machine rf_len_place(root: i32, fld: i32) {
-        transition (fld >= 0) && (self.place_indirect[index] == 0) && (root >= 16384) && (root < 32768) {
+        transition ((fld >= 0) || (self.place_offsets[index] == 0)) &&
+            (self.place_indirect[index] == 0) && (root >= 16384) && (root < 32768) {
             true -> rf_len_local(fld, self.parser.local_data_statements[root - 16384])
             _ -> return 0
         }

@@ -9068,6 +9068,131 @@ public machine main() -> u8 {
     )
 
 
+def disjunctive_sum_diff_readd_widened_litset_and_scalar_slice_exit_cases():
+    policy_core = b"public domain<T> T::Wrapping;\npublic domain<T> T::Trapping;\n"
+    nl_src = (ROOT / "source/subsystems/compiler/foundation/numeric-literals/numeric_literals.omg").read_bytes()
+    arith_src = (ROOT / "source/subsystems/compiler/foundation/numerics/arithmetic.omg").read_bytes()
+    ic_src = (ROOT / "source/subsystems/compiler/foundation/numerics/integer_carrier.omg").read_bytes()
+    cb_src = (ROOT / "source/foundation/wire/codec_bytes.omg").read_bytes()
+    nl_driver = b"""use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg as arith;
+use numerics/integer_carrier.omg as ic;
+use numeric_literals.omg as nl;
+
+public machine main() -> u8 terminates? {
+    let a_mode: u8 = |arith|::arith_from_name("Wrapping");
+    let fi_u64: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling("u64");
+    let fi_i128: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling("i128");
+    mutable large: [u8; 64];
+    let p_hex: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, 16u8, "2a", @mutable large[0..64]);
+    let p_neg: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, 10u8, "42", @mutable large[0..64]);
+    let v_neg: |nl|::IntegerLiteral = |nl|::int_lit_from_value(-42i64);
+    let b_neg: |nl|::OptU64 = |nl|::int_lit_bits_u64(v_neg);
+    mutable out: [u8; 64];
+    let sp: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(p_hex.literal, @mutable out[0..64]);
+    let sp_ok: bool = sp.ok && sp.next_pos == 4u64 && out[0] == 48u8 && out[1] == 120u8 && out[2] == 50u8 && out[3] == 97u8;
+    mutable fout: [u8; 64];
+    let fl: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize("3_1.4f64", @mutable fout[0..64]);
+    mutable nout: [u8; 64];
+    let nf: |cb|::WriteResult = |nl|::negated_float_spelling("3.14", @mutable nout[0..64]);
+    match a_mode == |arith|::ARITH_WRAPPING &&
+          fi_u64.some && fi_u64.carrier.width == 64u64 &&
+          fi_i128.some && fi_i128.carrier.width == 128u64 &&
+          p_hex.ok && p_hex.literal.magnitude == 42u64 &&
+          p_neg.ok && p_neg.literal.negative && p_neg.literal.magnitude == 42u64 &&
+          b_neg.some && b_neg.value == 18446744073709551574u64 &&
+          sp_ok &&
+          fl.ok && fl.landing == |nl|::FLOAT_FMT_F64 && fl.text_len == 4u64 &&
+          nf.ok && nf.next_pos == 5u64 && nout[0] == 45u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    nl_pkt = encode(
+        [("omega", 0), ("wire", 0), ("app", 1)],
+        [(1, 0, "omega"), (2, 0, "omega"), (2, 1, "wire")],
+        [(0, policy_core), (1, cb_src), (2, arith_src), (2, ic_src), (2, nl_src), (2, nl_driver)],
+        5,
+        b"main",
+        paths=[
+            "numeric/numeric_policy.omg",
+            "codec_bytes.omg",
+            "numerics/arithmetic.omg",
+            "numerics/integer_carrier.omg",
+            "numeric_literals.omg",
+            "main.omg",
+        ],
+    )[0]
+
+    def neg_case(name, code, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (2, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "disjunctive-sum-overflow-branch2-refused",
+            b"machine bad(acc: u64, d: u64) -> u64 requires d <= 9u64 {\n    match acc <= 1844674407370955160u64 || (acc == 1844674407370955161u64 && d <= 6u64) {\n        true -> acc * 10u64 + d,\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(1u64, 1u64); match r == 11u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"+ d",
+        ),
+        neg_case(
+            "disjunctive-sum-overflow-branch1-refused",
+            b"machine bad(acc: u64, d: u64) -> u64 requires d <= 9u64 {\n    match acc <= 1844674407370955161u64 || (acc == 0u64 && d <= 5u64) {\n        true -> acc * 10u64 + d,\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(1u64, 1u64); match r == 11u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"+ d",
+        ),
+        neg_case(
+            "diff-readd-too-large-refused",
+            b"machine bad(v: i64) -> u64 {\n    match v < 0i64 && v != -9223372036854775808i64 {\n        true -> {\n            let mag: u64 = (-v) as u64;\n            (18446744073709551615u64 - mag) + 2u64\n        },\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(-1i64); match r == 0u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"+ 2u64",
+        ),
+        neg_case(
+            "diff-readd-zero-mag-refused",
+            b"machine bad(v: i64) -> u64 {\n    match v <= 0i64 && v != -9223372036854775808i64 {\n        true -> {\n            let mag: u64 = (-v) as u64;\n            (18446744073709551615u64 - mag) + 1u64\n        },\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(0i64); match r == 0u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"+ 1u64",
+        ),
+        neg_case(
+            "widened-litset-wrong-member-refused",
+            b"machine need(b: u64) -> u64 requires b == 2u64 || b == 8u64 || b == 10u64 || b == 16u64 { b }\nmachine bad(r: u8) -> u64 {\n    match r == 2u8 || r == 12u8 {\n        true -> need(r as u64),\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(2u8); match r == 2u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"need(r as u64)",
+        ),
+        neg_case(
+            "mutable-record-field-mutated-litset-refused",
+            b"data Box [copy] { r: u8; }\nmachine need(b: u64) -> u64 requires b == 2u64 || b == 8u64 || b == 10u64 || b == 16u64 { b }\nmachine touch(b: @mutable Box) { b.r = 7u8; }\npublic machine main() -> u8 {\n    mutable bx: Box = Box { r: 10u8 };\n    transition bx.r == 2u8 || bx.r == 8u8 || bx.r == 10u8 || bx.r == 16u8 {\n        true -> {\n            touch(@mutable bx);\n            let k: u64 = need(bx.r as u64);\n            match k == 10u64 { true -> 42u8, _ -> 1u8 }\n        },\n        _ -> 1u8\n    }\n}\n",
+            b"need(bx.r as u64)",
+        ),
+        neg_case(
+            "dynamic-subrange-strict-zero-refused",
+            b"machine need_nonempty(s: @[u8], i: u64) -> u8 requires i < s.length { s[i] }\nmachine bad(src: @[u8], n: u64) -> u8 requires n <= src.length {\n    need_nonempty(@src[..n], 0u64)\n}\npublic machine main() -> u8 { bad(\"abc\", 0u64) }\n",
+            b"need_nonempty(@src[..n], 0u64)",
+        ),
+        neg_case(
+            "dynamic-subrange-nonzero-index-refused",
+            b"machine need_le(s: @[u8], i: u64) -> u64 requires i <= s.length { i }\nmachine bad(src: @[u8], n: u64) -> u64 requires n <= src.length {\n    need_le(@src[..n], 1u64)\n}\npublic machine main() -> u8 { let r: u64 = bad(\"abc\", 0u64); match r == 1u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"need_le(@src[..n], 1u64)",
+        ),
+        neg_case(
+            "scalar-slice-exit-strict-from-weak-refused",
+            b"machine weak(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result <= s.length { end }\nmachine bad(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result < s.length { weak(s, end) }\npublic machine main() -> u8 { let r: u64 = bad(\"abc\", 3u64); match r == 3u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"ensures result < s.length",
+        ),
+        neg_case(
+            "scalar-slice-exit-wrong-slice-refused",
+            b"machine helper(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result <= s.length { end }\nmachine bad(a: @[u8], b: @[u8], end: u64) -> u64 requires end <= b.length ensures result <= a.length { helper(b, end) }\npublic machine main() -> u8 { let r: u64 = bad(\"a\", \"abcd\", 4u64); match r == 4u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"ensures result <= a.length",
+        ),
+        neg_case(
+            "slice-len-snapshot-oob-refused",
+            b"machine bad(s: @[u8]) -> u8 {\n    let n: u64 = s.length;\n    s[n]\n}\npublic machine main() -> u8 { bad(\"abc\") }\n",
+            b"s[n]",
+        ),
+    ]
+
+    return (
+        [("unmodified-numeric-literals-and-numerics-live", nl_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9254,5 +9379,8 @@ if __name__ == "__main__":
     sn_pr61_pos, sn_pr61_neg = signed_negation_mul_quotient_guarded_litset_and_record_field_exit_cases()
     programs.extend(sn_pr61_pos)
     refusals.extend(sn_pr61_neg)
+    ds_pr62_pos, ds_pr62_neg = disjunctive_sum_diff_readd_widened_litset_and_scalar_slice_exit_cases()
+    programs.extend(ds_pr62_pos)
+    refusals.extend(ds_pr62_neg)
     run_cases(__doc__, programs, refusals)
 

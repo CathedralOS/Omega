@@ -193,6 +193,14 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition (slot >= first) && ((self.result_param_upper[state_index] < 0) ||
             ((self.result_param_upper[state_index] == slot - first) && (strict > self.result_param_strict[state_index]))) {
             true -> set_param(slot - first, strict)
+            _ -> record_scalar_slice(kind, right_expr, strict)
+        }
+    }
+    machine record_scalar_slice(kind: i32, right_expr: i32, strict: i32) {
+        let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (kind == 64) && (slot >= first) && (self.result_field_bound_total < 4096) {
+            true -> push_field_bound(-1, slot - first, 1, strict)
             _ -> return
         }
     }
@@ -791,12 +799,38 @@ machine OmegaScalarCompiler::prove_result_param_upper(
                 (self.entry_place_floor(state_index, before, param, 0, -1, v + strict) == 1)));
     }
     machine call(callee: i32, row: OmegaCallExpressionSyntax) {
-        transition (is_slice_len == 0) && (callee >= 0) && (callee < 16384) &&
-            (self.result_param_upper[callee] >= 0) &&
+        transition (callee >= 0) && (callee < 16384) {
+            true -> call_kind(callee, row)
+            _ -> return 0
+        }
+    }
+    machine call_kind(callee: i32, row: OmegaCallExpressionSyntax) {
+        transition is_slice_len {
+            1 -> call_slice_scan(callee, row, 0)
+            _ -> call_scalar(callee, row)
+        }
+    }
+    machine call_scalar(callee: i32, row: OmegaCallExpressionSyntax) {
+        transition (self.result_param_upper[callee] >= 0) &&
             (self.result_param_upper[callee] < row.argument_count) {
             true -> call_arg(row, self.result_param_upper[callee],
                 (strict == 1) && (self.result_param_strict[callee] == 0))
             _ -> return 0
+        }
+    }
+    machine call_slice_scan(callee: i32, row: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_slice_bound(callee, row, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return 0
+        }
+    }
+    machine call_slice_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= strict) &&
+            (b.param_offset < row.argument_count) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[row.first_argument + b.param_offset], param) == 1) {
+            true -> return 1
+            _ -> call_slice_scan(callee, row, offset + 1)
         }
     }
     machine call_arg(row: OmegaCallExpressionSyntax, arg_index: i32, need_strict: i32) {

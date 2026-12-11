@@ -297,11 +297,15 @@ machine OmegaScalarCompiler::guard_slice_term_subject(@mutable self, state: i32,
 }
 
 machine OmegaScalarCompiler::slice_length_operand(@mutable self, expression: i32, slot: i32) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Place -> return (self.place_roots[expression] == slot) &&
-            (self.place_offsets[expression] == 8) && (self.place_fields[expression] < 0) &&
-            (self.place_types[expression] == 64) && (self.place_extent[expression] == 8) &&
-            (omega_slice_element(self.view_cell_type(slot)) > 0)
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Place -> return (self.place_roots[origin] == slot) &&
+            (self.place_offsets[origin] == 8) && (self.place_fields[origin] < 0) &&
+            (self.place_types[origin] == 64) && (self.place_extent[origin] == 8) &&
+            (omega_slice_element(self.view_cell_type(slot)) > 0) &&
+            ((origin == expression) ||
+             (self.immutable_slice_length_cell(self.value_states[origin], slot, 8, -1) == 1) ||
+             ((slot >= 16384) && (slot < 32768) && (self.parser.local_data_statements[slot - 16384].is_mutable == 0)))
         _ -> return 0
     }
 }

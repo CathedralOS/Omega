@@ -1150,7 +1150,16 @@ machine OmegaScalarCompiler::prove_literal_set(
             OmegaCheckedValueKind::JoinedMatchValue ->
                 return self.joined_match_meets_bound(source, state_index,
                     self.value_payloads[value], OmegaMatchBound::LiteralSet(dst_first, dst_count))
+            OmegaCheckedValueKind::RepresentationCast -> widened(value, self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place_set(value)
+            _ -> return 0
+        }
+    }
+    machine widened(value: i32, inner: i32) {
+        let dst_w: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
+        let src_w: i32 = omega_unsigned_width(self.cell_types[49152 + inner]);
+        transition (src_w > 0) && (dst_w >= src_w) {
+            true -> return self.prove_literal_set(source, state_index, before, inner, dst_first, dst_count, guard, truth)
             _ -> return 0
         }
     }
