@@ -1,0 +1,102 @@
+use crash_and_loans.omg as cal;
+
+public trait InterpreterEmbeddingBoundaryEffectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_crash_route_validation_and_binary_search_dispatch()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let alternatives: [|cal|::CrashRouteAlternative; 4] = [
+        |cal|::CrashRouteAlternative {
+            canonical_order_key: 1u64,
+            guard_outcome_kind: |cal|::CRASH_GUARD_TRUTH,
+            proposition_is_valid: true
+        },
+        |cal|::CrashRouteAlternative {
+            canonical_order_key: 10u64,
+            guard_outcome_kind: |cal|::CRASH_GUARD_PREDICATE_FALSE,
+            proposition_is_valid: true
+        },
+        |cal|::CrashRouteAlternative {
+            canonical_order_key: 20u64,
+            guard_outcome_kind: |cal|::CRASH_GUARD_PREDICATE_TRUE,
+            proposition_is_valid: true
+        },
+        |cal|::CrashRouteAlternative {
+            canonical_order_key: 30u64,
+            guard_outcome_kind: |cal|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
+            proposition_is_valid: true
+        }
+    ];
+    let buckets: [|cal|::CrashRouteBucket; 3] = [
+        |cal|::CrashRouteBucket {
+            cause_id: 2u32,
+            alternative_start_index: 0u64,
+            alternative_count: 1u64
+        },
+        |cal|::CrashRouteBucket {
+            cause_id: 5u32,
+            alternative_start_index: 1u64,
+            alternative_count: 2u64
+        },
+        |cal|::CrashRouteBucket {
+            cause_id: 9u32,
+            alternative_start_index: 3u64,
+            alternative_count: 1u64
+        }
+    ];
+
+    // Unconditional Truth fast path on cause 2.
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 2u32) == |cal|::CRASH_OUTCOME_OK);
+    // Disjunctive guarded route on cause 5 (False || True => Ok).
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 5u32) == |cal|::CRASH_OUTCOME_OK);
+    // Unsupported guard on cause 9.
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 9u32) == |cal|::CRASH_OUTCOME_UNSUPPORTED_GUARD);
+    // Undeclared cause 7.
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], true, 7u32) == |cal|::CRASH_OUTCOME_UNDECLARED_CAUSE);
+    // Invalid arguments.
+    require_true(|cal|::validate_boundary_crash_outcome(@buckets[..], 3u64, @alternatives[..], false, 2u32) == |cal|::CRASH_OUTCOME_INVALID_ARGUMENTS);
+
+    // Truth combined with another alternative in the same bucket must fail declaration check.
+    let invalid_truth_bucket: [|cal|::CrashRouteBucket; 1] = [|cal|::CrashRouteBucket { cause_id: 2u32, alternative_start_index: 0u64, alternative_count: 2u64 }];
+    require_true(|cal|::validate_boundary_crash_outcome(@invalid_truth_bucket[..], 1u64, @alternatives[..], true, 2u32) == |cal|::CRASH_OUTCOME_INVALID_DECLARATION);
+}
+
+public machine test_scalar_loan_replacement_and_byte_writeback()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_MUTABLE_BORROW, true, true, true, true));
+    require_true(!|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_SHARED_BORROW, true, true, true, true));
+    require_true(!|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_MUTABLE_BORROW, true, true, true, false));
+
+    require_true(|cal|::validate_byte_buffer_replace_request(|cal|::BYTE_WRITE_SCOPE_OWNER, 64u64, 32u64) == |cal|::WRITEBACK_STATUS_OK);
+    require_true(|cal|::validate_byte_buffer_replace_request(|cal|::BYTE_WRITE_SCOPE_VIEW, 64u64, 32u64) == |cal|::WRITEBACK_STATUS_SCOPE_DENIED);
+    require_true(|cal|::validate_byte_buffer_replace_request(|cal|::BYTE_WRITE_SCOPE_OWNER, 64u64, 65u64) == |cal|::WRITEBACK_STATUS_CAPACITY_EXCEEDED);
+
+    require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, |cal|::BYTE_WRITE_SCOPE_VIEW, |cal|::BYTE_WRITE_SCOPE_VIEW, 16u64) == |cal|::WRITEBACK_STATUS_OK);
+    require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, |cal|::BYTE_WRITE_SCOPE_VIEW, |cal|::BYTE_WRITE_SCOPE_VIEW, 12u64) == |cal|::WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED);
+    require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 16u64, |cal|::BYTE_WRITE_SCOPE_OWNER, |cal|::BYTE_WRITE_SCOPE_OWNER, 12u64) == |cal|::WRITEBACK_STATUS_OK);
+    require_true(|cal|::validate_byte_buffer_writeback(1u64, 1u64, 16u64, 16u64, 8u64, |cal|::BYTE_WRITE_SCOPE_OWNER, |cal|::BYTE_WRITE_SCOPE_OWNER, 8u64) == |cal|::WRITEBACK_STATUS_METADATA_MISMATCH);
+}

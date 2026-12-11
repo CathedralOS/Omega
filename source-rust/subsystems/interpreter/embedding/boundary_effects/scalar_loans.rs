@@ -101,14 +101,14 @@ pub(crate) fn satisfies_source_restriction(
     field: &StructuralFieldType,
     encoding: Option<PrimitiveStorageEncoding>,
 ) -> bool {
-    let source = match encoding {
+    match encoding {
+        None => value.satisfies_field(field),
         Some(encoding) => field
             .scalar_type()
             .ok_or(malformed())
-            .and_then(|scalar| encoding.source_value(value.clone(), scalar)),
-        None => Ok(value.clone()),
-    };
-    source.is_ok_and(|source| source.satisfies_field(field))
+            .and_then(|scalar| encoding.source_value(value.clone(), scalar))
+            .is_ok_and(|source| source.satisfies_field(field)),
+    }
 }
 
 #[derive(Default)]
