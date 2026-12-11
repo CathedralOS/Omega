@@ -87,19 +87,47 @@ public machine norm_set_insert(
         true -> set.len,
         _ -> NORMALIZED_SET_MAX
     };
-    let insert_position: u64 = lower_bound(set, id, 0u64, item_count);
-    match insert_position < item_count && set.items[insert_position] == id {
-        true -> true,
-        _ ->
-            match item_count < NORMALIZED_SET_MAX && insert_position <= item_count {
-                true -> {
-                    shift_right(set, item_count, insert_position);
-                    set.items[insert_position] = id;
-                    set.len = item_count + 1u64;
-                    true
-                },
-                _ -> false
+    // O(1) monotonic append / tail-duplicate fast path.
+    match item_count == 0u64 {
+        true -> {
+            set.items[0u64] = id;
+            set.len = 1u64;
+            true
+        },
+        _ -> {
+            let last_id: u64 = set.items[item_count - 1u64];
+            match id == last_id {
+                true -> true,
+                _ ->
+                    match id > last_id {
+                        true ->
+                            match item_count < NORMALIZED_SET_MAX {
+                                true -> {
+                                    set.items[item_count] = id;
+                                    set.len = item_count + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            },
+                        _ -> {
+                            let insert_position: u64 = lower_bound(set, id, 0u64, item_count);
+                            match insert_position < item_count && set.items[insert_position] == id {
+                                true -> true,
+                                _ ->
+                                    match item_count < NORMALIZED_SET_MAX && insert_position <= item_count {
+                                        true -> {
+                                            shift_right(set, item_count, insert_position);
+                                            set.items[insert_position] = id;
+                                            set.len = item_count + 1u64;
+                                            true
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
     machine lower_bound(
@@ -196,7 +224,27 @@ public machine norm_set_union(
         _ -> NORMALIZED_SET_MAX
     };
     out.len = 0u64;
-    merge(a, left_count, b, right_count, out, 0u64, 0u64, 0u64)
+    // Empty, equal-set, and disjoint-range fast paths mirroring Rust `NormalizedIdentitySet::union`.
+    match left_count == 0u64 {
+        true -> drain_right(b, right_count, out, 0u64, 0u64),
+        _ ->
+            match right_count == 0u64 {
+                true -> drain_left(a, left_count, b, 0u64, out, 0u64, 0u64, 0u64),
+                _ ->
+                    match left_count == right_count && norm_set_eq(a, b) {
+                        true -> drain_left(a, left_count, b, 0u64, out, 0u64, 0u64, 0u64),
+                        _ ->
+                            match a.items[left_count - 1u64] < b.items[0u64] {
+                                true -> drain_left(a, left_count, b, right_count, out, 0u64, 0u64, 0u64),
+                                _ ->
+                                    match b.items[right_count - 1u64] < a.items[0u64] {
+                                        true -> drain_left(b, right_count, a, left_count, out, 0u64, 0u64, 0u64),
+                                        _ -> merge(a, left_count, b, right_count, out, 0u64, 0u64, 0u64)
+                                    }
+                            }
+                    }
+            }
+    }
 
     machine merge(
         left: @NormalizedIdentitySet,
@@ -315,9 +363,25 @@ public machine norm_set_contains_subset(
         true -> required.len,
         _ -> NORMALIZED_SET_MAX
     };
-    match required_count > superset_count {
-        true -> false,
-        _ -> scan(superset, superset_count, required, required_count, 0u64, 0u64)
+    match required_count == 0u64 {
+        true -> true,
+        _ ->
+            match required_count > superset_count {
+                true -> false,
+                _ ->
+                    match required_count == superset_count {
+                        true -> norm_set_eq(superset, required),
+                        _ ->
+                            match required.items[0u64] < superset.items[0u64] || required.items[required_count - 1u64] > superset.items[superset_count - 1u64] {
+                                true -> false,
+                                _ ->
+                                    match required_count == 1u64 {
+                                        true -> norm_set_contains_id(superset, required.items[0u64]),
+                                        _ -> scan(superset, superset_count, required, required_count, 0u64, 0u64)
+                                    }
+                            }
+                    }
+            }
     }
 
     machine scan(
@@ -336,7 +400,7 @@ public machine norm_set_contains_subset(
     {
         transition required_index < required_count {
             true ->
-                match superset_index < superset_count {
+                match superset_count - superset_index >= required_count - required_index && superset_index < superset_count {
                     true -> {
                         let superset_value: u64 = superset.items[superset_index];
                         let required_value: u64 = required.items[required_index];
