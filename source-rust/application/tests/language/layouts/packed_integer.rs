@@ -8277,21 +8277,23 @@ fn nist_sha256_round_and_schedule_vectors_match_psi_and_native() {
 fn x86_crypto_deployments_select_only_the_declared_instructions() {
     let aes_instructions = ["aesenc", "aesenclast", "aesdec", "aesdeclast"];
     let sha_instructions = ["sha256rnds2", "sha256msg1", "sha256msg2"];
-    for (source, deployment, available, expected_instructions) in [
+    for (source, deployment, unrelated_deployment, available, expected_instructions) in [
         (
             include_str!("../../fixtures/simd/positive/aes128_round_vectors/main.omg"),
             "AesNi",
+            "ShaNi",
             std::is_x86_feature_detected!("aes"),
             aes_instructions.as_slice(),
         ),
         (
             include_str!("../../fixtures/simd/positive/sha256_round_vectors/main.omg"),
             "ShaNi",
+            "AesNi",
             std::is_x86_feature_detected!("sha"),
             sha_instructions.as_slice(),
         ),
     ] {
-        let deployed_project = || {
+        let deployed_project = |deployment: &str| {
             let scratch = project_source(source);
             let build_path = scratch.path().join("build.omg");
             let build = fs::read_to_string(&build_path).unwrap().replacen(
@@ -8307,7 +8309,8 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
 
         for (scratch, expected) in [
             (project_source(source), &[][..]),
-            (deployed_project(), expected_instructions),
+            (deployed_project(unrelated_deployment), &[][..]),
+            (deployed_project(deployment), expected_instructions),
         ] {
             let (output, report) = observations::run(
                 &scratch,
@@ -8331,7 +8334,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
         }
 
         if available {
-            observations::assert_silent_return(deployed_project, &["build.omg"]);
+            observations::assert_silent_return(|| deployed_project(deployment), &["build.omg"]);
         }
     }
 }
