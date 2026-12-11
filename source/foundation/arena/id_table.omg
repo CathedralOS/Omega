@@ -15,6 +15,12 @@ public data IdTableRange [copy] {
     len: u64;
 }
 
+public data IdTablePushResult [copy] {
+    ok: bool;
+    range: IdTableRange;
+    id: u64;
+}
+
 public data IdTableCheckResult [copy] {
     status: u8;
     range: IdTableRange;
@@ -34,6 +40,38 @@ public data IdSet {
 public machine id_table_empty(
 ) -> IdTableRange {
     IdTableRange { first: 1u64, len: 0u64 }
+}
+
+// Appends one row and mints the next consecutive identity (`IdTable::push`).
+public machine id_table_push(
+    table: IdTableRange
+) -> IdTablePushResult {
+    match table.len == 0u64 {
+        true -> IdTablePushResult {
+                ok: true,
+                range: IdTableRange { first: 1u64, len: 1u64 },
+                id: 1u64
+            },
+        _ ->
+            match table.len <= 18446744073709551615u64 - table.first && table.len < 18446744073709551615u64 {
+                true -> IdTablePushResult {
+                        ok: true,
+                        range: IdTableRange { first: table.first, len: table.len + 1u64 },
+                        id: table.first + table.len
+                    },
+                _ -> IdTablePushResult { ok: false, range: table, id: 0u64 }
+            }
+    }
+}
+
+// Removes the last row minted by `id_table_push` (`IdTable::pop`).
+public machine id_table_pop(
+    table: IdTableRange
+) -> IdTableRange {
+    match table.len > 0u64 {
+        true -> IdTableRange { first: table.first, len: table.len - 1u64 },
+        _ -> table
+    }
 }
 
 public machine id_table_position(
@@ -302,6 +340,166 @@ public machine idset_union_with(
             },
             _ -> {
             }
+        }
+    }
+}
+
+public machine idset_is_empty(
+    set: @IdSet
+) -> bool {
+    scan_empty(set, 0u64)
+
+    machine scan_empty(
+        set: @IdSet,
+        word_index: u64
+    ) -> bool
+        requires word_index <= IDSET_WORDS
+        terminates by IDSET_WORDS - word_index
+    {
+        transition word_index < IDSET_WORDS {
+            true ->
+                match set.words[word_index] == 0u64 {
+                    true -> scan_empty(set, word_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine popcount_u64(
+    x: u64
+) -> u64 {
+    let a: u64 = (x & 6148914691236517205u64) + ((x >> 1u64) & 6148914691236517205u64);
+    let b: u64 = (a & 3689348814741910323u64) + ((a >> 2u64) & 3689348814741910323u64);
+    let c: u64 = (b + (b >> 4u64)) & 1085102592571150095u64;
+    let d: u64 = c + (c >> 8u64);
+    let e: u64 = d + (d >> 16u64);
+    (e + (e >> 32u64)) & 127u64
+}
+
+public machine idset_len(
+    set: @IdSet
+) -> u64 {
+    count_loop(set, 0u64, 0u64)
+
+    machine count_loop(
+        set: @IdSet,
+        word_index: u64,
+        total: u64
+    ) -> u64
+        requires word_index <= IDSET_WORDS && total <= word_index * 64u64
+        terminates by IDSET_WORDS - word_index
+    {
+        transition word_index < IDSET_WORDS {
+            true -> {
+                let bits: u64 = popcount_u64(set.words[word_index]);
+                match bits <= 64u64 {
+                    true -> count_loop(set, word_index + 1u64, total + bits),
+                    _ -> total
+                }
+            },
+            _ -> total
+        }
+    }
+}
+
+public machine idset_eq(
+    left: @IdSet,
+    right: @IdSet
+) -> bool {
+    eq_loop(left, right, 0u64)
+
+    machine eq_loop(
+        left: @IdSet,
+        right: @IdSet,
+        word_index: u64
+    ) -> bool
+        requires word_index <= IDSET_WORDS
+        terminates by IDSET_WORDS - word_index
+    {
+        transition word_index < IDSET_WORDS {
+            true ->
+                match left.words[word_index] == right.words[word_index] {
+                    true -> eq_loop(left, right, word_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine ctz_nonzero_u64(
+    word: u64
+) -> u64
+    requires word != 0u64
+{
+    bit_scan(word, 0u64)
+
+    machine bit_scan(
+        rem: u64,
+        bit: u64
+    ) -> u64
+        requires bit <= 64u64
+        terminates by 64u64 - bit
+    {
+        transition bit < 64u64 {
+            true ->
+                match (rem & 1u64) != 0u64 {
+                    true -> bit,
+                    _ -> bit_scan(rem >> 1u64, bit + 1u64)
+                },
+            _ -> 64u64
+        }
+    }
+}
+
+// Finds the smallest member >= `start_id` by skipping zero words (`IdSet::iter`).
+public machine idset_next_from(
+    set: @IdSet,
+    start_id: u64
+) -> OptU64 {
+    match start_id < IDSET_MAX_ID {
+        true -> {
+            let start_word: u64 = start_id / 64u64;
+            let start_bit: u64 = start_id & 63u64;
+            let first_shifted: u64 = set.words[start_word] >> start_bit;
+            match first_shifted != 0u64 {
+                true -> {
+                    let delta: u64 = ctz_nonzero_u64(first_shifted);
+                    match delta < 64u64 {
+                        true -> OptU64 { some: true, value: start_id + delta },
+                        _ -> OptU64 { some: false, value: 0u64 }
+                    }
+                },
+                _ -> scan_words(set, start_word + 1u64)
+            }
+        },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+
+    machine scan_words(
+        set: @IdSet,
+        word_index: u64
+    ) -> OptU64
+        requires word_index <= IDSET_WORDS
+        terminates by IDSET_WORDS - word_index
+    {
+        transition word_index < IDSET_WORDS {
+            true -> {
+                let word: u64 = set.words[word_index];
+                match word != 0u64 {
+                    true -> {
+                        let bit: u64 = ctz_nonzero_u64(word);
+                        match bit < 64u64 {
+                            true -> OptU64 { some: true, value: word_index * 64u64 + bit },
+                            _ -> OptU64 { some: false, value: 0u64 }
+                        }
+                    },
+                    _ -> scan_words(set, word_index + 1u64)
+                }
+            },
+            _ -> OptU64 { some: false, value: 0u64 }
         }
     }
 }
