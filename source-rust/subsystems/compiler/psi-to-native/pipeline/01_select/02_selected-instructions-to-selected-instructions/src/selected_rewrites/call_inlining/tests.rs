@@ -3231,15 +3231,14 @@ fn inlines_tail_call_splitting_return_edge_and_entry_work_provenance_and_refuses
         1,
         "TailCall with unclaimed work site must not inline"
     );
-    assert_eq!(
-        negative[0].calls.len(),
-        1,
-        "caller must not inline wrapper whose TailCall remained"
+    assert!(
+        negative[0].calls.is_empty(),
+        "body caller inlines small tail-calling wrapper by demoting its TailCall and inlining the leaf"
     );
 }
 
 #[test]
-fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_refuses_body_call_to_tail_calling_callee()
+fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_demotes_body_call_to_tail_calling_callee()
  {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
@@ -3532,11 +3531,350 @@ fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_refuses_body_call_to
                 }
     ));
 
-    // Negative twin: `body_caller` did NOT inline `mid` because `mid` still exits via `TailCall`.
+    // Body caller: `body_caller` inlined `mid`, demoting `mid`'s `TailCall(cyclic)` into a body
+    // `CallScalar(cyclic)` that writes `body_caller`'s call result and jumps to the continuation.
     assert_eq!(functions[1].calls.len(), 1);
     assert_eq!(
         functions[1].calls[0].call.target,
-        NativeCallTarget::Machine(mid_machine)
+        NativeCallTarget::Machine(cyclic_machine)
+    );
+    assert!(functions[1].calls[0].inlined_from_callee);
+    assert!(functions[1].instructions().any(|inst| {
+        inst.id == functions[1].calls[0].instruction
+            && inst.kind
+                == SelectedInstructionKind::CallScalar {
+                    target: SelectedCallTarget::Machine(cyclic_machine),
+                }
+            && inst
+                .operands
+                .iter()
+                .enumerate()
+                .all(|(idx, op)| op.operand == idx as u16)
+            && inst
+                .operands
+                .last()
+                .is_some_and(|op| op.access == RegisterOperandAccess::Def)
+    }));
+}
+
+#[test]
+fn demotes_tail_call_with_different_arity_and_restores_aarch64_link_clobber() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let call1_row = keys
+        .call_scalar
+        .iter()
+        .filter_map(|key| environment.constraint(*key))
+        .find(|row| {
+            row.operands.len() == 2
+                && row.operands[0].access == RegisterOperandAccess::Use
+                && row.operands[0].class == gp_class
+                && row.operands[1].access == RegisterOperandAccess::Def
+                && row.operands[1].class == gp_class
+        })
+        .unwrap();
+    let call2_row = keys
+        .call_scalar
+        .iter()
+        .filter_map(|key| environment.constraint(*key))
+        .find(|row| {
+            row.operands.len() == 3
+                && row.operands[0].access == RegisterOperandAccess::Use
+                && row.operands[0].class == gp_class
+                && row.operands[1].access == RegisterOperandAccess::Use
+                && row.operands[1].class == gp_class
+                && row.operands[2].access == RegisterOperandAccess::Def
+                && row.operands[2].class == gp_class
+        })
+        .unwrap();
+    let tail2_base_row = keys
+        .call_unit
+        .iter()
+        .filter_map(|key| environment.constraint(*key))
+        .find(|row| {
+            row.operands.len() == 2
+                && row.operands[0].fixed_view == call2_row.operands[0].fixed_view
+                && row.operands[1].fixed_view == call2_row.operands[1].fixed_view
+        })
+        .unwrap();
+    let tail2_constraint = selected_instructions::calls::tail_call::instantiate_constraint(
+        tail2_base_row,
+        environment.physical(),
+    )
+    .unwrap();
+    let link_units = &environment
+        .physical()
+        .model()
+        .view_named("x30")
+        .unwrap()
+        .units;
+    assert!(
+        tail2_constraint
+            .clobbers
+            .iter()
+            .all(|u| !link_units.contains(u)),
+        "TailCall constraint should not clobber x30"
+    );
+
+    let caller_machine = MachineId::new(1).unwrap();
+    let mid_machine = MachineId::new(2).unwrap();
+    let cyclic_machine = MachineId::new(3).unwrap();
+    let caller_op = OperationId::new(10).unwrap();
+    let mid_op = OperationId::new(20).unwrap();
+    let cyclic_op = OperationId::new(30).unwrap();
+    let caller_ret_edge = EdgeId::new(100).unwrap();
+    let mid_ret_edge = EdgeId::new(200).unwrap();
+    let cyclic_ret_edge = EdgeId::new(300).unwrap();
+    let b0 = BlockId::new(1).unwrap();
+
+    let make_contract = |inst_id: SelectedInstructionId,
+                         owner_op: OperationId,
+                         target: MachineId| SelectedCallContract {
+        instruction: inst_id,
+        owner: CallSiteOwner::Operation(owner_op),
+        call: LegalizedScalarCall {
+            suspension_crossing: None,
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(target),
+            arguments: Vec::new(),
+            result_placement: None,
+            structural_result: None,
+            call_plan: evaluate_call_plan(
+                CallingPolicy::DarwinAapcs64,
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+        effect: EffectLink {
+            input: 0,
+            output: 1,
+        },
+        ownership: Vec::new(),
+        inlined_from_callee: false,
+    };
+
+    let caller_fn = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: caller_machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![caller_op],
+                edges: vec![caller_ret_edge],
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: vec![make_contract(
+                SelectedInstructionId(0),
+                caller_op,
+                mid_machine,
+            )],
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: call1_row.operands[0].fixed_view,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::CallScalar {
+                    target: SelectedCallTarget::Machine(mid_machine),
+                },
+                constraint: call1_row.key,
+                operands: vec![
+                    SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(0),
+                        class: gp_class,
+                        access: RegisterOperandAccess::Use,
+                        fixed_view: call1_row.operands[0].fixed_view,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                    SelectedOperand {
+                        operand: 1,
+                        virtual_register: VirtualRegisterId(1),
+                        class: gp_class,
+                        access: RegisterOperandAccess::Def,
+                        fixed_view: call1_row.operands[1].fixed_view,
+                        tied_to: None,
+                        early_clobber: false,
+                    },
+                ],
+                implicit_uses: call1_row.implicit_uses.clone(),
+                implicit_defs: call1_row.implicit_defs.clone(),
+                clobbers: call1_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::ReturnScalar,
+                    constraint: keys.return_i64,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(1),
+                        class: gp_class,
+                        access: RegisterOperandAccess::Use,
+                        fixed_view: call1_row.operands[1].fixed_view,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: caller_ret_edge,
+            },
+        }]
+        .into(),
+    };
+
+    let make_tail_2arg = |machine: MachineId,
+                          op: OperationId,
+                          ret_edge: EdgeId,
+                          target: MachineId| SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine,
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: vec![op],
+                edges: vec![ret_edge],
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: vec![make_contract(SelectedInstructionId(0), op, target)],
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: vec![VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: i64_type(),
+                class: gp_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: call1_row.operands[0].fixed_view,
+            }],
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b0),
+            instructions: Vec::new(),
+            terminator: SelectedTerminator::TailCall {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::TailCall {
+                        target: SelectedCallTarget::Machine(target),
+                    },
+                    constraint: tail2_base_row.key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            class: gp_class,
+                            access: RegisterOperandAccess::Use,
+                            fixed_view: tail2_base_row.operands[0].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(0),
+                            class: gp_class,
+                            access: RegisterOperandAccess::Use,
+                            fixed_view: tail2_base_row.operands[1].fixed_view,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: tail2_constraint.implicit_uses.clone(),
+                    implicit_defs: tail2_constraint.implicit_defs.clone(),
+                    clobbers: tail2_constraint.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: ret_edge,
+            },
+        }]
+        .into(),
+    };
+
+    let mid_fn = make_tail_2arg(mid_machine, mid_op, mid_ret_edge, cyclic_machine);
+    let cyclic_fn = make_tail_2arg(cyclic_machine, cyclic_op, cyclic_ret_edge, cyclic_machine);
+
+    let mut functions = vec![caller_fn, mid_fn, cyclic_fn];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cyclic_machine)
+    );
+    let demoted = functions[0]
+        .instructions()
+        .find(|inst| inst.id == functions[0].calls[0].instruction)
+        .expect("demoted CallScalar instruction must exist");
+    assert_eq!(
+        demoted.kind,
+        SelectedInstructionKind::CallScalar {
+            target: SelectedCallTarget::Machine(cyclic_machine),
+        }
+    );
+    assert_eq!(demoted.constraint, call2_row.key);
+    assert_eq!(demoted.operands.len(), 3);
+    for (idx, op) in demoted.operands.iter().enumerate() {
+        assert_eq!(op.operand, idx as u16);
+    }
+    assert_eq!(demoted.operands[2].access, RegisterOperandAccess::Def);
+    assert!(
+        link_units
+            .iter()
+            .all(|u| demoted.clobbers.contains(u) || demoted.implicit_defs.contains(u)),
+        "demoted AArch64 CallScalar must restore x30 link register clobber/def"
     );
 }
 

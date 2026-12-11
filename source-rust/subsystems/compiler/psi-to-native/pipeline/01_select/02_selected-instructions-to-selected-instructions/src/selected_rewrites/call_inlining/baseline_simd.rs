@@ -196,6 +196,7 @@ fn build_inline_env<'a>(
         Some((key, row, class))
     });
     Ok(InlineEnv {
+        environment,
         copy_row,
         jump_row,
         copy_class,
