@@ -98,9 +98,10 @@ pub(super) fn emit_f32x8(
     use terminal_semantics::PackedFloatRole;
 
     let geometry = source.geometry();
-    let (result, raw_inputs): (
+    let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
-        Vec<(&terminal_psi::StructuralArgument, u32, PackedFloatRole)>,
+        [Option<(&terminal_psi::StructuralArgument, u32, PackedFloatRole)>; 3],
+        usize,
     ) = match &row.kind {
         LegalizedScalarInstructionKind::PackedFloatUnary {
             result,
@@ -141,7 +142,15 @@ pub(super) fn emit_f32x8(
                 | Un::LoadLeF64x2
                 | Un::StoreLeF64x2 => unreachable!("handled by emit"),
             };
-            (result, vec![(arg, in_bytes, PackedFloatRole::FirstInput)])
+            (
+                result,
+                [
+                    Some((arg, in_bytes, PackedFloatRole::FirstInput)),
+                    None,
+                    None,
+                ],
+                1,
+            )
         }
         LegalizedScalarInstructionKind::PackedFloatBinary {
             result,
@@ -158,10 +167,12 @@ pub(super) fn emit_f32x8(
             .ok_or_else(invalid)?;
             (
                 result,
-                vec![
-                    (left, 32, PackedFloatRole::FirstInput),
-                    (right, 32, PackedFloatRole::SecondInput),
+                [
+                    Some((left, 32, PackedFloatRole::FirstInput)),
+                    Some((right, 32, PackedFloatRole::SecondInput)),
+                    None,
                 ],
+                2,
             )
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
@@ -180,11 +191,12 @@ pub(super) fn emit_f32x8(
             .ok_or_else(invalid)?;
             (
                 result,
-                vec![
-                    (a, 32, PackedFloatRole::FirstInput),
-                    (b, 32, PackedFloatRole::SecondInput),
-                    (c, 32, PackedFloatRole::ThirdInput),
+                [
+                    Some((a, 32, PackedFloatRole::FirstInput)),
+                    Some((b, 32, PackedFloatRole::SecondInput)),
+                    Some((c, 32, PackedFloatRole::ThirdInput)),
                 ],
+                3,
             )
         }
         _ => unreachable!(),
@@ -193,9 +205,13 @@ pub(super) fn emit_f32x8(
     let result_shape = geometry
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
-    let mut input_ptrs: Vec<(VirtualRegisterId, PlaceId, u32, u32)> =
-        Vec::with_capacity(raw_inputs.len());
-    for (argument, expected_bytes, role) in raw_inputs {
+    let mut input_ptrs = [(VirtualRegisterId(0), result.place, 0u32, 0u32); 3];
+    for (idx, (argument, expected_bytes, role)) in raw_inputs[..input_count]
+        .iter()
+        .flatten()
+        .copied()
+        .enumerate()
+    {
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
@@ -252,12 +268,12 @@ pub(super) fn emit_f32x8(
                 provenance(row),
             )?
         };
-        input_ptrs.push((
+        input_ptrs[idx] = (
             address,
             argument.place,
             projected.byte_offset,
             expected_bytes,
-        ));
+        );
     }
 
     let slot = builder.transport.push_structural_local_slot(

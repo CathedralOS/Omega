@@ -1,0 +1,272 @@
+public data CryptoRoundKind [copy] {
+    case AesEncrypt;
+    case AesEncryptLast;
+    case AesDecrypt;
+    case AesDecryptLast;
+    case Sha256Rounds2;
+    case Sha256Message1;
+    case Sha256Message2;
+}
+
+public data CryptoRoundPlan [copy] {
+    admitted: bool;
+    lane_bits: u64;
+    lane_count: u64;
+    input_count: u64;
+    total_operands: u64;
+}
+
+public data F32x8OpKind [copy] {
+    case Splat;
+    case Hsum;
+    case ConvertToI32x8Sat;
+    case ConvertFromI32x8;
+    case Binary;
+    case Fma;
+}
+
+public data F32x8LoweringPlan [copy] {
+    input_count: u64;
+    input_bytes: u64;
+    result_bytes: u64;
+    uses_vector256: bool;
+    fallback_halves: u64;
+}
+
+public data Int256OpFamily [copy] {
+    case FullBinary32;
+    case BroadcastPairI16x4;
+    case ConcatPair16;
+    case FullUnary32;
+    case WidenFrom16;
+    case WidenFrom8;
+    case ExtractHalf16;
+    case TernarySdot;
+    case TernaryUsdot;
+    case ConvertF16x8ToF32x8;
+    case ConvertF32x8ToF16x8;
+}
+
+public data Int256LoweringPlan [copy] {
+    input_count: u64;
+    input_bytes: u64;
+    result_bytes: u64;
+    vnni_scratch_count: u64;
+}
+
+public data Packed128RegRoute [copy] {
+    case ReturnInGprPair;
+    case LocalVectorOnly;
+    case RegisterWithStore;
+    case MemoryFallback;
+}
+
+public machine plan_crypto_round(
+    round: CryptoRoundKind,
+    has_aes_ni: bool,
+    has_sha_ni: bool,
+    is_authored_direct: bool,
+    has_side_effects_or_claims: bool,
+    arg_count: u64
+) -> CryptoRoundPlan {
+    let is_aes: bool = match round {
+        CryptoRoundKind::AesEncrypt -> true,
+        CryptoRoundKind::AesEncryptLast -> true,
+        CryptoRoundKind::AesDecrypt -> true,
+        CryptoRoundKind::AesDecryptLast -> true,
+        CryptoRoundKind::Sha256Rounds2 -> false,
+        CryptoRoundKind::Sha256Message1 -> false,
+        CryptoRoundKind::Sha256Message2 -> false
+    };
+    let enabled: bool = match is_aes {
+        true -> has_aes_ni,
+        false -> has_sha_ni
+    };
+    let lane_bits: u64 = match is_aes {
+        true -> 8u64,
+        false -> 32u64
+    };
+    let lane_count: u64 = match is_aes {
+        true -> 16u64,
+        false -> 4u64
+    };
+    let input_count: u64 = match round {
+        CryptoRoundKind::Sha256Rounds2 -> 3u64,
+        _ -> 2u64
+    };
+    let admitted: bool = enabled && is_authored_direct && !has_side_effects_or_claims && arg_count == input_count;
+    CryptoRoundPlan {
+        admitted: admitted,
+        lane_bits: lane_bits,
+        lane_count: lane_count,
+        input_count: input_count,
+        total_operands: input_count + 1u64
+    }
+}
+
+public machine validate_crypto_lane_record(
+    field_count: u64,
+    array_length: u64,
+    lane_is_unsigned: bool,
+    lane_actual_bits: u64,
+    expected_lane_bits: u64,
+    record_byte_size: u64
+) -> bool {
+    let expected_len: u64 = match expected_lane_bits == 8u64 {
+        true -> 16u64,
+        false ->
+            match expected_lane_bits == 32u64 {
+                true -> 4u64,
+                false -> 0u64
+            }
+    };
+    field_count == 1u64 && expected_len > 0u64 && array_length == expected_len && lane_is_unsigned && lane_actual_bits == expected_lane_bits && record_byte_size == 16u64
+}
+
+public machine plan_f32x8_lowering(
+    op: F32x8OpKind,
+    has_vector256: bool
+) -> F32x8LoweringPlan {
+    let input_count: u64 = match op {
+        F32x8OpKind::Splat -> 1u64,
+        F32x8OpKind::Hsum -> 1u64,
+        F32x8OpKind::ConvertToI32x8Sat -> 1u64,
+        F32x8OpKind::ConvertFromI32x8 -> 1u64,
+        F32x8OpKind::Binary -> 2u64,
+        F32x8OpKind::Fma -> 3u64
+    };
+    let input_bytes: u64 = match op {
+        F32x8OpKind::Splat -> 4u64,
+        _ -> 32u64
+    };
+    let result_bytes: u64 = match op {
+        F32x8OpKind::Hsum -> 4u64,
+        _ -> 32u64
+    };
+    let fallback_halves: u64 = match has_vector256 {
+        true -> 0u64,
+        false ->
+            match op {
+                F32x8OpKind::Splat -> 8u64,
+                F32x8OpKind::Hsum -> 8u64,
+                _ -> 2u64
+            }
+    };
+    F32x8LoweringPlan {
+        input_count: input_count,
+        input_bytes: input_bytes,
+        result_bytes: result_bytes,
+        uses_vector256: has_vector256,
+        fallback_halves: fallback_halves
+    }
+}
+
+public machine plan_int256_lowering(
+    family: Int256OpFamily,
+    avx_vnni: bool
+) -> Int256LoweringPlan {
+    match family {
+        Int256OpFamily::FullBinary32 -> Int256LoweringPlan {
+                input_count: 2u64,
+                input_bytes: 32u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::BroadcastPairI16x4 -> Int256LoweringPlan {
+                input_count: 2u64,
+                input_bytes: 8u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::ConcatPair16 -> Int256LoweringPlan {
+                input_count: 2u64,
+                input_bytes: 16u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::FullUnary32 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 32u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::WidenFrom16 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 16u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::WidenFrom8 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 8u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::ExtractHalf16 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 32u64,
+                result_bytes: 16u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::TernarySdot -> Int256LoweringPlan {
+                input_count: 3u64,
+                input_bytes: 32u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 2u64
+            },
+        Int256OpFamily::TernaryUsdot -> {
+            let scratches: u64 = match avx_vnni {
+                true -> 0u64,
+                false -> 2u64
+            };
+            Int256LoweringPlan {
+                input_count: 3u64,
+                input_bytes: 32u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: scratches
+            }
+        },
+        Int256OpFamily::ConvertF16x8ToF32x8 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 16u64,
+                result_bytes: 32u64,
+                vnni_scratch_count: 0u64
+            },
+        Int256OpFamily::ConvertF32x8ToF16x8 -> Int256LoweringPlan {
+                input_count: 1u64,
+                input_bytes: 32u64,
+                result_bytes: 16u64,
+                vnni_scratch_count: 0u64
+            }
+    }
+}
+
+public machine classify_packed_128_route(
+    reg_path_supported: bool,
+    result_bytes: u64,
+    all_inputs_loadable: bool,
+    has_reg_equivalent: bool,
+    returns_in_gprs: bool,
+    local_vector_only: bool,
+    any_vector_input: bool,
+    force_register_path: bool,
+    has_store_key: bool
+) -> Packed128RegRoute {
+    let valid_result_width: bool = result_bytes == 4u64 || result_bytes == 8u64 || result_bytes == 16u64;
+    match reg_path_supported && valid_result_width && all_inputs_loadable && has_reg_equivalent {
+        false -> Packed128RegRoute::MemoryFallback,
+        true ->
+            match returns_in_gprs {
+                true -> Packed128RegRoute::ReturnInGprPair,
+                false ->
+                    match local_vector_only {
+                        true -> Packed128RegRoute::LocalVectorOnly,
+                        false ->
+                            match (any_vector_input || force_register_path) && has_store_key {
+                                true -> Packed128RegRoute::RegisterWithStore,
+                                false -> Packed128RegRoute::MemoryFallback
+                            }
+                    }
+            }
+    }
+}
