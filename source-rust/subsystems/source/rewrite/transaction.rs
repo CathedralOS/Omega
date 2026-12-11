@@ -89,17 +89,17 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     }
 
     // Check every file for intervening concurrent edits before touching disk.
-    for item in commits {
-        let current = fs::read(&item.path).map_err(|error| {
+    for file_edit in commits {
+        let current = fs::read(&file_edit.path).map_err(|error| {
             format!(
                 "cannot verify current contents of {} before rewrite commit: {error}",
-                item.path.display()
+                file_edit.path.display()
             )
         })?;
-        if current != item.original_bytes {
+        if current != file_edit.original_bytes {
             return Err(format!(
                 "concurrent edit detected in {}; refusing to overwrite modified file",
-                item.path.display()
+                file_edit.path.display()
             ));
         }
     }
@@ -132,8 +132,9 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     }
 
     // Apply all edits; roll back every original on any write failure.
-    for item in commits {
-        if let Err(write_error) = write_and_sync(&item.path, item.updated_text.as_bytes()) {
+    for file_edit in commits {
+        if let Err(write_error) = write_and_sync(&file_edit.path, file_edit.updated_text.as_bytes())
+        {
             let rollback_result = rollback_recovery_journal(root_dir);
             return match rollback_result {
                 Ok(_) => Err(format!(

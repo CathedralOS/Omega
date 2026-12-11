@@ -200,22 +200,22 @@ machine helper(
 
     // Guaranteed bare `blocks` (without `?`) must be refused.
     let guaranteed = "machine g() blocks { }\n";
-    let b_pos = guaranteed.find("blocks").unwrap();
-    let err = plan_file_edits(
+    let blocks_keyword_offset = guaranteed.find("blocks").unwrap();
+    let rewrite_error = plan_file_edits(
         guaranteed,
         &[RewriteCandidate {
             rule: RewriteRule::RedundantEffectClauses,
             target: RewriteTarget::MachineBlocksOptOut {
                 keyword_span: Span {
-                    start: b_pos,
-                    end: b_pos + 6,
+                    start: blocks_keyword_offset,
+                    end: blocks_keyword_offset + 6,
                 },
             },
             description: "should refuse bare blocks".to_owned(),
         }],
     )
     .expect_err("must refuse guaranteed bare blocks");
-    assert!(err.contains("guaranteed"), "{err}");
+    assert!(rewrite_error.contains("guaranteed"), "{rewrite_error}");
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn transaction_detects_concurrent_edits_and_recovers_interrupted_journals() {
     std::fs::write(&file, "machine a() terminates? { }\n").unwrap();
 
     // Concurrent external modification must be refused without overwriting.
-    let err = commit_file_edits(
+    let concurrent_edit_error = commit_file_edits(
         &dir,
         &[FileRewriteCommit {
             path: file.clone(),
@@ -235,7 +235,10 @@ fn transaction_detects_concurrent_edits_and_recovers_interrupted_journals() {
         }],
     )
     .expect_err("concurrent edit must fail");
-    assert!(err.contains("concurrent edit"), "{err}");
+    assert!(
+        concurrent_edit_error.contains("concurrent edit"),
+        "{concurrent_edit_error}"
+    );
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "machine a() terminates? { }\n"
