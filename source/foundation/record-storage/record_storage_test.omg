@@ -221,18 +221,29 @@ machine test_renumbering_generations_and_shared_budget(
     require_true(m_oob.status.code == |lim|::REC_ERR_RENUMBER_OOB);
     require_true(m_other.status.code == |lim|::REC_OK && m_other.mapped == 7);
 
-    // Generation remapping: idempotent for same payload, conflict on different payload, missing refused.
+    // Generation remapping: explicit empty domain refuses missing, out-of-order sorted lookups, idempotence, and conflict refusal.
     require_true(|rd|::rr_init(@mutable bufs.reader, 0, limits).code == |lim|::REC_OK);
+    require_true(|rd|::rr_remap_generations(@mutable bufs.reader, 30u64).code == |lim|::REC_OK);
+    require_true(|rd|::rr_generation(@bufs.reader, 30u64, 1u32).status.code == |lim|::REC_ERR_GEN_MISSING);
+
+    let g30: |rd|::ReadU32Res = |rd|::rr_define_generation(@mutable bufs.reader, 10u64, 30u32, 300u32, 0x30u64);
     let g1: |rd|::ReadU32Res = |rd|::rr_define_generation(@mutable bufs.reader, 10u64, 5u32, 100u32, 0xaaaa_bbbbu64);
+    let g15: |rd|::ReadU32Res = |rd|::rr_define_generation(@mutable bufs.reader, 10u64, 15u32, 150u32, 0x15u64);
     let g1_again: |rd|::ReadU32Res = |rd|::rr_define_generation(@mutable bufs.reader, 10u64, 5u32, 200u32, 0xaaaa_bbbbu64);
     let g1_conflict: |rd|::ReadU32Res = |rd|::rr_define_generation(@mutable bufs.reader, 10u64, 5u32, 200u32, 0xcccc_ddddu64);
     let g_lookup: |rd|::ReadU32Res = |rd|::rr_generation(@bufs.reader, 10u64, 5u32);
+    let g_lookup15: |rd|::ReadU32Res = |rd|::rr_generation(@bufs.reader, 10u64, 15u32);
+    let g_lookup30: |rd|::ReadU32Res = |rd|::rr_generation(@bufs.reader, 10u64, 30u32);
     let g_missing: |rd|::ReadU32Res = |rd|::rr_generation(@bufs.reader, 10u64, 6u32);
     let g_unmapped_dom: |rd|::ReadU32Res = |rd|::rr_generation(@bufs.reader, 20u64, 9u32);
+    require_true(g30.status.code == |lim|::REC_OK && g30.value == 300u32);
     require_true(g1.status.code == |lim|::REC_OK && g1.value == 100u32);
+    require_true(g15.status.code == |lim|::REC_OK && g15.value == 150u32);
     require_true(g1_again.status.code == |lim|::REC_OK && g1_again.value == 100u32);
     require_true(g1_conflict.status.code == |lim|::REC_ERR_GEN_CONFLICT);
     require_true(g_lookup.status.code == |lim|::REC_OK && g_lookup.value == 100u32);
+    require_true(g_lookup15.status.code == |lim|::REC_OK && g_lookup15.value == 150u32);
+    require_true(g_lookup30.status.code == |lim|::REC_OK && g_lookup30.value == 300u32);
     require_true(g_missing.status.code == |lim|::REC_ERR_GEN_MISSING);
     require_true(g_unmapped_dom.status.code == |lim|::REC_OK && g_unmapped_dom.value == 9u32);
 

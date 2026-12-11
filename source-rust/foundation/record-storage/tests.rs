@@ -426,6 +426,48 @@ fn failed_generation_publication_does_not_register_or_publish_a_domain() {
 }
 
 #[test]
+fn out_of_order_generation_remappings_lookup_canonically() {
+    struct Domain;
+    let mut input = crate::RecordReader::<()>::new(&[], RecordLimits::default()).unwrap();
+    input.remap_generations::<Domain>();
+    for (original, restored, label) in [
+        (30_u32, 300_u32, "thirty"),
+        (10, 100, "ten"),
+        (50, 500, "fifty"),
+        (20, 200, "twenty"),
+        (40, 400, "forty"),
+    ] {
+        assert_eq!(
+            input
+                .define_generation::<Domain, _>(original, &label, || Ok(restored))
+                .unwrap(),
+            restored
+        );
+    }
+    for (original, restored, label) in [
+        (10_u32, 100_u32, "ten"),
+        (20, 200, "twenty"),
+        (30, 300, "thirty"),
+        (40, 400, "forty"),
+        (50, 500, "fifty"),
+    ] {
+        assert_eq!(input.generation::<Domain>(original).unwrap(), restored);
+        assert_eq!(
+            input
+                .define_generation::<Domain, _>(original, &label, || panic!("already defined"))
+                .unwrap(),
+            restored
+        );
+    }
+    assert!(
+        input
+            .define_generation::<Domain, _>(30, &"mismatch", || Ok(999))
+            .is_err()
+    );
+    assert!(input.generation::<Domain>(25).is_err());
+}
+
+#[test]
 fn empty_singleton_and_multi_entry_collections_encode_canonically() {
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
