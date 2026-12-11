@@ -740,7 +740,7 @@ data OmegaMatchBound {
     case ScalarUpper(upper: i32, strict: i32);
     case ScalarLower(lower: i32, strict: i32);
     case SliceLength(slot: i32, strict: i32);
-    case LiteralPair(first: i32, second: i32);
+    case LiteralSet(lit_first: i32, lit_count: i32);
     case Signed(has_min: i32, minimum: i32, has_max: i32, maximum: i32);
 }
 
@@ -941,8 +941,8 @@ machine OmegaScalarCompiler::match_result_meets_bound(
                 return self.prove_actual_scalar_order(source, state, before, lower, value, guard, truth, strict)
             OmegaMatchBound::SliceLength{slot, strict} ->
                 return self.prove_index_at_length(source, state, before, value, slot, guard, truth, strict)
-            OmegaMatchBound::LiteralPair{first, second} ->
-                return self.prove_literal_pair(source, state, before, value, first, second, guard, truth)
+            OmegaMatchBound::LiteralSet{lit_first, lit_count} ->
+                return self.prove_literal_set(source, state, before, value, lit_first, lit_count, guard, truth)
             OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
                 return self.prove_signed_range(source, state, before, value, has_min, minimum, has_max, maximum, guard, truth)
         }

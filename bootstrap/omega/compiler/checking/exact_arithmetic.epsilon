@@ -132,12 +132,33 @@ machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
         _ -> return 0
     }
     machine place_check() {
-        transition (self.place_roots[expression] >= 0) && (self.place_offsets[expression] >= 0) && (self.place_extent[expression] == 8) {
-            true -> return self.statement_arm_goal(state_index, before, self.place_roots[expression],
+        transition (self.place_roots[expression] >= 0) && (self.place_offsets[expression] >= 0) &&
+            (self.place_extent[expression] == 8) &&
+            (self.statement_arm_goal(state_index, before, self.place_roots[expression],
                 self.place_offsets[expression], self.place_fields[expression], self.place_types[expression],
-                OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
+                OmegaGuardGoal::U64BelowMax(state_index, before, expression, low)) == 1) {
+            true -> return 1
+            _ -> origin_check(self.immutable_value_source(expression))
+        }
+    }
+    machine origin_check(origin: i32) {
+        transition (origin != expression) && (self.value_states[origin] == state_index) {
+            true -> origin_kind(origin)
             _ -> return 0
         }
+    }
+    machine origin_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> origin_place(origin, self.value_befores[origin])
+            _ -> return 0
+        }
+    }
+    machine origin_place(origin: i32, origin_before: i32) {
+        return (self.place_roots[origin] >= 0) && (self.place_offsets[origin] >= 0) &&
+            (self.place_extent[origin] == 8) &&
+            (self.statement_arm_goal(state_index, origin_before, self.place_roots[origin],
+                self.place_offsets[origin], self.place_fields[origin], self.place_types[origin],
+                OmegaGuardGoal::U64BelowMax(state_index, origin_before, origin, low)) == 1);
     }
 }
 
@@ -1169,7 +1190,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
             OmegaEntryBoundKind::UnsignedCeiling ->
                 entry_next(root, offset, index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(row.maximum, row.ceiling_high)))
             OmegaEntryBoundKind::Interval -> entry_interval(root, offset, index, row, best)
-            OmegaEntryBoundKind::LiteralPair -> entry_interval(root, offset, index, row, best)
+            OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> entry_interval(root, offset, index, row, best)
             _ -> entry_next(root, offset, index + 1, best)
         }
     }
