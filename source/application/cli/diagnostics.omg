@@ -672,6 +672,16 @@ public machine format_check_message(
     terminates?
 {
     out.len = 0;
+    append_check_message(code, carrier, out)
+}
+
+machine append_check_message(
+    code: u8,
+    carrier: u16,
+    out: @mutable DiagBuffer
+) -> bool
+    terminates?
+{
     let width: u64 = |psi|::int_bit_width(carrier);
     transition code == |cst|::CHK_SHIFT_RESULT_RANGE && width > 0 {
         true -> {
@@ -698,10 +708,23 @@ public machine format_diagnostic(
 ) -> bool
     terminates?
 {
+    format_checked_diagnostic(file_name, src, byte_pos, span_len, err_code, |psi|::TY_NONE, out)
+}
+
+public machine format_checked_diagnostic(
+    file_name: @[u8],
+    src: @[u8],
+    byte_pos: u64,
+    span_len: u64,
+    err_code: u8,
+    carrier: u16,
+    out: @mutable DiagBuffer
+) -> bool
+    terminates?
+{
     out.len = 0;
     out.ok = false;
     let sp: LineSpan = resolve_line_col(src, byte_pos);
-    let msg: @[u8] = chk_message(err_code);
     let carets: u64 = match span_len == 0 {
         true -> 1,
         _ ->
@@ -721,7 +744,7 @@ public machine format_diagnostic(
     let ok: bool = diag_push_slice(out, file_name) && diag_push_u8(out, 58) // ':'
         && diag_push_u64(out, sp.line as u64) && diag_push_u8(out, 58) // ':'
         && diag_push_u64(out, sp.col as u64) && diag_push_slice(out, ": error[E") && diag_push_u64(out, err_code as u64) && diag_push_slice(out, "]: ")
-        && diag_push_slice(out, msg) && diag_push_u8(out, 10) // '\n'
+        && append_check_message(err_code, carrier, out) && diag_push_u8(out, 10) // '\n'
         && diag_push_slice(out, "  ") && diag_push_subslice(out, src, sp.line_start, line_cap) && diag_push_u8(out, 10) // '\n'
         && diag_push_slice(out, "  ") && diag_push_repeat(out, 32, spaces) // ' '
         && diag_push_repeat(out, 94, carets); // '^'

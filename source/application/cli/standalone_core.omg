@@ -3872,7 +3872,8 @@ public machine cli_check_source_diag(
                         }
                 }
         };
-        let _ok: bool = |diag|::format_diagnostic(file_name, src, pos, 1, code, diag_out);
+        let carrier: u16 = |diag|::check_error_carrier(prog, ir, cs);
+        let _ok: bool = |diag|::format_checked_diagnostic(file_name, src, pos, 1, code, carrier, diag_out);
         false
     }
 }
