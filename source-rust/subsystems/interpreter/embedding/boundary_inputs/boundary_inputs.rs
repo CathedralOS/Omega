@@ -117,17 +117,15 @@ impl TerminalExecution<'_> {
             )?;
         }
         self.bind_structural_contents(inputs.contents)?;
-        let initialized_arguments = inputs
-            .zero_initialized_arguments
-            .iter()
-            .copied()
-            .chain(
-                inputs
-                    .contents
-                    .iter()
-                    .map(|contents| contents.argument_index),
-            )
-            .collect::<Vec<_>>();
+        let mut initialized_arguments =
+            Vec::with_capacity(inputs.zero_initialized_arguments.len() + inputs.contents.len());
+        initialized_arguments.extend_from_slice(inputs.zero_initialized_arguments);
+        initialized_arguments.extend(
+            inputs
+                .contents
+                .iter()
+                .map(|contents| contents.argument_index),
+        );
         let primitive_storage = self.structural_primitive_storage.take();
         let (storage, entry_places) = bind_structural_primitive_values(
             machine,
@@ -156,15 +154,19 @@ impl TerminalExecution<'_> {
         self.bind_projected_host_atoms(machine, inputs.projected_host_atoms)?;
         // The static claims protected argument storage while it was being
         // installed. Only claims under its selected cases enter execution.
-        for entry in &machine.entry_claims {
-            if !crate::boundary::structural_inputs::case_membership::case_projection_is_active(
-                &program.structural_types(),
-                &self.structural_values,
-                &self.array_initialization.cases(&self.structural_cases),
-                entry.input,
-                &entry.path,
-            )? {
-                self.live_claims.remove(&entry.claim);
+        if !machine.entry_claims.is_empty() {
+            let structural_types = program.structural_types();
+            let active_cases = self.array_initialization.cases(&self.structural_cases);
+            for entry in &machine.entry_claims {
+                if !crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                    &structural_types,
+                    &self.structural_values,
+                    &active_cases,
+                    entry.input,
+                    &entry.path,
+                )? {
+                    self.live_claims.remove(&entry.claim);
+                }
             }
         }
         Ok(())
@@ -179,6 +181,9 @@ impl TerminalExecution<'_> {
             rows: &RuntimeRows<StructuralRuntimePlace, Value>,
             home: &StructuralRuntimePlace,
         ) -> bool {
+            if rows.is_empty() {
+                return false;
+            }
             if crate::storage::structural_storage::cells(rows, home)
                 .next()
                 .is_some()
