@@ -9,6 +9,7 @@ use scalar_record_and_network_address.omg as srna;
 use windows_network_and_gui.omg as wng;
 use topology_and_wasm_intrinsics.omg as twi;
 use windows_filesystem_handles.omg as wfh;
+use linux_static_args_and_owned_provider.omg as lsa;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -1056,4 +1057,64 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
     require_true(|wfh|::validate_wide_path_terminated(@wide_ok[..]));
     require_true(!|wfh|::validate_wide_path_terminated(@wide_no_nul[..]));
     require_true(!|wfh|::validate_wide_path_terminated(@wide_odd[..]));
+}
+
+public machine test_linux_static_elf_stack_and_owned_provider_lookup()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Build and validate a 2-argument Linux static ELF initial stack image:
+    //    args = ["prog" (4), "hi" (2)] -> header = 32 bytes, strings = "prog\0hi\0" (8 bytes), total = 40 bytes.
+    let initial_rsp: u64 = 1048576u64;
+    let arg_lengths: [u64; 2] = [4u64, 2u64];
+    mutable stack: [u8; 40];
+    let built: |lsa|::StaticStackHeaderResult = |lsa|::encode_static_elf_stack_header(initial_rsp, @arg_lengths[..], @mutable stack[..]);
+    require_true(built.status == |lsa|::STATIC_STACK_OK && built.header_byte_length == 32u64 && built.total_byte_length == 40u64);
+    stack[32u64] = 112u8;
+    stack[33u64] = 114u8;
+    stack[34u64] = 111u8;
+    stack[35u64] = 103u8;
+    stack[36u64] = 0u8;
+    stack[37u64] = 104u8;
+    stack[38u64] = 105u8;
+    stack[39u64] = 0u8;
+
+    mutable ranges: [|lsa|::StaticArgumentRange; 4] = [
+        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 },
+        |lsa|::StaticArgumentRange { start_offset: 0u64, end_offset: 0u64 }
+    ];
+    let parsed: |lsa|::StaticStackParseResult = |lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]);
+    require_true(parsed.status == |lsa|::STATIC_STACK_OK && parsed.argument_count == 2u64);
+    require_true(ranges[0u64].start_offset == 32u64 && ranges[0u64].end_offset == 36u64);
+    require_true(ranges[1u64].start_offset == 37u64 && ranges[1u64].end_offset == 39u64);
+
+    // Unaligned RSP rejected.
+    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp + 8u64, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_UNALIGNED_RSP);
+    // Missing NUL terminator on argv[1] rejected.
+    stack[39u64] = 33u8;
+    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_UNTERMINATED_STRING);
+    // Missing trailing NULL slot rejected.
+    stack[24u64] = 1u8;
+    require_true(|lsa|::validate_static_elf_initial_stack(initial_rsp, @stack[..], @mutable ranges[..]).status == |lsa|::STATIC_STACK_MISSING_NULL);
+
+    // 2. OwnedPsiProvider zero-obligation & replacement checks + O(log B) unique boundary lookup.
+    require_true(|lsa|::validate_owned_provider_zero_obligations(0u64, 0u64, 0u64, 0u64));
+    require_true(!|lsa|::validate_owned_provider_zero_obligations(1u64, 0u64, 0u64, 0u64));
+    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 30u64) == |lsa|::REPLACEMENT_OK);
+    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 11u64, 20u64, 30u64) == |lsa|::REPLACEMENT_RECEIVER_MISMATCH);
+    require_true(|lsa|::validate_owned_provider_replacement(10u64, 20u64, 30u64, 10u64, 20u64, 31u64) == |lsa|::REPLACEMENT_SCHEMA_MISMATCH);
+
+    let sorted_boundaries: [|lsa|::SortedBoundaryEntry; 4] = [
+        |lsa|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 1u64, boundary_id: 7u64 },
+        |lsa|::SortedBoundaryEntry { identity_hash: 100u64, owner_hash: 2u64, boundary_id: 8u64 },
+        |lsa|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 9u64 },
+        |lsa|::SortedBoundaryEntry { identity_hash: 200u64, owner_hash: 5u64, boundary_id: 10u64 }
+    ];
+    let unique_hit: |lsa|::BoundaryLookupResult = |lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 100u64, 2u64);
+    require_true(unique_hit.status == |lsa|::BOUNDARY_LOOKUP_UNIQUE && unique_hit.boundary_id == 8u64);
+    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 200u64, 5u64).status == |lsa|::BOUNDARY_LOOKUP_AMBIGUOUS);
+    require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 300u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
 }

@@ -1,0 +1,441 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/linux_arguments.rs
+//   - source-rust/subsystems/interpreter/host/src/owned_provider.rs
+//
+// System V AMD64 Linux static ELF initial stack header encoding & validation
+// ([argc][argv[0..argc]][NULL][strings...]), plus OwnedPsiProvider zero-obligation
+// admission, replacement guards, and O(log B) unique boundary lookup.
+
+public const STATIC_STACK_OK: u8 = 0u8;
+public const STATIC_STACK_UNALIGNED_RSP: u8 = 1u8;
+public const STATIC_STACK_TRUNCATED_HEADER: u8 = 2u8;
+public const STATIC_STACK_MISSING_NULL: u8 = 3u8;
+public const STATIC_STACK_BAD_POINTER: u8 = 4u8;
+public const STATIC_STACK_UNTERMINATED_STRING: u8 = 5u8;
+public const STATIC_STACK_CAPACITY_EXCEEDED: u8 = 6u8;
+
+public const BOUNDARY_LOOKUP_UNIQUE: u8 = 0u8;
+public const BOUNDARY_LOOKUP_ABSENT: u8 = 1u8;
+public const BOUNDARY_LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public const REPLACEMENT_OK: u8 = 0u8;
+public const REPLACEMENT_RECEIVER_MISMATCH: u8 = 1u8;
+public const REPLACEMENT_SCHEMA_MISMATCH: u8 = 2u8;
+
+public data StaticArgumentRange [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data StaticStackParseResult [copy] {
+    status: u8;
+    argument_count: u64;
+}
+
+public data StaticStackHeaderResult [copy] {
+    status: u8;
+    header_byte_length: u64;
+    total_byte_length: u64;
+}
+
+public data SortedBoundaryEntry [copy] {
+    identity_hash: u64;
+    owner_hash: u64;
+    boundary_id: u64;
+}
+
+public data BoundaryLookupResult [copy] {
+    status: u8;
+    boundary_id: u64;
+}
+
+machine read_u64_le_window(
+    window: @[u8]
+) -> u64
+    requires window.length == 8u64
+    terminates?
+{
+    let b0: u64 = window[0u64] as u64;
+    let b1: u64 = window[1u64] as u64;
+    let b2: u64 = window[2u64] as u64;
+    let b3: u64 = window[3u64] as u64;
+    let b4: u64 = window[4u64] as u64;
+    let b5: u64 = window[5u64] as u64;
+    let b6: u64 = window[6u64] as u64;
+    let b7: u64 = window[7u64] as u64;
+    b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64)
+}
+
+machine read_u64_le_at(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64
+    requires offset <= bytes.length - 8u64
+    terminates?
+{
+    read_u64_le_window(@bytes[offset..offset + 8u64])
+}
+
+machine write_u64_le_window(
+    window: @mutable [u8],
+    value: u64
+)
+    requires window.length == 8u64
+    terminates?
+{
+    window[0u64] = (value & 255u64) as u8;
+    window[1u64] = ((value >> 8u64) & 255u64) as u8;
+    window[2u64] = ((value >> 16u64) & 255u64) as u8;
+    window[3u64] = ((value >> 24u64) & 255u64) as u8;
+    window[4u64] = ((value >> 32u64) & 255u64) as u8;
+    window[5u64] = ((value >> 40u64) & 255u64) as u8;
+    window[6u64] = ((value >> 48u64) & 255u64) as u8;
+    window[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine write_u64_le_at(
+    bytes: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires bytes.length >= 8u64
+    requires offset <= bytes.length - 8u64
+    terminates?
+{
+    write_u64_le_window(@mutable bytes[offset..offset + 8u64], value);
+}
+
+machine find_nul_from_offset(
+    stack_bytes: @[u8],
+    scan_index: u64
+) -> u64
+    requires scan_index <= stack_bytes.length
+    ensures result <= stack_bytes.length
+    terminates?
+{
+    match scan_index < stack_bytes.length {
+        true ->
+            match stack_bytes[scan_index] == 0u8 {
+                true -> scan_index,
+                false -> find_nul_from_offset(stack_bytes, scan_index + 1u64)
+            },
+        false -> stack_bytes.length
+    }
+}
+
+machine parse_argv_slots_loop(
+    initial_rsp: u64,
+    stack_bytes: @[u8],
+    argument_count: u64,
+    argument_index: u64,
+    slot_offset: u64,
+    out_ranges: @mutable [StaticArgumentRange]
+) -> StaticStackParseResult
+    requires argument_index <= argument_count
+    requires argument_count <= out_ranges.length
+    requires slot_offset <= stack_bytes.length
+    terminates?
+{
+    match argument_index < argument_count {
+        true ->
+            match stack_bytes.length >= 8u64 && slot_offset <= stack_bytes.length - 8u64 {
+                true -> {
+                    let pointer_value: u64 = read_u64_le_at(stack_bytes, slot_offset);
+                    match pointer_value >= initial_rsp {
+                        true -> {
+                            let start_offset: u64 = pointer_value - initial_rsp;
+                            match start_offset < stack_bytes.length {
+                                true -> {
+                                    let nul_offset: u64 = find_nul_from_offset(stack_bytes, start_offset);
+                                    match nul_offset < stack_bytes.length {
+                                        true -> {
+                                            out_ranges[argument_index] = StaticArgumentRange { start_offset: start_offset, end_offset: nul_offset };
+                                            parse_argv_slots_loop(
+                                                initial_rsp,
+                                                stack_bytes,
+                                                argument_count,
+                                                argument_index + 1u64,
+                                                slot_offset + 8u64,
+                                                out_ranges
+                                            )
+                                        },
+                                        false -> StaticStackParseResult {
+                                                status: STATIC_STACK_UNTERMINATED_STRING,
+                                                argument_count: 0u64
+                                            }
+                                    }
+                                },
+                                false -> StaticStackParseResult { status: STATIC_STACK_BAD_POINTER, argument_count: 0u64 }
+                            }
+                        },
+                        false -> StaticStackParseResult { status: STATIC_STACK_BAD_POINTER, argument_count: 0u64 }
+                    }
+                },
+                false -> StaticStackParseResult { status: STATIC_STACK_TRUNCATED_HEADER, argument_count: 0u64 }
+            },
+        false -> StaticStackParseResult { status: STATIC_STACK_OK, argument_count: argument_count }
+    }
+}
+
+public machine validate_static_elf_initial_stack(
+    initial_rsp: u64,
+    stack_bytes: @[u8],
+    out_ranges: @mutable [StaticArgumentRange]
+) -> StaticStackParseResult
+    terminates?
+{
+    match (initial_rsp & 15u64) != 0u64 {
+        true -> StaticStackParseResult { status: STATIC_STACK_UNALIGNED_RSP, argument_count: 0u64 },
+        false ->
+            match stack_bytes.length < 8u64 {
+                true -> StaticStackParseResult { status: STATIC_STACK_TRUNCATED_HEADER, argument_count: 0u64 },
+                false -> {
+                    let argument_count: u64 = read_u64_le_at(stack_bytes, 0u64);
+                    match argument_count <= 2305843009213693949u64 {
+                        true -> {
+                            let header_bytes: u64 = (argument_count + 2u64) * 8u64;
+                            match stack_bytes.length < header_bytes {
+                                true -> StaticStackParseResult { status: STATIC_STACK_TRUNCATED_HEADER, argument_count: 0u64 },
+                                false -> {
+                                    let null_slot_offset: u64 = header_bytes - 8u64;
+                                    let null_slot: u64 = read_u64_le_at(stack_bytes, null_slot_offset);
+                                    match null_slot != 0u64 {
+                                        true -> StaticStackParseResult { status: STATIC_STACK_MISSING_NULL, argument_count: 0u64 },
+                                        false ->
+                                            match argument_count > out_ranges.length {
+                                                true -> StaticStackParseResult { status: STATIC_STACK_CAPACITY_EXCEEDED, argument_count: 0u64 },
+                                                false -> parse_argv_slots_loop(initial_rsp, stack_bytes, argument_count, 0u64, 8u64, out_ranges)
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> StaticStackParseResult { status: STATIC_STACK_TRUNCATED_HEADER, argument_count: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+machine write_header_pointers_loop(
+    initial_rsp: u64,
+    argument_lengths: @[u64],
+    argument_index: u64,
+    slot_offset: u64,
+    string_offset: u64,
+    header_bytes: u64,
+    out_header_bytes: @mutable [u8]
+) -> StaticStackHeaderResult
+    requires argument_index <= argument_lengths.length
+    requires slot_offset <= out_header_bytes.length
+    terminates?
+{
+    match argument_index < argument_lengths.length {
+        true ->
+            match out_header_bytes.length >= 8u64 && slot_offset <= out_header_bytes.length - 8u64 {
+                true ->
+                    match string_offset <= 18446744073709551615u64 - initial_rsp {
+                        true -> {
+                            let pointer_value: u64 = initial_rsp + string_offset;
+                            write_u64_le_at(out_header_bytes, slot_offset, pointer_value);
+                            let arg_length: u64 = argument_lengths[argument_index];
+                            match arg_length < 18446744073709551615u64 && arg_length + 1u64 <= 18446744073709551615u64 - string_offset {
+                                true ->
+                                    write_header_pointers_loop(
+                                        initial_rsp,
+                                        argument_lengths,
+                                        argument_index + 1u64,
+                                        slot_offset + 8u64,
+                                        string_offset + (arg_length + 1u64),
+                                        header_bytes,
+                                        out_header_bytes
+                                    ),
+                                false -> StaticStackHeaderResult {
+                                        status: STATIC_STACK_BAD_POINTER,
+                                        header_byte_length: 0u64,
+                                        total_byte_length: 0u64
+                                    }
+                            }
+                        },
+                        false -> StaticStackHeaderResult {
+                                status: STATIC_STACK_BAD_POINTER,
+                                header_byte_length: 0u64,
+                                total_byte_length: 0u64
+                            }
+                    },
+                false -> StaticStackHeaderResult {
+                        status: STATIC_STACK_CAPACITY_EXCEEDED,
+                        header_byte_length: 0u64,
+                        total_byte_length: 0u64
+                    }
+            },
+        false ->
+            match out_header_bytes.length >= 8u64 && slot_offset <= out_header_bytes.length - 8u64 {
+                true -> {
+                    write_u64_le_at(out_header_bytes, slot_offset, 0u64);
+                    StaticStackHeaderResult {
+                        status: STATIC_STACK_OK,
+                        header_byte_length: header_bytes,
+                        total_byte_length: string_offset
+                    }
+                },
+                false -> StaticStackHeaderResult {
+                        status: STATIC_STACK_CAPACITY_EXCEEDED,
+                        header_byte_length: 0u64,
+                        total_byte_length: 0u64
+                    }
+            }
+    }
+}
+
+public machine encode_static_elf_stack_header(
+    initial_rsp: u64,
+    argument_lengths: @[u64],
+    out_header_bytes: @mutable [u8]
+) -> StaticStackHeaderResult
+    terminates?
+{
+    match (initial_rsp & 15u64) != 0u64 {
+        true -> StaticStackHeaderResult {
+                status: STATIC_STACK_UNALIGNED_RSP,
+                header_byte_length: 0u64,
+                total_byte_length: 0u64
+            },
+        false ->
+            match argument_lengths.length <= 2305843009213693949u64 {
+                true -> {
+                    let header_bytes: u64 = (argument_lengths.length + 2u64) * 8u64;
+                    match out_header_bytes.length < header_bytes {
+                        true -> StaticStackHeaderResult {
+                                status: STATIC_STACK_CAPACITY_EXCEEDED,
+                                header_byte_length: 0u64,
+                                total_byte_length: 0u64
+                            },
+                        false -> {
+                            write_u64_le_at(out_header_bytes, 0u64, argument_lengths.length);
+                            write_header_pointers_loop(initial_rsp, argument_lengths, 0u64, 8u64, header_bytes, header_bytes, out_header_bytes)
+                        }
+                    }
+                },
+                false -> StaticStackHeaderResult {
+                        status: STATIC_STACK_CAPACITY_EXCEEDED,
+                        header_byte_length: 0u64,
+                        total_byte_length: 0u64
+                    }
+            }
+    }
+}
+
+public machine validate_owned_provider_zero_obligations(
+    import_count: u64,
+    obligation_count: u64,
+    custody_count: u64,
+    outgoing_count: u64
+) -> bool
+    terminates?
+{
+    import_count == 0u64 && obligation_count == 0u64 && custody_count == 0u64 && outgoing_count == 0u64
+}
+
+public machine validate_owned_provider_replacement(
+    installed_receiver_id: u64,
+    installed_schema_declaration: u64,
+    installed_schema_application: u64,
+    candidate_receiver_id: u64,
+    candidate_schema_declaration: u64,
+    candidate_schema_application: u64
+) -> u8
+    terminates?
+{
+    match candidate_receiver_id != installed_receiver_id {
+        true -> REPLACEMENT_RECEIVER_MISMATCH,
+        false ->
+            match candidate_schema_declaration != installed_schema_declaration || candidate_schema_application != installed_schema_application {
+                true -> REPLACEMENT_SCHEMA_MISMATCH,
+                false -> REPLACEMENT_OK
+            }
+    }
+}
+
+machine lower_bound_identity_loop(
+    entries: @[SortedBoundaryEntry],
+    target_identity_hash: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high
+    requires high <= entries.length
+    ensures result <= entries.length
+    terminates?
+{
+    match low < high {
+        true -> {
+            let half: u64 = (high - low) / 2u64;
+            let middle: u64 = low + half;
+            match entries[middle].identity_hash < target_identity_hash {
+                true -> lower_bound_identity_loop(entries, target_identity_hash, middle + 1u64, high),
+                false -> lower_bound_identity_loop(entries, target_identity_hash, low, middle)
+            }
+        },
+        false -> low
+    }
+}
+
+machine scan_matching_identity_bucket(
+    entries: @[SortedBoundaryEntry],
+    target_identity_hash: u64,
+    target_owner_hash: u64,
+    scan_index: u64,
+    found_count: u64,
+    matched_boundary_id: u64
+) -> BoundaryLookupResult
+    requires scan_index <= entries.length
+    terminates?
+{
+    match scan_index < entries.length {
+        true -> {
+            let entry: SortedBoundaryEntry = entries[scan_index];
+            match entry.identity_hash == target_identity_hash {
+                true ->
+                    match entry.owner_hash == target_owner_hash {
+                        true ->
+                            match found_count >= 1u64 {
+                                true -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_AMBIGUOUS, boundary_id: 0u64 },
+                                false ->
+                                    scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, scan_index + 1u64, 1u64, entry.boundary_id)
+                            },
+                        false ->
+                            scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, scan_index + 1u64, found_count, matched_boundary_id)
+                    },
+                false ->
+                    match found_count == 1u64 {
+                        true -> BoundaryLookupResult {
+                                status: BOUNDARY_LOOKUP_UNIQUE,
+                                boundary_id: matched_boundary_id
+                            },
+                        false -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_ABSENT, boundary_id: 0u64 }
+                    }
+            }
+        },
+        false ->
+            match found_count == 1u64 {
+                true -> BoundaryLookupResult {
+                        status: BOUNDARY_LOOKUP_UNIQUE,
+                        boundary_id: matched_boundary_id
+                    },
+                false -> BoundaryLookupResult { status: BOUNDARY_LOOKUP_ABSENT, boundary_id: 0u64 }
+            }
+    }
+}
+
+public machine lookup_unique_boundary_by_identity_sorted(
+    entries: @[SortedBoundaryEntry],
+    target_identity_hash: u64,
+    target_owner_hash: u64
+) -> BoundaryLookupResult
+    terminates?
+{
+    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length);
+    scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, start_index, 0u64, 0u64)
+}
