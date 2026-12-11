@@ -1,0 +1,713 @@
+use compilation_text.omg as ct;
+
+public trait CompilationTextTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_binding(
+) -> |ct|::SemanticBindingRow {
+    |ct|::SemanticBindingRow {
+        role_tag: 0u64,
+        owner_hi: 1u64,
+        owner_lo: 1u64,
+        has_plan: false,
+        perm_offset: 0u64,
+        perm_count: 0u64
+    }
+}
+
+machine empty_perm(
+) -> |ct|::PermissionRow {
+    |ct|::PermissionRow {
+        requirement_id: 0u64,
+        class_count: 0u64,
+        class0: 0u64,
+        class1: 0u64,
+        class2: 0u64
+    }
+}
+
+public machine test_compiler_identity_and_occurrence_coordinate_binding()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ct|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
+    assert_true(|ct|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
+
+    let b0: |ct|::SemanticBindingRow = empty_binding();
+    let p0: |ct|::PermissionRow = empty_perm();
+    let bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
+    let perms: [|ct|::PermissionRow; 16] = [p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0];
+    let hex_empty: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable out_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let expected: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 10u64,
+        purpose: 0u64,
+        target_id: 1u64,
+        has_exec_profile: true,
+        exec_profile_id: 2u64
+    };
+    let wrong_target: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 10u64,
+        purpose: 0u64,
+        target_id: 9u64,
+        has_exec_profile: true,
+        exec_profile_id: 2u64
+    };
+
+    // Zero compiler identity rejected.
+    mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 2048u64, remaining_elements: 64u64 };
+    assert_true(|ct|::validate_compilation_record(
+        128u64,
+        0u64,
+        0u64,
+        expected,
+        expected,
+        @bindings,
+        0u64,
+        @perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    ).status == |ct|::ERR_COMPILER_IDENTITY);
+
+    // Mismatched target rejected with ERR_OCCURRENCE_COVERAGE.
+    assert_true(|ct|::validate_compilation_record(
+        128u64,
+        5u64,
+        6u64,
+        wrong_target,
+        expected,
+        @bindings,
+        0u64,
+        @perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    ).status == |ct|::ERR_OCCURRENCE_COVERAGE);
+
+    // Exact coordinates with absent native_bindings_v1 accepted.
+    let ok_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+        128u64,
+        5u64,
+        6u64,
+        expected,
+        expected,
+        @bindings,
+        0u64,
+        @perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    );
+    assert_true(ok_res.status == |ct|::COMP_OK && ok_res.native_byte_count == 0u64);
+}
+
+public machine test_semantic_bindings_permissions_and_budget_bounds()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+    terminates?
+{
+    let b0: |ct|::SemanticBindingRow = empty_binding();
+    let p0: |ct|::PermissionRow = empty_perm();
+    let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 10u64,
+        purpose: 0u64,
+        target_id: 1u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64
+    };
+    let bindings: [|ct|::SemanticBindingRow; 16] = [
+        |ct|::SemanticBindingRow {
+            role_tag: 1u64,
+            owner_hi: 7u64,
+            owner_lo: 8u64,
+            has_plan: true,
+            perm_offset: 0u64,
+            perm_count: 2u64
+        },
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0,
+        b0
+    ];
+    let good_perms: [|ct|::PermissionRow; 16] = [
+        |ct|::PermissionRow {
+            requirement_id: 10u64,
+            class_count: 2u64,
+            class0: 0u64,
+            class1: 3u64,
+            class2: 0u64
+        },
+        |ct|::PermissionRow {
+            requirement_id: 20u64,
+            class_count: 1u64,
+            class0: 4u64,
+            class1: 0u64,
+            class2: 0u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let bad_order_perms: [|ct|::PermissionRow; 16] = [
+        good_perms[1],
+        good_perms[0],
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let hex_empty: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable out_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    // Valid binding + 2 ordered permissions + 3 total classes:
+    // elements charged: 1 (binding) + 2 (perms) + 3 (classes) = 6
+    // owned charged: 256 (text) + 128 (binding) + 128 (2 perms) + 24 (3 classes) = 536
+    mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
+    let r_ok: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+        256u64,
+        5u64,
+        6u64,
+        coords,
+        coords,
+        @bindings,
+        1u64,
+        @good_perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    );
+    assert_true(r_ok.status == |ct|::COMP_OK && r_ok.binding_count == 1u64);
+    assert_true(bud.remaining_elements == 14u64);
+    assert_true(bud.remaining_owned_bytes == 464u64);
+
+    // Reversed permission requirement order rejected.
+    mutable bud2: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
+    assert_true(|ct|::validate_compilation_record(
+        256u64,
+        5u64,
+        6u64,
+        coords,
+        coords,
+        @bindings,
+        1u64,
+        @bad_order_perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud2
+    ).status == |ct|::ERR_INVALID_FRAMING);
+
+    // Framing pre-check rejects when binding_count > text_len / 32 (text_len=16 -> 16/32=0 < 1).
+    mutable bud3: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
+    assert_true(|ct|::validate_compilation_record(
+        16u64,
+        5u64,
+        6u64,
+        coords,
+        coords,
+        @bindings,
+        1u64,
+        @good_perms,
+        false,
+        @hex_empty,
+        0u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud3
+    ).status == |ct|::ERR_INVALID_FRAMING);
+}
+
+public machine test_native_bindings_v1_hex_decode_and_absent_contract()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+    terminates?
+{
+    // "0a1bff" -> [0x0a, 0x1b, 0xff]
+    let valid_hex: [u8; 64] = [
+        48u8,
+        97u8,
+        49u8,
+        98u8,
+        102u8,
+        102u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    // Uppercase 'A' (65) rejected before budget charge.
+    let upper_hex: [u8; 64] = [
+        48u8,
+        65u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable out_bytes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable tight_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 0u64, remaining_elements: 0u64 };
+    assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 5u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
+
+    mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1024u64, remaining_elements: 16u64 };
+    let b0: |ct|::SemanticBindingRow = empty_binding();
+    let p0: |ct|::PermissionRow = empty_perm();
+    let bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
+    let perms: [|ct|::PermissionRow; 16] = [p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0];
+    let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 1u64,
+        purpose: 0u64,
+        target_id: 1u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64
+    };
+
+    // Valid native_bindings_v1 decodes exact bytes.
+    let r_nat: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+        128u64,
+        9u64,
+        1u64,
+        coords,
+        coords,
+        @bindings,
+        0u64,
+        @perms,
+        true,
+        @valid_hex,
+        6u64,
+        true,
+        @mutable out_bytes,
+        @mutable bud
+    );
+    assert_true(r_nat.status == |ct|::COMP_OK && r_nat.native_byte_count == 3u64);
+    assert_true(out_bytes[0] == 0x0au8 && out_bytes[1] == 0x1bu8 && out_bytes[2] == 0xffu8);
+
+    // Present native_bindings_v1 that decodes to empty list rejected!
+    assert_true(|ct|::validate_compilation_record(
+        128u64,
+        9u64,
+        1u64,
+        coords,
+        coords,
+        @bindings,
+        0u64,
+        @perms,
+        true,
+        @valid_hex,
+        6u64,
+        false,
+        @mutable out_bytes,
+        @mutable bud
+    ).status == |ct|::ERR_INVALID_FRAMING);
+
+    // Zero temporary hex allocations during write.
+    let ws: |ct|::CompWriteSummary = |ct|::measure_compilation_write(2u64, 3u64, 4u64, true);
+    assert_true(ws.emitted_rows == 33u64 && ws.hex_temp_allocs == 0u64);
+}

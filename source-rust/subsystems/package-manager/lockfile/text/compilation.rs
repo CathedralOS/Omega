@@ -20,8 +20,8 @@ pub(super) fn write(
     context: PackageCheckedContext,
 ) -> Result<String, Error> {
     let mut writer = Writer::new(&LOCK, MAXIMUM_POLICY_TEXT_BYTES);
-    writer.row("compiler", hexadecimal(value.compiler_identity()))?;
-    writer.row("package", hexadecimal(package.digest()))?;
+    writer.row("compiler", crate::Hex(&value.compiler_identity()))?;
+    writer.row("package", crate::Hex(&package.digest()))?;
     writer.row("purpose", context.purpose().name())?;
     writer.row("target", context.target().identity().as_str())?;
     writer.row(
@@ -34,28 +34,22 @@ pub(super) fn write(
     writer.row("bindings", value.semantic_bindings().len())?;
     for binding in value.semantic_bindings() {
         writer.row("role", binding.role().canonical_tag())?;
-        writer.row("owner", hexadecimal(binding.package().digest()))?;
+        writer.row("owner", crate::Hex(&binding.package().digest()))?;
         writer.section("declaration", binding.declaration_path())?;
         writer.row(
             "schema",
-            hexadecimal(*binding.normalized_schema_digest().as_bytes()),
+            crate::Hex(binding.normalized_schema_digest().as_bytes()),
         )?;
-        writer.row(
-            "plan",
-            binding
-                .selected_provider_plan_digest()
-                .map(|value| hexadecimal(*value.as_bytes()))
-                .unwrap_or_else(|| "none".into()),
-        )?;
+        match binding.selected_provider_plan_digest() {
+            Some(plan) => writer.row("plan", crate::Hex(plan.as_bytes()))?,
+            None => writer.row("plan", "none")?,
+        }
         writer.row(
             "permissions",
             binding.terminal_authority_permissions().len(),
         )?;
         for permission in binding.terminal_authority_permissions() {
-            writer.row(
-                "schema",
-                hexadecimal(*permission.service_schema().as_bytes()),
-            )?;
+            writer.row("schema", crate::Hex(permission.service_schema().as_bytes()))?;
             writer.section(
                 "requirement",
                 binding
@@ -78,10 +72,7 @@ pub(super) fn write(
             },
         )
         .map_err(|error| Error::NativeBindings(error.to_string()))?;
-        use std::fmt::Write as _;
-        let mut hex = String::with_capacity(bytes.len() * 2);
-        write!(hex, "{}", crate::Hex(&bytes)).expect("writing to a String");
-        writer.row("native_bindings_v1", hex)?;
+        writer.row("native_bindings_v1", crate::Hex(&bytes))?;
     }
     writer.append("end_compilation\n")?;
     writer.finish()
@@ -196,11 +187,8 @@ pub(super) fn read(
         budget.owned(hex.len() / 2)?;
         let mut bytes = Vec::new();
         crate::reserve!(bytes, hex.len() / 2, Error);
-        for index in (0..hex.len()).step_by(2) {
-            bytes.push(
-                u8::from_str_radix(&hex[index..index + 2], 16)
-                    .map_err(|_| Error::InvalidFraming)?,
-            );
+        for &[hi, lo] in hex.as_bytes().as_chunks::<2>().0 {
+            bytes.push((lower_hex_nibble(hi) << 4) | lower_hex_nibble(lo));
         }
         compilation.native_bindings = budget.native_bindings(&bytes)?;
         if compilation.native_bindings.is_empty() {
@@ -214,8 +202,12 @@ pub(super) fn read(
     Ok(compilation)
 }
 
-fn hexadecimal(digest: [u8; 32]) -> String {
-    crate::Hex(&digest).to_string()
+fn lower_hex_nibble(byte: u8) -> u8 {
+    if byte.is_ascii_digit() {
+        byte - b'0'
+    } else {
+        byte - b'a' + 10
+    }
 }
 
 fn digest(text: &str) -> Result<[u8; 32], Error> {
