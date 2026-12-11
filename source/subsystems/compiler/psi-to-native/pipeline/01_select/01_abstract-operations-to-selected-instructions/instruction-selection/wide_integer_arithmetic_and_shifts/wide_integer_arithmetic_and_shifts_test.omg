@@ -1,0 +1,126 @@
+use wide_integer_arithmetic_and_shifts.omg as wa;
+
+public trait WideIntegerArithmeticAndShiftsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wide_canonicalize_bounds_and_add_sub_neg()
+    satisfies WideIntegerArithmeticAndShiftsTests::run
+    crashes? Trap
+{
+    // Top-limb MIN/MAX bounds for 65-bit signed/unsigned and 128-bit signed/unsigned.
+    assert_true(|wa|::wide_top_limb_min(65u64, false) == 0u64);
+    assert_true(|wa|::wide_top_limb_min(65u64, true) == 18446744073709551615u64);
+    assert_true(|wa|::wide_top_limb_max(65u64, false) == 1u64);
+    assert_true(|wa|::wide_top_limb_max(65u64, true) == 0u64);
+    assert_true(|wa|::wide_top_limb_min(128u64, true) == 9223372036854775808u64);
+    assert_true(|wa|::wide_top_limb_max(128u64, true) == 9223372036854775807u64);
+    assert_true(|wa|::wide_top_limb_max(128u64, false) == 18446744073709551615u64);
+
+    // Canonicalize top limb for 72-bit (rem = 8): unsigned masks to 0xff, signed extends bit 7.
+    assert_true(|wa|::canonicalize_top_limb_word(4660u64, 72u64, false) == 52u64);
+    assert_true(|wa|::canonicalize_top_limb_word(128u64, 72u64, true) == 18446744073709551488u64);
+    assert_true(|wa|::canonicalize_top_limb_word(127u64, 72u64, true) == 127u64);
+
+    // Multiword 128-bit add with carry across limb 0 -> limb 1:
+    // (0xffff_ffff_ffff_ffff, 1) + (2, 3) = (1, 5), carry = 0.
+    let a: [u64; 2] = [18446744073709551615u64, 1u64];
+    let b: [u64; 2] = [2u64, 3u64];
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let carry: u64 = |wa|::wide_add_sub_limbs(@a[..], @b[..], @mutable out[..], 2u64, false);
+    assert_true(carry == 0u64);
+    assert_true(out[0u64] == 1u64);
+    assert_true(out[1u64] == 5u64);
+
+    // Multiword subtract with borrow: (1, 5) - (2, 3) = (u64::MAX, 1), borrow = 0.
+    let s_in: [u64; 2] = [1u64, 5u64];
+    let borrow: u64 = |wa|::wide_add_sub_limbs(@s_in[..], @b[..], @mutable out[..], 2u64, true);
+    assert_true(borrow == 0u64);
+    assert_true(out[0u64] == 18446744073709551615u64);
+    assert_true(out[1u64] == 1u64);
+
+    // Multiword negate: -(0, 1) = (0, u64::MAX), and -(1, 0) = (u64::MAX, u64::MAX).
+    mutable neg1: [u64; 2] = [0u64, 1u64];
+    let nb1: u64 = |wa|::wide_negate_limbs(@mutable neg1[..], 2u64);
+    assert_true(nb1 == 1u64);
+    assert_true(neg1[0u64] == 0u64);
+    assert_true(neg1[1u64] == 18446744073709551615u64);
+    mutable neg2: [u64; 2] = [1u64, 0u64];
+    _ = |wa|::wide_negate_limbs(@mutable neg2[..], 2u64);
+    assert_true(neg2[0u64] == 18446744073709551615u64);
+    assert_true(neg2[1u64] == 18446744073709551615u64);
+}
+
+public machine test_3fold_barrett_mod_compare_and_convert_plans()
+    satisfies WideIntegerArithmeticAndShiftsTests::run
+    crashes? Trap
+{
+    // Verify 3-fold Barrett reduction matches exact `%` on edge values & divisors in 65..=4096.
+    let max_u64: u64 = 18446744073709551615u64;
+    let hi_bit: u64 = 9223372036854775808u64;
+    let sample: u64 = 1311768467294899695u64;
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 65u64) == (max_u64 % 65u64));
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 127u64) == (max_u64 % 127u64));
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 128u64) == (max_u64 % 128u64));
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 193u64) == (max_u64 % 193u64));
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 4095u64) == (max_u64 % 4095u64));
+    assert_true(|wa|::u64_mod_width_3fold(max_u64, 4096u64) == (max_u64 % 4096u64));
+    assert_true(|wa|::u64_mod_width_3fold(hi_bit, 4095u64) == (hi_bit % 4095u64));
+    assert_true(|wa|::u64_mod_width_3fold(sample, 333u64) == (sample % 333u64));
+    assert_true(|wa|::u64_mod_width_3fold(0u64, 4095u64) == 0u64);
+
+    // Signed Euclidean mod: -1 mod 193 == 192; -200 mod 193 == 186; +5 mod 193 == 5.
+    assert_true(|wa|::signed_i64_mod_width(max_u64, 193u64) == 192u64);
+    assert_true(|wa|::signed_i64_mod_width(max_u64 - 199u64, 193u64) == 186u64);
+    assert_true(|wa|::signed_i64_mod_width(5u64, 193u64) == 5u64);
+
+    // Wide-to-narrow convert plan: unsigned source skips dead negative upper-limb loop!
+    let u_to_i32: |wa|::WideConvertNarrowPlan = |wa|::plan_wide_to_narrow_convert(false, 32u64, true, |wa|::WIDE_POLICY_TRAPPING);
+    assert_true(u_to_i32.valid);
+    assert_true(u_to_i32.needs_range_check);
+    assert_true(!u_to_i32.needs_neg_upper_loop);
+    assert_true(u_to_i32.needs_normalize);
+    assert_true(u_to_i32.max_val == 2147483647u64);
+
+    let i_to_i32: |wa|::WideConvertNarrowPlan = |wa|::plan_wide_to_narrow_convert(true, 32u64, true, |wa|::WIDE_POLICY_SATURATING);
+    assert_true(i_to_i32.needs_neg_upper_loop);
+
+    // Bits-at-or-above plan omits redundant zero-OR when aligned or single-limb.
+    let aligned: |wa|::WideBitsAbovePlan = |wa|::plan_wide_bits_above_check(4u64, 128u64);
+    assert_true(aligned.in_range);
+    assert_true(!aligned.has_partial_limb);
+    assert_true(aligned.has_full_upper_loop);
+    assert_true(!aligned.needs_or_combine);
+
+    let last_partial: |wa|::WideBitsAbovePlan = |wa|::plan_wide_bits_above_check(2u64, 100u64);
+    assert_true(last_partial.in_range);
+    assert_true(last_partial.has_partial_limb);
+    assert_true(!last_partial.has_full_upper_loop);
+    assert_true(!last_partial.needs_or_combine);
+
+    let both: |wa|::WideBitsAbovePlan = |wa|::plan_wide_bits_above_check(4u64, 100u64);
+    assert_true(both.needs_or_combine);
+
+    // Mixed-width comparison: signed -1 (2 limbs) < unsigned +5 (3 limbs).
+    let neg_one: [u64; 2] = [max_u64, max_u64];
+    let pos_five: [u64; 3] = [5u64, 0u64, 0u64];
+    assert_true(|wa|::wide_compare_limbs(@neg_one[..], true, @pos_five[..], false, |wa|::CMP_LESS_THAN));
+    assert_true(!|wa|::wide_compare_limbs(@neg_one[..], true, @pos_five[..], false, |wa|::CMP_EQUAL));
+    // Unsigned 2^128 - 1 > unsigned 5.
+    assert_true(!|wa|::wide_compare_limbs(@neg_one[..], false, @pos_five[..], false, |wa|::CMP_LESS_OR_EQUAL));
+}
