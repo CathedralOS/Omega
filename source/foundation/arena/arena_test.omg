@@ -515,10 +515,22 @@ public machine test_hierarchy_arena(
     let ch_q: |h|::OptHandleSpan = |hi|::hierarchy_children(@bufs.hier, root.handle);
     require_true(ch_q.some && |h|::span_eq(ch_q.span, kids.span));
 
+    // Top-down hierarchy validates without touching cycle-check scratch.
+    bufs.hier_state_256[0] = 77u8;
     require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    require_true(bufs.hier_state_256[0] == 77u8);
 
-    // Corrupt parent pointer into a cycle (root -> k0 -> root) and verify rejection.
-    bufs.hier.links[0].parent = k0.handle;
+    // Out-of-order acyclic parent link (slot 0 -> slot 3, with no child span disagreement)
+    // falls back to cycle detection and still validates cleanly.
+    bufs.hier.links[0].children = |h|::span_empty();
+    bufs.hier.links[1].parent = |h|::handle_invalid();
+    bufs.hier.links[2].parent = |h|::handle_invalid();
+    bufs.hier.links[0].parent = supp.handle;
+    require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
+    require_true(bufs.hier_state_256[0] != 77u8);
+
+    // Corrupt parent pointer into a cycle (slot 0 -> supp -> k0 -> slot 0) and verify rejection.
+    bufs.hier.links[1].parent = root.handle;
     require_true(!|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
 }
 
@@ -555,10 +567,21 @@ public machine test_ordered_root_arena(
     let g1: |h|::OptHandle = |ord|::ordered_roots_get(@bufs.ordered, 1u64);
     require_true(g0.some && |h|::handle_eq(g0.handle, r0.handle));
     require_true(g1.some && |h|::handle_eq(g1.handle, r2.handle));
+    // Strictly ascending root rosters validate without touching `seen`.
+    |hs|::hset_reset(@mutable bufs.hset_a);
+    let sentinel: |hs|::HandleInsertResult = |hs|::hset_insert(@mutable bufs.hset_a, |h|::handle_from_parts(99u32, 1u32));
+    require_true(sentinel.ok && bufs.hset_a.len == 1u64);
     require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+    require_true(bufs.hset_a.len == 1u64);
+
+    // Out-of-order valid roster ([r2, r0]) falls back to HandleSet and validates cleanly.
+    bufs.ordered.roots[0] = r2.handle;
+    bufs.ordered.roots[1] = r0.handle;
+    require_true(|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+    require_true(bufs.hset_a.len == 2u64);
 
     // Duplicate root must fail validation.
-    bufs.ordered.roots[1] = r0.handle;
+    bufs.ordered.roots[1] = r2.handle;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
 
     // Prefix-truncation fast path (0 moved handles) and first/last endpoints.

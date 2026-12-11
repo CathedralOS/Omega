@@ -77,6 +77,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         self.nodes.get(node)
     }
 
+    #[inline]
     pub fn get_mut(&mut self, node: Handle<T>) -> &mut T {
         self.nodes.get_mut(node)
     }
@@ -122,6 +123,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         self.nodes.append(node)
     }
 
+    #[inline]
     pub fn child_handles(&self, parent: Handle<T>) -> Option<SpanHandles<T>> {
         let children = self.get(parent).children();
 
@@ -136,6 +138,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         Some(children.handles())
     }
 
+    #[inline]
     pub fn find_child(
         &self,
         parent: Handle<T>,
@@ -145,14 +148,17 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
             .find(|&child| matches(child, self.get(child)))
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 
+    #[inline]
     pub fn nodes(&self) -> &Storage {
         &self.nodes
     }
@@ -163,6 +169,7 @@ impl<T: HierarchyNode> HierarchyArena<T> {
         Self::default()
     }
 
+    #[inline]
     pub fn children(&self, parent: Handle<T>) -> Option<&[T]> {
         self.nodes.span(self.get(parent).children())
     }
@@ -190,10 +197,19 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         let nodes = Storage::read(input)?;
+        // When every live node points only to a root or a strictly earlier slot
+        // (`parent.arena_index() < handle.arena_index()`), the parent graph is
+        // topologically ordered and guaranteed acyclic without scratch storage.
+        let mut is_strictly_top_down = true;
         for (handle, node) in nodes.iter() {
             let parent = node.parent();
-            if parent.is_valid() && !nodes.is_valid(parent) {
-                return Err(input.error("hierarchy parent does not name live storage"));
+            if parent.is_valid() {
+                if !nodes.is_valid(parent) {
+                    return Err(input.error("hierarchy parent does not name live storage"));
+                }
+                if parent.arena_index() >= handle.arena_index() {
+                    is_strictly_top_down = false;
+                }
             }
             let children = node.children();
             if !children.is_empty() {
@@ -209,7 +225,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
             }
         }
         let storage_len = nodes.storage_len();
-        if storage_len == 0 || nodes.is_empty() {
+        if is_strictly_top_down || storage_len == 0 || nodes.is_empty() {
             return Ok(Self {
                 nodes,
                 marker: PhantomData,
