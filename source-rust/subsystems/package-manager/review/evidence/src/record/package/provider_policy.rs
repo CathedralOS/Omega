@@ -355,7 +355,7 @@ fn check_unique_key<'a, T, K: Ord>(
     position: usize,
     key: impl Fn(&'a T) -> &'a K,
     strictly_ascending: &mut bool,
-    seen: &mut Option<std::collections::BTreeSet<&'a K>>,
+    seen: &mut Option<Vec<&'a K>>,
     duplicate_error: &'static str,
 ) -> Result<(), &'static str> {
     if position == 0 {
@@ -371,9 +371,19 @@ fn check_unique_key<'a, T, K: Ord>(
     }
     *strictly_ascending = false;
     if items.len() > 16 {
-        let key_set = seen.get_or_insert_with(|| items[..position].iter().map(&key).collect());
-        if !key_set.insert(current) {
-            return Err(duplicate_error);
+        let key_set = seen.get_or_insert_with(|| {
+            let mut prior = Vec::with_capacity(items.len());
+            prior.extend(items[..position].iter().map(&key));
+            debug_assert!(prior.windows(2).all(|pair| pair[0] < pair[1]));
+            prior
+        });
+        if key_set.last().is_none_or(|&last| last < current) {
+            key_set.push(current);
+        } else {
+            match key_set.binary_search(&current) {
+                Ok(_) => return Err(duplicate_error),
+                Err(insert_index) => key_set.insert(insert_index, current),
+            }
         }
     } else if items[..position].iter().any(|prior| key(prior) == current) {
         return Err(duplicate_error);

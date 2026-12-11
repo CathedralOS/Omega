@@ -247,7 +247,7 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
     }
     let mut first_seen = [0u32; 32];
     let mut overflow_first_seen: Vec<u32> = Vec::new();
-    let mut seen_args: Option<std::collections::BTreeSet<u32>> = None;
+    let mut seen_args: Option<Vec<u32>> = None;
     let mut next_fresh = 0usize;
     for (&arg, &part) in arguments.iter().zip(partition.iter()) {
         let class = part as usize;
@@ -258,9 +258,21 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
                 }
                 first_seen[next_fresh] = arg;
             } else {
-                let seen = seen_args.get_or_insert_with(|| first_seen.iter().copied().collect());
-                if !seen.insert(arg) {
-                    return false;
+                let seen = seen_args.get_or_insert_with(|| {
+                    let mut sorted = Vec::with_capacity(arguments.len());
+                    sorted.extend_from_slice(&first_seen);
+                    if !sorted.is_sorted() {
+                        sorted.sort_unstable();
+                    }
+                    sorted
+                });
+                if seen.last().is_none_or(|&last| last < arg) {
+                    seen.push(arg);
+                } else {
+                    match seen.binary_search(&arg) {
+                        Ok(_) => return false,
+                        Err(insert_index) => seen.insert(insert_index, arg),
+                    }
                 }
                 overflow_first_seen.push(arg);
             }
@@ -295,6 +307,21 @@ mod tests {
         partition.push(5);
         assert!(matches_normalized_lifetime_partition(
             &arguments, &partition
+        ));
+
+        let mut descending_arguments: Vec<u32> = (100..145).rev().collect();
+        let mut descending_partition: Vec<u32> = (0..45).collect();
+        descending_arguments.push(104);
+        descending_partition.push(40);
+        assert!(matches_normalized_lifetime_partition(
+            &descending_arguments,
+            &descending_partition
+        ));
+        descending_arguments.push(144);
+        descending_partition.push(45);
+        assert!(!matches_normalized_lifetime_partition(
+            &descending_arguments,
+            &descending_partition
         ));
 
         let mut bad_repeat = arguments.clone();
