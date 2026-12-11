@@ -1618,6 +1618,155 @@ public machine math_app_is_active(
     }
 }
 
+// A dynamic selection of shared references supplies a unary predicate
+// when each reachable store supplies it. Stop at an untracked write or
+// control-flow edge instead of picking an arbitrary candidate.
+public machine indexed_shared_predicate(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    predicate: u64,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(ir, value, before);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && cs.math_app_active != 0 {
+        true -> inspect(ir, cs, predicate, ir.insts[definition], definition),
+        _ -> false
+    }
+    machine inspect(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        read: |psi|::Inst,
+        definition: u64
+    ) -> bool
+        terminates?
+    {
+        let place: u64 = read.arg0;
+        let index: u64 = read.arg1;
+        transition read.op == |psi|::OP_INDEX_READ && read.type_id == |psi|::TY_BORROW && read.imm == 0 && place > 0 && place < |psi|::MAX_PLACES
+                && ir.places[place].type_id == |psi|::TY_ARRAY && ir.places[place].kind == |psi|::PLACE_LOCAL && ir.places[place].mutable_flag == 0
+                && index > 0 && index < |psi|::MAX_VALS && cs.val_known[index] == 1 && cs.val_lo_neg[index] == 0 && cs.val_hi_neg[index] == 0
+                && cs.val_lo[index] <= cs.val_hi[index] && cs.val_hi[index] < 64 {
+            true -> find_elements(ir, cs, predicate, place, definition, index_mask(cs.val_lo[index], cs.val_hi[index])),
+            _ -> false
+        }
+    }
+    machine index_mask(
+        lower: u64,
+        upper: u64
+    ) -> u64
+        requires lower <= upper, upper < 64
+        terminates?
+    {
+        (~0u64 <<| lower) & (~0u64 >>(63 - upper))
+    }
+    machine find_elements(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        place: u64,
+        before: u64,
+        missing: u64
+    ) -> bool
+        requires place < |psi|::MAX_PLACES
+        terminates?
+    {
+        transition {
+            missing == 0 -> true,
+            before > 1 && before <= |psi|::MAX_INSTS -> inspect_store(ir, cs, predicate, place, before - 1, missing),
+            _ -> false
+        }
+    }
+    machine inspect_store(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        place: u64,
+        index: u64,
+        missing: u64
+    ) -> bool
+        requires place < |psi|::MAX_PLACES, index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let instruction: |psi|::Inst = ir.insts[index];
+        transition {
+            instruction.dst == place && instruction.op == |psi|::OP_FIELD_WRITE && instruction.type_id == |psi|::TY_BORROW && instruction.arg1 < 64 ->
+                cover_element(ir, cs, predicate, place, index, missing, instruction.arg1, instruction.arg0),
+            instruction.dst == place && instruction.op == |psi|::OP_INDEX_WRITE && instruction.type_id == |psi|::TY_BORROW && instruction.imm == 0 -> {
+                let definition: u64 = |psi|::defining_inst(ir, instruction.arg0, index);
+                match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].arg0 == 0
+                        && ir.insts[definition].imm < 64 {
+                    true -> cover_element(ir, cs, predicate, place, index, missing, ir.insts[definition].imm, instruction.arg1),
+                    _ -> false
+                }
+            },
+            instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP || instruction.op == |psi|::OP_RETURN -> false,
+            |cint|::is_non_mutating_for_place(ir, instruction, place) -> find_elements(ir, cs, predicate, place, index, missing),
+            _ -> false
+        }
+    }
+    machine cover_element(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        place: u64,
+        instruction: u64,
+        missing: u64,
+        element: u64,
+        value: u64
+    ) -> bool
+        requires place < |psi|::MAX_PLACES, element < 64
+        terminates?
+    {
+        let bit: u64 = 1u64 << element;
+        transition (missing & bit) == 0 || has_unary_fact(ir, cs, predicate, value, 0) {
+            true -> find_elements(ir, cs, predicate, place, instruction, missing & (~bit)),
+            _ -> false
+        }
+    }
+    machine has_unary_fact(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        value: u64,
+        entry: u64
+    ) -> bool
+        terminates?
+    {
+        transition entry < (cs.math_app_count as u64) && entry < 32 && value > 0 && value < |psi|::MAX_VALS && cs.val_known[value] == 1 {
+            true -> inspect_fact(ir, cs, predicate, value, entry),
+            _ -> false
+        }
+    }
+    machine inspect_fact(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        predicate: u64,
+        value: u64,
+        entry: u64
+    ) -> bool
+        requires entry < 32
+        terminates?
+    {
+        let live: bool = ((cs.math_app_active >>(entry as u32)) & 1) != 0;
+        let matches: bool = live && cs.math_app_decl[entry] as u64 == predicate && cs.math_app_argc[entry] == 1 && same_math_arg_val(
+            ir,
+            cs,
+            cs.math_app_args_key[entry * 8],
+            cs.math_app_args_val[entry * 8] as u64,
+            math_arg_val_key(ir, cs, value),
+            value
+        );
+        transition matches {
+            true -> true,
+            _ -> has_unary_fact(ir, cs, predicate, value, entry + 1)
+        }
+    }
+}
+
 public machine record_math_app_fact(
     ir: @|psi|::TerminalMachine,
     decl_id: u64,
@@ -2281,8 +2430,20 @@ public machine invalidate_root_facts_p(
 )
     terminates?
 {
+    invalidate_call_root_facts(prog, ir, pid, false, cs);
+}
+
+public machine invalidate_call_root_facts(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    pid: u64,
+    keep_case: bool,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
     transition pid > 0 && pid <= ir.place_count && pid < 128 {
-        true -> do_inv(prog, ir, pid, cs),
+        true -> do_inv(prog, ir, pid, keep_case, cs),
         _ -> {
         }
     }
@@ -2290,12 +2451,13 @@ public machine invalidate_root_facts_p(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         pid: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires pid < 128
         terminates?
     {
-        |cint|::forget_borrowed_cases(pid, cs);
+        |cint|::forget_borrowed_case_views(pid, keep_case, cs);
         |crel|::invalidate_rel_place(ir, pid, cs);
         cs.place_agg_key[pid] = fresh_val_key(cs);
         match pid < 128 && cs.place_ver[pid] < 65535 {

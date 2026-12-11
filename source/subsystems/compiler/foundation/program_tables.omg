@@ -624,6 +624,7 @@ public data ConstEvalTable {
     const_work: [u32; 4096]; // Deterministic work steps used by hermetic evaluator
 }
 
+public const WFRAMEF_PRESERVES_TAGS: u8 = 4;
 public const WFRAMEF_PUBLISHED: u8 = 1;
 public const WFRAMEF_HAS_MUT: u8 = 2;
 

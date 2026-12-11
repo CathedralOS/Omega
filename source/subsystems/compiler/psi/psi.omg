@@ -139,6 +139,7 @@ public const INST_ACK_BLOCK: u8 = 4; // Call site written with `blocks` / `block
 public const INST_ACK_SUSPEND_MUST: u8 = 8; // Call site written with bare `suspends` (Must).
 public const INST_ACK_BLOCK_MUST: u8 = 16; // Call site written with bare `blocks` (Must).
 public const INST_CONTRACT_OBSERVATION: u8 = 64; // Logical observation in a declared machine precondition or postcondition.
+public const INST_INDEXED_RETURN_STORE: u8 = 32; // OP_STORE: lowering matched the selected return's exact domain indices.
 public const INST_ARR_FIELD_INIT: u8 = 32; // Intermediate element write of an array field inside a record literal.
 public const INST_BITS_RMW_READ: u8 = 128; // Synthetic container read for LayoutStorage FPLAN_BITS read-modify-write.
 

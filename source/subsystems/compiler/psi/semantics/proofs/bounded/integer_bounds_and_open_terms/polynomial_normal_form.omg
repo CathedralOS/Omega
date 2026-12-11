@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // integer_rules/open_terms/open_terms.rs` 1:1.
 
-use modular_normal_form.omg as mnf;
+use semantics/proofs/bounded/integer_bounds_and_open_terms/modular_normal_form.omg as mnf;
 
 public const POLY_OK: u8 = 0u8;
 public const POLY_ERR_LIMIT: u8 = 1u8;

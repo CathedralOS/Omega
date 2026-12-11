@@ -3,6 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/semantics/proofs/bounded/integer_bounds_and_open_terms/polynomial_normal_form.omg as polynomial;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
@@ -3300,8 +3301,15 @@ machine record_embedded_sum_bound(
         let upper: |cint|::SmOpt = match {
             rhs.op == |psi|::OP_CONST_INT && rhs.arg0 == 0 && (rhs.type_id == |psi|::TY_INT || rhs.type_id == |psi|::TY_NAT) ->
                 |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: rhs.imm } },
-            e > 0 && e < |psi|::MAX_VALS && cs.val_known[e] == 1 && cs.val_hi_neg[e] == 0 ->
-                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.val_hi[e] } },
+            e > 0 && e < |psi|::MAX_VALS && cs.val_known[e] == 1 && cs.val_hi_neg[e] == 0 -> {
+                let endpoint: u64 = cs.val_hi[e];
+                let last_address: u64 = |crel|::last_address(ir);
+                let bound: u64 = match ir.vals[e].type_id == |psi|::TY_ADDRESS && endpoint > last_address {
+                    true -> last_address,
+                    _ -> endpoint
+                };
+                |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: bound } }
+            },
             _ -> |cint|::SmOpt { .. }
         };
         match a > 0 && b > 0 && upper.ok {
@@ -3379,6 +3387,385 @@ machine read_endpoint(
     };
     |cint|::SmOpt { ok: true, val: endpoint }
 }
+// Lift bounded, exact unsigned arithmetic into the integer ring. Shift
+// immutable parameters by their current lower bounds so a nonnegative
+// coefficient difference proves the order directly.
+machine proves_product_premise(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let comparison: u64 = |psi|::defining_inst(ir, value, before);
+    let entry: |psi|::Block = ir.blocks[1];
+    transition comparison > 0 && comparison < |psi|::MAX_INSTS && ir.insts[comparison].op == |psi|::OP_CMP_LE && entry.first_inst > 0 && entry.first_inst < |psi|::MAX_INSTS
+            && entry.inst_count <= |psi|::MAX_INSTS - entry.first_inst {
+        true -> {
+            let goal: |psi|::Inst = ir.insts[comparison];
+            let low: |polynomial|::PolyResult = normalize_unsigned(ir, cs, goal.arg0, comparison, 6);
+            match low.status == |polynomial|::POLY_OK {
+                true -> scan_premises(ir, cs, goal.arg1, low.form, entry.first_inst, entry.first_inst + entry.inst_count, comparison),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine scan_premises(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        goal_high: u64,
+        goal_low: |polynomial|::PolyNormalForm,
+        index: u64,
+        end: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < end && index < before && index < |psi|::MAX_INSTS {
+            true -> inspect_premise(ir, cs, goal_high, goal_low, index, end, before),
+            _ -> false
+        }
+    }
+    machine inspect_premise(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        goal_high: u64,
+        goal_low: |polynomial|::PolyNormalForm,
+        index: u64,
+        end: u64,
+        before: u64
+    ) -> bool
+        requires index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let assumption: |psi|::Inst = ir.insts[index];
+        let definition: u64 = |psi|::defining_inst(ir, assumption.arg0, index);
+        let usable: bool = assumption.op == |psi|::OP_ASSUME && (ir.inst_flags[index] & |psi|::INST_FIELD_ASSUMPTION) == 0 && definition > 0 && definition < |psi|::MAX_INSTS
+            && ir.insts[definition].op == |psi|::OP_CMP_LE;
+        let proved: bool = match usable && definition < |psi|::MAX_INSTS {
+            true -> bridges_premise(ir, cs, ir.insts[definition], definition, goal_high, goal_low),
+            _ -> false
+        };
+        transition proved {
+            true -> true,
+            _ -> scan_premises(ir, cs, goal_high, goal_low, index + 1, end, before)
+        }
+    }
+    machine bridges_premise(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        premise: |psi|::Inst,
+        definition: u64,
+        goal_high: u64,
+        goal_low: |polynomial|::PolyNormalForm
+    ) -> bool
+        terminates?
+    {
+        transition |cari|::same_integer_value(ir, cs, premise.arg1, goal_high) || (|cint|::is_const_int_val(ir, cs, premise.arg1) && |cint|::is_const_int_val(
+                ir,
+                cs,
+                goal_high
+            ) && proves_live_unsigned_order(cs, premise.arg1, goal_high)) {
+            true -> {
+                let low: |polynomial|::PolyResult = normalize_unsigned(ir, cs, premise.arg0, definition, 6);
+                match low.status == |polynomial|::POLY_OK {
+                    true -> {
+                        let difference: |polynomial|::PolyResult = |polynomial|::poly_merge(low.form, goal_low, true, 0i64);
+                        difference.status == |polynomial|::POLY_OK && nonnegative_coefficients(difference.form, 0)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine proves_live_unsigned_order(
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64
+    ) -> bool
+        terminates?
+    {
+        left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1 && cs.val_hi_neg[left] == 0
+            && cs.val_lo_neg[right] == 0 && cs.val_hi[left] <= cs.val_lo[right]
+    }
+    machine nonnegative_coefficients(
+        form: |polynomial|::PolyNormalForm,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index == form.len -> true,
+            index < form.len && index < 16 && form.terms[index].coeff >= 0i64 -> nonnegative_coefficients(form, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine normalize_unsigned(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64,
+    fuel: u64
+) -> |polynomial|::PolyResult
+    terminates?
+{
+    transition fuel > 0 {
+        true -> step_depth(ir, cs, value, before, 5),
+        _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+    }
+    machine step_depth(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64,
+        depth: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
+                transition {
+                    leaf.status == |polynomial|::POLY_OK -> leaf,
+                    depth > 0 && (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
+                        expand_binary(ir, cs, instruction, definition, depth),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine expand_binary(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        instruction: |psi|::Inst,
+        definition: u64,
+        depth: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        transition depth {
+            1 -> combine_unsigned(instruction, leaf_only(ir, cs, instruction.arg0, definition), leaf_only(ir, cs, instruction.arg1, definition)),
+            2 -> combine_unsigned(instruction, level_1(ir, cs, instruction.arg0, definition), level_1(ir, cs, instruction.arg1, definition)),
+            3 -> combine_unsigned(instruction, level_2(ir, cs, instruction.arg0, definition), level_2(ir, cs, instruction.arg1, definition)),
+            4 -> combine_unsigned(instruction, level_3(ir, cs, instruction.arg0, definition), level_3(ir, cs, instruction.arg1, definition)),
+            5 -> combine_unsigned(instruction, level_4(ir, cs, instruction.arg0, definition), level_4(ir, cs, instruction.arg1, definition)),
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine leaf_only(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> normalize_leaf(ir, cs, ir.insts[definition]),
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine level_1(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
+                transition {
+                    leaf.status == |polynomial|::POLY_OK -> leaf,
+                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
+                        combine_unsigned(instruction, leaf_only(ir, cs, instruction.arg0, definition), leaf_only(ir, cs, instruction.arg1, definition)),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine level_2(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
+                transition {
+                    leaf.status == |polynomial|::POLY_OK -> leaf,
+                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
+                        combine_unsigned(instruction, level_1(ir, cs, instruction.arg0, definition), level_1(ir, cs, instruction.arg1, definition)),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine level_3(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
+                transition {
+                    leaf.status == |polynomial|::POLY_OK -> leaf,
+                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
+                        combine_unsigned(instruction, level_2(ir, cs, instruction.arg0, definition), level_2(ir, cs, instruction.arg1, definition)),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine level_4(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && value < |psi|::MAX_VALS && ir.vals[value].type_id == |psi|::TY_U64 && cs.val_known[value] == 1 {
+            true -> {
+                let instruction: |psi|::Inst = ir.insts[definition];
+                let leaf: |polynomial|::PolyResult = normalize_leaf(ir, cs, instruction);
+                transition {
+                    leaf.status == |polynomial|::POLY_OK -> leaf,
+                    (instruction.imm == 0 || instruction.imm == |psi|::ARITH_TRAP) && exact_unsigned_step(cs, instruction) ->
+                        combine_unsigned(instruction, level_3(ir, cs, instruction.arg0, definition), level_3(ir, cs, instruction.arg1, definition)),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine normalize_leaf(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        instruction: |psi|::Inst
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        let place: u64 = instruction.arg0;
+        transition {
+            instruction.op == |psi|::OP_CONST_INT && instruction.arg0 == 0 && instruction.imm <= 16 ->
+                |polynomial|::PolyResult {
+                    status: |polynomial|::POLY_OK,
+                    form: |polynomial|::poly_constant(instruction.imm as i64, 0i64)
+                },
+            instruction.op == |psi|::OP_READ && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == |psi|::TY_U64 && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 ->
+                parameter_atom(ir, cs, place),
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine combine_unsigned(
+        instruction: |psi|::Inst,
+        left: |polynomial|::PolyResult,
+        right: |polynomial|::PolyResult
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
+            true -> {
+                let result: |polynomial|::PolyResult = match instruction.op {
+                    |psi|::OP_MUL_TRAP -> |polynomial|::poly_product(left.form, right.form, 0i64),
+                    _ -> |polynomial|::poly_merge(left.form, right.form, instruction.op == |psi|::OP_SUB_TRAP, 0i64)
+                };
+                match result.status == |polynomial|::POLY_OK && small_coefficients(result.form, 0) {
+                    true -> result,
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine parameter_atom(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        place: u64
+    ) -> |polynomial|::PolyResult
+        requires place < |psi|::MAX_PLACES
+        terminates?
+    {
+        let slot: u64 = |cint|::place_slot(ir, place);
+        transition place < |psi|::MAX_PLACES && slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 && cs.place_lo_neg[slot] == 0 {
+            true -> {
+                let offset: u64 = match cs.place_lo[slot] <= 16 {
+                    true -> cs.place_lo[slot],
+                    _ -> 0
+                };
+                |polynomial|::poly_merge(|polynomial|::poly_atom(place as u32, 0i64), |polynomial|::poly_constant(offset as i64, 0i64), false, 0i64)
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+    machine exact_unsigned_step(
+        cs: @|cst|::CheckState,
+        instruction: |psi|::Inst
+    ) -> bool
+        terminates?
+    {
+        let left: u64 = instruction.arg0;
+        let right: u64 = instruction.arg1;
+        transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
+                && cs.val_lo_neg[left] == 0 && cs.val_hi_neg[left] == 0 && cs.val_lo_neg[right] == 0 && cs.val_hi_neg[right] == 0 {
+            true -> {
+                let high: u64 = cs.val_hi[left];
+                let other_high: u64 = cs.val_hi[right];
+                match instruction.op {
+                    |psi|::OP_ADD_TRAP -> other_high <= |cint|::U64_MAX - high,
+                    |psi|::OP_SUB_TRAP -> other_high <= cs.val_lo[left],
+                    |psi|::OP_MUL_TRAP -> high == 0 || other_high <= |cint|::U64_MAX / high,
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    // At most sixteen terms per input and small coefficients keep all
+    // intermediate coefficient products and sums inside the ring helper's
+    // exact range. Refuse before expanding another level.
+    machine small_coefficients(
+        form: |polynomial|::PolyNormalForm,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index == form.len -> true,
+            index < form.len && index < 16 && form.terms[index].coeff >= -16i64 && form.terms[index].coeff <= 16i64 -> small_coefficients(form, index + 1),
+            _ -> false
+        }
+    }
+}
+
 // Use current operand facts for an order computed before a branch refinement.
 machine proves_live_integer_order(
     ir: @|psi|::TerminalMachine,
@@ -3642,7 +4029,8 @@ public machine check_assert_inst(
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
         let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
             || eq_ok || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
-            || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(ir, cs, cv, idx) || proves_float_bits_round_trip(ir, cs, cv, idx);
+            || (is_req && proves_product_premise(ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(ir, cs, cv, idx)
+            || proves_float_bits_round_trip(ir, cs, cv, idx);
 
         let skip_recast_uninit: bool = is_req && ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |psi|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |psi|::PLACE_LOCAL;
@@ -5354,7 +5742,7 @@ public machine check_runtime_erased_flow(
         let p_er: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0;
         let ty_er: bool = |psi|::is_erased_type(prog, ir.places[pid].type_id);
         transition {
-            ir.places[pid].kind == |psi|::PLACE_LOCAL && unresolved_boundary_store(prog, ir, ir.places[pid].type_id, ins.arg0, idx) ->
+            ir.places[pid].kind == |psi|::PLACE_LOCAL && unresolved_boundary_store(prog, ir, ir.places[pid].type_id, ins.arg0, idx) && !(idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_INDEXED_RETURN_STORE) != 0) ->
                 |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             !p_er && ty_er -> |cint|::reject(cs, |cst|::CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
             !p_er && is_val_er(cs, ins.arg0) -> |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),

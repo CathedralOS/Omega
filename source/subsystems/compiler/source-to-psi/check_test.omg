@@ -3283,7 +3283,18 @@ machine test_check_math_app_forwarding_core(
     let weak_prefix: [u8; 259] = "let endpoint_fits(base: address, capacity: u64): Prop = embed(base) + embed(capacity) <= address::Bound; machine prefix(base: address, capacity: u64, requested: u64) -> address requires endpoint_fits(base, capacity), requested <= capacity { base + requested }";
     let weak_prefix_rejected: bool = !check_decl_id(@weak_prefix[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
 
-    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && strict_prefix_ok && weak_prefix_rejected
+    let product_premise: [u8; 212] = "machine need(value: u64) requires value <= 10100 {} machine step(n: u64, acc: u64) requires n <= 100, acc <= 10100, acc + (n + 1) * n <= 10100 { transition n == 0 { true -> {}, false -> { need(acc + 2 * n); } } }";
+    let product_premise_ok: bool = check_decl_id(@product_premise[..], 2, ts, prog, mono, ir, cs) && cs.ok;
+    let insufficient_premise: [u8; 212] = "machine need(value: u64) requires value <= 10100 {} machine step(n: u64, acc: u64) requires n <= 100, acc <= 10100, acc + (n + 1) * n <= 10100 { transition n == 0 { true -> {}, false -> { need(acc + 3 * n); } } }";
+    let insufficient_premise_rejected: bool = !check_decl_id(@insufficient_premise[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND;
+
+    let exact_endpoint: [u8; 396] = "data Region { base: address; length: u64; } let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; domain Region::Bounded requires no_wrap(self.base, self.length); machine region(base: address, length: u64, endpoint: address) -> Region in Bounded requires embed(base) + embed(length) <= embed(endpoint) { Region { base: base, length: length } as +Bounded }";
+    let exact_endpoint_ok: bool = check_decl_id(@exact_endpoint[..], 4, ts, prog, mono, ir, cs) && cs.ok;
+    let changed_endpoint: [u8; 413] = "data Region { base: address; length: u64; } let no_wrap(base: address, length: u64): Prop = embed(base) + embed(length) <= address::Bound; domain Region::Bounded requires no_wrap(self.base, self.length); machine region(base: address, length: u64, endpoint: address) -> Region in Bounded requires embed(base) + embed(length) <= embed(endpoint) { Region { base: base, length: 18446744073709551615u64 } as +Bounded }";
+    let changed_endpoint_rejected: bool = !check_decl_id(@changed_endpoint[..], 4, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && strict_prefix_ok && weak_prefix_rejected && product_premise_ok && insufficient_premise_rejected
+        && exact_endpoint_ok && changed_endpoint_rejected
 }
 
 machine test_check_math_app_forwarding_mutations(

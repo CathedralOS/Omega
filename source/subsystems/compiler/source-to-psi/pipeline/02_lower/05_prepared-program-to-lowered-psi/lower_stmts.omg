@@ -5702,7 +5702,10 @@ public machine lower_let(
             _ -> lower_expr_top(src, prog, mono, prov, ts, expr_i, base, ty, ir)
         };
         transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> store_and_assume(src, prog, rhs.next_tok + 1, pid, rhs.val_id, ty, n_pos, ir),
+            true -> {
+                let indices_match: bool = |ldix|::matches_indexed_call_return(src, prog, mono, ir, rhs.val_id, pid);
+                store_and_assume(src, prog, rhs.next_tok + 1, pid, rhs.val_id, ty, indices_match, n_pos, ir)
+            },
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
         }
     }
@@ -5714,12 +5717,21 @@ public machine lower_let(
         pid: u64,
         val_id: u64,
         ty: u16,
+        indices_match: bool,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
         terminates?
     {
         let st_next: u64 = emit_store(next_i, pid, val_id, ty, pos, ir);
+        let store: u64 = ir.inst_count;
+        match st_next > 0 && indices_match && store < |psi|::MAX_INSTS {
+            true -> {
+                ir.inst_flags[store] = ir.inst_flags[store] | |psi|::INST_INDEXED_RETURN_STORE;
+            },
+            _ -> {
+            }
+        };
         let bty: u16 = |psi|::strip_domains(prog, ty);
         let did: u64 = match |psi|::is_data_type(bty) {
             true -> |psi|::data_decl_id(bty),

@@ -72,7 +72,7 @@ public machine seed_places(
                 cs.place_live[slot] = 1;
                 cs.place_val[slot] = 0;
                 cs.place_key[slot] = slot as u16;
-                cs.place_agg_key[pid] = pid as u16;
+                cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
                 cs.place_state[pid] = |cst|::PSTATE_INIT;
                 cs.place_init_mask[pid] = |cown|::all_fields_mask(ir, pid);
                 cs.place_linear_mask[pid] = 0;
@@ -116,7 +116,7 @@ public machine seed_places(
         cs.place_live[slot] = 1;
         cs.place_val[slot] = 0;
         cs.place_key[slot] = slot as u16;
-        cs.place_agg_key[pid] = pid as u16;
+        cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
         cs.place_state[pid] = |cst|::PSTATE_INIT;
         cs.place_init_mask[pid] = |cown|::all_fields_mask(ir, pid);
         let raw_lin_m: u64 = |cown|::linear_fields_mask(prog, ir, pid);
@@ -541,12 +541,13 @@ machine release_one_call_loan(
     ret_lid: u8,
     ret_alias: u32,
     wmask: u64,
+    keep_case: bool,
     cs: @mutable |cst|::CheckState
 )
     terminates?
 {
     transition slot < 512 {
-        true -> inspect(prog, ir, slot, arg_k, ret_lid, ret_alias, wmask, cs),
+        true -> inspect(prog, ir, slot, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
         _ -> {
         }
     }
@@ -558,6 +559,7 @@ machine release_one_call_loan(
         ret_lid: u8,
         ret_alias: u32,
         wmask: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires slot < 512
@@ -565,7 +567,7 @@ machine release_one_call_loan(
     {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < |psi|::MAX_VALS {
-            true -> check_def(prog, ir, vid, arg_k, ret_lid, ret_alias, wmask, cs),
+            true -> check_def(prog, ir, vid, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
             _ -> {
             }
         }
@@ -578,6 +580,7 @@ machine release_one_call_loan(
         ret_lid: u8,
         ret_alias: u32,
         wmask: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires vid < |psi|::MAX_VALS
@@ -591,7 +594,7 @@ machine release_one_call_loan(
             consumed_record && di < |psi|::MAX_INSTS -> moved_argument_loan(cs, ir.insts[di].dst, vid),
             _ -> 0
         };
-        |cint|::forget_call_argument_case(vid, cs);
+
         let is_kept: bool = (ret_lid > 0 && (ret_lid as u64) == lid) || (lid > 0 && lid < 32 && (((ret_alias as u64) >> lid) & 1) != 0);
         match di > 0 && di < |psi|::MAX_INSTS && !is_kept {
             true -> try_restore_mut_slice(ir, di, lid, cs),
@@ -601,19 +604,25 @@ machine release_one_call_loan(
         // A write frame for the carrier does not describe writes through the
         // exclusive loan carried by an owned record.
         let owns_backing_loan: bool = |psi|::is_data_type(|psi|::strip_domains(prog, ir.vals[vid].type_id));
-        let keep_facts: bool = !owns_backing_loan && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
+        let keep_facts: bool = !owns_backing_loan && !consumed_record && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
+        let keep_root_case: bool = keep_case && !consumed_record && !owns_backing_loan;
+        match !keep_facts && !keep_root_case {
+            true -> |cint|::forget_call_argument_case(vid, cs),
+            _ -> {
+            }
+        };
         match di > 0 && di < 1024 && !keep_facts {
             true -> widen_mut_borrow_arg(ir, di, cs),
             _ -> {
             }
         };
         match lid > 0 && lid < 32 && !keep_facts {
-            true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 1, cs),
+            true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 1, keep_root_case, cs),
             _ -> {
             }
         };
         transition lid > 0 && lid < 32 && !is_kept {
-            true -> release_loan_id_ex(prog, ir, lid, keep_facts, cs),
+            true -> release_loan_id_ex(prog, ir, lid, keep_facts, keep_root_case, cs),
             _ -> {
             }
         }
@@ -673,6 +682,7 @@ machine release_one_call_loan(
         pending: u32,
         visited: u32,
         loan: u64,
+        keep_case: bool,
         state: @mutable |cst|::CheckState
     )
         terminates?
@@ -680,14 +690,14 @@ machine release_one_call_loan(
         transition {
             pending == 0 -> {
             },
-            loan >= 32 -> invalidate_call_backing(program, ir, pending, visited, 1, state),
+            loan >= 32 -> invalidate_call_backing(program, ir, pending, visited, 1, keep_case, state),
             loan > 0 && loan < 32 -> {
                 let bit: u32 = (1u64 << loan) as u32;
                 transition (pending & bit) != 0 {
                     true -> {
                         let live: bool = state.loan_active[loan] != |cst|::LOAN_DEAD;
                         match live && state.loan_kind[loan] != (|psi|::ACCESS_SHARED as u8) {
-                            true -> taint_mut_call_loan(program, ir, loan, state),
+                            true -> taint_mut_call_loan(program, ir, loan, keep_case, state),
                             _ -> {
                             }
                         };
@@ -696,9 +706,9 @@ machine release_one_call_loan(
                             true -> state.loan_alias_mask[loan],
                             _ -> 0
                         };
-                        invalidate_call_backing(program, ir, (pending | aliases) & ~(next_visited | 1u32), next_visited, loan + 1, state)
+                        invalidate_call_backing(program, ir, (pending | aliases) & ~(next_visited | 1u32), next_visited, loan + 1, keep_case, state)
                     },
-                    _ -> invalidate_call_backing(program, ir, pending, visited, loan + 1, state)
+                    _ -> invalidate_call_backing(program, ir, pending, visited, loan + 1, keep_case, state)
                 }
             },
             _ -> {
@@ -710,6 +720,7 @@ machine release_one_call_loan(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         lid: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -732,7 +743,7 @@ machine release_one_call_loan(
                 |crel|::invalidate_elem_cache_place(root, cs);
                 match rfidx < 65535 {
                     true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, rfidx, cs),
-                    _ -> |cown|::invalidate_root_facts_p(prog, ir, root, cs)
+                    _ -> |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs)
                 };
             },
             _ -> {
@@ -846,13 +857,14 @@ machine release_one_call_loan(
         requires lid < 32
         terminates?
     {
-        release_loan_id_ex(prog, ir, lid, false, cs);
+        release_loan_id_ex(prog, ir, lid, false, false, cs);
     }
     machine release_loan_id_ex(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         lid: u64,
         keep_facts: bool,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -861,7 +873,7 @@ machine release_one_call_loan(
         let is_temp: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
         transition is_temp && !is_param_root && !has_live_holder(ir, cs, lid, 1) {
-            true -> close_one(prog, ir, lid, keep_facts, cs),
+            true -> close_one(prog, ir, lid, keep_facts, keep_case, cs),
             _ -> {
             }
         }
@@ -898,6 +910,7 @@ machine release_one_call_loan(
         ir: @|psi|::TerminalMachine,
         lid: u64,
         keep_facts: bool,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires lid < 32
@@ -928,7 +941,7 @@ machine release_one_call_loan(
                                 |cown|::invalidate_place_keys(ir, root, cs);
                             }
                         },
-                    _ -> |cown|::invalidate_root_facts_p(prog, ir, root, cs)
+                    _ -> |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs)
                 };
                 match root > 0 && root < 128 && (cs.loan_root_is_recast[lid] != 0 || rfidx < 65535) && |cown|::root_has_data_inv(prog, ir, root) {
                     true -> {
@@ -942,7 +955,7 @@ machine release_one_call_loan(
             _ ->
                 match kind != (|psi|::ACCESS_SHARED as u8) && !keep_facts {
                     true -> {
-                        |cown|::invalidate_root_facts_p(prog, ir, root, cs);
+                        |cown|::invalidate_call_root_facts(prog, ir, root, keep_case, cs);
                         match plid > 0 && plid < 32 {
                             true -> {
                                 cs.loan_field_written[plid] = 3;
@@ -1119,11 +1132,12 @@ machine release_call_loans(
         true -> prog.write_frames.param_write_mask[cid],
         _ -> 18446744073709551615u64
     };
+    let keep_case: bool = cid > 0 && cid < |arena|::MAX_DECLS && (prog.write_frames.frame_flags[cid] & (|ptab|::WFRAMEF_PUBLISHED | |ptab|::WFRAMEF_PRESERVES_TAGS)) == (|ptab|::WFRAMEF_PUBLISHED | |ptab|::WFRAMEF_PRESERVES_TAGS);
     let ret_alias: u32 = match ret_lid > 0 && (ret_lid as u64) < 32 {
         true -> cs.loan_alias_mask[ret_lid as u64],
         _ -> 0
     };
-    walk(prog, ir, first_a, 0, argc, ret_lid, ret_alias, wmask, cs);
+    walk(prog, ir, first_a, 0, argc, ret_lid, ret_alias, wmask, keep_case, cs);
     machine walk(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -1133,12 +1147,13 @@ machine release_call_loans(
         ret_lid: u8,
         ret_alias: u32,
         wmask: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         terminates?
     {
         transition k < argc && first_a < |psi|::MAX_CALL_ARGS && k < 64 {
-            true -> step(prog, ir, first_a, k, argc, ret_lid, ret_alias, wmask, cs),
+            true -> step(prog, ir, first_a, k, argc, ret_lid, ret_alias, wmask, keep_case, cs),
             _ -> {
             }
         }
@@ -1152,14 +1167,15 @@ machine release_call_loans(
         ret_lid: u8,
         ret_alias: u32,
         wmask: u64,
+        keep_case: bool,
         cs: @mutable |cst|::CheckState
     )
         requires first_a < |psi|::MAX_CALL_ARGS, k < 64
         terminates?
     {
-        release_one_call_loan(prog, ir, first_a + k, k, ret_lid, ret_alias, wmask, cs);
+        release_one_call_loan(prog, ir, first_a + k, k, ret_lid, ret_alias, wmask, keep_case, cs);
         transition {
-            _ -> walk(prog, ir, first_a, k + 1, argc, ret_lid, ret_alias, wmask, cs)
+            _ -> walk(prog, ir, first_a, k + 1, argc, ret_lid, ret_alias, wmask, keep_case, cs)
         }
     }
 }

@@ -196,7 +196,8 @@ public machine check_read_inst(
             }
         };
         cs.val_loan_id[dst] = cs.place_loan_id[pid];
-        let is_multi_agg: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |psi|::TY_ARRAY;
+        let carrier: u16 = |psi|::strip_domains(prog, ins.type_id);
+        let is_multi_agg: bool = |psi|::is_data_type(carrier) || carrier == |psi|::TY_ARRAY;
         cs.val_key[dst] = match is_multi_agg {
             true -> cs.place_agg_key[pid],
             _ -> cs.place_key[slot]
@@ -601,7 +602,7 @@ public machine check_move_inst(
             true -> |psi|::strip_domains(prog, ins.type_id),
             _ -> ins.type_id
         };
-        let is_multi_agg: bool = is_whole && (ir.places[pid].field_count > 1 || ir.places[pid].type_id == |psi|::TY_ARRAY);
+        let is_multi_agg: bool = is_whole && (|psi|::is_data_type(bty) || bty == |psi|::TY_ARRAY);
         cs.val_key[dst] = match is_multi_agg {
             true -> cs.place_agg_key[pid],
             _ ->
@@ -3596,10 +3597,11 @@ public machine check_borrow_inst(
                 |cint|::reject(cs, miss_err, idx, ins.src_tok),
             need_excl && ir.places[pid].mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             |cown|::has_loan_conflict(cs, pid, mask, need_excl) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            true -> record_loan(ir, dst, pid, access, mask, idx, ins.src_tok, cs)
+            true -> record_loan(prog, ir, dst, pid, access, mask, idx, ins.src_tok, cs)
         }
     }
     machine record_loan(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         dst: u64,
         pid: u64,
@@ -3614,7 +3616,8 @@ public machine check_borrow_inst(
     {
         let lid: u8 = |cown|::alloc_loan(cs, access, pid, mask, 0, dst, 0, 0);
         let sl: u64 = |cint|::place_slot(ir, pid);
-        let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |psi|::TY_ARRAY;
+        let carrier: u16 = |psi|::strip_domains(prog, ir.places[pid].type_id);
+        let is_multi: bool = |psi|::is_data_type(carrier) || carrier == |psi|::TY_ARRAY;
         let bk: u16 = match access == (|psi|::ACCESS_SHARED as u8) {
             true ->
                 match is_multi {
