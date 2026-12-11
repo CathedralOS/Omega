@@ -1,0 +1,597 @@
+// 1:1 Omega port of `lockfile/compilation.rs` and `lockfile/text/compilation.rs`:
+// - Non-zero compiler identity validation
+// - Bounded length-framed compilation input validation (coordinates, semantic bindings,
+//   strictly ordered permission requirements & authority classes, optional `native_bindings_v1`)
+// - Lowercase hex validation & nibble decoding under aggregate budget accounting
+
+public const COMP_OK: u64 = 0u64;
+public const ERR_COMPILER_IDENTITY: u64 = 1u64;
+public const ERR_OCCURRENCE_COVERAGE: u64 = 2u64;
+public const ERR_INVALID_FRAMING: u64 = 3u64;
+public const ERR_ALLOC_LIMIT: u64 = 4u64;
+public const ERR_COUNT_LIMIT: u64 = 5u64;
+
+public const MAX_BINDING_ROLE_TAG: u64 = 3u64;
+public const MAX_AUTHORITY_CLASSES: u64 = 5u64;
+public const BINDING_ENTRY_BYTES: u64 = 128u64;
+public const PERMISSION_ENTRY_BYTES: u64 = 64u64;
+public const CLASS_ENTRY_BYTES: u64 = 8u64;
+
+public data CompBudget [copy] {
+    remaining_owned_bytes: u64;
+    remaining_elements: u64;
+}
+
+public data CompCoordinates [copy] {
+    package_id: u64;
+    purpose: u64;
+    target_id: u64;
+    has_exec_profile: bool;
+    exec_profile_id: u64;
+}
+
+public data PermissionRow [copy] {
+    requirement_id: u64;
+    class_count: u64;
+    class0: u64;
+    class1: u64;
+    class2: u64;
+}
+
+public data SemanticBindingRow [copy] {
+    role_tag: u64;
+    owner_hi: u64;
+    owner_lo: u64;
+    has_plan: bool;
+    perm_offset: u64;
+    perm_count: u64;
+}
+
+public data DecodeHexOutcome [copy] {
+    status: u64;
+    byte_count: u64;
+}
+
+public data CompReadOutcome [copy] {
+    status: u64;
+    binding_count: u64;
+    native_byte_count: u64;
+}
+
+public data CompWriteSummary [copy] {
+    emitted_rows: u64;
+    hex_temp_allocs: u64;
+}
+
+public machine validate_compiler_identity(
+    id_hi: u64,
+    id_lo: u64
+) -> u64 {
+    transition (id_hi == 0u64 && id_lo == 0u64) {
+        true -> {
+            ERR_COMPILER_IDENTITY
+        },
+        false -> {
+            COMP_OK
+        }
+    }
+}
+
+public machine comp_budget_owned(
+    b: @mutable CompBudget,
+    bytes: u64
+) -> u64 {
+    let rem: u64 = b.remaining_owned_bytes;
+    transition (bytes <= rem) {
+        true -> {
+            b.remaining_owned_bytes = rem - bytes;
+            COMP_OK
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
+        }
+    }
+}
+
+public machine comp_budget_elements(
+    b: @mutable CompBudget,
+    count: u64
+) -> u64 {
+    let rem: u64 = b.remaining_elements;
+    transition (count <= rem) {
+        true -> {
+            b.remaining_elements = rem - count;
+            COMP_OK
+        },
+        false -> {
+            ERR_COUNT_LIMIT
+        }
+    }
+}
+
+machine comp_budget_entries(
+    b: @mutable CompBudget,
+    count: u64,
+    elem_size: u64
+) -> u64 {
+    transition (count <= 100000u64 && elem_size <= 4096u64) {
+        true -> {
+            comp_budget_owned(b, count * elem_size)
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
+        }
+    }
+}
+
+machine is_lower_hex_byte(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+}
+
+machine lower_hex_nibble(
+    b: u8
+) -> u8 {
+    transition (b >= 48u8 && b <= 57u8) {
+        true -> {
+            b - 48u8
+        },
+        false -> {
+            transition (b >= 97u8 && b <= 102u8) {
+                true -> {
+                    (b - 97u8) + 10u8
+                },
+                false -> {
+                    0u8
+                }
+            }
+        }
+    }
+}
+
+machine check_lower_hex_loop(
+    hex_buf: @[u8; 64],
+    idx: u64,
+    len: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < len && idx < 64u64) {
+        true -> {
+            transition (is_lower_hex_byte(hex_buf[idx])) {
+                true -> {
+                    check_lower_hex_loop(hex_buf, idx + 1u64, len, rem - 1u64)
+                },
+                false -> {
+                    false
+                }
+            }
+        },
+        false -> {
+            true
+        }
+    }
+}
+
+machine decode_hex_pairs_loop(
+    hex_buf: @[u8; 64],
+    out_buf: @mutable [u8; 32],
+    pair_idx: u64,
+    pair_count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && pair_idx < pair_count && pair_idx < 32u64) {
+        true -> {
+            let hi_pos: u64 = pair_idx * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            let hi: u8 = lower_hex_nibble(hex_buf[hi_pos]) & 15u8;
+            let lo: u8 = lower_hex_nibble(hex_buf[lo_pos]) & 15u8;
+            out_buf[pair_idx] = (hi * 16u8) | lo;
+            decode_hex_pairs_loop(hex_buf, out_buf, pair_idx + 1u64, pair_count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+public machine decode_lower_hex_bytes(
+    hex_buf: @[u8; 64],
+    hex_len: u64,
+    out_buf: @mutable [u8; 32],
+    budget: @mutable CompBudget
+) -> DecodeHexOutcome {
+    transition (hex_len == 0u64 || hex_len > 64u64 || (hex_len & 1u64) != 0u64) {
+        true -> {
+            DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
+        },
+        false -> {
+            transition (check_lower_hex_loop(hex_buf, 0u64, hex_len, 64u64)) {
+                true -> {
+                    let byte_len: u64 = hex_len / 2u64;
+                    let r_own: u64 = comp_budget_owned(budget, byte_len);
+                    transition (r_own != COMP_OK) {
+                        true -> {
+                            DecodeHexOutcome { status: r_own, byte_count: 0u64 }
+                        },
+                        false -> {
+                            _ = decode_hex_pairs_loop(hex_buf, out_buf, 0u64, byte_len, 32u64);
+                            DecodeHexOutcome { status: COMP_OK, byte_count: byte_len }
+                        }
+                    }
+                },
+                false -> {
+                    DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+machine coords_equal(
+    a: CompCoordinates,
+    b: CompCoordinates
+) -> bool {
+    a.package_id == b.package_id && a.purpose == b.purpose && a.target_id == b.target_id && a.has_exec_profile == b.has_exec_profile && (!a.has_exec_profile
+        || a.exec_profile_id == b.exec_profile_id)
+}
+
+machine validate_perm_classes(
+    p: PermissionRow
+) -> bool {
+    let cc: u64 = p.class_count;
+    transition (cc == 0u64) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (cc == 1u64) {
+                true -> {
+                    p.class0 < MAX_AUTHORITY_CLASSES
+                },
+                false -> {
+                    transition (cc == 2u64) {
+                        true -> {
+                            p.class0 < p.class1 && p.class1 < MAX_AUTHORITY_CLASSES
+                        },
+                        false -> {
+                            transition (cc == 3u64) {
+                                true -> {
+                                    p.class0 < p.class1 && p.class1 < p.class2 && p.class2 < MAX_AUTHORITY_CLASSES
+                                },
+                                false -> {
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_permissions_loop(
+    perms: @[PermissionRow; 16],
+    offset: u64,
+    idx: u64,
+    count: u64,
+    rem: u64,
+    budget: @mutable CompBudget
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && offset <= 16u64 && idx < 16u64) {
+        true -> {
+            let slot: u64 = offset + idx;
+            transition (slot < 16u64) {
+                true -> {
+                    let cur: PermissionRow = perms[slot];
+                    let ord_ok: bool = check_perm_order(perms, offset, idx, cur.requirement_id);
+                    transition (!ord_ok) {
+                        true -> {
+                            ERR_INVALID_FRAMING
+                        },
+                        false -> {
+                            let cc: u64 = cur.class_count;
+                            transition (cc > MAX_AUTHORITY_CLASSES) {
+                                true -> {
+                                    ERR_COUNT_LIMIT
+                                },
+                                false -> {
+                                    let re: u64 = comp_budget_elements(budget, cc);
+                                    transition (re != COMP_OK) {
+                                        true -> {
+                                            re
+                                        },
+                                        false -> {
+                                            let ra: u64 = comp_budget_entries(budget, cc, CLASS_ENTRY_BYTES);
+                                            transition (ra != COMP_OK) {
+                                                true -> {
+                                                    ra
+                                                },
+                                                false -> {
+                                                    transition (!validate_perm_classes(cur)) {
+                                                        true -> {
+                                                            ERR_INVALID_FRAMING
+                                                        },
+                                                        false -> {
+                                                            check_permissions_loop(perms, offset, idx + 1u64, count, rem - 1u64, budget)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    ERR_INVALID_FRAMING
+                }
+            }
+        },
+        false -> {
+            COMP_OK
+        }
+    }
+}
+
+machine check_perm_order(
+    perms: @[PermissionRow; 16],
+    offset: u64,
+    idx: u64,
+    cur_req: u64
+) -> bool {
+    transition (idx > 0u64 && offset <= 16u64 && idx < 16u64) {
+        true -> {
+            let prev_slot: u64 = offset + (idx - 1u64);
+            transition (prev_slot < 16u64) {
+                true -> {
+                    perms[prev_slot].requirement_id < cur_req
+                },
+                false -> {
+                    false
+                }
+            }
+        },
+        false -> {
+            true
+        }
+    }
+}
+
+machine check_bindings_loop(
+    bindings: @[SemanticBindingRow; 16],
+    perms: @[PermissionRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    text_len: u64,
+    budget: @mutable CompBudget
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let b: SemanticBindingRow = bindings[idx];
+            transition (b.role_tag > MAX_BINDING_ROLE_TAG || (b.owner_hi == 0u64 && b.owner_lo == 0u64)) {
+                true -> {
+                    ERR_INVALID_FRAMING
+                },
+                false -> {
+                    let pc: u64 = b.perm_count;
+                    transition (pc > budget.remaining_elements) {
+                        true -> {
+                            ERR_COUNT_LIMIT
+                        },
+                        false -> {
+                            transition (pc > text_len / 32u64) {
+                                true -> {
+                                    ERR_INVALID_FRAMING
+                                },
+                                false -> {
+                                    let r0: u64 = comp_budget_elements(budget, pc);
+                                    transition (r0 != COMP_OK) {
+                                        true -> {
+                                            r0
+                                        },
+                                        false -> {
+                                            let r1: u64 = comp_budget_entries(budget, pc, PERMISSION_ENTRY_BYTES);
+                                            transition (r1 != COMP_OK) {
+                                                true -> {
+                                                    r1
+                                                },
+                                                false -> {
+                                                    let rp: u64 = check_permissions_loop(perms, b.perm_offset, 0u64, pc, 16u64, budget);
+                                                    transition (rp != COMP_OK) {
+                                                        true -> {
+                                                            rp
+                                                        },
+                                                        false -> {
+                                                            check_bindings_loop(bindings, perms, idx + 1u64, count, rem - 1u64, text_len, budget)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            COMP_OK
+        }
+    }
+}
+
+public machine validate_compilation_record(
+    text_len: u64,
+    compiler_hi: u64,
+    compiler_lo: u64,
+    parsed_coords: CompCoordinates,
+    expected_coords: CompCoordinates,
+    bindings: @[SemanticBindingRow; 16],
+    binding_count: u64,
+    perms: @[PermissionRow; 16],
+    has_native_row: bool,
+    native_hex: @[u8; 64],
+    native_hex_len: u64,
+    native_decoded_nonempty: bool,
+    native_out: @mutable [u8; 32],
+    budget: @mutable CompBudget
+) -> CompReadOutcome {
+    let r_own: u64 = comp_budget_owned(budget, text_len);
+    transition (r_own != COMP_OK) {
+        true -> {
+            CompReadOutcome { status: r_own, binding_count: 0u64, native_byte_count: 0u64 }
+        },
+        false -> {
+            let r_cid: u64 = validate_compiler_identity(compiler_hi, compiler_lo);
+            transition (r_cid != COMP_OK) {
+                true -> {
+                    CompReadOutcome { status: r_cid, binding_count: 0u64, native_byte_count: 0u64 }
+                },
+                false -> {
+                    transition (!coords_equal(parsed_coords, expected_coords)) {
+                        true -> {
+                            CompReadOutcome {
+                                status: ERR_OCCURRENCE_COVERAGE,
+                                binding_count: 0u64,
+                                native_byte_count: 0u64
+                            }
+                        },
+                        false -> {
+                            transition (binding_count > budget.remaining_elements || binding_count > 16u64) {
+                                true -> {
+                                    CompReadOutcome {
+                                        status: ERR_COUNT_LIMIT,
+                                        binding_count: 0u64,
+                                        native_byte_count: 0u64
+                                    }
+                                },
+                                false -> {
+                                    transition (binding_count > text_len / 32u64) {
+                                        true -> {
+                                            CompReadOutcome {
+                                                status: ERR_INVALID_FRAMING,
+                                                binding_count: 0u64,
+                                                native_byte_count: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            let r_be: u64 = comp_budget_elements(budget, binding_count);
+                                            transition (r_be != COMP_OK) {
+                                                true -> {
+                                                    CompReadOutcome { status: r_be, binding_count: 0u64, native_byte_count: 0u64 }
+                                                },
+                                                false -> {
+                                                    let r_ba: u64 = comp_budget_entries(budget, binding_count, BINDING_ENTRY_BYTES);
+                                                    transition (r_ba != COMP_OK) {
+                                                        true -> {
+                                                            CompReadOutcome { status: r_ba, binding_count: 0u64, native_byte_count: 0u64 }
+                                                        },
+                                                        false -> {
+                                                            let rb: u64 = check_bindings_loop(bindings, perms, 0u64, binding_count, 16u64, text_len, budget);
+                                                            transition (rb != COMP_OK) {
+                                                                true -> {
+                                                                    CompReadOutcome { status: rb, binding_count: 0u64, native_byte_count: 0u64 }
+                                                                },
+                                                                false -> {
+                                                                    transition (has_native_row) {
+                                                                        true -> {
+                                                                            let dec: DecodeHexOutcome = decode_lower_hex_bytes(
+                                                                                native_hex,
+                                                                                native_hex_len,
+                                                                                native_out,
+                                                                                budget
+                                                                            );
+                                                                            transition (dec.status != COMP_OK) {
+                                                                                true -> {
+                                                                                    CompReadOutcome {
+                                                                                        status: dec.status,
+                                                                                        binding_count: 0u64,
+                                                                                        native_byte_count: 0u64
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    transition (!native_decoded_nonempty) {
+                                                                                        true -> {
+                                                                                            CompReadOutcome {
+                                                                                                status: ERR_INVALID_FRAMING,
+                                                                                                binding_count: 0u64,
+                                                                                                native_byte_count: 0u64
+                                                                                            }
+                                                                                        },
+                                                                                        false -> {
+                                                                                            CompReadOutcome {
+                                                                                                status: COMP_OK,
+                                                                                                binding_count: binding_count,
+                                                                                                native_byte_count: dec.byte_count
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            CompReadOutcome {
+                                                                                status: COMP_OK,
+                                                                                binding_count: binding_count,
+                                                                                native_byte_count: 0u64
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors backported zero-alloc write streaming in lockfile/text/compilation.rs.
+public machine measure_compilation_write(
+    binding_count: u64,
+    total_permissions: u64,
+    total_classes: u64,
+    has_native_bindings: bool
+) -> CompWriteSummary {
+    transition (binding_count <= 1000u64 && total_permissions <= 1000u64 && total_classes <= 5000u64) {
+        true -> {
+            // 6 header rows + 6 rows/binding + 3 rows/permission + 1 row/class + optional native_bindings_v1 + end_compilation
+            let base: u64 = 7u64 + (binding_count * 6u64) + (total_permissions * 3u64) + total_classes;
+            transition (has_native_bindings) {
+                true -> {
+                    CompWriteSummary { emitted_rows: base + 1u64, hex_temp_allocs: 0u64 }
+                },
+                false -> {
+                    CompWriteSummary { emitted_rows: base, hex_temp_allocs: 0u64 }
+                }
+            }
+        },
+        false -> {
+            CompWriteSummary { emitted_rows: 0u64, hex_temp_allocs: 0u64 }
+        }
+    }
+}

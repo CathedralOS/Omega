@@ -1,0 +1,8 @@
+use compilation_text_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_lockfile_compilation_text" };
+    _ = builder.tests.group::<|tests|::CompilationTextTests::run>();
+}
