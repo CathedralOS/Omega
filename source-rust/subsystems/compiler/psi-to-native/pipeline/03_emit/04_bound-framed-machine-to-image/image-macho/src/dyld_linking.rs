@@ -17,6 +17,10 @@ pub(crate) mod loader_mapping;
 pub(crate) mod rebases;
 
 pub(crate) fn write_uleb128(bytes: &mut Vec<u8>, mut value: u64) {
+    if value < 0x80 {
+        bytes.push(value as u8);
+        return;
+    }
     loop {
         let mut byte = (value & 0x7f) as u8;
         value >>= 7;
@@ -27,5 +31,20 @@ pub(crate) fn write_uleb128(bytes: &mut Vec<u8>, mut value: u64) {
         if value == 0 {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod uleb128_tests {
+    use super::write_uleb128;
+
+    #[test]
+    fn write_uleb128_handles_single_and_multi_byte_values() {
+        let mut bytes = Vec::new();
+        write_uleb128(&mut bytes, 0);
+        write_uleb128(&mut bytes, 0x7f);
+        write_uleb128(&mut bytes, 0x80);
+        write_uleb128(&mut bytes, 0x4000);
+        assert_eq!(bytes, vec![0x00, 0x7f, 0x80, 0x01, 0x80, 0x80, 0x01]);
     }
 }

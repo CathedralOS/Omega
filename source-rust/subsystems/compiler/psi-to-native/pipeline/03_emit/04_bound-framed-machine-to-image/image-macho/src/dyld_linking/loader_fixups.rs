@@ -18,6 +18,59 @@ pub struct MachoImportPointer<'inputs> {
     pub symbol: &'inputs [u8],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportLocatorSlot {
+    Empty,
+    Unique(usize),
+    Multiple,
+}
+
+fn build_normalized_import_index(
+    imports: &[native_object::NormalizedImportPlan],
+) -> Vec<ImportLocatorSlot> {
+    let mut max_slot = 0usize;
+    for import in imports {
+        let slot = import.symbol.arena_index() as usize;
+        if slot >= max_slot {
+            max_slot = slot + 1;
+        }
+    }
+    let mut index = vec![ImportLocatorSlot::Empty; max_slot];
+    for (ordinal, import) in imports.iter().enumerate() {
+        let slot = import.symbol.arena_index() as usize;
+        index[slot] = match index[slot] {
+            ImportLocatorSlot::Empty => ImportLocatorSlot::Unique(ordinal),
+            ImportLocatorSlot::Unique(_) | ImportLocatorSlot::Multiple => {
+                ImportLocatorSlot::Multiple
+            }
+        };
+    }
+    index
+}
+
+fn find_unique_normalized_import<'a>(
+    imports: &'a [native_object::NormalizedImportPlan],
+    index: &[ImportLocatorSlot],
+    handle: native_object::ObjectSymbolHandle,
+) -> Option<&'a native_object::NormalizedImportPlan> {
+    match index
+        .get(handle.arena_index() as usize)
+        .copied()
+        .unwrap_or(ImportLocatorSlot::Empty)
+    {
+        ImportLocatorSlot::Empty => None,
+        ImportLocatorSlot::Unique(ordinal) => {
+            let candidate = &imports[ordinal];
+            (candidate.symbol == handle).then_some(candidate)
+        }
+        ImportLocatorSlot::Multiple => {
+            let mut matches = imports.iter().filter(|import| import.symbol == handle);
+            let found = matches.next()?;
+            matches.next().is_none().then_some(found)
+        }
+    }
+}
+
 pub fn validate_macho_object_fixups(
     object: &ObjectPlan,
     relocations: &RelocationPlan,
@@ -28,6 +81,18 @@ pub fn validate_macho_object_fixups(
     let isa = crate::isa::macho_isa_for(object.target)?;
     if relocations.target != object.target {
         return Err(invalid());
+    }
+    if relocations.record_count() == 0 {
+        if object_data_bytes != output.final_data_bytes.len() {
+            return Err(invalid());
+        }
+        return validate_macho_loader_fixups_for_segment(
+            &output.bytes,
+            &output.final_data_bytes,
+            &[],
+            &[],
+            2,
+        );
     }
     let layout = output.final_image_layout;
     let referenced_symbols: arena::HandleSet<_> = relocations
@@ -92,42 +157,51 @@ pub fn validate_macho_object_fixups(
             preferred_address,
         });
     }
-    rebases.sort_unstable_by_key(|pointer| pointer.data_offset);
+    if !rebases.is_sorted_by_key(|pointer| pointer.data_offset) {
+        rebases.sort_unstable_by_key(|pointer| pointer.data_offset);
+    }
+    if referenced_import_handles.is_empty() {
+        if object_data_bytes != output.final_data_bytes.len() {
+            return Err(invalid());
+        }
+        return validate_macho_loader_fixups_for_segment(
+            &output.bytes,
+            &output.final_data_bytes,
+            &rebases,
+            &[],
+            2,
+        );
+    }
+    let normalized_imports = &object.layout.normalized_imports;
+    let locator_index = build_normalized_import_index(normalized_imports);
     let mut imported_locations = Vec::with_capacity(referenced_import_handles.len());
     let mut data_end = object_data_bytes;
     for handle in referenced_import_handles {
-        let mut locators = object
-            .layout
-            .normalized_imports
-            .iter()
-            .filter(|import| import.symbol == handle);
-        let (install_name, bind_symbol) = if let Some(import) = locators.next() {
-            if locators.next().is_some() || import.locator.target() != isa.target_profile() {
-                return Err(invalid());
-            }
-            match &import.locator {
-                target::NormalizedImportLocator::Foreign(locator) => {
-                    let target::ForeignLocatorCandidate::MachODylibSymbol {
-                        install_name,
-                        symbol,
-                    } = locator.locator()
-                    else {
-                        return Err(invalid());
-                    };
-                    (
-                        std::borrow::Cow::Borrowed(install_name.as_slice()),
-                        std::borrow::Cow::Borrowed(symbol.as_slice()),
-                    )
-                }
-                target::NormalizedImportLocator::Component(component) => (
-                    std::borrow::Cow::Owned(
-                        format!("@loader_path/{}", component.image_filename()).into_bytes(),
-                    ),
-                    std::borrow::Cow::Owned(component.export_symbol().into_bytes()),
-                ),
-            }
-        } else {
+        let import = find_unique_normalized_import(normalized_imports, &locator_index, handle)
+            .ok_or_else(invalid)?;
+        if import.locator.target() != isa.target_profile() {
             return Err(invalid());
+        }
+        let (install_name, bind_symbol) = match &import.locator {
+            target::NormalizedImportLocator::Foreign(locator) => {
+                let target::ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name,
+                    symbol,
+                } = locator.locator()
+                else {
+                    return Err(invalid());
+                };
+                (
+                    std::borrow::Cow::Borrowed(install_name.as_slice()),
+                    std::borrow::Cow::Borrowed(symbol.as_slice()),
+                )
+            }
+            target::NormalizedImportLocator::Component(component) => (
+                std::borrow::Cow::Owned(
+                    format!("@loader_path/{}", component.image_filename()).into_bytes(),
+                ),
+                std::borrow::Cow::Owned(component.export_symbol().into_bytes()),
+            ),
         };
         let data_offset = data_end.checked_add(7).ok_or_else(invalid)? & !7;
         data_end = data_offset.checked_add(8).ok_or_else(invalid)?;

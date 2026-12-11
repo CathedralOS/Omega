@@ -83,6 +83,13 @@ pub(crate) fn macho_rebase_info_for_segment(
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
 
+    if image.relocation_table.relocations.is_empty() {
+        return Ok(MachoRebaseInfo {
+            bytes: Vec::new(),
+            sites: Vec::new(),
+        });
+    }
+
     let mut sites = Vec::new();
     for (_, relocation) in image.relocation_table.relocations.iter() {
         if relocation.kind != RelocationKind::Absolute64 {
@@ -149,7 +156,9 @@ pub(crate) fn macho_rebase_info_for_segment(
             sites,
         });
     }
-    sites.sort_unstable_by_key(|site| site.offset);
+    if !sites.is_sorted_by_key(|site| site.offset) {
+        sites.sort_unstable_by_key(|site| site.offset);
+    }
     if sites
         .windows(2)
         .any(|pair| pair[0].offset == pair[1].offset)
