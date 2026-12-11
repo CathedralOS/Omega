@@ -10,10 +10,9 @@ pub use boundary_policy::{
     PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryApplications,
     PackagePolicyBoundaryRealization,
 };
-pub(crate) use callable_policy::PackagePolicyCallableConformance;
 pub use callable_policy::{
-    PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCallables,
-    PackagePolicyReachMember, PackagePolicyServiceReachDependency,
+    PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
+    PackagePolicyCallables, PackagePolicyReachMember, PackagePolicyServiceReachDependency,
 };
 pub use provider_policy::{
     PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall, PackagePolicyProviderPlan,

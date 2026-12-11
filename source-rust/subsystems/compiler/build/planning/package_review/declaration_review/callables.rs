@@ -9,11 +9,12 @@ use super::super::services::{self, ReviewedService, reviewed_service, reviewed_s
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewServiceIdentity;
 use review_evidence::record::{
-    PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCrash, PackagePolicyCrashGuard,
-    PackagePolicyCrashRoute, PackagePolicyInferredCrash, PackagePolicyMutation,
-    PackagePolicyServiceReachDependency, PackagePolicyTargetContext, PackagePolicyTermination,
-    PackageReviewCallableSupply, PackageReviewCheckedServiceReach, PackageReviewCrashCause,
-    PackageReviewCrashInterface, PackageReviewNominalIdentity, PackageReviewNominalOwner,
+    PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
+    PackagePolicyCrash, PackagePolicyCrashGuard, PackagePolicyCrashRoute,
+    PackagePolicyInferredCrash, PackagePolicyMutation, PackagePolicyServiceReachDependency,
+    PackagePolicyTargetContext, PackagePolicyTermination, PackageReviewCallableSupply,
+    PackageReviewCheckedServiceReach, PackageReviewCrashCause, PackageReviewCrashInterface,
+    PackageReviewNominalIdentity, PackageReviewNominalOwner,
     PackageReviewSemanticDependencyExposure, PackageReviewSignatureParameter,
     PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
     PackageReviewWriteFrameCompleteness,
@@ -366,6 +367,51 @@ impl PolicySource<'_> {
         Ok(reviewed)
     }
 
+    fn callable_conformances(
+        &self,
+        source: &source_compiler::representations::source_state::TypedTrees,
+        declaration: &source_compiler::representations::source_state::machine::Machine,
+    ) -> Result<Vec<PackagePolicyCallableConformance>, Vec<Diagnostic>> {
+        let mut rows = Vec::new();
+        for edge in source.machine_trait_conformances(declaration) {
+            let trait_definition = source
+                .trait_definition_by_symbol(edge.symbol)
+                .ok_or_else(|| unavailable("a callable realization outside a trait"))?;
+            if edge.external_binding.is_some()
+                || edge.external_binding_source_span.is_some()
+                || edge.via_expression.is_valid()
+                || source
+                    .trait_machine_signature_by_symbol(trait_definition, edge.requirement_symbol)
+                    .is_none()
+            {
+                return Err(unavailable(
+                    "the callable's exact trait requirement realization",
+                ));
+            }
+            self.require_declaration_dependencies(
+                declaration.symbol,
+                || [edge.symbol],
+                PackageReviewSemanticDependencyExposure::PublicInterface,
+            )?;
+            let arguments = source
+                .type_reference_table
+                .type_reference_handles(edge.arguments)
+                .iter()
+                .map(|argument| self.declared_type(declaration.symbol, *argument))
+                .collect::<Result<_, _>>()?;
+            rows.push(PackagePolicyCallableConformance::new(
+                self.nominal(edge.symbol)?,
+                self.nominal(edge.requirement_symbol)?,
+                edge.trait_lifetime_arguments.clone(),
+                arguments,
+                edge.alias.as_ref().map(|alias| alias.as_str().to_owned()),
+            ));
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        Ok(rows)
+    }
+
     fn callable(
         &self,
         inventory: &CallableInventory<'_>,
@@ -382,8 +428,10 @@ impl PolicySource<'_> {
         let declaration = source
             .machine(original)
             .ok_or_else(|| unavailable("the callable's approved source machine"))?;
-        if !declaration.satisfies.is_empty() {
-            return Err(unavailable("the callable's conformance realizations"));
+        if body.is_none() && !declaration.satisfies.is_empty() {
+            return Err(unavailable(
+                "a callable conformance realization without a checked body",
+            ));
         }
         let target_context = PackagePolicyTargetContext::TargetIndependent;
         let state = source
@@ -588,7 +636,7 @@ impl PolicySource<'_> {
             parameters,
             native_callback_parameters: Vec::new(),
             return_type: result_type.map(|canonical| PackageReviewTypeIdentity { canonical }),
-            conformances: Vec::new(),
+            conformances: self.callable_conformances(source, declaration)?,
             operator_realizations: Vec::new(),
             requirement_realizations: Vec::new(),
             contracts,

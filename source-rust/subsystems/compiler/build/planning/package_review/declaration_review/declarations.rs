@@ -165,7 +165,7 @@ impl<'a> PolicySource<'a> {
         )
     }
 
-    fn require_declaration_dependencies<I: IntoIterator<Item = SymbolHandle>>(
+    pub(super) fn require_declaration_dependencies<I: IntoIterator<Item = SymbolHandle>>(
         &self,
         owner: SymbolHandle,
         dependencies: impl FnOnce() -> I,
@@ -484,16 +484,17 @@ impl<'a> PolicySource<'a> {
                             return Err(unavailable("the selected data cleanup application"));
                         }
                         let app = table.static_machine_application(selection.application);
-                        // `dropped by drop_buffer<'cells>` passes the data's own
-                        // lifetimes to the cleanup in declaration order. The
-                        // cleanup receives the whole value, so those lifetimes
-                        // follow from its type and the row records no argument.
-                        let own_lifetimes = typed
+                        // The checked cleanup receives the whole value. Its
+                        // lifetime application may be inferred from that value,
+                        // or explicitly pass the data's lifetimes in declaration
+                        // order. Both are represented by the cleanup declaration.
+                        let bindings =
+                            table.static_machine_application_lifetimes(selection.application);
+                        let nominal_cleanup = typed
                             .machine_by_symbol(app.registration_operation)
                             .is_some_and(|machine| {
-                                let bindings = table
-                                    .static_machine_application_lifetimes(selection.application);
-                                bindings.len() == machine.lifetime_parameters.len()
+                                let ordered_lifetimes = bindings.len()
+                                    == machine.lifetime_parameters.len()
                                     && bindings.len() == definition.lifetime_parameters.len()
                                     && bindings
                                         .iter()
@@ -502,19 +503,19 @@ impl<'a> PolicySource<'a> {
                                         .all(|((binding, parameter), own)| {
                                             binding.parameter == *parameter
                                                 && binding.argument == *own
-                                        })
+                                        });
+                                machine.type_parameters.is_empty()
+                                    && machine.conformance_bounds.is_empty()
+                                    && (bindings.is_empty() || ordered_lifetimes)
                             });
                         if app.lexical_owner != definition.symbol
                             || app.registration_operation != app.binding_declaration
                             || !app.arguments.is_empty()
-                            || !own_lifetimes
+                            || !nominal_cleanup
                             || !app.bindings.is_empty()
                             || !app.input_selections.is_empty()
                             || !app.selected_machine_arguments.is_empty()
                             || app.conformance_selection.is_some()
-                            || typed
-                                .machine_by_symbol(app.registration_operation)
-                                .is_none_or(|m| !m.type_parameters.is_empty())
                         {
                             return Err(unavailable(
                                 "a data cleanup with explicit application arguments",
