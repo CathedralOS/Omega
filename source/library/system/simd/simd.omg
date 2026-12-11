@@ -1,6 +1,6 @@
 // Lane zero corresponds to the first element in memory. Ordinary fixed arrays
 // carry the extent proof across loads and stores, including partial rows.
-public data Lanes<T, const N: u64> {
+public data Lanes<T [copy], const N: u64> [copy] {
     values: [T; N];
 }
 
