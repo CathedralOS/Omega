@@ -67,26 +67,25 @@ machine partition_point_changes(
     edge_id: u64,
     arg_ordinal: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
     requires catalog.len <= 8u64
-    requires lo <= 8u64
-    requires hi <= 8u64
-    requires fuel <= 8u64
-    terminates by fuel
+    requires lo <= catalog.len
+    requires span <= catalog.len - lo
+    terminates by span
 {
-    transition (fuel == 0u64 || lo >= hi) {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let span: u64 = hi - lo;
-            let mid: u64 = lo + (span / 2u64);
-            transition (mid >= 8u64) {
-                true -> lo,
-                false -> {
-                    transition (key_less(catalog.rows[mid], machine_id, edge_id, arg_ordinal)) {
-                        true -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, mid + 1u64, hi, fuel - 1u64),
-                        false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, lo, mid, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < catalog.len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match key_less(catalog.rows[mid], machine_id, edge_id, arg_ordinal) {
+                        true -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, mid + 1u64, span_minus_one - half),
+                        false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, lo, half)
                     }
                 }
             }
@@ -121,7 +120,7 @@ public machine present_arrival_memberships(
 ) -> ArrivalMembershipResult
     requires catalog.len <= 8u64
 {
-    let raw_at: u64 = partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len, 8u64);
+    let raw_at: u64 = partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len);
     let at: u64 = min_u64(raw_at, 8u64);
     transition (at >= catalog.len || at >= 8u64) {
         true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
