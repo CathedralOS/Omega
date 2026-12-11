@@ -2400,40 +2400,41 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
         IntegerType::new(IntegerSign::Signed, 32).unwrap(),
         IntegerType::new(IntegerSign::Signed, 64).unwrap(),
     ] {
-        let var = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
-        let lit = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
-        let ctx = PropositionContext::from_value_types([
+        let term_for_value_id =
+            |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
+        let signed_literal = |n: i128| ScalarTerm::integer(ty, IntegerValue::Signed(n)).unwrap();
+        let context = PropositionContext::from_value_types([
             (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
             (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
         ])
         .unwrap();
-        let (x, y) = (var(1), var(2));
+        let (left_operand, right_operand) = (term_for_value_id(1), term_for_value_id(2));
         let add = ScalarTerm::WrappingIntegerAdd {
             scalar_type: ty,
-            left: Box::new(x.clone()),
-            right: Box::new(y.clone()),
+            left: Box::new(left_operand.clone()),
+            right: Box::new(right_operand.clone()),
         };
-        let prem = Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(x.clone(), lit(10)),
-            Proposition::LessOrEqual(lit(-10), x.clone()),
-            Proposition::LessOrEqual(y.clone(), lit(1)),
-            Proposition::LessOrEqual(lit(1), y.clone()),
+        let premise = Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(left_operand.clone(), signed_literal(10)),
+            Proposition::LessOrEqual(signed_literal(-10), left_operand.clone()),
+            Proposition::LessOrEqual(right_operand.clone(), signed_literal(1)),
+            Proposition::LessOrEqual(signed_literal(1), right_operand.clone()),
         ]);
-        let goal = Proposition::LessOrEqual(add.clone(), lit(11));
+        let goal = Proposition::LessOrEqual(add.clone(), signed_literal(11));
         verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
-            std::slice::from_ref(&prem),
+            std::slice::from_ref(&premise),
             &[],
             &ProofNode {
                 conclusion: goal.clone(),
                 rule: ProofRule::IntegerAffineBound {
                     root_bound: std::sync::Arc::new(ProofNode {
-                        conclusion: prem.clone(),
+                        conclusion: premise.clone(),
                         rule: ProofRule::Assumption { index: 0 },
                     }),
                     witness: IntegerAffineWitness {
-                        root: x.clone(),
+                        root: left_operand.clone(),
                         target: add.clone(),
                         definition_axioms: Vec::new(),
                         literal_axioms: Vec::new(),
@@ -2444,22 +2445,22 @@ fn direct_wrapping_wide_carriers_stay_within_default_budget() {
         )
         .expect("wide wrapping add bound verifies within default conversion budget");
 
-        let bad_goal = Proposition::LessOrEqual(add.clone(), lit(10));
+        let bad_goal = Proposition::LessOrEqual(add.clone(), signed_literal(10));
         assert!(
             verify_bounded_proof_evidence(
-                &ctx,
+                &context,
                 &bad_goal,
-                std::slice::from_ref(&prem),
+                std::slice::from_ref(&premise),
                 &[],
                 &ProofNode {
                     conclusion: bad_goal.clone(),
                     rule: ProofRule::IntegerAffineBound {
                         root_bound: std::sync::Arc::new(ProofNode {
-                            conclusion: prem.clone(),
+                            conclusion: premise.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }),
                         witness: IntegerAffineWitness {
-                            root: x,
+                            root: left_operand,
                             target: add,
                             definition_axioms: Vec::new(),
                             literal_axioms: Vec::new(),
