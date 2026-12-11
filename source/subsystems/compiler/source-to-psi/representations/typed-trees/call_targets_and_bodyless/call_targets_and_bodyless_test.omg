@@ -1,0 +1,205 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/call_targets_and_bodyless/`.
+
+use call_targets_and_bodyless.omg as ctb;
+
+public trait CallTargetsAndBodylessTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_call_target_selection_and_arity()
+    satisfies CallTargetsAndBodylessTests::run
+    crashes? Trap
+    terminates?
+{
+    // Provider takes precedence over supplied/type ref and resolves Machine -> entry state.
+    let provider_pkt: |ctb|::CallTargetPacket = |ctb|::CallTargetPacket {
+        parameter: 10u32,
+        parameter_kind: |ctb|::KIND_MACHINE_PARAMETER,
+        has_provider: true,
+        provider_target: 20u32,
+        has_supplied: true,
+        supplied_target: 30u32,
+        supplied_has_name: true,
+        supplied_has_app: false,
+        has_type_ref: false,
+        type_ref_is_named: false,
+        type_ref_target: 0u32,
+        selected_kind: |ctb|::KIND_MACHINE,
+        machine_entry_state: 21u32,
+        attached_data_symbol: 40u32,
+        attached_data_has_name: true
+    };
+    let r1: |ctb|::CallTargetResolution = |ctb|::resolve_call_target_selection(provider_pkt);
+    require_true(r1.status == |ctb|::TARGET_RESOLVED && r1.target == 21u32 && r1.attached_data == 40u32);
+
+    // Self-parameter without explicit application is a no-op (TARGET_NONE).
+    let noop_pkt: |ctb|::CallTargetPacket = |ctb|::CallTargetPacket {
+        parameter: 10u32,
+        parameter_kind: |ctb|::KIND_MACHINE_PARAMETER,
+        has_provider: false,
+        provider_target: 0u32,
+        has_supplied: true,
+        supplied_target: 10u32,
+        supplied_has_name: true,
+        supplied_has_app: false,
+        has_type_ref: false,
+        type_ref_is_named: false,
+        type_ref_target: 0u32,
+        selected_kind: |ctb|::KIND_MACHINE_PARAMETER,
+        machine_entry_state: 0u32,
+        attached_data_symbol: 0u32,
+        attached_data_has_name: false
+    };
+    require_true(|ctb|::resolve_call_target_selection(noop_pkt).status == |ctb|::TARGET_NONE);
+
+    // Attached data without diagnostic name fails closed.
+    let missing_name_pkt: |ctb|::CallTargetPacket = |ctb|::CallTargetPacket {
+        parameter: 10u32,
+        parameter_kind: |ctb|::KIND_MACHINE_PARAMETER,
+        has_provider: false,
+        provider_target: 0u32,
+        has_supplied: true,
+        supplied_target: 25u32,
+        supplied_has_name: true,
+        supplied_has_app: false,
+        has_type_ref: false,
+        type_ref_is_named: false,
+        type_ref_target: 0u32,
+        selected_kind: |ctb|::KIND_STATE,
+        machine_entry_state: 0u32,
+        attached_data_symbol: 40u32,
+        attached_data_has_name: false
+    };
+    require_true(|ctb|::resolve_call_target_selection(missing_name_pkt).status == |ctb|::TARGET_ERROR);
+
+    // Selected call arity: rejects both explicit and local argument lists, accepts exact sum.
+    let good_arity: |ctb|::SelectedAppArityPacket = |ctb|::SelectedAppArityPacket {
+        owner_valid: true,
+        configured_has_member: false,
+        explicit_arg_count: 3u64,
+        local_arg_count: 0u64,
+        declared_type_param_count: 2u64,
+        declared_bound_count: 1u64,
+        explicit_lifetime_count: 1u64,
+        declared_lifetime_count: 1u64
+    };
+    let dup_lists: |ctb|::SelectedAppArityPacket = |ctb|::SelectedAppArityPacket {
+        owner_valid: true,
+        configured_has_member: false,
+        explicit_arg_count: 3u64,
+        local_arg_count: 1u64,
+        declared_type_param_count: 2u64,
+        declared_bound_count: 1u64,
+        explicit_lifetime_count: 0u64,
+        declared_lifetime_count: 1u64
+    };
+    require_true(|ctb|::validate_selected_call_arity(good_arity));
+    require_true(!|ctb|::validate_selected_call_arity(dup_lists));
+}
+
+machine test_retained_arguments_and_bodyless_matching()
+    satisfies CallTargetsAndBodylessTests::run
+    crashes? Trap
+    terminates?
+{
+    let params: [u32; 3] = [1u32, 2u32, 3u32];
+    let reordered: [|ctb|::RetainedBindingRow; 3] = [
+        |ctb|::RetainedBindingRow {
+            parameter: 1u32,
+            kind: |ctb|::BINDING_STATIC,
+            payload: 100u32
+        },
+        |ctb|::RetainedBindingRow {
+            parameter: 3u32,
+            kind: |ctb|::BINDING_STATIC,
+            payload: 300u32
+        },
+        |ctb|::RetainedBindingRow {
+            parameter: 2u32,
+            kind: |ctb|::BINDING_STATIC,
+            payload: 200u32
+        }
+    ];
+    mutable out: [u32; 3] = [0u32, 0u32, 0u32];
+    require_true(|ctb|::collect_ordered_retained_arguments(@params[..], @reordered[..], @mutable out[..]));
+    require_true(out[0u64] == 100u32 && out[1u64] == 200u32 && out[2u64] == 300u32);
+
+    // Unclosed runtime value binding fails closed.
+    let runtime_rows: [|ctb|::RetainedBindingRow; 3] = [
+        |ctb|::RetainedBindingRow {
+            parameter: 1u32,
+            kind: |ctb|::BINDING_STATIC,
+            payload: 100u32
+        },
+        |ctb|::RetainedBindingRow {
+            parameter: 2u32,
+            kind: |ctb|::BINDING_RUNTIME_VALUE,
+            payload: 200u32
+        },
+        |ctb|::RetainedBindingRow {
+            parameter: 3u32,
+            kind: |ctb|::BINDING_STATIC,
+            payload: 300u32
+        }
+    ];
+    require_true(!|ctb|::collect_ordered_retained_arguments(@params[..], @runtime_rows[..], @mutable out[..]));
+
+    // Bodyless invocation matching authenticates every coordinate.
+    let valid_match: |ctb|::BodylessMatchPacket = |ctb|::BodylessMatchPacket {
+        declaration_matches: true,
+        application_matches: true,
+        lexical_owner_valid_and_matches: true,
+        binding_count: 2u64,
+        actual_binding_count: 2u64,
+        invocation_binding_count: 2u64,
+        source_type_param_count: 2u64,
+        arg_count: 2u64,
+        actual_arg_count: 2u64,
+        invocation_arg_count: 2u64,
+        lifetime_count: 1u64,
+        invocation_lifetime_count: 1u64,
+        signature_matches_source_or_template: true,
+        lifetimes_equal: true,
+        bindings_equal: true,
+        source_equal: true,
+        argument_identities_equal: true
+    };
+    let stale_bindings: |ctb|::BodylessMatchPacket = |ctb|::BodylessMatchPacket {
+        declaration_matches: true,
+        application_matches: true,
+        lexical_owner_valid_and_matches: true,
+        binding_count: 2u64,
+        actual_binding_count: 2u64,
+        invocation_binding_count: 2u64,
+        source_type_param_count: 2u64,
+        arg_count: 2u64,
+        actual_arg_count: 2u64,
+        invocation_arg_count: 2u64,
+        lifetime_count: 1u64,
+        invocation_lifetime_count: 1u64,
+        signature_matches_source_or_template: true,
+        lifetimes_equal: true,
+        bindings_equal: false,
+        source_equal: true,
+        argument_identities_equal: true
+    };
+    require_true(|ctb|::bodyless_application_matches(valid_match));
+    require_true(!|ctb|::bodyless_application_matches(stale_bindings));
+}
