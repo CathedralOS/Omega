@@ -1,0 +1,301 @@
+use git_batch_protocol.omg as proto;
+
+public trait GitBatchProtocolTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_oid_loop(
+    out: @mutable [u8; 64],
+    fill_byte: u8,
+    pos: u64,
+    len: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> {
+        },
+        false -> {
+            out[pos] = fill_byte;
+            fill_oid_loop(out, fill_byte, pos + 1u64, len, rem - 1u64)
+        }
+    }
+}
+
+machine make_oid(
+    fill_byte: u8,
+    len: u64
+) -> [u8; 64] {
+    mutable out: [u8; 64] = |proto|::zero64();
+    fill_oid_loop(@mutable out, fill_byte, 0u64, len, len);
+    out
+}
+
+machine empty_entry(
+) -> |proto|::BatchEntry {
+    |proto|::BatchEntry {
+        kind: |proto|::KIND_TREE,
+        oid: |proto|::zero64(),
+        oid_len: 0u64,
+        size: 0u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    }
+}
+
+machine write_repeated_loop(
+    buf: @mutable [u8; 128],
+    offset: u64,
+    byte: u8,
+    pos: u64,
+    count: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= count || offset >= 128u64 || pos >= 128u64) {
+        true -> {
+        },
+        false -> {
+            let idx: u64 = offset + pos;
+            transition (idx < 128u64) {
+                true -> {
+                    buf[idx] = byte;
+                    write_repeated_loop(buf, offset, byte, pos + 1u64, count, rem - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine test_output_limit_and_request_bytes()
+    satisfies GitBatchProtocolTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|proto|::decimal_digit_count(0u64) == 1u64);
+    assert_true(|proto|::decimal_digit_count(9u64) == 1u64);
+    assert_true(|proto|::decimal_digit_count(10u64) == 2u64);
+    assert_true(|proto|::decimal_digit_count(1000u64) == 4u64);
+
+    mutable entries: [|proto|::BatchEntry; 4] = [empty_entry(), empty_entry(), empty_entry(), empty_entry()];
+    entries[0u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_TREE,
+        oid: make_oid(97u8, 40u64),
+        oid_len: 40u64,
+        size: 999u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+    entries[1u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_FILE,
+        oid: make_oid(97u8, 40u64),
+        oid_len: 40u64,
+        size: 5u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+    entries[2u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_SYMLINK,
+        oid: make_oid(98u8, 40u64),
+        oid_len: 40u64,
+        size: 12u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+
+    // File(5): 40 + 6 + 1 + 1 + 5 + 1 = 54; Symlink(12): 40 + 6 + 2 + 1 + 12 + 1 = 62 -> 116
+    let ok: |proto|::BatchLimitResult = |proto|::git_batch_output_limit(@entries, 3u64, 17u64);
+    assert_true(ok.err == |proto|::ERR_OK);
+    assert_true(ok.output_bytes == 116u64);
+
+    let over: |proto|::BatchLimitResult = |proto|::git_batch_output_limit(@entries, 3u64, 16u64);
+    assert_true(over.err == |proto|::ERR_TOO_MANY_BYTES);
+
+    let req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@entries, 3u64);
+    assert_true(req.len == 82u64);
+    assert_true(req.exact_capacity == 82u64);
+    assert_true(req.reallocs == 0u64);
+    assert_true(req.bytes[0u64] == 97u8);
+    assert_true(req.bytes[40u64] == 10u8);
+    assert_true(req.bytes[41u64] == 98u8);
+    assert_true(req.bytes[81u64] == 10u8);
+}
+
+public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
+    satisfies GitBatchProtocolTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|proto|::BatchEntry; 4] = [empty_entry(), empty_entry(), empty_entry(), empty_entry()];
+    entries[0u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_TREE,
+        oid: make_oid(97u8, 40u64),
+        oid_len: 40u64,
+        size: 0u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+
+    mutable out: [u8; 128] = |proto|::zero128();
+    // Zero-blob fast path skips Arc alloc on empty output, rejects trailing bytes
+    let empty_ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 1u64, @out, 0u64);
+    assert_true(empty_ok.err == |proto|::ERR_OK);
+    assert_true(empty_ok.skipped_arc_alloc);
+
+    out[0u64] = 10u8;
+    let empty_trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 1u64, @out, 1u64);
+    assert_true(empty_trail.err == |proto|::ERR_UNEXPECTED_TRAILING);
+
+    entries[1u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_FILE,
+        oid: make_oid(97u8, 40u64),
+        oid_len: 40u64,
+        size: 3u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+    entries[2u64] = |proto|::BatchEntry {
+        kind: |proto|::KIND_SYMLINK,
+        oid: make_oid(98u8, 40u64),
+        oid_len: 40u64,
+        size: 2u64,
+        payload_start: 0u64,
+        payload_end: 0u64
+    };
+
+    // "<40*'a'> blob 3\nxyz\n<40*'b'> blob 2\nab\n" (103 bytes)
+    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64, 40u64);
+    out[40u64] = 32u8;
+    out[41u64] = 98u8;
+    out[42u64] = 108u8;
+    out[43u64] = 111u8;
+    out[44u64] = 98u8;
+    out[45u64] = 32u8;
+    out[46u64] = 51u8;
+    out[47u64] = 10u8;
+    out[48u64] = 120u8;
+    out[49u64] = 121u8;
+    out[50u64] = 122u8;
+    out[51u64] = 10u8;
+
+    write_repeated_loop(@mutable out, 52u64, 98u8, 0u64, 40u64, 40u64);
+    out[92u64] = 32u8;
+    out[93u64] = 98u8;
+    out[94u64] = 108u8;
+    out[95u64] = 111u8;
+    out[96u64] = 98u8;
+    out[97u64] = 32u8;
+    out[98u64] = 50u8;
+    out[99u64] = 10u8;
+    out[100u64] = 97u8;
+    out[101u64] = 98u8;
+    out[102u64] = 10u8;
+
+    let ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    assert_true(ok.err == |proto|::ERR_OK);
+    assert_true(ok.blob_entries == 2u64);
+    assert_true(ok.header_heap_allocs == 0u64);
+    assert_true(entries[1u64].payload_start == 48u64);
+    assert_true(entries[1u64].payload_end == 51u64);
+    assert_true(entries[2u64].payload_start == 100u64);
+    assert_true(entries[2u64].payload_end == 102u64);
+
+    out[103u64] = 10u8;
+    let trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 104u64);
+    assert_true(trail.err == |proto|::ERR_UNEXPECTED_TRAILING);
+
+    out[46u64] = 52u8;
+    let bad_hdr: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    assert_true(bad_hdr.err == |proto|::ERR_HEADER_MISMATCH);
+}
+
+public machine test_availability_protocol()
+    satisfies GitBatchProtocolTests::run
+    crashes? Trap
+    terminates?
+{
+    let oid: [u8; 64] = make_oid(97u8, 40u64);
+    let upper: [u8; 64] = make_oid(65u8, 40u64);
+    mutable out: [u8; 128] = |proto|::zero128();
+
+    let bad_oid: |proto|::AvailabilityResult = |proto|::parse_availability_response(@upper, 40u64, true, @out, 0u64, 0u64);
+    assert_true(bad_oid.err == |proto|::ERR_INVALID_OID);
+
+    // "<40*'a'> missing\n"
+    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64, 40u64);
+    out[40u64] = 32u8;
+    out[41u64] = 109u8;
+    out[42u64] = 105u8;
+    out[43u64] = 115u8;
+    out[44u64] = 115u8;
+    out[45u64] = 105u8;
+    out[46u64] = 110u8;
+    out[47u64] = 103u8;
+    out[48u64] = 10u8;
+    let miss: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 0u64);
+    assert_true(miss.err == |proto|::ERR_OK);
+    assert_true(!miss.present);
+
+    // Non-empty stderr rejected
+    let stderr_err: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 1u64);
+    assert_true(stderr_err.err == |proto|::ERR_INVALID_AVAILABILITY);
+
+    // "<40*'a'> commit 123\n"
+    out[41u64] = 99u8;
+    out[42u64] = 111u8;
+    out[43u64] = 109u8;
+    out[44u64] = 109u8;
+    out[45u64] = 105u8;
+    out[46u64] = 116u8;
+    out[47u64] = 32u8;
+    out[48u64] = 49u8;
+    out[49u64] = 50u8;
+    out[50u64] = 51u8;
+    out[51u64] = 10u8;
+    let commit: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 52u64, 0u64);
+    assert_true(commit.err == |proto|::ERR_OK);
+    assert_true(commit.present);
+    assert_true(commit.kind == |proto|::OBJ_COMMIT);
+    assert_true(commit.size == 123u64);
+
+    // "<40*'a'> tree 0\n"
+    out[41u64] = 116u8;
+    out[42u64] = 114u8;
+    out[43u64] = 101u8;
+    out[44u64] = 101u8;
+    out[45u64] = 32u8;
+    out[46u64] = 48u8;
+    out[47u64] = 10u8;
+    let tree: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 48u64, 0u64);
+    assert_true(tree.err == |proto|::ERR_OK);
+    assert_true(tree.present);
+    assert_true(tree.kind == |proto|::OBJ_TREE);
+    assert_true(tree.size == 0u64);
+
+    // Leading zero "<40*'a'> tree 01\n" rejected
+    out[47u64] = 49u8;
+    out[48u64] = 10u8;
+    let lead_zero: |proto|::AvailabilityResult = |proto|::parse_availability_response(@oid, 40u64, true, @out, 49u64, 0u64);
+    assert_true(lead_zero.err == |proto|::ERR_INVALID_AVAILABILITY);
+}

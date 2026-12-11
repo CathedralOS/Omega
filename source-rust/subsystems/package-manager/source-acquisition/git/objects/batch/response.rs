@@ -49,16 +49,53 @@ fn decimal_digit_count(mut value: u64) -> usize {
     digits
 }
 
+fn matches_blob_header(header: &[u8], oid: &[u8], size: u64) -> bool {
+    let Some(rest) = header
+        .strip_prefix(oid)
+        .and_then(|rest| rest.strip_prefix(b" blob "))
+        .and_then(|rest| rest.strip_suffix(b"\n"))
+    else {
+        return false;
+    };
+    let mut digits = [0u8; 20];
+    rest == format_decimal_u64(size, &mut digits)
+}
+
+fn format_decimal_u64(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut cursor = buf.len();
+    loop {
+        cursor -= 1;
+        buf[cursor] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            return &buf[cursor..];
+        }
+    }
+}
+
 pub(crate) fn assign_git_batch_output(
     entries: &mut [GitTreeEntry],
     output: Vec<u8>,
 ) -> Result<(), SourceResolveError> {
+    let mut blob_entries = 0_usize;
     for entry in entries.iter() {
         entry.validate_blob_entry()?;
+        if entry.kind.carries_blob() {
+            blob_entries += 1;
+        }
+    }
+    if blob_entries == 0 {
+        if !output.is_empty() {
+            return Err(git_tree_invalid(
+                Vec::new(),
+                "cat-file batch returned an unexpected trailing response",
+            ));
+        }
+        return Ok(());
     }
     let mut remaining = output.as_slice();
     let mut offset = 0_usize;
-    let mut ranges = Vec::with_capacity(entries.len());
+    let mut ranges = Vec::with_capacity(blob_entries);
     for entry in entries.iter().filter(|entry| entry.kind.carries_blob()) {
         let Some(header_end) = remaining.iter().position(|byte| *byte == b'\n') else {
             return Err(git_tree_invalid(
@@ -67,8 +104,7 @@ pub(crate) fn assign_git_batch_output(
             ));
         };
         let header = &remaining[..=header_end];
-        let expected_header = format!("{} blob {}\n", entry.oid, entry.size);
-        if header != expected_header.as_bytes() {
+        if !matches_blob_header(header, entry.oid.as_bytes(), entry.size) {
             return Err(git_tree_invalid(
                 entry.oid.as_bytes(),
                 "cat-file batch header did not match the exact requested blob",
