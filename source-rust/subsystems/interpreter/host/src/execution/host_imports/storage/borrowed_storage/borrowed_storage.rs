@@ -274,7 +274,9 @@ impl<'layout> CapturedStorage<'layout> {
                 return Err(invalid_operands());
             }
             coalesce_intervals(&mut covered);
-            if transfer == StorageTransfer::Observe && !covered_range(&covered, 0, byte_count) {
+            if transfer == StorageTransfer::Observe
+                && !covered_range_coalesced(&covered, 0, byte_count)
+            {
                 return Err(TerminalEffectRejection::new(
                     "borrowed storage has padding, overlap or unmodeled bytes",
                 ));
@@ -293,31 +295,35 @@ impl<'layout> CapturedStorage<'layout> {
             Some(layout) => geometry::expand(layout)?,
             None => Vec::new(),
         };
-        cells.sort_by(|left, right| left.path.cmp(&right.path));
+        cells.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         if cells.windows(2).any(|pair| pair[0].path == pair[1].path) {
             return Err(invalid_operands());
         }
-        let (argument_index, actual_access, values) = match buffer {
-            TerminalBoundaryStorageBuffer::Scalar(buffer) if layout.is_none() => (
-                buffer.argument_index(),
-                buffer.access(),
-                vec![TerminalBoundaryStorageValue {
+        let single_scalar_value;
+        let (argument_index, actual_access, values): (
+            usize,
+            StructuralAccess,
+            &[TerminalBoundaryStorageValue],
+        ) = match buffer {
+            TerminalBoundaryStorageBuffer::Scalar(buffer) if layout.is_none() => {
+                single_scalar_value = [TerminalBoundaryStorageValue {
                     path: buffer.field_path().to_vec(),
                     contents: TerminalStorageContents::Scalar {
                         value: buffer.value(),
                         stored_scalar: buffer.storage_scalar_type(),
                     },
-                }],
-            ),
+                }];
+                (
+                    buffer.argument_index(),
+                    buffer.access(),
+                    &single_scalar_value,
+                )
+            }
             TerminalBoundaryStorageBuffer::Structural(buffer)
                 if layout
                     .is_some_and(|layout| layout.structural_type == buffer.structural_type()) =>
             {
-                (
-                    buffer.argument_index(),
-                    buffer.access(),
-                    buffer.values().to_vec(),
-                )
+                (buffer.argument_index(), buffer.access(), buffer.values())
             }
             _ => return Err(invalid_operands()),
         };
@@ -331,11 +337,17 @@ impl<'layout> CapturedStorage<'layout> {
         let primitive_byte_root = layout.is_none()
             && values.len() == 1
             && values[0].path.is_empty()
-            && matches!(values[0].contents.clone(), TerminalStorageContents::Scalar { value, stored_scalar: ScalarType::Integer(word) }
-                if value.scalar_type() == ScalarType::Integer(word)
-                    && word.bits() == Some(8) && !word.is_address());
+            && matches!(
+                &values[0].contents,
+                TerminalStorageContents::Scalar {
+                    value,
+                    stored_scalar: ScalarType::Integer(word),
+                } if value.scalar_type() == ScalarType::Integer(*word)
+                    && word.bits() == Some(8)
+                    && !word.is_address()
+            );
         let mut encoded = Vec::with_capacity(values.len());
-        for value in &values {
+        for value in values {
             let (offset, bytes) = if let Some(layout) = layout {
                 let position = cells
                     .binary_search_by(|cell| cell.path.cmp(&value.path))
@@ -363,7 +375,7 @@ impl<'layout> CapturedStorage<'layout> {
             };
             encoded.push((offset, bytes));
         }
-        encoded.sort_by_key(|(offset, _)| *offset);
+        encoded.sort_unstable_by_key(|(offset, _)| *offset);
         let mut covered = Vec::with_capacity(encoded.len());
         let mut previous_end = 0;
         for (offset, bytes) in &encoded {
@@ -385,14 +397,15 @@ impl<'layout> CapturedStorage<'layout> {
                 "descriptor byte count exceeds the exact borrowed storage extent",
             ));
         }
-        if transfer == StorageTransfer::Observe && !covered_range(&covered, 0, byte_count) {
+        if transfer == StorageTransfer::Observe && !covered_range_coalesced(&covered, 0, byte_count)
+        {
             return Err(TerminalEffectRejection::new(
                 "borrowed storage has padding, overlap or unmodeled bytes",
             ));
         }
         if transfer == StorageTransfer::ReplacePrefix {
             let mut possible = match layout {
-                Some(layout) => geometry::input_coverage(layout, &values, &cells, byte_count)?,
+                Some(layout) => geometry::input_coverage(layout, values, &cells, byte_count)?,
                 None => covered.clone(),
             };
             possible.sort_unstable();
@@ -418,7 +431,7 @@ impl<'layout> CapturedStorage<'layout> {
                     .iter()
                     .map(|value| value.path.clone())
                     .collect::<Vec<_>>();
-                paths.sort();
+                paths.sort_unstable();
                 paths
             },
         })
@@ -434,7 +447,7 @@ impl<'layout> CapturedStorage<'layout> {
             })?
             .checked_add(1)
             .ok_or_else(invalid_operands)?;
-        if !covered_range(&self.covered, 0, end) {
+        if !covered_range_coalesced(&self.covered, 0, end) {
             return Err(TerminalEffectRejection::new(
                 "native text input crosses unmodeled or uninitialized bytes",
             ));
@@ -451,7 +464,7 @@ impl<'layout> CapturedStorage<'layout> {
                 && arr.logical_scalar == arr.stored_scalar
                 && matches!(arr.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
                 && offset < arr.length
-                && covered_range(&self.covered, offset, offset + 1)
+                && covered_range_coalesced(&self.covered, offset, offset + 1)
             {
                 return Ok(vec![Path::FixedIndex(offset as u64)]);
             }
@@ -488,7 +501,7 @@ impl<'layout> CapturedStorage<'layout> {
         coalesce_intervals(&mut covered);
         if let TerminalBoundaryStorageBuffer::Scalar(buffer) = buffer {
             let size = scalar_extent(buffer.storage_scalar_type())?;
-            if !covered_range(&covered, 0, size) {
+            if !covered_range_coalesced(&covered, 0, size) {
                 return Err(invalid_operands());
             }
             return buffer.replace(decode(
@@ -501,15 +514,16 @@ impl<'layout> CapturedStorage<'layout> {
             return Err(invalid_operands());
         };
         if let Some(arr) = self.compact_array {
+            let total_bytes = arr.length * arr.elem_bytes;
+            if !covered_range_coalesced(&covered, 0, total_bytes) {
+                return Err(TerminalEffectRejection::new(
+                    "new active case has bytes neither supplied nor validly retained",
+                ));
+            }
             let mut values = Vec::with_capacity(arr.length);
             for index in 0..arr.length {
                 let offset = index * arr.elem_bytes;
                 let end = offset + arr.elem_bytes;
-                if !covered_range(&covered, offset, end) {
-                    return Err(TerminalEffectRejection::new(
-                        "new active case has bytes neither supplied nor validly retained",
-                    ));
-                }
                 values.push(TerminalBoundaryStorageValue {
                     path: vec![Path::FixedIndex(index as u64)],
                     contents: TerminalStorageContents::Scalar {
@@ -525,7 +539,7 @@ impl<'layout> CapturedStorage<'layout> {
             return buffer.replace(values);
         }
         let layout = self.layout.ok_or_else(invalid_operands)?;
-        let mut values: Vec<TerminalBoundaryStorageValue> = Vec::new();
+        let mut values: Vec<TerminalBoundaryStorageValue> = Vec::with_capacity(self.cells.len());
         for cell in &self.cells {
             if !geometry::is_active(&cell.path, &values)? {
                 continue;
@@ -535,7 +549,7 @@ impl<'layout> CapturedStorage<'layout> {
                 .byte_offset
                 .checked_add(size)
                 .ok_or_else(invalid_operands)?;
-            if !covered_range(&covered, cell.byte_offset, end) {
+            if !covered_range_coalesced(&covered, cell.byte_offset, end) {
                 return Err(TerminalEffectRejection::new(
                     "new active case has bytes neither supplied nor validly retained",
                 ));
@@ -596,6 +610,16 @@ fn coalesce_intervals(intervals: &mut Vec<(usize, usize)>) {
     intervals.truncate(write + 1);
 }
 
+fn covered_range_coalesced(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
+    if start >= end {
+        return true;
+    }
+    let candidate_index = covered.partition_point(|&(_, limit)| limit <= start);
+    covered
+        .get(candidate_index)
+        .is_some_and(|&(begin, limit)| begin <= start && end <= limit)
+}
+
 fn covered_range(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
     let mut frontier = start;
     for &(begin, limit) in covered {
@@ -608,4 +632,25 @@ fn covered_range(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
         }
     }
     frontier >= end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesced_range_coverage_matches_linear_scan_across_gaps_and_boundaries() {
+        let mut intervals = vec![(0, 4), (4, 8), (6, 12), (16, 24), (24, 32)];
+        coalesce_intervals(&mut intervals);
+        assert_eq!(intervals, vec![(0, 12), (16, 32)]);
+        for start in 0..=36 {
+            for end in start..=36 {
+                assert_eq!(
+                    covered_range_coalesced(&intervals, start, end),
+                    covered_range(&intervals, start, end),
+                    "mismatch for [{start}, {end})"
+                );
+            }
+        }
+    }
 }

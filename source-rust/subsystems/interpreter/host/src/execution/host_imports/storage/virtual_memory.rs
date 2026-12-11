@@ -141,74 +141,21 @@ fn validate_signature(
     let u32_t = int_type(IntegerSign::Unsigned, 32)?;
     let i32_t = int_type(IntegerSign::Signed, 32)?;
 
-    let (expected_params, expected_result, native_signature) = match operation {
-        VirtualMemoryOperation::LinuxMmap => (
-            vec![u64_t, u64_t, u64_t, u64_t, i64_t, u64_t],
-            i64_t,
-            CallSignature {
-                parameters: vec![ValueShape::integer(8, 8); 6],
-                result: Some(ValueShape::integer(8, 8)),
-            },
-        ),
-        VirtualMemoryOperation::LinuxMunmap => (
-            vec![u64_t, u64_t],
-            i64_t,
-            CallSignature {
-                parameters: vec![ValueShape::integer(8, 8); 2],
-                result: Some(ValueShape::integer(8, 8)),
-            },
-        ),
-        VirtualMemoryOperation::DarwinMmap => (
-            vec![u64_t, u64_t, i32_t, i32_t, i32_t, i64_t],
-            u64_t,
-            CallSignature {
-                parameters: vec![
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(4, 4),
-                    ValueShape::integer(4, 4),
-                    ValueShape::integer(4, 4),
-                    ValueShape::integer(8, 8),
-                ],
-                result: Some(ValueShape::integer(8, 8)),
-            },
-        ),
-        VirtualMemoryOperation::DarwinMunmap => (
-            vec![u64_t, u64_t],
-            i32_t,
-            CallSignature {
-                parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(8, 8)],
-                result: Some(ValueShape::integer(4, 4)),
-            },
-        ),
-        VirtualMemoryOperation::WindowsVirtualAlloc => (
-            vec![u64_t, u64_t, u32_t, u32_t],
-            u64_t,
-            CallSignature {
-                parameters: vec![
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(4, 4),
-                    ValueShape::integer(4, 4),
-                ],
-                result: Some(ValueShape::integer(8, 8)),
-            },
-        ),
-        VirtualMemoryOperation::WindowsVirtualFree => (
-            vec![u64_t, u64_t, u32_t],
-            i32_t,
-            CallSignature {
-                parameters: vec![
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(8, 8),
-                    ValueShape::integer(4, 4),
-                ],
-                result: Some(ValueShape::integer(4, 4)),
-            },
-        ),
+    let expected_params: &[ScalarType] = match operation {
+        VirtualMemoryOperation::LinuxMmap => &[u64_t, u64_t, u64_t, u64_t, i64_t, u64_t],
+        VirtualMemoryOperation::LinuxMunmap => &[u64_t, u64_t],
+        VirtualMemoryOperation::DarwinMmap => &[u64_t, u64_t, i32_t, i32_t, i32_t, i64_t],
+        VirtualMemoryOperation::DarwinMunmap => &[u64_t, u64_t],
+        VirtualMemoryOperation::WindowsVirtualAlloc => &[u64_t, u64_t, u32_t, u32_t],
+        VirtualMemoryOperation::WindowsVirtualFree => &[u64_t, u64_t, u32_t],
+    };
+    let expected_result = match operation {
+        VirtualMemoryOperation::LinuxMmap | VirtualMemoryOperation::LinuxMunmap => i64_t,
+        VirtualMemoryOperation::DarwinMmap | VirtualMemoryOperation::WindowsVirtualAlloc => u64_t,
+        VirtualMemoryOperation::DarwinMunmap | VirtualMemoryOperation::WindowsVirtualFree => i32_t,
     };
 
-    if signature.scalar_parameters != expected_params
+    if signature.scalar_parameters.as_slice() != expected_params
         || !signature.structural_parameters.is_empty()
         || declaration.parameter_order.len() != expected_params.len()
         || declaration
@@ -221,6 +168,49 @@ fn validate_signature(
             "virtual-memory import signature differs from OS ABI contract",
         ));
     }
+
+    let native_signature = match operation {
+        VirtualMemoryOperation::LinuxMmap => CallSignature {
+            parameters: vec![ValueShape::integer(8, 8); 6],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+        VirtualMemoryOperation::LinuxMunmap => CallSignature {
+            parameters: vec![ValueShape::integer(8, 8); 2],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+        VirtualMemoryOperation::DarwinMmap => CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(4, 4),
+                ValueShape::integer(4, 4),
+                ValueShape::integer(4, 4),
+                ValueShape::integer(8, 8),
+            ],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+        VirtualMemoryOperation::DarwinMunmap => CallSignature {
+            parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(8, 8)],
+            result: Some(ValueShape::integer(4, 4)),
+        },
+        VirtualMemoryOperation::WindowsVirtualAlloc => CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(4, 4),
+                ValueShape::integer(4, 4),
+            ],
+            result: Some(ValueShape::integer(8, 8)),
+        },
+        VirtualMemoryOperation::WindowsVirtualFree => CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(4, 4),
+            ],
+            result: Some(ValueShape::integer(4, 4)),
+        },
+    };
     admit_exact_foreign_call(signature, declaration, binding, &native_signature)
 }
 
