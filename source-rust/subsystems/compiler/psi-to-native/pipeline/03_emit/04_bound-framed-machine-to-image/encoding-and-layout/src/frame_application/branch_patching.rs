@@ -18,6 +18,11 @@ fn lookup_block_offset(
     block_offsets: &[(SelectedBlockId, u64)],
     block: SelectedBlockId,
 ) -> Option<u64> {
+    if let Some(&(id, offset)) = block_offsets.get(block.0 as usize)
+        && id == block
+    {
+        return Some(offset);
+    }
     block_offsets
         .binary_search_by_key(&block, |(id, _)| *id)
         .ok()
@@ -31,8 +36,9 @@ pub(crate) fn patch_branches(
     controls: &crate::pgo_layout::ResolvedControls,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let mut block_offsets = Vec::with_capacity(function.blocks.len());
+    // `widen_out_of_range_branches` populates `block_offsets` for the final
+    // layout on its terminating `out_of_reach_short_rows` pass.
     widen_out_of_range_branches(function, epilogues, controls, &mut block_offsets)?;
-    fill_block_offsets(function, &mut block_offsets);
     let function_bytes = &mut function.bytes;
     for block in &mut function.blocks {
         for row in &mut block.instructions {

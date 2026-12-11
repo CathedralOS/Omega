@@ -34,6 +34,11 @@ fn lookup_block_index(
     indices: &[(SelectedBlockId, usize)],
     block: SelectedBlockId,
 ) -> Option<usize> {
+    if let Some(&(id, index)) = indices.get(block.0 as usize)
+        && id == block
+    {
+        return Some(index);
+    }
     indices
         .binary_search_by_key(&block, |(id, _)| *id)
         .ok()
@@ -48,12 +53,14 @@ fn destinations(
 ) -> Result<(), Error> {
     result.clear();
     result.reserve(function.blocks.len());
+    let mut any_forward = false;
     for block in &function.blocks {
         let dest = match block.instructions.as_slice() {
             [row]
                 if let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref()
                     && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _]) =>
             {
+                any_forward = true;
                 Destination::Forward(
                     lookup_block_index(indices, jump.target_block)
                         .ok_or(Error::MissingTargetBlock(jump.target_block))?,
@@ -63,8 +70,11 @@ fn destinations(
         };
         result.push(dest);
     }
-    // Memoize the exit of every chain. A chain entering a loop keeps its
-    // original branches, including the branch entering the loop.
+    if !any_forward {
+        return Ok(());
+    }
+    // Resolve the exit of every forwarding chain. A chain entering a loop keeps
+    // its original branches, including the branch entering the loop.
     path.clear();
     for start in 0..result.len() {
         let mut cursor = start;
