@@ -2512,7 +2512,7 @@ machine step_external_call(
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];
-        transition bslot < |pw_cod|::PSI_MAX_BLKS {
+        let step: |pw_cod|::PsiHostStep = match bslot < |pw_cod|::PSI_MAX_BLKS {
             true -> chk_op(m, st, f, bslot, pc),
             _ -> |pw_cod|::PsiHostStep {
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,
@@ -2521,7 +2521,16 @@ machine step_external_call(
                     oidx: 0,
                     cid: 0
                 }
-        }
+        };
+        // Polling a pending Build effect leaves the VM unchanged until completion.
+        match step.status == |pw_cod|::PSI_STEP_BUILD_REQUEST {
+            true -> {
+                st.steps = cur_steps;
+            },
+            _ -> {
+            }
+        };
+        step
     }
     machine chk_op(
         m: @|pw_cod|::PsiModule,

@@ -1157,9 +1157,11 @@ machine checked_build_request_dispatch(
     require_true(ordinary.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0);
     _ = |psi_wire|::psi_exec_step_for_build(m, st);
     _ = |psi_wire|::psi_exec_step_for_build(m, st);
+    let steps_before_call: u64 = st.steps;
     let call: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
     let pending: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
-    require_true(call.status == |pw_cod|::PSI_STEP_BUILD_REQUEST && call.cid == 3 && call.oidx == 2 && pending.status == call.status && pending.oidx == call.oidx);
+    require_true(call.status == |pw_cod|::PSI_STEP_BUILD_REQUEST && call.cid == 3 && call.oidx == 2 && pending.status == call.status && pending.oidx == call.oidx
+        && st.steps == steps_before_call);
     |pw_cod|::reset_psi_module(m);
     ir.insts[1].imm = 0;
     require_true(|build_sites|::publish_checked_build_machine(source, prog, @capture, ir, cs, m));
