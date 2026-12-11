@@ -355,8 +355,10 @@ pub(super) fn collect_victim_uses<'source>(
     } else {
         Vec::new()
     };
-    establishing.sort_unstable();
-    establishing.dedup();
+    if establishing.len() > 1 {
+        establishing.sort_unstable();
+        establishing.dedup();
+    }
     let mut established_stores: Vec<SelectedInstructionId> = if establishing.is_empty() {
         Vec::new()
     } else {
@@ -377,10 +379,12 @@ pub(super) fn collect_victim_uses<'source>(
             })
             .collect()
     };
-    if !established_stores.is_sorted() {
-        established_stores.sort_unstable();
+    if established_stores.len() > 1 {
+        if !established_stores.is_sorted() {
+            established_stores.sort_unstable();
+        }
+        established_stores.dedup();
     }
-    established_stores.dedup();
     let mut retained_uses: Vec<(SelectedInstructionId, u16)> = Vec::new();
     for (current_block_index, block) in function.blocks.iter().enumerate() {
         if !function
@@ -585,16 +589,20 @@ pub(super) fn collect_victim_uses<'source>(
             .scan_register_instruction_span_detail(current_block_index, register);
         register_instruction_spans[current_block_index] = span_detail;
         if let Some((start_idx, end_idx, has_interior)) = span_detail {
-            let block_removed = self_pass_edges
-                .iter()
-                .find(|edge| edge.block_index == current_block_index)
-                .map(|edge| edge.removed_instructions.as_slice())
-                .unwrap_or(&[]);
+            let block_removed = if self_pass_edges.is_empty() {
+                &[][..]
+            } else {
+                self_pass_edges
+                    .iter()
+                    .find(|edge| edge.block_index == current_block_index)
+                    .map(|edge| edge.removed_instructions.as_slice())
+                    .unwrap_or(&[])
+            };
             let mut visit_instruction =
                 |instruction_index: usize,
                  instruction: &selected_instructions::SelectedInstruction|
                  -> Result<(), RuntimeSpillError> {
-                    if block_removed.contains(&instruction.id) {
+                    if !block_removed.is_empty() && block_removed.contains(&instruction.id) {
                         return Ok(());
                     }
                     let mut instruction_has_usedef = false;
@@ -634,7 +642,9 @@ pub(super) fn collect_victim_uses<'source>(
                                     && !operand.early_clobber
                                     && operand.class == victim.class =>
                             {
-                                if established_stores.binary_search(&instruction.id).is_ok() {
+                                if !established_stores.is_empty()
+                                    && established_stores.binary_search(&instruction.id).is_ok()
+                                {
                                     if operand.operand != 0
                                         || !matches!(
                                             instruction.kind,
@@ -705,7 +715,8 @@ pub(super) fn collect_victim_uses<'source>(
                                     && operand.class == victim.class =>
                             {
                                 let block_redefs = &mut redefinitions[current_block_index];
-                                if established_stores.binary_search(&instruction.id).is_ok()
+                                if (!established_stores.is_empty()
+                                    && established_stores.binary_search(&instruction.id).is_ok())
                                     || instruction
                                         .operands
                                         .iter()
