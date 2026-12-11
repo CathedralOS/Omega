@@ -11,7 +11,9 @@ omega [--verify] [--validator <ExactName>]... [--every-validator] <root.omg>
 omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
-omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... [--compare-tests] <root.omg>
+omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... <root.omg>
+omega build [--tests | --compare-tests] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg>
+omega run --tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg>
 omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-argument>...]
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-argument>...]
 omega source parse [--] <file>
@@ -114,7 +116,7 @@ from the forwarded list. See [hosted argument boundaries and encoding](program_l
 
 ## Build-first entry selection
 
-`omega build <file>` and `omega run <file>` start from the file the caller names using the same first-stage rule in the core package. `omega build` produces the product artifact; `omega run` lowers the selected Product to Psi and [interprets its entry](embedding.md#standalone-interpretation). Building a package checks its source, runs its registered tests, and publishes its declared outputs; only an executable Product requires a program entry.
+`omega build <file>` and `omega run <file>` start from the file the caller names using the same first-stage rule in the core package. `omega build` checks the product and publishes its declared outputs. `omega run` lowers the selected Product to Psi and [interprets its entry](embedding.md#standalone-interpretation). Only an executable Product requires a program entry. Registered test groups are opt-in with `--tests` or, for native/Psi comparison, `--compare-tests`. These modes accept the same [exact group and tag selectors](testing.md#selecting-registered-groups).
 
 1. Look for a free `machine build` in the named file. If one exists, bind it as the [build entry](declarations.md#project-role) (even if the file also declares `machine main`) and run it after stage checks. An invalid or ambiguous build entry fails the command.
 2. Otherwise, use core's default Build configuration and bind `machine main` in that file as the product entry, checked under the [target entry contract](entry_roots.md). A missing or invalid `main` fails the command.
