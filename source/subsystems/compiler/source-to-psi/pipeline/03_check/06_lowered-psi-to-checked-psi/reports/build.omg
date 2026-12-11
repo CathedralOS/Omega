@@ -1,0 +1,11 @@
+// Build plan for Stage 06 reports (impossible-branch warning analysis and
+// slow-check diagnostic monitor).
+
+use reports_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_reports" };
+    _ = builder.tests.group::<|test_mod|::Stage06ReportsTests::run>();
+}

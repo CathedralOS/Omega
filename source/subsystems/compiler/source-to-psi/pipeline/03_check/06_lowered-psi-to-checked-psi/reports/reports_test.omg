@@ -1,0 +1,320 @@
+// Verification suite for Stage 06 reports (`branch_warnings` and `slow_check`).
+
+use branch_warnings.omg as bw;
+use slow_check.omg as sc;
+
+public trait Stage06ReportsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Query-point dedup, narrowed-to-full promotion, and first-contradiction policy.
+public machine test_branch_query_points_and_first_contradiction()
+    satisfies Stage06ReportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocks: [|bw|::BlockTail; 4] = [
+        |bw|::BlockTail { block_id: 1u64, has_last_op: true, last_op_id: 10u64 },
+        |bw|::BlockTail { block_id: 2u64, has_last_op: false, last_op_id: 0u64 },
+        |bw|::BlockTail { block_id: 3u64, has_last_op: false, last_op_id: 0u64 },
+        |bw|::BlockTail { block_id: 4u64, has_last_op: false, last_op_id: 0u64 }
+    ];
+    let branches: [|bw|::BranchRow; 3] = [
+        |bw|::BranchRow { decided_in: 1u64, block: 2u64 },
+        |bw|::BranchRow { decided_in: 1u64, block: 3u64 },
+        |bw|::BranchRow { decided_in: 2u64, block: 4u64 }
+    ];
+    let oracles: [|bw|::OracleOutcome; 4] = [
+        |bw|::OracleOutcome {
+            point: |bw|::ProgramPoint { kind: |bw|::POINT_AFTER_OPERATION, id: 10u64 },
+            narrow_refuted: false,
+            narrow_is_full: false,
+            full_refuted: false,
+            rows_off: 0u64,
+            rows_len: 0u64
+        },
+        |bw|::OracleOutcome {
+            point: |bw|::ProgramPoint { kind: |bw|::POINT_BLOCK_ENTRY, id: 2u64 },
+            narrow_refuted: true,
+            narrow_is_full: false,
+            full_refuted: true,
+            rows_off: 0u64,
+            rows_len: 2u64
+        },
+        |bw|::OracleOutcome {
+            point: |bw|::ProgramPoint { kind: |bw|::POINT_BLOCK_ENTRY, id: 3u64 },
+            narrow_refuted: false,
+            narrow_is_full: false,
+            full_refuted: false,
+            rows_off: 0u64,
+            rows_len: 0u64
+        },
+        |bw|::OracleOutcome {
+            point: |bw|::ProgramPoint { kind: |bw|::POINT_BLOCK_ENTRY, id: 4u64 },
+            narrow_refuted: true,
+            narrow_is_full: false,
+            full_refuted: true,
+            rows_off: 0u64,
+            rows_len: 2u64
+        }
+    ];
+    let rows_pool: [u64; 2] = [100u64, 101u64];
+    let justifications: [|bw|::KnowledgeJustification; 2] = [
+        |bw|::KnowledgeJustification {
+            knowledge_id: 100u64,
+            kind: |bw|::JUST_OTHER,
+            edge_dest_block: 0u64
+        },
+        |bw|::KnowledgeJustification {
+            knowledge_id: 101u64,
+            kind: |bw|::JUST_BRANCH_CONDITION,
+            edge_dest_block: 2u64
+        }
+    ];
+    let pr0: |bw|::PointRefutation = |bw|::empty_point_refutation();
+    mutable points_scratch: [|bw|::PointRefutation; 8] = [pr0, pr0, pr0, pr0, pr0, pr0, pr0, pr0];
+    let arm0: |bw|::ImpossibleArm = |bw|::ImpossibleArm { block: 0u64, premises_off: 0u64, premises_len: 0u64 };
+    mutable out_arms: [|bw|::ImpossibleArm; 4] = [arm0, arm0, arm0, arm0];
+    mutable out_premises: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let summary: |bw|::ArmCollectSummary = |bw|::collect_impossible_arms(
+        @blocks[..],
+        @branches[..],
+        @mutable points_scratch[..],
+        @oracles[..],
+        @rows_pool[..],
+        @justifications[..],
+        @mutable out_arms[..],
+        @mutable out_premises[..]
+    );
+    assert_true(summary.query_points_len == 4u64);
+    assert_true(summary.arms_len == 1u64);
+    assert_true(out_arms[0u64].block == 2u64);
+    assert_true(out_arms[0u64].premises_len == 1u64);
+    assert_true(out_premises[0u64] == 100u64);
+    assert_true(summary.searches == 3u64);
+
+    // Empty branch slice fast path does 0 searches and 0 query points.
+    let empty_summary: |bw|::ArmCollectSummary = |bw|::collect_impossible_arms(
+        @blocks[..],
+        @branches[0u64..0u64],
+        @mutable points_scratch[..],
+        @oracles[..],
+        @rows_pool[..],
+        @justifications[..],
+        @mutable out_arms[..],
+        @mutable out_premises[..]
+    );
+    assert_true(empty_summary.query_points_len == 0u64);
+    assert_true(empty_summary.arms_len == 0u64);
+    assert_true(empty_summary.searches == 0u64);
+}
+
+// Test 2: Citation verification preserves authored order and rejects mismatched hashes.
+public machine test_branch_citation_verification()
+    satisfies Stage06ReportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let assumption_rows: [u64; 4] = [11u64, 22u64, 33u64, 44u64];
+    let assumption_hashes: [u64; 4] = [901u64, 902u64, 903u64, 904u64];
+    let cited_indices: [u64; 3] = [3u64, 1u64, 3u64];
+    let cited_hashes: [u64; 3] = [904u64, 902u64, 904u64];
+    mutable used_scratch: [bool; 4] = [false, false, false, false];
+    mutable out_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let res: |bw|::CitationResult = |bw|::verify_and_retain_citations(
+        @assumption_rows[..],
+        @assumption_hashes[..],
+        @cited_indices[..],
+        @cited_hashes[..],
+        @mutable used_scratch[..],
+        @mutable out_rows[..]
+    );
+    assert_true(res.valid);
+    assert_true(res.retained_len == 2u64);
+    assert_true(out_rows[0u64] == 22u64);
+    assert_true(out_rows[1u64] == 44u64);
+
+    let bad_hashes: [u64; 3] = [904u64, 999u64, 904u64];
+    let bad: |bw|::CitationResult = |bw|::verify_and_retain_citations(
+        @assumption_rows[..],
+        @assumption_hashes[..],
+        @cited_indices[..],
+        @bad_hashes[..],
+        @mutable used_scratch[..],
+        @mutable out_rows[..]
+    );
+    assert_true(!bad.valid);
+    assert_true(bad.retained_len == 0u64);
+}
+
+// Test 3: Slow-check threshold resolution, poll clamping, stats fallback, and subphase tracking.
+public machine test_slow_check_threshold_and_subphases()
+    satisfies Stage06ReportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let disabled: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(true, 0u64, 2u64);
+    assert_true(!disabled.enabled);
+
+    let custom: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(true, 750u64, 0u64);
+    assert_true(custom.enabled && custom.threshold_ms == 750u64);
+
+    let timed: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(false, 0u64, 1u64);
+    assert_true(timed.enabled && timed.threshold_ms == 5000u64);
+
+    let idle: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(false, 0u64, 0u64);
+    assert_true(!idle.enabled);
+
+    assert_true(|sc|::watch_poll_interval_ms(10u64) == 250u64);
+    assert_true(|sc|::watch_poll_interval_ms(1200u64) == 1200u64);
+    assert_true(|sc|::watch_poll_interval_ms(60000u64) == 5000u64);
+
+    let metas: [|sc|::MachineMeta; 2] = [
+        |sc|::MachineMeta {
+            machine_id: 1u64,
+            blocks: 4u64,
+            ops: 12u64,
+            default_obligations: 3u64
+        },
+        |sc|::MachineMeta {
+            machine_id: 2u64,
+            blocks: 9u64,
+            ops: 40u64,
+            default_obligations: 11u64
+        }
+    ];
+    let st1: |sc|::EffectiveStats = |sc|::resolve_machine_stats(@metas[..], 1u64, 0u64, 0u64);
+    assert_true(st1.blocks == 4u64 && st1.ops == 12u64 && st1.obligations == 3u64 && !st1.show_knowledge);
+    let st2: |sc|::EffectiveStats = |sc|::resolve_machine_stats(@metas[..], 2u64, 15u64, 21u64);
+    assert_true(st2.obligations == 15u64 && st2.show_knowledge && st2.knowledge == 21u64);
+
+    let e0: |sc|::InFlightMachine = |sc|::empty_in_flight();
+    mutable slots: [|sc|::InFlightMachine; 4] = [e0, e0, e0, e0];
+    let sr: |sc|::StartResult = |sc|::start_in_flight(@mutable slots[..], 1u64, 2u64, 1u64, 100u64, 3u64, 5u64);
+    assert_true(sr.token == 1u64 && sr.next_token == 2u64);
+
+    let s0: |sc|::SubphaseSample = |sc|::SubphaseSample { subphase_id: 0u64, elapsed_ms: 0u64 };
+    mutable samples: [|sc|::SubphaseSample; 4] = [s0, s0, s0, s0];
+    let t0: |sc|::SubphaseTracker = |sc|::SubphaseTracker { subphase_id: 0u64, started_ms: 100u64, samples_len: 0u64 };
+    let t1: |sc|::SubphaseTracker = |sc|::update_subphase(@mutable slots[..], sr.token, t0, 150u64, 10u64, 7u64, @mutable samples[..]);
+    assert_true(t1.samples_len == 0u64);
+    let t2: |sc|::SubphaseTracker = |sc|::update_subphase(@mutable slots[..], sr.token, t1, 400u64, 20u64, 9u64, @mutable samples[..]);
+    assert_true(t2.samples_len == 1u64);
+    assert_true(samples[0u64].subphase_id == 10u64 && samples[0u64].elapsed_ms == 250u64);
+
+    let c0: |sc|::CompletedMachine = |sc|::empty_completed();
+    mutable completed: [|sc|::CompletedMachine; 4] = [c0, c0, c0, c0];
+    let fr: |sc|::FinishResult = |sc|::finish_in_flight(@mutable slots[..], sr.token, 1200u64, 1000u64, 3u64, 9u64, @mutable completed[..], 0u64);
+    assert_true(fr.exceeded_threshold);
+    assert_true(fr.completed_len == 1u64);
+    assert_true(completed[0u64].elapsed_ms == 1100u64);
+    assert_true(!slots[0u64].active);
+}
+
+// Test 4: Watch-loop stall fallback and deterministic top-5 slowest closure ranking.
+public machine test_slow_check_polling_and_top_five_ranking()
+    satisfies Stage06ReportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let e0: |sc|::InFlightMachine = |sc|::empty_in_flight();
+    mutable slots: [|sc|::InFlightMachine; 4] = [e0, e0, e0, e0];
+    let _sr: |sc|::StartResult = |sc|::start_in_flight(@mutable slots[..], 1u64, 1u64, 7u64, 100u64, 5u64, 12u64);
+    mutable reported_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p0: |sc|::PhasePollState = |sc|::PhasePollState {
+        started_ms: 0u64,
+        has_reported: false,
+        last_reported_ms: 0u64
+    };
+
+    let r1: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], p0, 1100u64, 1000u64, @mutable reported_ids[..]);
+    assert_true(r1.machine_reports == 1u64 && !r1.phase_reported);
+    assert_true(reported_ids[0u64] == 7u64);
+
+    let r2: |sc|::PollReport = |sc|::poll_slow_tick(@mutable slots[..], r1.phase_state, 1500u64, 1000u64, @mutable reported_ids[..]);
+    assert_true(r2.machine_reports == 0u64 && r2.phase_reported);
+
+    let completed: [|sc|::CompletedMachine; 7] = [
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 10u64,
+            elapsed_ms: 200u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 5u64,
+            elapsed_ms: 900u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 2u64,
+            elapsed_ms: 900u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 8u64,
+            elapsed_ms: 1500u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 4u64,
+            elapsed_ms: 300u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 9u64,
+            elapsed_ms: 700u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        },
+        |sc|::CompletedMachine {
+            phase_id: 1u64,
+            machine_id: 1u64,
+            elapsed_ms: 500u64,
+            obligations: 1u64,
+            knowledge: 1u64
+        }
+    ];
+    let c0: |sc|::CompletedMachine = |sc|::empty_completed();
+    mutable top: [|sc|::CompletedMachine; 5] = [c0, c0, c0, c0, c0];
+
+    let below: u64 = |sc|::select_top_slowest(999u64, 1000u64, @completed[..], 7u64, 5u64, @mutable top[..]);
+    assert_true(below == 0u64);
+
+    let count: u64 = |sc|::select_top_slowest(5200u64, 1000u64, @completed[..], 7u64, 5u64, @mutable top[..]);
+    assert_true(count == 5u64);
+    assert_true(top[0u64].machine_id == 8u64 && top[0u64].elapsed_ms == 1500u64);
+    assert_true(top[1u64].machine_id == 2u64 && top[1u64].elapsed_ms == 900u64);
+    assert_true(top[2u64].machine_id == 5u64 && top[2u64].elapsed_ms == 900u64);
+    assert_true(top[3u64].machine_id == 9u64 && top[3u64].elapsed_ms == 700u64);
+    assert_true(top[4u64].machine_id == 1u64 && top[4u64].elapsed_ms == 500u64);
+}

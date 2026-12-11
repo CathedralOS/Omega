@@ -1,0 +1,559 @@
+// Stage 06 slow-check diagnostics monitor: threshold resolution, poll interval
+// clamping, per-machine in-flight/subphase tracking, live stall selection, and
+// top-N slowest closure summary ranking.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// reports/slow_check.rs using flat caller-owned slices with deterministic
+// `(elapsed_ms DESC, machine_id ASC)` streaming top-K selection.
+
+public const DEFAULT_SLOW_CHECK_MS: u64 = 5000u64;
+public const MIN_POLL_MS: u64 = 250u64;
+public const MAX_POLL_MS: u64 = 5000u64;
+
+public data ThresholdConfig [copy] {
+    enabled: bool;
+    threshold_ms: u64;
+}
+
+public data MachineMeta [copy] {
+    machine_id: u64;
+    blocks: u64;
+    ops: u64;
+    default_obligations: u64;
+}
+
+public data EffectiveStats [copy] {
+    blocks: u64;
+    ops: u64;
+    obligations: u64;
+    show_knowledge: bool;
+    knowledge: u64;
+}
+
+public data InFlightMachine [copy] {
+    active: bool;
+    token: u64;
+    phase_id: u64;
+    subphase_id: u64;
+    machine_id: u64;
+    started_ms: u64;
+    obligations: u64;
+    knowledge: u64;
+    has_reported: bool;
+    last_reported_ms: u64;
+}
+
+public data SubphaseTracker [copy] {
+    subphase_id: u64;
+    started_ms: u64;
+    samples_len: u64;
+}
+
+public data SubphaseSample [copy] {
+    subphase_id: u64;
+    elapsed_ms: u64;
+}
+
+public data CompletedMachine [copy] {
+    phase_id: u64;
+    machine_id: u64;
+    elapsed_ms: u64;
+    obligations: u64;
+    knowledge: u64;
+}
+
+public data StartResult [copy] {
+    token: u64;
+    next_token: u64;
+}
+
+public data FinishResult [copy] {
+    exceeded_threshold: bool;
+    completed_len: u64;
+}
+
+public data PhasePollState [copy] {
+    started_ms: u64;
+    has_reported: bool;
+    last_reported_ms: u64;
+}
+
+public data PollReport [copy] {
+    machine_reports: u64;
+    phase_reported: bool;
+    phase_state: PhasePollState;
+}
+
+public machine empty_in_flight(
+) -> InFlightMachine {
+    InFlightMachine {
+        active: false,
+        token: 0u64,
+        phase_id: 0u64,
+        subphase_id: 0u64,
+        machine_id: 0u64,
+        started_ms: 0u64,
+        obligations: 0u64,
+        knowledge: 0u64,
+        has_reported: false,
+        last_reported_ms: 0u64
+    }
+}
+
+public machine empty_completed(
+) -> CompletedMachine {
+    CompletedMachine {
+        phase_id: 0u64,
+        machine_id: 0u64,
+        elapsed_ms: 0u64,
+        obligations: 0u64,
+        knowledge: 0u64
+    }
+}
+
+// Resolves active slow-check threshold:
+// - `env_valid && env_ms == 0` disables reporting even when timings are active.
+// - `env_valid && env_ms > 0` uses `env_ms`.
+// - otherwise `timings_active_count > 0` uses `DEFAULT_SLOW_CHECK_MS`.
+public machine effective_threshold_ms(
+    env_valid: bool,
+    env_ms: u64,
+    timings_active_count: u64
+) -> ThresholdConfig {
+    match env_valid {
+        true ->
+            match env_ms > 0u64 {
+                true -> ThresholdConfig { enabled: true, threshold_ms: env_ms },
+                false -> ThresholdConfig { enabled: false, threshold_ms: 0u64 }
+            },
+        false ->
+            match timings_active_count > 0u64 {
+                true -> ThresholdConfig { enabled: true, threshold_ms: DEFAULT_SLOW_CHECK_MS },
+                false -> ThresholdConfig { enabled: false, threshold_ms: 0u64 }
+            }
+    }
+}
+
+// Clamps watcher poll interval to `[MIN_POLL_MS, MAX_POLL_MS]`.
+public machine watch_poll_interval_ms(
+    threshold_ms: u64
+) -> u64 {
+    let clamped_lo: u64 = match threshold_ms < MIN_POLL_MS {
+        true -> MIN_POLL_MS,
+        false -> threshold_ms
+    };
+    match clamped_lo > MAX_POLL_MS {
+        true -> MAX_POLL_MS,
+        false -> clamped_lo
+    }
+}
+
+machine saturating_sub_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a - b,
+        false -> 0u64
+    }
+}
+
+// Resolves effective per-machine stats from 1-based `MachineMeta` slice.
+public machine resolve_machine_stats(
+    metas: @[MachineMeta],
+    machine_id: u64,
+    obligations: u64,
+    knowledge: u64
+) -> EffectiveStats {
+    let has_meta: bool = machine_id > 0u64 && machine_id - 1u64 < metas.length;
+    let blocks: u64 = match has_meta {
+        true -> metas[machine_id - 1u64].blocks,
+        false -> 0u64
+    };
+    let ops: u64 = match has_meta {
+        true -> metas[machine_id - 1u64].ops,
+        false -> 0u64
+    };
+    let default_obs: u64 = match has_meta {
+        true -> metas[machine_id - 1u64].default_obligations,
+        false -> 0u64
+    };
+    let eff_obs: u64 = match obligations > 0u64 {
+        true -> obligations,
+        false -> default_obs
+    };
+    EffectiveStats {
+        blocks: blocks,
+        ops: ops,
+        obligations: eff_obs,
+        show_knowledge: knowledge > 0u64,
+        knowledge: knowledge
+    }
+}
+
+machine find_free_inflight_step(
+    slots: @[InFlightMachine],
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < slots.length {
+        false -> slots.length,
+        true ->
+            match !slots[idx].active {
+                true -> idx,
+                false -> find_free_inflight_step(slots, idx + 1u64)
+            }
+    }
+}
+
+machine find_inflight_by_token_step(
+    slots: @[InFlightMachine],
+    token: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < slots.length {
+        false -> slots.length,
+        true ->
+            match slots[idx].active && slots[idx].token == token {
+                true -> idx,
+                false -> find_inflight_by_token_step(slots, token, idx + 1u64)
+            }
+    }
+}
+
+// Registers a new in-flight machine under `phase_id`, returning its token (0 if full).
+public machine start_in_flight(
+    slots: @mutable [InFlightMachine],
+    next_token: u64,
+    phase_id: u64,
+    machine_id: u64,
+    started_ms: u64,
+    obligations: u64,
+    knowledge: u64
+) -> StartResult
+    terminates?
+{
+    let idx: u64 = find_free_inflight_step(slots, 0u64);
+    match idx < slots.length {
+        false -> StartResult { token: 0u64, next_token: next_token },
+        true -> {
+            let tok: u64 = match next_token == 0u64 {
+                true -> 1u64,
+                false -> next_token
+            };
+            let next_tok: u64 = match tok < 18446744073709551615u64 {
+                true -> tok + 1u64,
+                false -> 1u64
+            };
+            slots[idx] = InFlightMachine {
+                active: true,
+                token: tok,
+                phase_id: phase_id,
+                subphase_id: 0u64,
+                machine_id: machine_id,
+                started_ms: started_ms,
+                obligations: obligations,
+                knowledge: knowledge,
+                has_reported: false,
+                last_reported_ms: 0u64
+            };
+            StartResult { token: tok, next_token: next_tok }
+        }
+    }
+}
+
+// Transitions a tracked machine to `new_subphase_id`, recording the prior
+// subphase's duration when positive, and updating the live in-flight slot.
+public machine update_subphase(
+    slots: @mutable [InFlightMachine],
+    token: u64,
+    tracker: SubphaseTracker,
+    now_ms: u64,
+    new_subphase_id: u64,
+    knowledge: u64,
+    samples: @mutable [SubphaseSample]
+) -> SubphaseTracker
+    terminates?
+{
+    let next_samples_len: u64 = match tracker.subphase_id != 0u64 {
+        true -> {
+            let dur: u64 = saturating_sub_u64(now_ms, tracker.started_ms);
+            match dur > 0u64 && tracker.samples_len < samples.length {
+                true -> {
+                    samples[tracker.samples_len] = SubphaseSample { subphase_id: tracker.subphase_id, elapsed_ms: dur };
+                    tracker.samples_len + 1u64
+                },
+                false -> tracker.samples_len
+            }
+        },
+        false -> tracker.samples_len
+    };
+    let idx: u64 = find_inflight_by_token_step(slots, token, 0u64);
+    match idx < slots.length {
+        true -> {
+            let s: InFlightMachine = slots[idx];
+            slots[idx] = InFlightMachine {
+                active: s.active,
+                token: s.token,
+                phase_id: s.phase_id,
+                subphase_id: new_subphase_id,
+                machine_id: s.machine_id,
+                started_ms: s.started_ms,
+                obligations: s.obligations,
+                knowledge: knowledge,
+                has_reported: s.has_reported,
+                last_reported_ms: s.last_reported_ms
+            };
+        },
+        false -> {
+        }
+    };
+    SubphaseTracker {
+        subphase_id: new_subphase_id,
+        started_ms: now_ms,
+        samples_len: next_samples_len
+    }
+}
+
+// Finishes a tracked machine: clears its in-flight slot, appends a
+// `CompletedMachine` row, and reports whether a finished-slow line is due.
+public machine finish_in_flight(
+    slots: @mutable [InFlightMachine],
+    token: u64,
+    now_ms: u64,
+    threshold_ms: u64,
+    final_obligations: u64,
+    final_knowledge: u64,
+    completed: @mutable [CompletedMachine],
+    completed_len: u64
+) -> FinishResult
+    terminates?
+{
+    let idx: u64 = find_inflight_by_token_step(slots, token, 0u64);
+    match idx < slots.length {
+        false -> FinishResult { exceeded_threshold: false, completed_len: completed_len },
+        true -> {
+            let s: InFlightMachine = slots[idx];
+            let elapsed: u64 = saturating_sub_u64(now_ms, s.started_ms);
+            slots[idx] = empty_in_flight();
+            let next_len: u64 = match completed_len < completed.length {
+                true -> {
+                    completed[completed_len] = CompletedMachine {
+                        phase_id: s.phase_id,
+                        machine_id: s.machine_id,
+                        elapsed_ms: elapsed,
+                        obligations: final_obligations,
+                        knowledge: final_knowledge
+                    };
+                    completed_len + 1u64
+                },
+                false -> completed_len
+            };
+            FinishResult {
+                exceeded_threshold: elapsed >= threshold_ms,
+                completed_len: next_len
+            }
+        }
+    }
+}
+
+machine poll_machines_step(
+    slots: @mutable [InFlightMachine],
+    idx: u64,
+    now_ms: u64,
+    threshold_ms: u64,
+    out_machine_ids: @mutable [u64],
+    reported: u64
+) -> u64
+    terminates?
+{
+    match idx < slots.length {
+        false -> reported,
+        true -> {
+            let s: InFlightMachine = slots[idx];
+            match s.active {
+                false -> poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
+                true -> {
+                    let elapsed: u64 = saturating_sub_u64(now_ms, s.started_ms);
+                    let due: bool = match s.has_reported {
+                        false -> true,
+                        true -> saturating_sub_u64(now_ms, s.last_reported_ms) >= threshold_ms
+                    };
+                    match elapsed >= threshold_ms && due {
+                        true -> {
+                            slots[idx] = InFlightMachine {
+                                active: s.active,
+                                token: s.token,
+                                phase_id: s.phase_id,
+                                subphase_id: s.subphase_id,
+                                machine_id: s.machine_id,
+                                started_ms: s.started_ms,
+                                obligations: s.obligations,
+                                knowledge: s.knowledge,
+                                has_reported: true,
+                                last_reported_ms: now_ms
+                            };
+                            let next_rep: u64 = match reported < out_machine_ids.length {
+                                true -> {
+                                    out_machine_ids[reported] = s.machine_id;
+                                    reported + 1u64
+                                },
+                                false -> reported
+                            };
+                            poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, next_rep)
+                        },
+                        false -> poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, reported)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Runs one watch-loop poll tick: emits stalled in-flight machines first,
+// falling back to a phase-level stall report only when no machine fired.
+public machine poll_slow_tick(
+    slots: @mutable [InFlightMachine],
+    phase: PhasePollState,
+    now_ms: u64,
+    threshold_ms: u64,
+    out_machine_ids: @mutable [u64]
+) -> PollReport
+    terminates?
+{
+    let m_count: u64 = poll_machines_step(slots, 0u64, now_ms, threshold_ms, out_machine_ids, 0u64);
+    match m_count > 0u64 {
+        true -> PollReport {
+                machine_reports: m_count,
+                phase_reported: false,
+                phase_state: phase
+            },
+        false -> {
+            let phase_elapsed: u64 = saturating_sub_u64(now_ms, phase.started_ms);
+            let due: bool = match phase.has_reported {
+                false -> true,
+                true -> saturating_sub_u64(now_ms, phase.last_reported_ms) >= threshold_ms
+            };
+            match phase_elapsed >= threshold_ms && due {
+                true ->
+                    PollReport {
+                        machine_reports: 0u64,
+                        phase_reported: true,
+                        phase_state: PhasePollState {
+                            started_ms: phase.started_ms,
+                            has_reported: true,
+                            last_reported_ms: now_ms
+                        }
+                    },
+                false -> PollReport {
+                        machine_reports: 0u64,
+                        phase_reported: false,
+                        phase_state: phase
+                    }
+            }
+        }
+    }
+}
+
+// Comparator for closure top-N summary: elapsed_ms DESC, machine_id ASC.
+machine completed_comes_before(
+    a: CompletedMachine,
+    b: CompletedMachine
+) -> bool {
+    match a.elapsed_ms != b.elapsed_ms {
+        true -> a.elapsed_ms > b.elapsed_ms,
+        false -> a.machine_id < b.machine_id
+    }
+}
+
+machine insert_top_step(
+    top: @mutable [CompletedMachine],
+    cur: u64,
+    item: CompletedMachine
+)
+    terminates?
+{
+    match cur > 0u64 && cur < top.length {
+        true -> {
+            let prev: CompletedMachine = top[cur - 1u64];
+            match completed_comes_before(item, prev) {
+                true -> {
+                    top[cur] = prev;
+                    insert_top_step(top, cur - 1u64, item)
+                },
+                false -> {
+                    top[cur] = item;
+                }
+            }
+        },
+        false ->
+            match cur < top.length {
+                true -> {
+                    top[cur] = item;
+                },
+                false -> {
+                }
+            }
+    }
+}
+
+// Streaming top-K insertion without copying or sorting the full completed list.
+machine select_top_step(
+    completed: @[CompletedMachine],
+    completed_len: u64,
+    idx: u64,
+    limit: u64,
+    out_top: @mutable [CompletedMachine],
+    top_len: u64
+) -> u64
+    terminates?
+{
+    match idx < completed_len && idx < completed.length {
+        false -> top_len,
+        true -> {
+            let item: CompletedMachine = completed[idx];
+            match top_len < limit && top_len < out_top.length {
+                true -> {
+                    out_top[top_len] = item;
+                    insert_top_step(out_top, top_len, item);
+                    select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len + 1u64)
+                },
+                false ->
+                    match top_len > 0u64 && top_len - 1u64 < out_top.length {
+                        true -> {
+                            let worst: CompletedMachine = out_top[top_len - 1u64];
+                            match completed_comes_before(item, worst) {
+                                true -> {
+                                    out_top[top_len - 1u64] = item;
+                                    insert_top_step(out_top, top_len - 1u64, item);
+                                    select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                                },
+                                false -> select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                            }
+                        },
+                        false -> select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                    }
+            }
+        }
+    }
+}
+
+// Selects up to `limit` (default 5) slowest machines when closure total meets threshold.
+public machine select_top_slowest(
+    closure_elapsed_ms: u64,
+    threshold_ms: u64,
+    completed: @[CompletedMachine],
+    completed_len: u64,
+    limit: u64,
+    out_top: @mutable [CompletedMachine]
+) -> u64
+    terminates?
+{
+    match closure_elapsed_ms < threshold_ms || completed_len == 0u64 || limit == 0u64 {
+        true -> 0u64,
+        false -> select_top_step(completed, completed_len, 0u64, limit, out_top, 0u64)
+    }
+}
