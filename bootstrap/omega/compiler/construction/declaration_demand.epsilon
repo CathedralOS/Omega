@@ -237,6 +237,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaExpressionKind::TypeExpression -> type_inner(row.payload0)
             OmegaExpressionKind::Match -> expr_match(row)
             OmegaExpressionKind::CaseMatch -> expr_match(row)
+            OmegaExpressionKind::CaseArmBody -> expr_one(row.payload2)
             OmegaExpressionKind::MatchPatternTest -> expr_match_pattern_test(row)
             _ -> step()
         }

@@ -846,6 +846,7 @@ machine Main::main(@mutable self) {
     self.check_boundary_bound_operators();
     self.check_termination_subject_expressions();
     self.check_nested_transition_arm_blocks();
+    self.check_named_arm_blocks();
     self.check_stack_demand_and_generic_invokes();
     self.check_false_first_match_and_guarded_crashes();
     self.check_build_designator_arena_reclamation();
@@ -3781,6 +3782,35 @@ machine Main::check_termination_subject_expressions(@mutable self) {
     self.check_refused();
     self.parser.parse_view("machine bad(pos: u64, limit: u64) terminates by pos, limit {}");
     self.check_refused();
+}
+
+machine Main::check_named_arm_blocks(@mutable self) {
+    let source: @[u8] = "machine f(value:N)->u8 {match value {N::Empty -> 7, N::Item { code } -> {let chosen:u8=code; chosen},}}";
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.match_depth == 0;
+    assert self.parser.statement_count == 3;
+    let marker: OmegaStatementSyntax = self.parser.statements[0];
+    transition marker.kind {
+        OmegaStatementKind::CaseArmBody -> body(source, self.parser.expressions[marker.item_index])
+        _ -> self.console.exit_process(1)
+    }
+    machine body(source: @[u8], row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::CaseArmBody -> bound(source, row) _ -> self.console.exit_process(1) }
+    }
+    machine bound(source: @[u8], row: OmegaExpressionSyntax) {
+        assert row.payload0 == 0;
+        assert row.payload1 == 2;
+        assert self.parser.arm_scope_ends[0] == 2;
+        assert row.payload2 >= 0;
+        self.check_span_bounds(source, row.payload3, row.payload4, "{let chosen:u8=code; chosen}");
+        let tail: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[2].item_index];
+        let last: OmegaValueMatchArm = self.parser.match_arms[self.parser.match_arms[tail.payload0].next_arm];
+        assert last.value == self.parser.statements[0].item_index;
+        self.check_span_bounds(source, last.pattern.start, last.pattern.end, "N::Item { code }");
+        self.parser.parse_view("machine f(value:N)->u8 {match value {N::Item {n} -> {let k:u8=; k}, _ -> 9}}");
+        self.check_refused();
+    }
 }
 
 machine Main::check_nested_transition_arm_blocks(@mutable self) {

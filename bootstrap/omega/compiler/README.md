@@ -528,6 +528,10 @@ read the complete Vec push and grow postconditions in the system library.
 The producer executes named patterns on copyable sums with copyable results.
 It evaluates the subject once, selects the first matching case, and exposes
 payload bindings only inside that arm. A match needs all cases or a fallback.
+A braced named arm with a single result uses the same value and pattern checks.
+When its body contains statements, the parser records their extent, the original
+pattern and the tail result. The scalar compiler currently reports Incomplete
+if it must execute that body.
 A match requiring ownership transfer still reports Incomplete.
 [Executed cases and refusals](../../../tests/fixtures/bootstrap/compiler_cases/case_matches) ·
 [Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)

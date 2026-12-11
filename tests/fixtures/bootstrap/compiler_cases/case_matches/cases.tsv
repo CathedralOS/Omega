@@ -19,3 +19,6 @@ parameter-shadow	refuse	1
 use-after-arm	refuse	1
 unselected-wrong-type	refuse	1
 affine-subject	refuse	2
+braced-results	exit	42
+braced-wrong-result	refuse	1
+braced-statement-body	refuse	2

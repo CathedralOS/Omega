@@ -56,6 +56,21 @@ python3 tests/bootstrap/independent/service_reach.py "$work/nested-transfer" \
   --case transition-in-match-arm-fallback --case transition-in-match-arm-wrong-result
 ```
 
+The same sealed 357-unit deployment then ran against a 74,540,880-byte
+seed-built Linux constructor (SHA-256
+`dd65b08d7f60fba8af55e28dda6c8fdbc801ab0ed8dfae6046689900e07a83ba`).
+With the isolated parser repair, generation one advanced ten units to arena
+byte 2,380,586. It returned guest status 2 and no tape after 3,927 seconds.
+The cursor was byte 39,522, line 966 column 65, of Product unit 229,
+`system/targets/wasm32_wasi_p2/filesystem_impl.omg` (82,681 bytes, SHA-256
+`07945e342c89dac24a89d7bccf0accd730d83e02e7a593247e607cf2bb474178`).
+The match selected a named sum case carrying `count` and opened a braced body.
+A separate seed-built parser accepted the complete earlier WASI file and
+reproduced the preview-2 file's cursor on the unchanged source. The same
+parser accepted all 57 subsequent captured files that the ordinary Alpha plan
+selected (668,817 source bytes). These per-file checks exercised parsing.
+Only another complete constructor invocation can establish generation one.
+
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
 To capture this customer from immutable sources and check its complete file
