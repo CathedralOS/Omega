@@ -1,0 +1,179 @@
+// Pure-Omega port of typed-trees callable substitution payload helpers:
+// reverse binder lookup, owner lifetime masking, named-type substitution
+// fast-path selection, expression Name apply gating, and array-extent selection.
+
+public const SUB_NONE: u8 = 0u8;
+public const SUB_STATIC: u8 = 1u8;
+public const SUB_TYPE: u8 = 2u8;
+
+public data BindingLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data NamedSubResult [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ExtentResolution [copy] {
+    has_extent: bool;
+    needs_apply: bool;
+    argument: u64;
+}
+
+machine lookup_reverse_step(
+    binders: @[u64],
+    values: @[u64],
+    remaining: u64,
+    target: u64
+) -> BindingLookup
+    requires binders.length <= 1000000u64
+    requires values.length == binders.length
+    requires remaining <= binders.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> BindingLookup { found: false, value: 0u64 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match binders[idx] == target {
+                true -> BindingLookup { found: true, value: values[idx] },
+                false -> lookup_reverse_step(binders, values, idx, target)
+            }
+        }
+    }
+}
+
+public machine lookup_reverse_binding(
+    binders: @[u64],
+    values: @[u64],
+    target: u64
+) -> BindingLookup
+    requires binders.length <= 1000000u64
+    requires values.length == binders.length
+    terminates?
+{
+    lookup_reverse_step(binders, values, binders.length, target)
+}
+
+machine contains_symbol_step(
+    binders: @[u64],
+    index: u64,
+    target: u64
+) -> bool
+    requires binders.length <= 1000000u64
+    requires index <= binders.length
+    terminates?
+{
+    match index == binders.length {
+        true -> false,
+        false ->
+            match binders[index] == target {
+                true -> true,
+                false -> contains_symbol_step(binders, index + 1u64, target)
+            }
+    }
+}
+
+public machine should_mask_lifetimes_for_owner(
+    owner_valid: bool,
+    has_resolved_lifetimes: bool,
+    owner_decl: u64,
+    region_scope_decl: u64
+) -> bool
+    reaches none
+{
+    owner_valid && !has_resolved_lifetimes && owner_decl != region_scope_decl
+}
+
+public machine select_named_substitution(
+    symbol: u64,
+    static_binders: @[u64],
+    static_vals: @[u64],
+    type_binders: @[u64],
+    type_vals: @[u64]
+) -> NamedSubResult
+    requires static_binders.length <= 1000000u64
+    requires static_vals.length == static_binders.length
+    requires type_binders.length <= 1000000u64
+    requires type_vals.length == type_binders.length
+    terminates?
+{
+    let static_hit: BindingLookup = lookup_reverse_binding(static_binders, static_vals, symbol);
+    match static_hit.found {
+        true -> NamedSubResult { kind: SUB_STATIC, value: static_hit.value },
+        false -> {
+            let type_hit: BindingLookup = lookup_reverse_binding(type_binders, type_vals, symbol);
+            match type_hit.found {
+                true -> NamedSubResult { kind: SUB_TYPE, value: type_hit.value },
+                false -> NamedSubResult { kind: SUB_NONE, value: 0u64 }
+            }
+        }
+    }
+}
+
+// Fast-path predicate deciding whether an ExpressionNode::Name requires
+// cloning and rewriting during apply_expression_rows.
+public machine name_expression_needs_apply(
+    has_static_app: bool,
+    head_symbol: u64,
+    is_conformance_param: bool,
+    static_binders: @[u64],
+    type_binders: @[u64]
+) -> bool
+    requires static_binders.length <= 1000000u64
+    requires type_binders.length <= 1000000u64
+    terminates?
+{
+    match has_static_app {
+        true -> true,
+        false ->
+            match is_conformance_param {
+                true -> false,
+                false ->
+                    match contains_symbol_step(static_binders, 0u64, head_symbol) {
+                        true -> true,
+                        false -> contains_symbol_step(type_binders, 0u64, head_symbol)
+                    }
+            }
+    }
+}
+
+public machine needs_lifetime_binding_rewrite(
+    app_lifetime_count: u64,
+    substitution_lifetime_count: u64
+) -> bool
+    reaches none
+{
+    app_lifetime_count > 0u64 && substitution_lifetime_count > 0u64
+}
+
+public machine resolve_extent_argument_slot(
+    is_fixed_array: bool,
+    has_supplied: bool,
+    supplied_arg: u64,
+    is_expr_length: bool,
+    expr_len_arg: u64,
+    orig_arg_valid: bool,
+    orig_arg: u64
+) -> ExtentResolution
+    reaches none
+{
+    match !is_fixed_array {
+        true -> ExtentResolution { has_extent: false, needs_apply: false, argument: 0u64 },
+        false ->
+            match has_supplied {
+                true -> ExtentResolution { has_extent: true, needs_apply: false, argument: supplied_arg },
+                false ->
+                    match is_expr_length {
+                        true -> ExtentResolution { has_extent: true, needs_apply: false, argument: expr_len_arg },
+                        false ->
+                            match orig_arg_valid {
+                                true -> ExtentResolution { has_extent: true, needs_apply: true, argument: orig_arg },
+                                false -> ExtentResolution { has_extent: false, needs_apply: false, argument: 0u64 }
+                            }
+                    }
+            }
+    }
+}
