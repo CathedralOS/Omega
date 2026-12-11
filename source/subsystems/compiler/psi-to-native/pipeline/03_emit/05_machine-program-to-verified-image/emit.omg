@@ -4344,8 +4344,8 @@ public machine emit_x64_with_ready_plan(
         requires blk_id < |psi|::MAX_BLOCKS, idx < |psi|::MAX_INSTS
         terminates?
     {
-        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let ins: |psi|::Inst = ir.insts[idx];
+        let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0 || compile_time_selection_only(prog, ir, plan, ins, idx);
         let is_self_tail: bool = !erased && |ra|::is_self_tail_at(prog, ir, idx, end_idx, plan.arch, sret_save_off > 0);
         let is_tail: bool = !erased && !is_self_tail && ins.op == |psi|::OP_CALL && idx + 1 < end_idx && idx + 1 < |psi|::MAX_INSTS && ir.insts[idx + 1].op == |psi|::OP_RETURN
             && (ir.insts[idx + 1].arg0 == ins.dst || ir.ret_type == |psi|::TY_UNIT) && |xpln|::is_tail_eligible(prog, ir, ins, abi, sret_save_off > 0);
@@ -4381,6 +4381,68 @@ public machine emit_x64_with_ready_plan(
             dispatch(prog, ir, plan, blk_id, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out) ->
                 walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
+        }
+    }
+
+    // Static applications call their specialized bodies directly. A generic
+    // selection can survive lowering in a local even after all its calls have
+    // been specialized. Such a template has no native entry to relocate.
+    machine compile_time_selection_only(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        plan: @|ra|::RegAllocPlan,
+        instruction: |psi|::Inst,
+        instruction_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            instruction.op == |psi|::OP_SELECT_MACHINE && instruction.dst > 0 && instruction.dst < |psi|::MAX_VALS && selects_template(program, instruction) -> {
+                let use_index: u64 = plan.val_last_use[instruction.dst] as u64;
+                plan.val_use_count[instruction.dst] == 0 || unused_callable_store(body, plan, instruction.dst, use_index)
+            },
+            instruction.op == |psi|::OP_STORE && |psi|::is_callable_type(instruction.type_id) && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS -> {
+                let definition: u64 = body.vals[instruction.arg0].def_inst;
+                definition > 0 && definition < |psi|::MAX_INSTS && selects_template(program, body.insts[definition]) && unused_callable_store(
+                    body,
+                    plan,
+                    instruction.arg0,
+                    instruction_index
+                )
+            },
+            _ -> false
+        }
+
+        machine selects_template(
+            program: @|pops|::ProgramArena,
+            selection: |psi|::Inst
+        ) -> bool
+            terminates?
+        {
+            let declaration: u64 = selection.arg0;
+            selection.op == |psi|::OP_SELECT_MACHINE && declaration > 0 && declaration < |arena|::MAX_DECLS && declaration <= program.decl_count
+                && (program.decls[declaration].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+        }
+
+        machine unused_callable_store(
+            body: @|psi|::TerminalMachine,
+            plan: @|ra|::RegAllocPlan,
+            value: u64,
+            store_index: u64
+        ) -> bool
+            requires value < |psi|::MAX_VALS
+            terminates?
+        {
+            transition store_index > 0 && store_index < |psi|::MAX_INSTS && plan.val_use_count[value] == 1 {
+                true -> {
+                    let store: |psi|::Inst = body.insts[store_index];
+                    let destination: u64 = store.dst;
+                    store.op == |psi|::OP_STORE && store.arg0 == value && |psi|::is_callable_type(store.type_id) && destination > 0 && destination < |psi|::MAX_PLACES
+                        && body.places[destination].kind == |psi|::PLACE_LOCAL && (plan.place_flags[destination] & |ra|::PF_ADDR_TAKEN) == 0 && plan.place_first_use[destination] as u64 == store_index
+                        && plan.place_last_use[destination] as u64 == store_index
+                },
+                _ -> false
+            }
         }
     }
 
