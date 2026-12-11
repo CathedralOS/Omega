@@ -1,0 +1,407 @@
+use references.omg as dref;
+use installed_interrupts.omg as intr;
+
+public data Trap {}
+
+public trait Stage05DeclareTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lowered_symbols_and_outside_references()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    let helper: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 7u32, generation: 1u32 };
+    let caller: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 8u32, generation: 1u32 };
+    let foreign_caller: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 8u32, generation: 2u32 };
+    let other: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 9u32, generation: 1u32 };
+    let invalid: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: false, arena_index: 0u32, generation: 0u32 };
+
+    // Invalid lowered symbol is rejected.
+    mutable bad_syms: [|dref|::SymbolHandleSpec; 1];
+    bad_syms[0u64] = invalid;
+    mutable lowered_keys: [|dref|::SymbolKey; 8];
+    let bad_res: |dref|::LoweredBuildResult = |dref|::build_lowered_symbols(@bad_syms[..], @mutable lowered_keys[..]);
+    require_true(!bad_res.ok);
+
+    // Lowered set containing [helper, caller] (with duplicate helper to verify dedup).
+    mutable with_caller_syms: [|dref|::SymbolHandleSpec; 3];
+    with_caller_syms[0u64] = caller;
+    with_caller_syms[1u64] = helper;
+    with_caller_syms[2u64] = helper;
+    let wc: |dref|::LoweredBuildResult = |dref|::build_lowered_symbols(@with_caller_syms[..], @mutable lowered_keys[..]);
+    require_true(wc.ok && wc.key_count == 2u64);
+
+    // Reference rows: (helper <- caller) duplicated, (other <- None).
+    mutable rows: [|dref|::ReferenceRow; 3];
+    rows[0u64] = |dref|::ReferenceRow {
+        referenced: |dref|::symbol_key(helper),
+        has_declaring: true,
+        declaring: |dref|::symbol_key(caller)
+    };
+    rows[1u64] = rows[0u64];
+    rows[2u64] = |dref|::ReferenceRow {
+        referenced: |dref|::symbol_key(other),
+        has_declaring: false,
+        declaring: |dref|::SymbolKey { generation: 0u32, arena_index: 0u32 }
+    };
+    let norm: |dref|::BuildRowsResult = |dref|::normalize_reference_rows(@mutable rows[..], 3u64);
+    require_true(norm.row_count == 2u64);
+
+    // With caller lowered, helper is NOT referenced outside; other (None decl) IS outside.
+    require_true(!|dref|::referenced_outside(@rows[..], norm.row_count, helper, @lowered_keys[..], wc.key_count, wc.index_mask));
+    require_true(|dref|::referenced_outside(@rows[..], norm.row_count, other, @lowered_keys[..], wc.key_count, wc.index_mask));
+    require_true(!|dref|::referenced_outside(@rows[..], norm.row_count, caller, @lowered_keys[..], wc.key_count, wc.index_mask));
+
+    // Foreign page caller with identical arena_index (8) but generation=2 MUST count as outside!
+    mutable foreign_rows: [|dref|::ReferenceRow; 1];
+    foreign_rows[0u64] = |dref|::ReferenceRow {
+        referenced: |dref|::symbol_key(helper),
+        has_declaring: true,
+        declaring: |dref|::symbol_key(foreign_caller)
+    };
+    require_true(|dref|::referenced_outside(@foreign_rows[..], 1u64, helper, @lowered_keys[..], wc.key_count, wc.index_mask));
+}
+
+public machine test_targets_referenced_outside_scanner()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    let t1: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 10u32, generation: 1u32 };
+    let t2: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 20u32, generation: 1u32 };
+    let t3: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 30u32, generation: 1u32 };
+    let lowered_decl: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 1u32, generation: 1u32 };
+    let outside_decl: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 2u32, generation: 1u32 };
+
+    mutable lowered_syms: [|dref|::SymbolHandleSpec; 1];
+    lowered_syms[0u64] = lowered_decl;
+    mutable lowered_keys: [|dref|::SymbolKey; 4];
+    let lb: |dref|::LoweredBuildResult = |dref|::build_lowered_symbols(@lowered_syms[..], @mutable lowered_keys[..]);
+    require_true(lb.ok);
+
+    // 3 visit units:
+    //   0: lowered_decl -> references t1 (MUST BE SKIPPED!)
+    //   1: outside_decl -> references t2 (HIT!)
+    //   2: no declaring symbol -> references t3 (HIT!)
+    mutable refs: [|dref|::SymbolHandleSpec; 3];
+    refs[0u64] = t1;
+    refs[1u64] = t2;
+    refs[2u64] = t3;
+
+    mutable units: [|dref|::VisitUnitSpec; 3];
+    units[0u64] = |dref|::VisitUnitSpec {
+        has_declaring: true,
+        declaring: lowered_decl,
+        ref_start: 0u64,
+        ref_count: 1u64
+    };
+    units[1u64] = |dref|::VisitUnitSpec {
+        has_declaring: true,
+        declaring: outside_decl,
+        ref_start: 1u64,
+        ref_count: 1u64
+    };
+    units[2u64] = |dref|::VisitUnitSpec {
+        has_declaring: false,
+        declaring: lowered_decl,
+        ref_start: 2u64,
+        ref_count: 1u64
+    };
+
+    mutable targets: [|dref|::SymbolHandleSpec; 3];
+    targets[0u64] = t3;
+    targets[1u64] = t1;
+    targets[2u64] = t2;
+
+    mutable out_hits: [|dref|::SymbolKey; 8];
+    let scan: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside(
+        @units[..],
+        @refs[..],
+        @targets[..],
+        @lowered_keys[..],
+        lb.key_count,
+        lb.index_mask,
+        @mutable out_hits[..]
+    );
+    require_true(scan.units_scanned == 2u64);
+    require_true(scan.hit_count == 2u64);
+    require_true(|dref|::key_eq(out_hits[0u64], |dref|::symbol_key(t2)));
+    require_true(|dref|::key_eq(out_hits[1u64], |dref|::symbol_key(t3)));
+}
+
+public machine test_unique_symbol_lookup_and_empty_fast_path()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    mutable decls: [|intr|::SymbolDeclEntry; 4];
+    decls[0u64] = |intr|::SymbolDeclEntry {
+        arena_index: 15u32,
+        generation: 1u32,
+        body_id: 100u64,
+        contract_id: 1u64
+    };
+    decls[1u64] = |intr|::SymbolDeclEntry {
+        arena_index: 5u32,
+        generation: 1u32,
+        body_id: 200u64,
+        contract_id: 2u64
+    };
+    decls[2u64] = |intr|::SymbolDeclEntry {
+        arena_index: 15u32,
+        generation: 1u32,
+        body_id: 101u64,
+        contract_id: 3u64
+    };
+    decls[3u64] = |intr|::SymbolDeclEntry {
+        arena_index: 15u32,
+        generation: 2u32,
+        body_id: 300u64,
+        contract_id: 4u64
+    };
+    _ = |intr|::sort_symbol_decls_step(@mutable decls[..], 4u64, 1u64);
+
+    // Unique (5, 1) -> found (body 200, contract 2).
+    let ok1: |intr|::UniqueLookupResult = |intr|::lookup_unique_by_symbol(@decls[..], 4u64, 5u32, 1u32);
+    require_true(ok1.found && ok1.body_id == 200u64 && ok1.contract_id == 2u64);
+
+    // Unique (15, 2) -> found (body 300, contract 4).
+    let ok2: |intr|::UniqueLookupResult = |intr|::lookup_unique_by_symbol(@decls[..], 4u64, 15u32, 2u32);
+    require_true(ok2.found && ok2.body_id == 300u64 && ok2.contract_id == 4u64);
+
+    // Ambiguous duplicate (15, 1) -> MUST return found == false!
+    let ambig: |intr|::UniqueLookupResult = |intr|::lookup_unique_by_symbol(@decls[..], 4u64, 15u32, 1u32);
+    require_true(!ambig.found);
+
+    // Missing (99, 1) -> found == false.
+    let miss: |intr|::UniqueLookupResult = |intr|::lookup_unique_by_symbol(@decls[..], 4u64, 99u32, 1u32);
+    require_true(!miss.found);
+
+    // Empty work fast path in `publish_installed_interrupts`.
+    mutable boundaries: [|intr|::BoundaryDeclSpec; 1];
+    boundaries[0u64] = |intr|::BoundaryDeclSpec {
+        boundary_id: 1u64,
+        execution_kind: |intr|::EXEC_ORDINARY,
+        service_ceiling_mask: 0u64,
+        helper_start: 0u64,
+        helper_count: 0u64
+    };
+    mutable calls: [|intr|::BoundaryCallOpSpec; 1];
+    mutable native_cbs: [|intr|::NativeCallbackSpec; 1];
+    mutable helpers: [|intr|::HelperBindingSpec; 1];
+    mutable sites: [|intr|::InstallSiteSpec; 1];
+    mutable out_cbs: [|intr|::CallbackApplicationRow; 4];
+    mutable out_regs: [|intr|::InterruptRegistrationRow; 4];
+    mutable out_reg_cbs: [|intr|::CallbackApplicationRow; 4];
+
+    let empty_nat: @[|intr|::NativeCallbackSpec] = @native_cbs[0u64..0u64];
+    let empty_sites: @[|intr|::InstallSiteSpec] = @sites[0u64..0u64];
+    let fast: |intr|::PublishInterruptsResult = |intr|::publish_installed_interrupts(
+        @calls[..],
+        @boundaries[..],
+        empty_nat,
+        @helpers[..],
+        empty_sites,
+        empty_nat,
+        @decls[..],
+        4u64,
+        @mutable out_cbs[..],
+        0u64,
+        @mutable out_regs[..],
+        0u64,
+        @mutable out_reg_cbs[..],
+        0u64
+    );
+    require_true(fast.status == |intr|::PUB_OK && fast.skipped_fast_path);
+}
+
+public machine test_installed_interrupts_publication()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    mutable decls: [|intr|::SymbolDeclEntry; 1];
+    decls[0u64] = |intr|::SymbolDeclEntry {
+        arena_index: 50u32,
+        generation: 1u32,
+        body_id: 500u64,
+        contract_id: 55u64
+    };
+
+    mutable boundaries: [|intr|::BoundaryDeclSpec; 3];
+    // Boundary 1: native callback registrar
+    boundaries[0u64] = |intr|::BoundaryDeclSpec {
+        boundary_id: 1u64,
+        execution_kind: |intr|::EXEC_ORDINARY,
+        service_ceiling_mask: 0u64,
+        helper_start: 0u64,
+        helper_count: 0u64
+    };
+    // Boundary 2: StaticInterruptBeginCompletion with 2 helpers (1 nominal, 1 predicate skipped!)
+    boundaries[1u64] = |intr|::BoundaryDeclSpec {
+        boundary_id: 2u64,
+        execution_kind: |intr|::EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION,
+        service_ceiling_mask: 0u64,
+        helper_start: 0u64,
+        helper_count: 2u64
+    };
+    // Boundary 3: StaticInterruptInstall with service bit 2 admitted in ceiling
+    boundaries[2u64] = |intr|::BoundaryDeclSpec {
+        boundary_id: 3u64,
+        execution_kind: |intr|::EXEC_STATIC_INTERRUPT_INSTALL,
+        service_ceiling_mask: 4u64,
+        helper_start: 0u64,
+        helper_count: 0u64
+    };
+
+    mutable native_cbs: [|intr|::NativeCallbackSpec; 1];
+    native_cbs[0u64] = |intr|::NativeCallbackSpec {
+        boundary_id: 1u64,
+        inbound_boundary_id: 90u64,
+        static_machine_ordinal: 0u32,
+        requirement_id: 700u64,
+        body_id: 701u64,
+        published_contract: 702u64
+    };
+
+    mutable helpers: [|intr|::HelperBindingSpec; 2];
+    // Ordinal 0: predicate (skipped, still consumes ordinal 0!)
+    helpers[0u64] = |intr|::HelperBindingSpec {
+        is_machine_binding: true,
+        is_nominal_contract: false,
+        requirement_id: 800u64,
+        selected_arena_index: 50u32,
+        selected_generation: 1u32
+    };
+    // Ordinal 1: nominal helper -> emitted with static_machine_ordinal == 1, entry_admitted == false!
+    helpers[1u64] = |intr|::HelperBindingSpec {
+        is_machine_binding: true,
+        is_nominal_contract: true,
+        requirement_id: 801u64,
+        selected_arena_index: 50u32,
+        selected_generation: 1u32
+    };
+
+    mutable site_cbs: [|intr|::NativeCallbackSpec; 1];
+    site_cbs[0u64] = |intr|::NativeCallbackSpec {
+        boundary_id: 3u64,
+        inbound_boundary_id: 91u64,
+        static_machine_ordinal: 0u32,
+        requirement_id: 900u64,
+        body_id: 901u64,
+        published_contract: 902u64
+    };
+
+    mutable sites: [|intr|::InstallSiteSpec; 1];
+    sites[0u64] = |intr|::InstallSiteSpec {
+        machine_id: 10u64,
+        op_id: 30u64,
+        required_service_bit: 2u64,
+        registrar_boundary: 92u64,
+        cb_start: 0u64,
+        cb_count: 1u64
+    };
+
+    mutable calls: [|intr|::BoundaryCallOpSpec; 3];
+    calls[0u64] = |intr|::BoundaryCallOpSpec {
+        machine_id: 10u64,
+        op_id: 10u64,
+        boundary_id: 1u64,
+        checking_generic_entry: false
+    };
+    calls[1u64] = |intr|::BoundaryCallOpSpec {
+        machine_id: 10u64,
+        op_id: 20u64,
+        boundary_id: 2u64,
+        checking_generic_entry: false
+    };
+    calls[2u64] = |intr|::BoundaryCallOpSpec {
+        machine_id: 10u64,
+        op_id: 30u64,
+        boundary_id: 3u64,
+        checking_generic_entry: false
+    };
+
+    mutable out_cbs: [|intr|::CallbackApplicationRow; 8];
+    // Pre-existing callback with application_index == 4 -> new indices must start at 5!
+    out_cbs[0u64] = |intr|::CallbackApplicationRow {
+        application_index: 4u32,
+        registrar_machine: 1u64,
+        registrar_op: 1u64,
+        static_machine_ordinal: 0u32,
+        requirement_id: 1u64,
+        has_boundary: false,
+        boundary_id: 0u64,
+        published_contract: 1u64,
+        entry_admitted: false,
+        body_id: 1u64
+    };
+    mutable out_regs: [|intr|::InterruptRegistrationRow; 4];
+    mutable out_reg_cbs: [|intr|::CallbackApplicationRow; 8];
+
+    let res: |intr|::PublishInterruptsResult = |intr|::publish_installed_interrupts(
+        @calls[..],
+        @boundaries[..],
+        @native_cbs[..],
+        @helpers[..],
+        @sites[..],
+        @site_cbs[..],
+        @decls[..],
+        1u64,
+        @mutable out_cbs[..],
+        1u64,
+        @mutable out_regs[..],
+        0u64,
+        @mutable out_reg_cbs[..],
+        0u64
+    );
+    require_true(res.status == |intr|::PUB_OK && !res.skipped_fast_path);
+    // 1 existing + 1 native callback (idx 5) + 1 helper callback (idx 6) = 3 callbacks.
+    require_true(res.callback_count == 3u64);
+    require_true(out_cbs[1u64].application_index == 5u32 && out_cbs[1u64].entry_admitted && out_cbs[1u64].has_boundary);
+    require_true(out_cbs[2u64].application_index == 6u32 && !out_cbs[2u64].entry_admitted && out_cbs[2u64].static_machine_ordinal == 1u32);
+    // 1 registration with 1 hardware-arrival callback (idx 7).
+    require_true(res.registration_count == 1u64 && res.reg_callback_count == 1u64);
+    require_true(out_reg_cbs[0u64].application_index == 7u32 && out_reg_cbs[0u64].entry_admitted);
+    require_true(res.next_application_index == 8u32);
+
+    // Missing service ceiling rejects with PUB_ERR_MISSING_SERVICE.
+    boundaries[2u64] = |intr|::BoundaryDeclSpec {
+        boundary_id: 3u64,
+        execution_kind: |intr|::EXEC_STATIC_INTERRUPT_INSTALL,
+        service_ceiling_mask: 0u64,
+        helper_start: 0u64,
+        helper_count: 0u64
+    };
+    let bad_svc: |intr|::PublishInterruptsResult = |intr|::publish_installed_interrupts(
+        @calls[..],
+        @boundaries[..],
+        @native_cbs[..],
+        @helpers[..],
+        @sites[..],
+        @site_cbs[..],
+        @decls[..],
+        1u64,
+        @mutable out_cbs[..],
+        1u64,
+        @mutable out_regs[..],
+        0u64,
+        @mutable out_reg_cbs[..],
+        0u64
+    );
+    require_true(bad_svc.status == |intr|::PUB_ERR_MISSING_SERVICE);
+}

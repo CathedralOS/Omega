@@ -1,0 +1,975 @@
+// Stage 05 installed interrupt registrations and callback application
+// publication.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/declare/installed_interrupts.rs`.
+//
+// Preserves exact unique-symbol ambiguity checking, monotonic application index
+// assignment, helper callback ordinal numbering, service ceiling validation,
+// and guarded sorting of published tables.
+
+public const EXEC_ORDINARY: u8 = 0u8;
+public const EXEC_STATIC_INTERRUPT_INSTALL: u8 = 1u8;
+public const EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION: u8 = 2u8;
+
+public const PUB_OK: u8 = 0u8;
+public const PUB_ERR_MISSING_SITE: u8 = 1u8;
+public const PUB_ERR_MISSING_SERVICE: u8 = 2u8;
+public const PUB_ERR_MISSING_BODY: u8 = 3u8;
+public const PUB_ERR_OVERFLOW: u8 = 4u8;
+public const PUB_ERR_CAPACITY: u8 = 5u8;
+
+public data SymbolDeclEntry [copy] {
+    arena_index: u32;
+    generation: u32;
+    body_id: u64;
+    contract_id: u64;
+}
+
+public data UniqueLookupResult [copy] {
+    found: bool;
+    body_id: u64;
+    contract_id: u64;
+}
+
+public data BoundaryDeclSpec [copy] {
+    boundary_id: u64;
+    execution_kind: u8;
+    service_ceiling_mask: u64;
+    helper_start: u64;
+    helper_count: u64;
+}
+
+public data BoundaryCallOpSpec [copy] {
+    machine_id: u64;
+    op_id: u64;
+    boundary_id: u64;
+    checking_generic_entry: bool;
+}
+
+public data NativeCallbackSpec [copy] {
+    boundary_id: u64;
+    inbound_boundary_id: u64;
+    static_machine_ordinal: u32;
+    requirement_id: u64;
+    body_id: u64;
+    published_contract: u64;
+}
+
+public data HelperBindingSpec [copy] {
+    is_machine_binding: bool;
+    is_nominal_contract: bool;
+    requirement_id: u64;
+    selected_arena_index: u32;
+    selected_generation: u32;
+}
+
+public data InstallSiteSpec [copy] {
+    machine_id: u64;
+    op_id: u64;
+    required_service_bit: u64;
+    registrar_boundary: u64;
+    cb_start: u64;
+    cb_count: u64;
+}
+
+public data CallbackApplicationRow [copy] {
+    application_index: u32;
+    registrar_machine: u64;
+    registrar_op: u64;
+    static_machine_ordinal: u32;
+    requirement_id: u64;
+    has_boundary: bool;
+    boundary_id: u64;
+    published_contract: u64;
+    entry_admitted: bool;
+    body_id: u64;
+}
+
+public data InterruptRegistrationRow [copy] {
+    machine_id: u64;
+    op_id: u64;
+    installer_boundary: u64;
+    service_bit: u64;
+    registrar_boundary: u64;
+    cb_start: u64;
+    cb_count: u64;
+}
+
+public data PublishInterruptsResult [copy] {
+    status: u8;
+    callback_count: u64;
+    registration_count: u64;
+    reg_callback_count: u64;
+    next_application_index: u32;
+    skipped_fast_path: bool;
+}
+
+machine sym_decl_eq(
+    a_idx: u32,
+    a_gen: u32,
+    b_idx: u32,
+    b_gen: u32
+) -> bool {
+    a_idx == b_idx && a_gen == b_gen
+}
+
+machine sym_decl_lt(
+    a_idx: u32,
+    a_gen: u32,
+    b_idx: u32,
+    b_gen: u32
+) -> bool {
+    a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
+}
+
+machine shift_sym_decl_step(
+    decls: @mutable [SymbolDeclEntry],
+    pos: u64,
+    entry: SymbolDeclEntry
+) -> u64
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            match 0u64 < decls.length {
+                true -> {
+                    decls[0u64] = entry;
+                },
+                false -> {
+                }
+            };
+            0u64
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < decls.length && pos < decls.length {
+                true ->
+                    match sym_decl_lt(entry.arena_index, entry.generation, decls[prev].arena_index, decls[prev].generation) {
+                        true -> {
+                            decls[pos] = decls[prev];
+                            shift_sym_decl_step(decls, prev, entry)
+                        },
+                        false -> {
+                            decls[pos] = entry;
+                            pos
+                        }
+                    },
+                false -> pos
+            }
+        }
+    }
+}
+
+public machine sort_symbol_decls_step(
+    decls: @mutable [SymbolDeclEntry],
+    count: u64,
+    idx: u64
+) -> u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false -> {
+            match idx < decls.length {
+                true -> {
+                    let e: SymbolDeclEntry = decls[idx];
+                    _ = shift_sym_decl_step(decls, idx, e);
+                },
+                false -> {
+                }
+            };
+            sort_symbol_decls_step(decls, count, idx + 1u64)
+        }
+    }
+}
+
+machine partition_point_decls_step(
+    decls: @[SymbolDeclEntry],
+    target_idx: u32,
+    target_gen: u32,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < decls.length {
+                true ->
+                    match sym_decl_lt(decls[mid].arena_index, decls[mid].generation, target_idx, target_gen) {
+                        true ->
+                            match mid < hi {
+                                true -> partition_point_decls_step(decls, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
+                                false -> hi
+                            },
+                        false -> partition_point_decls_step(decls, target_idx, target_gen, lo, mid, fuel - 1u64)
+                    },
+                false -> lo
+            }
+        }
+    }
+}
+
+// Mirrors `lookup_by_symbol` in `installed_interrupts.rs`: returns `found = true`
+// iff the key exists AND is unique (rejects ambiguous duplicate entries).
+public machine lookup_unique_by_symbol(
+    sorted_decls: @[SymbolDeclEntry],
+    count: u64,
+    arena_index: u32,
+    generation: u32
+) -> UniqueLookupResult {
+    let start: u64 = partition_point_decls_step(sorted_decls, arena_index, generation, 0u64, count, 64u64);
+    match start < count && start < sorted_decls.length {
+        false -> UniqueLookupResult { found: false, body_id: 0u64, contract_id: 0u64 },
+        true -> {
+            let row: SymbolDeclEntry = sorted_decls[start];
+            let exact: bool = sym_decl_eq(row.arena_index, row.generation, arena_index, generation);
+            let ambiguous: bool = start + 1u64 < count && start + 1u64 < sorted_decls.length && sym_decl_eq(
+                sorted_decls[start + 1u64].arena_index,
+                sorted_decls[start + 1u64].generation,
+                arena_index,
+                generation
+            );
+            match exact && !ambiguous {
+                true -> UniqueLookupResult {
+                        found: true,
+                        body_id: row.body_id,
+                        contract_id: row.contract_id
+                    },
+                false -> UniqueLookupResult { found: false, body_id: 0u64, contract_id: 0u64 }
+            }
+        }
+    }
+}
+
+machine any_static_interrupt_boundary_step(
+    boundaries: @[BoundaryDeclSpec],
+    idx: u64
+) -> bool
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    match idx == boundaries.length {
+        true -> false,
+        false -> {
+            let k: u8 = boundaries[idx].execution_kind;
+            match k == EXEC_STATIC_INTERRUPT_INSTALL || k == EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION {
+                true -> true,
+                false -> any_static_interrupt_boundary_step(boundaries, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_boundary_step(
+    boundaries: @[BoundaryDeclSpec],
+    boundary_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx
+{
+    match idx == boundaries.length {
+        true -> boundaries.length,
+        false ->
+            match boundaries[idx].boundary_id == boundary_id {
+                true -> idx,
+                false -> find_boundary_step(boundaries, boundary_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_site_step(
+    sites: @[InstallSiteSpec],
+    machine_id: u64,
+    op_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= sites.length
+    terminates by sites.length - idx
+{
+    match idx == sites.length {
+        true -> sites.length,
+        false ->
+            match sites[idx].machine_id == machine_id && sites[idx].op_id == op_id {
+                true -> idx,
+                false -> find_site_step(sites, machine_id, op_id, idx + 1u64)
+            }
+    }
+}
+
+data MaxAppIdxOut [copy] {
+    has_any: bool;
+    max_val: u32;
+}
+
+machine max_app_index_step(
+    rows: @[CallbackApplicationRow],
+    count: u64,
+    idx: u64,
+    has_any: bool,
+    cur_max: u32
+) -> MaxAppIdxOut
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> MaxAppIdxOut { has_any: has_any, max_val: cur_max },
+        false ->
+            match idx < rows.length {
+                true -> {
+                    let v: u32 = rows[idx].application_index;
+                    let next_max: u32 = match !has_any || v > cur_max {
+                        true -> v,
+                        false -> cur_max
+                    };
+                    max_app_index_step(rows, count, idx + 1u64, true, next_max)
+                },
+                false -> MaxAppIdxOut { has_any: has_any, max_val: cur_max }
+            }
+    }
+}
+
+data EmitCallbacksOut [copy] {
+    status: u8;
+    out_count: u64;
+    next_app_idx: u32;
+    matched_any: bool;
+}
+
+machine emit_native_callbacks_for_boundary_step(
+    native_cbs: @[NativeCallbackSpec],
+    boundary_id: u64,
+    registrar_machine: u64,
+    registrar_op: u64,
+    idx: u64,
+    out_callbacks: @mutable [CallbackApplicationRow],
+    out_count: u64,
+    next_app_idx: u32,
+    matched_any: bool
+) -> EmitCallbacksOut
+    requires idx <= native_cbs.length
+    terminates by native_cbs.length - idx
+{
+    match idx == native_cbs.length {
+        true -> EmitCallbacksOut {
+                status: PUB_OK,
+                out_count: out_count,
+                next_app_idx: next_app_idx,
+                matched_any: matched_any
+            },
+        false -> {
+            let cb: NativeCallbackSpec = native_cbs[idx];
+            match cb.boundary_id != boundary_id {
+                true ->
+                    emit_native_callbacks_for_boundary_step(
+                        native_cbs,
+                        boundary_id,
+                        registrar_machine,
+                        registrar_op,
+                        idx + 1u64,
+                        out_callbacks,
+                        out_count,
+                        next_app_idx,
+                        matched_any
+                    ),
+                false ->
+                    match out_count < out_callbacks.length && next_app_idx < 4294967295u32 {
+                        true -> {
+                            out_callbacks[out_count] = CallbackApplicationRow {
+                                application_index: next_app_idx,
+                                registrar_machine: registrar_machine,
+                                registrar_op: registrar_op,
+                                static_machine_ordinal: cb.static_machine_ordinal,
+                                requirement_id: cb.requirement_id,
+                                has_boundary: true,
+                                boundary_id: cb.inbound_boundary_id,
+                                published_contract: cb.published_contract,
+                                entry_admitted: true,
+                                body_id: cb.body_id
+                            };
+                            emit_native_callbacks_for_boundary_step(
+                                native_cbs,
+                                boundary_id,
+                                registrar_machine,
+                                registrar_op,
+                                idx + 1u64,
+                                out_callbacks,
+                                out_count + 1u64,
+                                next_app_idx + 1u32,
+                                true
+                            )
+                        },
+                        false -> EmitCallbacksOut {
+                                status: PUB_ERR_CAPACITY,
+                                out_count: out_count,
+                                next_app_idx: next_app_idx,
+                                matched_any: matched_any
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine emit_helper_callbacks_step(
+    helpers: @[HelperBindingSpec],
+    helper_start: u64,
+    helper_count: u64,
+    offset: u64,
+    ordinal: u32,
+    registrar_machine: u64,
+    registrar_op: u64,
+    sorted_decls: @[SymbolDeclEntry],
+    decl_count: u64,
+    out_callbacks: @mutable [CallbackApplicationRow],
+    out_count: u64,
+    next_app_idx: u32
+) -> EmitCallbacksOut
+    requires offset <= helper_count
+    terminates by helper_count - offset
+{
+    match offset == helper_count {
+        true -> EmitCallbacksOut {
+                status: PUB_OK,
+                out_count: out_count,
+                next_app_idx: next_app_idx,
+                matched_any: true
+            },
+        false ->
+            match helper_start <= helpers.length && offset < helpers.length - helper_start {
+                true -> {
+                    let h: HelperBindingSpec = helpers[helper_start + offset];
+                    match !h.is_machine_binding {
+                        true ->
+                            emit_helper_callbacks_step(
+                                helpers,
+                                helper_start,
+                                helper_count,
+                                offset + 1u64,
+                                ordinal,
+                                registrar_machine,
+                                registrar_op,
+                                sorted_decls,
+                                decl_count,
+                                out_callbacks,
+                                out_count,
+                                next_app_idx
+                            ),
+                        false ->
+                            match ordinal == 4294967295u32 {
+                                true -> EmitCallbacksOut {
+                                        status: PUB_ERR_OVERFLOW,
+                                        out_count: out_count,
+                                        next_app_idx: next_app_idx,
+                                        matched_any: false
+                                    },
+                                false -> {
+                                    let next_ord: u32 = ordinal + 1u32;
+                                    match !h.is_nominal_contract {
+                                        true ->
+                                            emit_helper_callbacks_step(
+                                                helpers,
+                                                helper_start,
+                                                helper_count,
+                                                offset + 1u64,
+                                                next_ord,
+                                                registrar_machine,
+                                                registrar_op,
+                                                sorted_decls,
+                                                decl_count,
+                                                out_callbacks,
+                                                out_count,
+                                                next_app_idx
+                                            ),
+                                        false -> {
+                                            let body: UniqueLookupResult = lookup_unique_by_symbol(
+                                                sorted_decls,
+                                                decl_count,
+                                                h.selected_arena_index,
+                                                h.selected_generation
+                                            );
+                                            match !body.found {
+                                                true ->
+                                                    EmitCallbacksOut {
+                                                        status: PUB_ERR_MISSING_BODY,
+                                                        out_count: out_count,
+                                                        next_app_idx: next_app_idx,
+                                                        matched_any: false
+                                                    },
+                                                false ->
+                                                    match out_count < out_callbacks.length && next_app_idx < 4294967295u32 {
+                                                        true -> {
+                                                            out_callbacks[out_count] = CallbackApplicationRow {
+                                                                application_index: next_app_idx,
+                                                                registrar_machine: registrar_machine,
+                                                                registrar_op: registrar_op,
+                                                                static_machine_ordinal: ordinal,
+                                                                requirement_id: h.requirement_id,
+                                                                has_boundary: false,
+                                                                boundary_id: 0u64,
+                                                                published_contract: body.contract_id,
+                                                                entry_admitted: false,
+                                                                body_id: body.body_id
+                                                            };
+                                                            emit_helper_callbacks_step(
+                                                                helpers,
+                                                                helper_start,
+                                                                helper_count,
+                                                                offset + 1u64,
+                                                                next_ord,
+                                                                registrar_machine,
+                                                                registrar_op,
+                                                                sorted_decls,
+                                                                decl_count,
+                                                                out_callbacks,
+                                                                out_count + 1u64,
+                                                                next_app_idx + 1u32
+                                                            )
+                                                        },
+                                                        false ->
+                                                            EmitCallbacksOut {
+                                                                status: PUB_ERR_CAPACITY,
+                                                                out_count: out_count,
+                                                                next_app_idx: next_app_idx,
+                                                                matched_any: false
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> EmitCallbacksOut {
+                        status: PUB_ERR_CAPACITY,
+                        out_count: out_count,
+                        next_app_idx: next_app_idx,
+                        matched_any: false
+                    }
+            }
+    }
+}
+
+machine emit_site_callbacks_step(
+    site_cbs: @[NativeCallbackSpec],
+    cb_start: u64,
+    cb_count: u64,
+    offset: u64,
+    registrar_machine: u64,
+    registrar_op: u64,
+    out_reg_callbacks: @mutable [CallbackApplicationRow],
+    out_count: u64,
+    next_app_idx: u32
+) -> EmitCallbacksOut
+    requires offset <= cb_count
+    terminates by cb_count - offset
+{
+    match offset == cb_count {
+        true -> EmitCallbacksOut {
+                status: PUB_OK,
+                out_count: out_count,
+                next_app_idx: next_app_idx,
+                matched_any: true
+            },
+        false ->
+            match cb_start <= site_cbs.length && offset < site_cbs.length - cb_start && out_count < out_reg_callbacks.length && next_app_idx < 4294967295u32 {
+                true -> {
+                    let cb: NativeCallbackSpec = site_cbs[cb_start + offset];
+                    out_reg_callbacks[out_count] = CallbackApplicationRow {
+                        application_index: next_app_idx,
+                        registrar_machine: registrar_machine,
+                        registrar_op: registrar_op,
+                        static_machine_ordinal: cb.static_machine_ordinal,
+                        requirement_id: cb.requirement_id,
+                        has_boundary: true,
+                        boundary_id: cb.inbound_boundary_id,
+                        published_contract: cb.published_contract,
+                        entry_admitted: true,
+                        body_id: cb.body_id
+                    };
+                    emit_site_callbacks_step(
+                        site_cbs,
+                        cb_start,
+                        cb_count,
+                        offset + 1u64,
+                        registrar_machine,
+                        registrar_op,
+                        out_reg_callbacks,
+                        out_count + 1u64,
+                        next_app_idx + 1u32
+                    )
+                },
+                false -> EmitCallbacksOut {
+                        status: PUB_ERR_CAPACITY,
+                        out_count: out_count,
+                        next_app_idx: next_app_idx,
+                        matched_any: false
+                    }
+            }
+    }
+}
+
+data PublishLoopOut [copy] {
+    status: u8;
+    cb_count: u64;
+    reg_count: u64;
+    reg_cb_count: u64;
+    next_app_idx: u32;
+}
+
+machine publish_calls_step(
+    calls: @[BoundaryCallOpSpec],
+    idx: u64,
+    boundaries: @[BoundaryDeclSpec],
+    native_cbs: @[NativeCallbackSpec],
+    helpers: @[HelperBindingSpec],
+    sites: @[InstallSiteSpec],
+    site_cbs: @[NativeCallbackSpec],
+    sorted_decls: @[SymbolDeclEntry],
+    decl_count: u64,
+    out_callbacks: @mutable [CallbackApplicationRow],
+    cb_count: u64,
+    out_regs: @mutable [InterruptRegistrationRow],
+    reg_count: u64,
+    out_reg_callbacks: @mutable [CallbackApplicationRow],
+    reg_cb_count: u64,
+    next_app_idx: u32
+) -> PublishLoopOut
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx == calls.length {
+        true -> PublishLoopOut {
+                status: PUB_OK,
+                cb_count: cb_count,
+                reg_count: reg_count,
+                reg_cb_count: reg_cb_count,
+                next_app_idx: next_app_idx
+            },
+        false -> {
+            let call: BoundaryCallOpSpec = calls[idx];
+            let b_idx: u64 = find_boundary_step(boundaries, call.boundary_id, 0u64);
+            match b_idx >= boundaries.length {
+                true ->
+                    publish_calls_step(
+                        calls,
+                        idx + 1u64,
+                        boundaries,
+                        native_cbs,
+                        helpers,
+                        sites,
+                        site_cbs,
+                        sorted_decls,
+                        decl_count,
+                        out_callbacks,
+                        cb_count,
+                        out_regs,
+                        reg_count,
+                        out_reg_callbacks,
+                        reg_cb_count,
+                        next_app_idx
+                    ),
+                false -> {
+                    let bdecl: BoundaryDeclSpec = boundaries[b_idx];
+                    let nat_res: EmitCallbacksOut = emit_native_callbacks_for_boundary_step(
+                        native_cbs,
+                        call.boundary_id,
+                        call.machine_id,
+                        call.op_id,
+                        0u64,
+                        out_callbacks,
+                        cb_count,
+                        next_app_idx,
+                        false
+                    );
+                    match nat_res.status != PUB_OK {
+                        true ->
+                            PublishLoopOut {
+                                status: nat_res.status,
+                                cb_count: nat_res.out_count,
+                                reg_count: reg_count,
+                                reg_cb_count: reg_cb_count,
+                                next_app_idx: nat_res.next_app_idx
+                            },
+                        false ->
+                            match nat_res.matched_any {
+                                true ->
+                                    publish_calls_step(
+                                        calls,
+                                        idx + 1u64,
+                                        boundaries,
+                                        native_cbs,
+                                        helpers,
+                                        sites,
+                                        site_cbs,
+                                        sorted_decls,
+                                        decl_count,
+                                        out_callbacks,
+                                        nat_res.out_count,
+                                        out_regs,
+                                        reg_count,
+                                        out_reg_callbacks,
+                                        reg_cb_count,
+                                        nat_res.next_app_idx
+                                    ),
+                                false ->
+                                    match bdecl.execution_kind == EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION || bdecl.execution_kind == EXEC_STATIC_INTERRUPT_INSTALL {
+                                        false ->
+                                            publish_calls_step(
+                                                calls,
+                                                idx + 1u64,
+                                                boundaries,
+                                                native_cbs,
+                                                helpers,
+                                                sites,
+                                                site_cbs,
+                                                sorted_decls,
+                                                decl_count,
+                                                out_callbacks,
+                                                cb_count,
+                                                out_regs,
+                                                reg_count,
+                                                out_reg_callbacks,
+                                                reg_cb_count,
+                                                next_app_idx
+                                            ),
+                                        true -> {
+                                            let help_res: EmitCallbacksOut = emit_helper_callbacks_step(
+                                                helpers,
+                                                bdecl.helper_start,
+                                                bdecl.helper_count,
+                                                0u64,
+                                                0u32,
+                                                call.machine_id,
+                                                call.op_id,
+                                                sorted_decls,
+                                                decl_count,
+                                                out_callbacks,
+                                                cb_count,
+                                                next_app_idx
+                                            );
+                                            match help_res.status != PUB_OK {
+                                                true ->
+                                                    PublishLoopOut {
+                                                        status: help_res.status,
+                                                        cb_count: help_res.out_count,
+                                                        reg_count: reg_count,
+                                                        reg_cb_count: reg_cb_count,
+                                                        next_app_idx: help_res.next_app_idx
+                                                    },
+                                                false ->
+                                                    match bdecl.execution_kind != EXEC_STATIC_INTERRUPT_INSTALL {
+                                                        true ->
+                                                            publish_calls_step(
+                                                                calls,
+                                                                idx + 1u64,
+                                                                boundaries,
+                                                                native_cbs,
+                                                                helpers,
+                                                                sites,
+                                                                site_cbs,
+                                                                sorted_decls,
+                                                                decl_count,
+                                                                out_callbacks,
+                                                                help_res.out_count,
+                                                                out_regs,
+                                                                reg_count,
+                                                                out_reg_callbacks,
+                                                                reg_cb_count,
+                                                                help_res.next_app_idx
+                                                            ),
+                                                        false -> {
+                                                            let s_idx: u64 = find_site_step(sites, call.machine_id, call.op_id, 0u64);
+                                                            match s_idx >= sites.length {
+                                                                true ->
+                                                                    match call.checking_generic_entry {
+                                                                        true ->
+                                                                            publish_calls_step(
+                                                                                calls,
+                                                                                idx + 1u64,
+                                                                                boundaries,
+                                                                                native_cbs,
+                                                                                helpers,
+                                                                                sites,
+                                                                                site_cbs,
+                                                                                sorted_decls,
+                                                                                decl_count,
+                                                                                out_callbacks,
+                                                                                help_res.out_count,
+                                                                                out_regs,
+                                                                                reg_count,
+                                                                                out_reg_callbacks,
+                                                                                reg_cb_count,
+                                                                                help_res.next_app_idx
+                                                                            ),
+                                                                        false ->
+                                                                            PublishLoopOut {
+                                                                                status: PUB_ERR_MISSING_SITE,
+                                                                                cb_count: help_res.out_count,
+                                                                                reg_count: reg_count,
+                                                                                reg_cb_count: reg_cb_count,
+                                                                                next_app_idx: help_res.next_app_idx
+                                                                            }
+                                                                    },
+                                                                false -> {
+                                                                    let site: InstallSiteSpec = sites[s_idx];
+                                                                    let svc_mask: u64 = match site.required_service_bit < 64u64 {
+                                                                        true -> 1u64 << site.required_service_bit,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    match (bdecl.service_ceiling_mask & svc_mask) == 0u64 {
+                                                                        true ->
+                                                                            PublishLoopOut {
+                                                                                status: PUB_ERR_MISSING_SERVICE,
+                                                                                cb_count: help_res.out_count,
+                                                                                reg_count: reg_count,
+                                                                                reg_cb_count: reg_cb_count,
+                                                                                next_app_idx: help_res.next_app_idx
+                                                                            },
+                                                                        false -> {
+                                                                            let reg_cb_start: u64 = reg_cb_count;
+                                                                            let scb_res: EmitCallbacksOut = emit_site_callbacks_step(
+                                                                                site_cbs,
+                                                                                site.cb_start,
+                                                                                site.cb_count,
+                                                                                0u64,
+                                                                                call.machine_id,
+                                                                                call.op_id,
+                                                                                out_reg_callbacks,
+                                                                                reg_cb_count,
+                                                                                help_res.next_app_idx
+                                                                            );
+                                                                            match scb_res.status != PUB_OK || reg_count >= out_regs.length {
+                                                                                true ->
+                                                                                    PublishLoopOut {
+                                                                                        status: match scb_res.status != PUB_OK {
+                                                                                            true -> scb_res.status,
+                                                                                            false -> PUB_ERR_CAPACITY
+                                                                                        },
+                                                                                        cb_count: help_res.out_count,
+                                                                                        reg_count: reg_count,
+                                                                                        reg_cb_count: scb_res.out_count,
+                                                                                        next_app_idx: scb_res.next_app_idx
+                                                                                    },
+                                                                                false -> {
+                                                                                    out_regs[reg_count] = InterruptRegistrationRow {
+                                                                                        machine_id: call.machine_id,
+                                                                                        op_id: call.op_id,
+                                                                                        installer_boundary: call.boundary_id,
+                                                                                        service_bit: site.required_service_bit,
+                                                                                        registrar_boundary: site.registrar_boundary,
+                                                                                        cb_start: reg_cb_start,
+                                                                                        cb_count: site.cb_count
+                                                                                    };
+                                                                                    publish_calls_step(
+                                                                                        calls,
+                                                                                        idx + 1u64,
+                                                                                        boundaries,
+                                                                                        native_cbs,
+                                                                                        helpers,
+                                                                                        sites,
+                                                                                        site_cbs,
+                                                                                        sorted_decls,
+                                                                                        decl_count,
+                                                                                        out_callbacks,
+                                                                                        help_res.out_count,
+                                                                                        out_regs,
+                                                                                        reg_count + 1u64,
+                                                                                        out_reg_callbacks,
+                                                                                        scb_res.out_count,
+                                                                                        scb_res.next_app_idx
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_installed_interrupts(
+    calls: @[BoundaryCallOpSpec],
+    boundaries: @[BoundaryDeclSpec],
+    native_cbs: @[NativeCallbackSpec],
+    helpers: @[HelperBindingSpec],
+    sites: @[InstallSiteSpec],
+    site_cbs: @[NativeCallbackSpec],
+    sorted_decls: @[SymbolDeclEntry],
+    decl_count: u64,
+    out_callbacks: @mutable [CallbackApplicationRow],
+    existing_cb_count: u64,
+    out_regs: @mutable [InterruptRegistrationRow],
+    existing_reg_count: u64,
+    out_reg_callbacks: @mutable [CallbackApplicationRow],
+    existing_reg_cb_count: u64
+) -> PublishInterruptsResult {
+    let has_static: bool = any_static_interrupt_boundary_step(boundaries, 0u64);
+    match !has_static && sites.length == 0u64 && native_cbs.length == 0u64 {
+        true ->
+            PublishInterruptsResult {
+                status: PUB_OK,
+                callback_count: existing_cb_count,
+                registration_count: existing_reg_count,
+                reg_callback_count: existing_reg_cb_count,
+                next_application_index: 0u32,
+                skipped_fast_path: true
+            },
+        false -> {
+            let max1: MaxAppIdxOut = max_app_index_step(out_callbacks, existing_cb_count, 0u64, false, 0u32);
+            let max2: MaxAppIdxOut = max_app_index_step(out_reg_callbacks, existing_reg_cb_count, 0u64, max1.has_any, max1.max_val);
+            let start_idx: u32 = match max2.has_any {
+                true ->
+                    match max2.max_val < 4294967295u32 {
+                        true -> max2.max_val + 1u32,
+                        false -> 4294967295u32
+                    },
+                false -> 0u32
+            };
+            let res: PublishLoopOut = publish_calls_step(
+                calls,
+                0u64,
+                boundaries,
+                native_cbs,
+                helpers,
+                sites,
+                site_cbs,
+                sorted_decls,
+                decl_count,
+                out_callbacks,
+                existing_cb_count,
+                out_regs,
+                existing_reg_count,
+                out_reg_callbacks,
+                existing_reg_cb_count,
+                start_idx
+            );
+            PublishInterruptsResult {
+                status: res.status,
+                callback_count: res.cb_count,
+                registration_count: res.reg_count,
+                reg_callback_count: res.reg_cb_count,
+                next_application_index: res.next_app_idx,
+                skipped_fast_path: false
+            }
+        }
+    }
+}
