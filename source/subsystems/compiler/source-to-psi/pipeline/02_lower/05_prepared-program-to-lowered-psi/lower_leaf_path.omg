@@ -3202,7 +3202,21 @@ public machine stamp_call_arg_expectations(
         };
         let saved_fid: u64 = prog.mods.active_fid;
         prog.mods.active_fid = cfid;
-        let pti: |lcor|::ParamTypeInfo = resolve_param_type_info(src, prog, mono, fp, k, @c_sub);
+        let empty_element: u16 = match fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp {
+            true -> {
+                let parameter: |ptab|::Param = prog.params[fp + k];
+                empty_shared_array_elem(src, prog, mono, @c_sub, parameter.type_start, parameter.type_len)
+            },
+            _ -> |psi|::TY_NONE
+        };
+        let pti: |lcor|::ParamTypeInfo = match empty_element != |psi|::TY_NONE {
+            true -> |lcor|::ParamTypeInfo {
+                    type_id: |psi|::TY_BORROW,
+                    elem_type: |psi|::TY_ARRAY,
+                    is_mut: 0
+                },
+            _ -> resolve_param_type_info(src, prog, mono, fp, k, @c_sub)
+        };
         prog.mods.active_fid = saved_fid;
         ir.call_arg_expected_ty[first_ca + k] = pti.type_id;
         ir.call_arg_expected_elem[first_ca + k] = pti.elem_type;
