@@ -1416,17 +1416,14 @@ public machine finish_and_validate_stream_batch(
     prog: @mutable |pops|::ProgramArena,
     sidx: @|pops|::StreamDeclIndex,
     do_term: bool,
-    validate_sat: bool
+    index_complete: bool
 ) -> bool
     terminates?
 {
     canonicalize_batch_imports(pool, fidx, prog);
     |pl_pool|::materialize_stream_boundaries(src, prog, sidx);
-    |index|::finish_stream_file_batch_ex(src, fid, ts, prog, do_term) && (!validate_sat || pkg_id == |arena|::PKG_OMEGA || |index|::validate_stream_sat_sidx(
-        src,
-        prog,
-        sidx
-    ))
+    |index|::finish_indexed_stream_file_batch(src, fid, ts, prog, do_term, sidx, index_complete) && (!index_complete || pkg_id == |arena|::PKG_OMEGA
+        || |index|::validate_stream_sat_sidx(src, prog, sidx))
 }
 
 // Synthesize parseable type/gparam name spans in `pool.buf[0..META_CAP]` for

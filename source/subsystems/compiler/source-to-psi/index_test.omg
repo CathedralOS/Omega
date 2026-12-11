@@ -611,6 +611,51 @@ machine test_wave2a_ingest_and_termination(
     ok_int_pos && ok_syn_pos && ok_int_neg_w0 && ok_term_pos && ok_term_neg_self && ok_term_neg_mut && ok_term_neg_subcyc
 }
 
+machine stream_signature_name_visibility(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let signature: @[u8] = "queue.omg trait Executor { machine run(queue: @mutable Queue); }";
+    let types: @[u8] = "data Queue { count: u64; }";
+    let path: @[u8] = "queue.omg";
+    let other_path: @[u8] = "other.omg";
+    let collecting_ok: bool = run_signature(signature, ts, prog, @declarations, false);
+    let types_ok: bool = |index|::scan_file(types, ts, prog);
+    let other_hash: u32 = |arena|::fnv1a_span32(other_path, 0, other_path.length);
+    |arena|::stream_decl_record_batch(types, prog, 0, other_hash, true, @mutable declarations);
+    let rejected: bool = !run_signature(signature, ts, prog, @declarations, true) && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH && prog.err_pos == 55;
+    let restored: bool = |index|::scan_file(types, ts, prog);
+    let path_hash: u32 = |arena|::fnv1a_span32(path, 0, path.length);
+    |arena|::stream_decl_record_batch(types, prog, 0, path_hash, true, @mutable declarations);
+    collecting_ok && types_ok && rejected && restored && run_signature(signature, ts, prog, @declarations, true)
+
+    machine run_signature(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex,
+        complete: bool
+    ) -> bool
+        requires src.length == 64
+        terminates?
+    {
+        let file_id: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 9, 10, 54, prog);
+        file_id > 0 && |index|::scan_stream_item(src, 10, 64, ts, prog) && |index|::finish_indexed_stream_file_batch(
+            src,
+            file_id,
+            ts,
+            prog,
+            false,
+            declarations,
+            complete
+        )
+    }
+}
+
 public trait IndexTests {
     machine run(
         ts: @mutable |lex|::TokenStream,
@@ -943,4 +988,15 @@ machine index_retries_unresolved_applied_field(
     require_true(!|index|::resolve_layouts(source, prog));
     require_true(|index|::resolve_layouts(repaired, prog));
     require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
+}
+
+machine index_stream_signature_name_visibility(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(stream_signature_name_visibility(ts, prog));
 }
