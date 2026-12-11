@@ -9,9 +9,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 // Byte sizes, alignments, counts, indices, register ordinals, immediates, and
 // nonnegative stack offsets all use `u64` (never `address`).
 
-public domain [u8]::Utf8
-requires
-    |bytes|::valid_utf8(@self[..]);
+public domain[u8]::Utf8 requires |bytes|::valid_utf8(@self [..]);
 
 public data SystemVEightbyteClass {
     case Integer;
@@ -49,10 +47,7 @@ public data AbiValueClass {
     case IntegerAggregate;
     case Float;
     case HomogeneousFloatAggregate(members: u64);
-    case SystemVAggregate(
-        first: SystemVEightbyteClass,
-        second: SystemVEightbyteClass
-    );
+    case SystemVAggregate(first: SystemVEightbyteClass, second: SystemVEightbyteClass);
 }
 
 public data AbiValueShape {
@@ -71,16 +66,11 @@ public data AbiValueShape {
 // A calling policy can place declared native parameters, but it cannot invent,
 // reorder, or retarget these IDs; unknown IDs are rejected during plan
 // validation, and copying a `NativePlace` grants no access to the memory it names.
-public data NativePlace [copy] 
+public data NativePlace [copy]
     requires (self in NativePlace::Parameter) || ((self in NativePlace::Field) && (self.field_path_count >= 1) && (self.field_path_count <= 16))
 {
     case Parameter(parameter: u64);
-    case Field(
-        parameter: u64,
-        layout: u64,
-        field_path: [u64; 16],
-        field_path_count: u64
-    );
+    case Field(parameter: u64, layout: u64, field_path: [u64; 16], field_path_count: u64);
 }
 
 public data NativeCallbackDemandIdentity [copy] {
@@ -105,9 +95,9 @@ public data NativeParameterIdentity [copy] {
     shape: NativeParameterShape;
 }
 
-public data BoundarySignature [copy] requires shape_count <= 256, field_count <= 256,
-    parameter_count <= 32, native_parameter_count <= 32,
-    callback_binder_count <= 64, callback_demand_count <= 64 {
+public data BoundarySignature [copy]
+    requires shape_count <= 256, field_count <= 256, parameter_count <= 32, native_parameter_count <= 32, callback_binder_count <= 64, callback_demand_count <= 64
+{
     shapes: [ValueShape; 256];
     shape_count: u64;
     fields: [ValueField; 256];
@@ -154,43 +144,29 @@ public data IndirectPointerLocation {
 }
 
 public data ValueLocation {
-    case Register(
-        register: MachineRegister,
-        value_byte_offset: u64,
-        byte_size: u64
-    );
-    case Stack(
-        stack_byte_offset: u64,
-        value_byte_offset: u64,
-        byte_size: u64,
-        alignment: u64
-    );
-    case Indirect(
-        pointer: IndirectPointerLocation,
-        has_copy: bool,
-        copy_stack_byte_offset: u64,
-        byte_size: u64,
-        alignment: u64
-    );
+    case Register(register: MachineRegister, value_byte_offset: u64, byte_size: u64);
+    case Stack(stack_byte_offset: u64, value_byte_offset: u64, byte_size: u64, alignment: u64);
+    case Indirect(pointer: IndirectPointerLocation, has_copy: bool, copy_stack_byte_offset: u64, byte_size: u64, alignment: u64);
 }
 
-public data ValuePlacement requires location_count <= 16 {
+public data ValuePlacement
+    requires location_count <= 16
+{
     shape: AbiValueShape;
     locations: [ValueLocation; 16];
     location_count: u64;
 }
 
-public data RegisterSet requires register_count <= 64 {
+public data RegisterSet
+    requires register_count <= 64
+{
     registers: [MachineRegister; 64];
     register_count: u64;
 }
 
 public data EntryControl {
     case CallReturn;
-    case SupervisorCall(
-        number_register: MachineRegister,
-        immediate: u64
-    );
+    case SupervisorCall(number_register: MachineRegister, immediate: u64);
     case InterruptReturn;
 }
 
@@ -199,7 +175,9 @@ public data CallbackMaterialization {
     destination: NativePlace;
 }
 
-public data CallPlan requires parameter_count <= 32, callback_materialization_count <= 64 {
+public data CallPlan
+    requires parameter_count <= 32, callback_materialization_count <= 64
+{
     parameters: [ValuePlacement; 32];
     parameter_count: u64;
     has_result: bool;
@@ -268,7 +246,7 @@ public data BoundaryEntryPlan {
 
 public data CallingPolicyRejection<'reason> {
     // Rejections borrow their diagnostic literal; qualification adds no storage.
-    reason: @'reason [u8] in Utf8;
+    reason: @'reason[u8] in Utf8;
 }
 
 public data BoundaryPlanResult<'reason> {
@@ -277,10 +255,63 @@ public data BoundaryPlanResult<'reason> {
 }
 
 public trait CallingPolicy {
-    machine plan(signature: BoundarySignature) -> BoundaryPlanResult;
+    machine plan(
+        signature: BoundarySignature
+    ) -> BoundaryPlanResult;
 }
 
 // The selected named implementation supplies the exact plan requirement row.
 // Data names and attached machines cannot select a policy implicitly.
-public trait Calling<const Policy: CallingPolicy>
-{ }
+public trait Calling<const Policy: CallingPolicy> {}
+
+// The AAPCS64 caller-saved banks on platforms that reserve x18 (Apple and
+// Windows): x0-x17, v0-v7 and v16-v31. Callee-saved x19-x29 and v8-v15 and
+// the platform register stay out of the set.
+public machine hosted_entry_aarch64_platform_clobbers(
+) -> RegisterSet {
+    mutable set: RegisterSet;
+    set.register_count = 42;
+    set.registers[0] = MachineRegister::Aarch64X { index: 0 };
+    set.registers[1] = MachineRegister::Aarch64X { index: 1 };
+    set.registers[2] = MachineRegister::Aarch64X { index: 2 };
+    set.registers[3] = MachineRegister::Aarch64X { index: 3 };
+    set.registers[4] = MachineRegister::Aarch64X { index: 4 };
+    set.registers[5] = MachineRegister::Aarch64X { index: 5 };
+    set.registers[6] = MachineRegister::Aarch64X { index: 6 };
+    set.registers[7] = MachineRegister::Aarch64X { index: 7 };
+    set.registers[8] = MachineRegister::Aarch64X { index: 8 };
+    set.registers[9] = MachineRegister::Aarch64X { index: 9 };
+    set.registers[10] = MachineRegister::Aarch64X { index: 10 };
+    set.registers[11] = MachineRegister::Aarch64X { index: 11 };
+    set.registers[12] = MachineRegister::Aarch64X { index: 12 };
+    set.registers[13] = MachineRegister::Aarch64X { index: 13 };
+    set.registers[14] = MachineRegister::Aarch64X { index: 14 };
+    set.registers[15] = MachineRegister::Aarch64X { index: 15 };
+    set.registers[16] = MachineRegister::Aarch64X { index: 16 };
+    set.registers[17] = MachineRegister::Aarch64X { index: 17 };
+    set.registers[18] = MachineRegister::Aarch64V { index: 0 };
+    set.registers[19] = MachineRegister::Aarch64V { index: 1 };
+    set.registers[20] = MachineRegister::Aarch64V { index: 2 };
+    set.registers[21] = MachineRegister::Aarch64V { index: 3 };
+    set.registers[22] = MachineRegister::Aarch64V { index: 4 };
+    set.registers[23] = MachineRegister::Aarch64V { index: 5 };
+    set.registers[24] = MachineRegister::Aarch64V { index: 6 };
+    set.registers[25] = MachineRegister::Aarch64V { index: 7 };
+    set.registers[26] = MachineRegister::Aarch64V { index: 16 };
+    set.registers[27] = MachineRegister::Aarch64V { index: 17 };
+    set.registers[28] = MachineRegister::Aarch64V { index: 18 };
+    set.registers[29] = MachineRegister::Aarch64V { index: 19 };
+    set.registers[30] = MachineRegister::Aarch64V { index: 20 };
+    set.registers[31] = MachineRegister::Aarch64V { index: 21 };
+    set.registers[32] = MachineRegister::Aarch64V { index: 22 };
+    set.registers[33] = MachineRegister::Aarch64V { index: 23 };
+    set.registers[34] = MachineRegister::Aarch64V { index: 24 };
+    set.registers[35] = MachineRegister::Aarch64V { index: 25 };
+    set.registers[36] = MachineRegister::Aarch64V { index: 26 };
+    set.registers[37] = MachineRegister::Aarch64V { index: 27 };
+    set.registers[38] = MachineRegister::Aarch64V { index: 28 };
+    set.registers[39] = MachineRegister::Aarch64V { index: 29 };
+    set.registers[40] = MachineRegister::Aarch64V { index: 30 };
+    set.registers[41] = MachineRegister::Aarch64V { index: 31 };
+    set
+}
