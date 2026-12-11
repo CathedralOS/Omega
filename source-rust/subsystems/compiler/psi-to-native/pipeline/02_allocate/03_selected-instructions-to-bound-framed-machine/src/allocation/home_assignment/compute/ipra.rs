@@ -587,6 +587,14 @@ impl IpraClobberTable {
     }
 
     fn insert(&mut self, machine: MachineId, units: Vec<RegisterUnitId>) {
+        if self
+            .clobbers
+            .last()
+            .is_none_or(|&(last_machine, _)| last_machine < machine)
+        {
+            self.clobbers.push((machine, units));
+            return;
+        }
         match self.clobbers.binary_search_by_key(&machine, |&(m, _)| m) {
             Ok(pos) => self.clobbers[pos].1 = units,
             Err(pos) => self.clobbers.insert(pos, (machine, units)),
@@ -828,7 +836,8 @@ pub(crate) fn refine_caller_legality<'a>(
 
     // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.
     let model = physical.model();
-    let mut site_candidates: Vec<((u16, usize, bool), Arc<[RegisterViewId]>)> = Vec::new();
+    let mut site_candidates =
+        std::collections::BTreeMap::<(u16, usize, bool), Arc<[RegisterViewId]>>::new();
 
     let mut refined_vregs = Vec::with_capacity(legality.virtual_registers.len());
     for (v_legality, v_range) in legality
@@ -870,31 +879,27 @@ pub(crate) fn refine_caller_legality<'a>(
                     .iter()
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
                 let key = (v_legality.class.0, site_idx, is_write);
-                let refined_cands = match site_candidates.binary_search_by_key(&key, |&(k, _)| k) {
-                    Ok(pos) => &site_candidates[pos].1,
-                    Err(pos) => {
-                        let base = ctx
-                            .available_by_class
-                            .get(usize::from(v_legality.class.0))
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]);
-                        let filtered: Vec<RegisterViewId> = base
-                            .iter()
-                            .copied()
-                            .filter(|&view_id| {
-                                let Some(view) = model.views.get(usize::from(view_id.0)) else {
-                                    return false;
-                                };
-                                let read_ok = view.units.iter().all(|&u| !blocked.contains(u));
-                                let write_ok = !is_write
-                                    || view.write_units.iter().all(|&u| !blocked.contains(u));
-                                read_ok && write_ok
-                            })
-                            .collect();
-                        site_candidates.insert(pos, (key, Arc::from(filtered)));
-                        &site_candidates[pos].1
-                    }
-                };
+                let refined_cands = site_candidates.entry(key).or_insert_with(|| {
+                    let base = ctx
+                        .available_by_class
+                        .get(usize::from(v_legality.class.0))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let filtered: Vec<RegisterViewId> = base
+                        .iter()
+                        .copied()
+                        .filter(|&view_id| {
+                            let Some(view) = model.views.get(usize::from(view_id.0)) else {
+                                return false;
+                            };
+                            let read_ok = view.units.iter().all(|&u| !blocked.contains(u));
+                            let write_ok =
+                                !is_write || view.write_units.iter().all(|&u| !blocked.contains(u));
+                            read_ok && write_ok
+                        })
+                        .collect();
+                    Arc::from(filtered)
+                });
                 // Soundness guard: refined candidates must be non-empty; if
                 // anything unexpected produced an empty set, keep original.
                 if refined_cands.is_empty() {

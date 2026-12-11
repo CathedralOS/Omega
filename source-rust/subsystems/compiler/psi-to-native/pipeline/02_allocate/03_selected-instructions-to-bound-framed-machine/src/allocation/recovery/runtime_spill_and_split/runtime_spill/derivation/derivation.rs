@@ -352,8 +352,12 @@ fn retain_immediate_post_def_uses(
 
     let insert_sorted_retained =
         |retained: &mut Vec<(SelectedInstructionId, u16)>, key: (SelectedInstructionId, u16)| {
-            if let Err(pos) = retained.binary_search(&key) {
-                retained.insert(pos, key);
+            if retained.last().is_none_or(|&last_key| last_key < key) {
+                retained.push(key);
+                return;
+            }
+            if let Err(insert_index) = retained.binary_search(&key) {
+                retained.insert(insert_index, key);
             }
         };
 

@@ -237,6 +237,32 @@ impl FixedActivationLayout {
                         .max(u64::from(call.stack_alignment));
 
                     let shared_frame = frame.frame.shared_plan();
+                    let mut shared_frame_functions_by_machine: Vec<(
+                        semantic_vocabulary::MachineId,
+                        usize,
+                    )> = shared_frame
+                        .functions
+                        .iter()
+                        .enumerate()
+                        .map(|(function_index, function)| (function.machine, function_index))
+                        .collect();
+                    if !shared_frame_functions_by_machine.is_sorted_by_key(|&(machine, _)| machine)
+                    {
+                        shared_frame_functions_by_machine
+                            .sort_unstable_by_key(|&(machine, _)| machine);
+                    }
+                    let mut program_functions_by_machine: Vec<(
+                        semantic_vocabulary::MachineId,
+                        usize,
+                    )> = program
+                        .functions
+                        .iter()
+                        .enumerate()
+                        .map(|(function_index, function)| (function.machine, function_index))
+                        .collect();
+                    if !program_functions_by_machine.is_sorted_by_key(|&(machine, _)| machine) {
+                        program_functions_by_machine.sort_unstable_by_key(|&(machine, _)| machine);
+                    }
                     let mut seen_callees = Vec::<semantic_vocabulary::MachineId>::new();
                     let mut callee_program: Option<
                         machine_code::physical_stack::PhysicalStackProgram,
@@ -248,12 +274,13 @@ impl FixedActivationLayout {
                         if !may_suspend.contains(caller) {
                             continue;
                         }
-                        let outgoing_copy = shared_frame
-                            .functions
-                            .iter()
-                            .find(|f| f.machine == caller)
-                            .map_or(0, |f| {
-                                let area = &f.outgoing_abi_area;
+                        let outgoing_copy = shared_frame_functions_by_machine
+                            .binary_search_by_key(&caller, |&(machine, _)| machine)
+                            .ok()
+                            .map_or(0, |slot| {
+                                let function = &shared_frame.functions
+                                    [shared_frame_functions_by_machine[slot].1];
+                                let area = &function.outgoing_abi_area;
                                 area.byte_size.saturating_sub(u64::from(area.shadow_bytes))
                             });
                         let outgoing_copy_u32 = u32::try_from(outgoing_copy)
@@ -274,11 +301,12 @@ impl FixedActivationLayout {
                                 );
                             }
                         };
-                        let Some(calls) = program
-                            .functions
-                            .iter()
-                            .find(|f| f.machine == caller)
-                            .map(|f| &f.calls)
+                        let Some(calls) = program_functions_by_machine
+                            .binary_search_by_key(&caller, |&(machine, _)| machine)
+                            .ok()
+                            .map(|slot| {
+                                &program.functions[program_functions_by_machine[slot].1].calls
+                            })
                         else {
                             continue;
                         };
@@ -288,9 +316,13 @@ impl FixedActivationLayout {
                             if may_suspend.contains(callee) {
                                 continue;
                             }
-                            match seen_callees.binary_search(&callee) {
-                                Ok(_) => continue,
-                                Err(insert_index) => seen_callees.insert(insert_index, callee),
+                            if seen_callees.last().is_none_or(|&last| last < callee) {
+                                seen_callees.push(callee);
+                            } else {
+                                match seen_callees.binary_search(&callee) {
+                                    Ok(_) => continue,
+                                    Err(insert_index) => seen_callees.insert(insert_index, callee),
+                                }
                             }
                             let callee_prog = callee_program.get_or_insert_with(|| program.clone());
                             callee_prog.entry = callee;
@@ -433,32 +465,46 @@ fn compute_may_suspend(
 ) -> arena::IdSet<semantic_vocabulary::MachineId> {
     use target_vocabulary::FixedActivationAction as Action;
     let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
-    let mut any_suspend = false;
+    let mut suspending_worklist = Vec::<semantic_vocabulary::MachineId>::new();
     for func in &frame.instructions.functions {
         if func.normalized_foreign_calls.iter().any(|call| {
             call.call.binding.fixed_activation().is_some_and(|fixed| {
                 matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. })
             })
-        }) {
+        }) && !may_suspend.contains(func.machine)
+        {
             may_suspend.insert(func.machine);
-            any_suspend = true;
+            suspending_worklist.push(func.machine);
         }
     }
-    if !any_suspend {
+    if suspending_worklist.is_empty() {
         return may_suspend;
     }
-    loop {
-        let mut changed = false;
-        for func in &program.functions {
-            if !may_suspend.contains(func.machine)
-                && func.calls.iter().any(|c| may_suspend.contains(c.target))
-            {
-                may_suspend.insert(func.machine);
-                changed = true;
-            }
+    let mut reverse_callers_by_callee = Vec::<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::MachineId,
+    )>::new();
+    for func in &program.functions {
+        if may_suspend.contains(func.machine) {
+            continue;
         }
-        if !changed {
-            break;
+        for call in &func.calls {
+            reverse_callers_by_callee.push((call.target, func.machine));
+        }
+    }
+    if !reverse_callers_by_callee.is_sorted_by_key(|&(callee, _)| callee) {
+        reverse_callers_by_callee.sort_unstable_by_key(|&(callee, _)| callee);
+    }
+    while let Some(callee) = suspending_worklist.pop() {
+        let start = reverse_callers_by_callee.partition_point(|&(target, _)| target < callee);
+        for &(target, caller) in &reverse_callers_by_callee[start..] {
+            if target != callee {
+                break;
+            }
+            if !may_suspend.contains(caller) {
+                may_suspend.insert(caller);
+                suspending_worklist.push(caller);
+            }
         }
     }
     may_suspend
