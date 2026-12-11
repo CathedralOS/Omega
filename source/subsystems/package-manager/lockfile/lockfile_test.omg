@@ -194,6 +194,81 @@ public machine test_policy_source_membership_and_owner_validation()
         _ -> false
     };
     require_true(is_mismatch);
+
+    // Budgeted unsorted validation sorts only when needed, skips index charge on singletons,
+    // and fails closed when owned-byte budget is exceeded.
+    mutable single_pkg: [u64; 1] = [10u64];
+    mutable single_base: [|pm|::PolicyBaselineRow; 1] = [|pm|::PolicyBaselineRow { package_id: 10u64, context_id: 1u32, referenced_pkg: 10u64, has_boundary_owner: true, owner_pkg: 10u64 }];
+    let s_single: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(
+        @mutable single_pkg[..],
+        1u64,
+        @mutable single_base[..],
+        1u64,
+        0u64
+    );
+    let single_ok: bool = match s_single.verdict {
+        |pm|::MembershipVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(single_ok && s_single.remaining_owned_bytes == 0u64 && !s_single.sorted_packages_performed && !s_single.sorted_baselines_performed);
+
+    mutable unsorted_pkgs: [u64; 3] = [30u64, 10u64, 20u64];
+    mutable unsorted_bases: [|pm|::PolicyBaselineRow; 2] = [
+        |pm|::PolicyBaselineRow {
+            package_id: 20u64,
+            context_id: 1u32,
+            referenced_pkg: 30u64,
+            has_boundary_owner: false,
+            owner_pkg: 0u64
+        },
+        |pm|::PolicyBaselineRow {
+            package_id: 10u64,
+            context_id: 1u32,
+            referenced_pkg: 20u64,
+            has_boundary_owner: true,
+            owner_pkg: 20u64
+        }
+    ];
+    // Too small budget fails closed before sorting (needs 3*32 + 2*40 = 176 bytes).
+    let s_oom: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(
+        @mutable unsorted_pkgs[..],
+        3u64,
+        @mutable unsorted_bases[..],
+        2u64,
+        100u64
+    );
+    let is_oom: bool = match s_oom.verdict {
+        |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
+        _ -> false
+    };
+    require_true(is_oom);
+
+    // Sufficient budget sorts once and validates cleanly; second pass skips both sorts.
+    let s_unsorted: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(
+        @mutable unsorted_pkgs[..],
+        3u64,
+        @mutable unsorted_bases[..],
+        2u64,
+        200u64
+    );
+    let unsorted_ok: bool = match s_unsorted.verdict {
+        |pm|::MembershipVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(unsorted_ok && s_unsorted.remaining_owned_bytes == 24u64 && s_unsorted.sorted_packages_performed && s_unsorted.sorted_baselines_performed);
+
+    let s_sorted: |pm|::MembershipIndexStats = |pm|::validate_policy_source_membership_budgeted(
+        @mutable unsorted_pkgs[..],
+        3u64,
+        @mutable unsorted_bases[..],
+        2u64,
+        200u64
+    );
+    let sorted_ok: bool = match s_sorted.verdict {
+        |pm|::MembershipVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(sorted_ok && !s_sorted.sorted_packages_performed && !s_sorted.sorted_baselines_performed);
 }
 
 public machine test_occurrence_roster_derivation_and_lock_target_validation()

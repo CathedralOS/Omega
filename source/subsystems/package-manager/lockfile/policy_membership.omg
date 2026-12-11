@@ -6,7 +6,18 @@ public data MembershipVerdict [copy] {
     case Valid;
     case MissingSourcePackage;
     case BoundaryApplicationMismatch;
+    case AllocationLimitExceeded;
 }
+
+public data MembershipIndexStats [copy] {
+    verdict: MembershipVerdict;
+    remaining_owned_bytes: u64;
+    sorted_packages_performed: bool;
+    sorted_baselines_performed: bool;
+}
+
+public const PACKAGE_IDENTITY_ENTRY_BYTES: u64 = 32u64;
+public const BASELINE_INDEX_ENTRY_BYTES: u64 = 40u64;
 
 public data PolicyBaselineRow [copy] {
     package_id: u64;
@@ -169,6 +180,277 @@ public machine validate_policy_source_membership(
                 false -> sorted_baselines.length
             };
             validate_baselines_step(sorted_packages, pkg_count, sorted_baselines, bound, 0u64)
+        }
+    }
+}
+
+machine is_u64_sorted(
+    values: @[u64],
+    bound: u64
+) -> bool
+    requires bound <= values.length
+{
+    match bound <= 1u64 {
+        true -> true,
+        false -> scan(values, bound, 1u64)
+    }
+
+    machine scan(
+        values: @[u64],
+        bound: u64,
+        index: u64
+    ) -> bool
+        requires bound <= values.length && index >= 1u64 && index <= bound
+        terminates by bound - index
+    {
+        transition index < bound {
+            true ->
+                match values[index - 1u64] <= values[index] {
+                    true -> scan(values, bound, index + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine sort_u64_if_needed(
+    values: @mutable [u64],
+    bound: u64
+) -> bool
+    requires bound <= values.length
+{
+    match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
+        true -> false,
+        false -> {
+            outer(values, bound, 1u64);
+            true
+        }
+    }
+
+    machine outer(
+        values: @mutable [u64],
+        bound: u64,
+        i: u64
+    )
+        requires bound <= values.length && i <= bound
+        terminates by bound - i
+    {
+        transition i < bound {
+            true -> {
+                let key: u64 = values[i];
+                shift(values, key, i);
+                outer(values, bound, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        values: @mutable [u64],
+        key: u64,
+        j: u64
+    )
+        requires j < values.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = values[j - 1u64];
+                match key < prev {
+                    true -> {
+                        values[j] = prev;
+                        shift(values, key, j - 1u64)
+                    },
+                    false -> {
+                        values[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                values[0u64] = key;
+            }
+        }
+    }
+}
+
+machine is_baselines_sorted(
+    rows: @[PolicyBaselineRow],
+    bound: u64
+) -> bool
+    requires bound <= rows.length
+{
+    match bound <= 1u64 {
+        true -> true,
+        false -> scan(rows, bound, 1u64)
+    }
+
+    machine scan(
+        rows: @[PolicyBaselineRow],
+        bound: u64,
+        index: u64
+    ) -> bool
+        requires bound <= rows.length && index >= 1u64 && index <= bound
+        terminates by bound - index
+    {
+        transition index < bound {
+            true ->
+                match rows[index - 1u64].package_id <= rows[index].package_id {
+                    true -> scan(rows, bound, index + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine sort_baselines_if_needed(
+    rows: @mutable [PolicyBaselineRow],
+    bound: u64
+) -> bool
+    requires bound <= rows.length
+{
+    match bound <= 1u64 || is_baselines_sorted(@rows[..], bound) {
+        true -> false,
+        false -> {
+            outer(rows, bound, 1u64);
+            true
+        }
+    }
+
+    machine outer(
+        rows: @mutable [PolicyBaselineRow],
+        bound: u64,
+        i: u64
+    )
+        requires bound <= rows.length && i <= bound
+        terminates by bound - i
+    {
+        transition i < bound {
+            true -> {
+                let key: PolicyBaselineRow = rows[i];
+                shift(rows, key, i);
+                outer(rows, bound, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        rows: @mutable [PolicyBaselineRow],
+        key: PolicyBaselineRow,
+        j: u64
+    )
+        requires j < rows.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: PolicyBaselineRow = rows[j - 1u64];
+                match key.package_id < prev.package_id {
+                    true -> {
+                        rows[j] = prev;
+                        shift(rows, key, j - 1u64)
+                    },
+                    false -> {
+                        rows[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                rows[0u64] = key;
+            }
+        }
+    }
+}
+
+// Mirrors `validation.rs::policy_source_membership` with budget accounting,
+data IndexChargeResult [copy] {
+    ok: bool;
+    remaining: u64;
+}
+
+machine charge_index_budget(
+    budget: u64,
+    entry_count: u64,
+    entry_bytes: u64
+) -> IndexChargeResult {
+    match entry_count <= 1u64 {
+        true -> IndexChargeResult { ok: true, remaining: budget },
+        false ->
+            match entry_count <= 100000000u64 && entry_bytes <= 64u64 {
+                true -> {
+                    let needed: u64 = entry_count * entry_bytes;
+                    match needed <= budget {
+                        true -> IndexChargeResult { ok: true, remaining: budget - needed },
+                        false -> IndexChargeResult { ok: false, remaining: 0u64 }
+                    }
+                },
+                false -> IndexChargeResult { ok: false, remaining: 0u64 }
+            }
+    }
+}
+
+// single-entry zero-index fast paths, and already-sorted sort-skip.
+public machine validate_policy_source_membership_budgeted(
+    packages: @mutable [u64],
+    pkg_count: u64,
+    baselines: @mutable [PolicyBaselineRow],
+    baseline_count: u64,
+    maximum_owned_bytes: u64
+) -> MembershipIndexStats {
+    let p_bound: u64 = match pkg_count <= packages.length {
+        true -> pkg_count,
+        false -> packages.length
+    };
+    let b_bound: u64 = match baseline_count <= baselines.length {
+        true -> baseline_count,
+        false -> baselines.length
+    };
+    match b_bound == 0u64 {
+        true ->
+            MembershipIndexStats {
+                verdict: MembershipVerdict::Valid,
+                remaining_owned_bytes: maximum_owned_bytes,
+                sorted_packages_performed: false,
+                sorted_baselines_performed: false
+            },
+        false -> {
+            let pkg_charge: IndexChargeResult = charge_index_budget(maximum_owned_bytes, p_bound, PACKAGE_IDENTITY_ENTRY_BYTES);
+            match !pkg_charge.ok {
+                true ->
+                    MembershipIndexStats {
+                        verdict: MembershipVerdict::AllocationLimitExceeded,
+                        remaining_owned_bytes: 0u64,
+                        sorted_packages_performed: false,
+                        sorted_baselines_performed: false
+                    },
+                false -> {
+                    let base_charge: IndexChargeResult = charge_index_budget(pkg_charge.remaining, b_bound, BASELINE_INDEX_ENTRY_BYTES);
+                    match !base_charge.ok {
+                        true ->
+                            MembershipIndexStats {
+                                verdict: MembershipVerdict::AllocationLimitExceeded,
+                                remaining_owned_bytes: 0u64,
+                                sorted_packages_performed: false,
+                                sorted_baselines_performed: false
+                            },
+                        false -> {
+                            let did_sort_pkgs: bool = sort_u64_if_needed(packages, p_bound);
+                            let did_sort_bases: bool = sort_baselines_if_needed(baselines, b_bound);
+                            let verdict: MembershipVerdict = validate_baselines_step(@packages[..], p_bound, @baselines[..], b_bound, 0u64);
+                            MembershipIndexStats {
+                                verdict: verdict,
+                                remaining_owned_bytes: base_charge.remaining,
+                                sorted_packages_performed: did_sort_pkgs,
+                                sorted_baselines_performed: did_sort_bases
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
