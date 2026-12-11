@@ -420,6 +420,26 @@ fn wrapping_remainder_catalog_defines_scratch_and_clobbers_flags() {
 }
 
 #[test]
+fn bit_count_sizes_account_for_optional_rex_prefix() {
+    let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints()).unwrap();
+    for (semantic, size) in [
+        (Semantic::TrailingZerosU64, Size::ExactBytes(5)),
+        (Semantic::LeadingZerosU64, Size::ExactBytes(5)),
+        (
+            Semantic::TrailingZerosU32,
+            crate::encoder_resolved(4, Some(5)),
+        ),
+        (
+            Semantic::LeadingZerosU32,
+            crate::encoder_resolved(4, Some(5)),
+        ),
+    ] {
+        let row = catalog.declaration_by_semantic(semantic).unwrap();
+        assert_eq!(row.alternatives[0].size, size, "{semantic:?}");
+    }
+}
+
+#[test]
 fn integer_normalization_catalog_binds_identity_size_and_effects() {
     for target in [NativeTarget::linux_x64(), NativeTarget::windows_x64()] {
         let constraints = constraints();
@@ -591,6 +611,8 @@ fn catalog_declares_alias_safe_subtraction_and_control_barriers() {
             | Semantic::TimeStampCounterRead
             | Semantic::SoftwareInterrupt
             | Semantic::InterruptControl
+            | Semantic::CpuPause
+            | Semantic::PrefetchRead
             | Semantic::MemoryFence
             | Semantic::AtomicFence
             | Semantic::AtomicAccess(_)
