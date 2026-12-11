@@ -650,7 +650,9 @@ public machine borrow_call_temporary(
         terminates?
     {
         let decl: |ptab|::Decl = prog.decls[did];
-        let owner: u64 = |psi|::push_place_sized_anon(
+        // The callee's contracts and the selected cleanup can read individual
+        // fields of this owner, including after the call returns.
+        let owner: u64 = |psi|::push_place_sized(
             ir,
             |psi|::Place {
                 kind: |psi|::PLACE_LOCAL,
