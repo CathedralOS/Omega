@@ -1,0 +1,424 @@
+// Provider execution replay, foreign stack contribution checks, optimized scope
+// survivor uniqueness, and private physical originals roster validation.
+// 1:1 port of native-artifact/src/{native_artifact/provider_execution,physical/{projection,originals}}.rs.
+
+public data SelectedPlanSummary [copy] {
+    report_identity: u64;
+    plan_digest: u64;
+    req_start: u64;
+    req_len: u64;
+}
+
+public data ProviderExecutionKey [copy] {
+    requirement_id: u64;
+    plan_report_id: u64;
+    execution_report_id: u64;
+    execution_report_fingerprint: u64;
+    normalized_root_report_id: u64;
+    boundary_contract_fingerprint: u64;
+}
+
+public data D29ReferenceRow [copy] {
+    terminal_id: u64;
+    operation_id: u64;
+}
+
+public data EmittedOperationRow [copy] {
+    machine_id: u64;
+    has_operation: bool;
+    operation_id: u64;
+}
+
+public data ScopeValidationResult [copy] {
+    ok: bool;
+    surviving_d29_count: u64;
+}
+
+machine req_slice_strictly_sorted_loop(
+    reqs: @[u64],
+    start: u64,
+    end: u64,
+    index: u64
+) -> bool
+    requires start <= end && end <= reqs.length && index >= start && index <= end
+    terminates by end - index
+{
+    match index >= end {
+        true -> true,
+        false ->
+            match index == start {
+                true -> req_slice_strictly_sorted_loop(reqs, start, end, index + 1u64),
+                false ->
+                    match reqs[index - 1u64] < reqs[index] {
+                        false -> false,
+                        true -> req_slice_strictly_sorted_loop(reqs, start, end, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine req_slice_contains_loop(
+    reqs: @[u64],
+    start: u64,
+    end: u64,
+    index: u64,
+    needle: u64
+) -> bool
+    requires start <= end && end <= reqs.length && index >= start && index <= end
+    terminates by end - index
+{
+    match index >= end {
+        true -> false,
+        false ->
+            match reqs[index] == needle {
+                true -> true,
+                false -> req_slice_contains_loop(reqs, start, end, index + 1u64, needle)
+            }
+    }
+}
+
+machine find_plan_by_report_loop(
+    plans: @[SelectedPlanSummary],
+    report_id: u64,
+    index: u64
+) -> u64
+    requires index <= plans.length
+    terminates by plans.length - index
+{
+    match index >= plans.length {
+        true -> plans.length,
+        false ->
+            match plans[index].report_identity == report_id {
+                true -> index,
+                false -> find_plan_by_report_loop(plans, report_id, index + 1u64)
+            }
+    }
+}
+
+public machine validate_foreign_stack_contribution(
+    selected_requirement_id: u64,
+    exec_plan_report_id: u64,
+    contrib_requirement_id: u64,
+    contrib_plan_report_id: u64,
+    contrib_plan_digest: u64,
+    plans: @[SelectedPlanSummary]
+) -> bool {
+    match contrib_plan_report_id == exec_plan_report_id {
+        false -> false,
+        true -> {
+            let idx: u64 = find_plan_by_report_loop(plans, contrib_plan_report_id, 0u64);
+            match idx < plans.length {
+                false -> false,
+                true -> contrib_requirement_id == selected_requirement_id && contrib_plan_digest == plans[idx].plan_digest
+            }
+        }
+    }
+}
+
+machine validate_plans_canonical_loop(
+    plans: @[SelectedPlanSummary],
+    reqs: @[u64],
+    index: u64,
+    has_prior: bool,
+    prior_id: u64
+) -> bool
+    requires index <= plans.length
+    terminates by plans.length - index
+{
+    match index >= plans.length {
+        true -> true,
+        false -> {
+            let p: SelectedPlanSummary = plans[index];
+            let id_ok: bool = p.report_identity != 0u64 && (!has_prior || prior_id < p.report_identity);
+            let span_ok: bool = p.req_len > 0u64 && p.req_start <= reqs.length && p.req_len <= reqs.length - p.req_start;
+            match id_ok && span_ok {
+                false -> false,
+                true ->
+                    match req_slice_strictly_sorted_loop(reqs, p.req_start, p.req_start + p.req_len, p.req_start) {
+                        false -> false,
+                        true -> validate_plans_canonical_loop(plans, reqs, index + 1u64, true, p.report_identity)
+                    }
+            }
+        }
+    }
+}
+
+machine exec_key_lt(
+    a: ProviderExecutionKey,
+    b: ProviderExecutionKey
+) -> bool {
+    match a.requirement_id != b.requirement_id {
+        true -> a.requirement_id < b.requirement_id,
+        false ->
+            match a.plan_report_id != b.plan_report_id {
+                true -> a.plan_report_id < b.plan_report_id,
+                false -> a.execution_report_id < b.execution_report_id
+            }
+    }
+}
+
+machine exec_key_full_eq(
+    a: ProviderExecutionKey,
+    b: ProviderExecutionKey
+) -> bool {
+    a.requirement_id == b.requirement_id && a.plan_report_id == b.plan_report_id && a.execution_report_id == b.execution_report_id && a.execution_report_fingerprint == b.execution_report_fingerprint
+        && a.normalized_root_report_id == b.normalized_root_report_id && a.boundary_contract_fingerprint == b.boundary_contract_fingerprint
+}
+
+machine validate_executions_canonical_loop(
+    plans: @[SelectedPlanSummary],
+    reqs: @[u64],
+    executions: @[ProviderExecutionKey],
+    index: u64
+) -> bool
+    requires index <= executions.length
+    terminates by executions.length - index
+{
+    match index >= executions.length {
+        true -> true,
+        false -> {
+            let cur: ProviderExecutionKey = executions[index];
+            let order_ok: bool = match index == 0u64 {
+                true -> true,
+                false -> {
+                    let prev: ProviderExecutionKey = executions[index - 1u64];
+                    exec_key_lt(prev, cur) && prev.requirement_id != cur.requirement_id
+                }
+            };
+            match order_ok {
+                false -> false,
+                true -> {
+                    let p_idx: u64 = find_plan_by_report_loop(plans, cur.plan_report_id, 0u64);
+                    match p_idx < plans.length {
+                        false -> false,
+                        true -> {
+                            let p: SelectedPlanSummary = plans[p_idx];
+                            match p.req_start <= reqs.length && p.req_len <= reqs.length - p.req_start {
+                                false -> false,
+                                true ->
+                                    match req_slice_contains_loop(reqs, p.req_start, p.req_start + p.req_len, p.req_start, cur.requirement_id) {
+                                        false -> false,
+                                        true -> validate_executions_canonical_loop(plans, reqs, executions, index + 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine executions_match_required_loop(
+    executions: @[ProviderExecutionKey],
+    required: @[ProviderExecutionKey],
+    index: u64
+) -> bool
+    requires executions.length == required.length && index <= executions.length
+    terminates by executions.length - index
+{
+    match index >= executions.length {
+        true -> true,
+        false ->
+            match exec_key_full_eq(executions[index], required[index]) {
+                false -> false,
+                true -> executions_match_required_loop(executions, required, index + 1u64)
+            }
+    }
+}
+
+public machine validate_provider_execution_roster(
+    plans: @[SelectedPlanSummary],
+    reqs: @[u64],
+    executions: @[ProviderExecutionKey],
+    required: @[ProviderExecutionKey]
+) -> bool {
+    match validate_plans_canonical_loop(plans, reqs, 0u64, false, 0u64) {
+        false -> false,
+        true ->
+            match validate_executions_canonical_loop(plans, reqs, executions, 0u64) {
+                false -> false,
+                true ->
+                    match executions.length == required.length {
+                        false -> false,
+                        true -> executions_match_required_loop(executions, required, 0u64)
+                    }
+            }
+    }
+}
+
+machine d29_ref_occurs_before_loop(
+    refs: @[D29ReferenceRow],
+    limit: u64,
+    op_id: u64,
+    index: u64
+) -> bool
+    requires limit <= refs.length && index <= limit
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> false,
+        false ->
+            match refs[index].operation_id == op_id {
+                true -> true,
+                false -> d29_ref_occurs_before_loop(refs, limit, op_id, index + 1u64)
+            }
+    }
+}
+
+machine validate_d29_refs_loop(
+    expected_terminal: u64,
+    refs: @[D29ReferenceRow],
+    index: u64
+) -> bool
+    requires index <= refs.length
+    terminates by refs.length - index
+{
+    match index >= refs.length {
+        true -> true,
+        false -> {
+            let r: D29ReferenceRow = refs[index];
+            match r.terminal_id == expected_terminal && !d29_ref_occurs_before_loop(refs, index, r.operation_id, 0u64) {
+                false -> false,
+                true -> validate_d29_refs_loop(expected_terminal, refs, index + 1u64)
+            }
+        }
+    }
+}
+
+machine is_d29_op_loop(
+    refs: @[D29ReferenceRow],
+    op_id: u64,
+    index: u64
+) -> bool
+    requires index <= refs.length
+    terminates by refs.length - index
+{
+    match index >= refs.length {
+        true -> false,
+        false ->
+            match refs[index].operation_id == op_id {
+                true -> true,
+                false -> is_d29_op_loop(refs, op_id, index + 1u64)
+            }
+    }
+}
+
+machine op_dup_in_prefix_loop(
+    ops: @[EmittedOperationRow],
+    limit: u64,
+    machine_id: u64,
+    op_id: u64,
+    check_module_wide: bool,
+    index: u64
+) -> bool
+    requires limit <= ops.length && index <= limit
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> false,
+        false -> {
+            let prev: EmittedOperationRow = ops[index];
+            let dup: bool = prev.has_operation && prev.operation_id == op_id && (check_module_wide || prev.machine_id == machine_id);
+            match dup {
+                true -> true,
+                false -> op_dup_in_prefix_loop(ops, limit, machine_id, op_id, check_module_wide, index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_scope_ops_loop(
+    refs: @[D29ReferenceRow],
+    ops: @[EmittedOperationRow],
+    index: u64,
+    surviving: u64
+) -> ScopeValidationResult
+    requires index <= ops.length && surviving <= index
+    terminates by ops.length - index
+{
+    match index >= ops.length {
+        true -> ScopeValidationResult { ok: true, surviving_d29_count: surviving },
+        false -> {
+            let cur: EmittedOperationRow = ops[index];
+            match cur.has_operation {
+                false -> scan_scope_ops_loop(refs, ops, index + 1u64, surviving),
+                true -> {
+                    let is_d29: bool = is_d29_op_loop(refs, cur.operation_id, 0u64);
+                    let dup_machine: bool = op_dup_in_prefix_loop(ops, index, cur.machine_id, cur.operation_id, false, 0u64);
+                    let dup_d29: bool = is_d29 && op_dup_in_prefix_loop(ops, index, cur.machine_id, cur.operation_id, true, 0u64);
+                    match dup_machine || dup_d29 {
+                        true -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
+                        false -> {
+                            let next_surv: u64 = match is_d29 {
+                                true -> surviving + 1u64,
+                                false -> surviving
+                            };
+                            scan_scope_ops_loop(refs, ops, index + 1u64, next_surv)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_optimized_scope_survivors(
+    expected_terminal: u64,
+    plan_terminal: u64,
+    d29_refs: @[D29ReferenceRow],
+    emitted_ops: @[EmittedOperationRow]
+) -> ScopeValidationResult {
+    match plan_terminal == expected_terminal && validate_d29_refs_loop(expected_terminal, d29_refs, 0u64) {
+        false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
+        true -> scan_scope_ops_loop(d29_refs, emitted_ops, 0u64, 0u64)
+    }
+}
+
+machine u64_in_prefix_loop(
+    values: @[u64],
+    limit: u64,
+    needle: u64,
+    index: u64
+) -> bool
+    requires limit <= values.length && index <= limit
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> false,
+        false ->
+            match values[index] == needle {
+                true -> true,
+                false -> u64_in_prefix_loop(values, limit, needle, index + 1u64)
+            }
+    }
+}
+
+machine validate_originals_loop(
+    originals: @[u64],
+    object_privates: @[u64],
+    index: u64
+) -> bool
+    requires index <= originals.length
+    terminates by originals.length - index
+{
+    match index >= originals.length {
+        true -> true,
+        false -> {
+            let id: u64 = originals[index];
+            let dup: bool = u64_in_prefix_loop(originals, index, id, 0u64);
+            let present: bool = u64_in_prefix_loop(object_privates, object_privates.length, id, 0u64);
+            match !dup && present {
+                false -> false,
+                true -> validate_originals_loop(originals, object_privates, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_private_originals_roster(
+    originals: @[u64],
+    object_privates: @[u64]
+) -> bool {
+    validate_originals_loop(originals, object_privates, 0u64)
+}

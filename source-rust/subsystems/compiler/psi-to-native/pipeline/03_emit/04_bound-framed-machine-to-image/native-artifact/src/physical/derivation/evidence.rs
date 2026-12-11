@@ -260,12 +260,11 @@ fn derive_object_physical_evidence(
             }
         };
         let key = (foreign.machine, invocation_site);
-        match foreign_calls.binary_search_by_key(&key, |(existing, _)| *existing) {
-            Ok(_) => {
-                return Err("native physical evidence found duplicate normalized foreign calls");
-            }
-            Err(pos) => foreign_calls.insert(pos, (key, foreign)),
-        }
+        foreign_calls.push((key, foreign));
+    }
+    foreign_calls.sort_unstable_by_key(|(key, _)| *key);
+    if foreign_calls.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("native physical evidence found duplicate normalized foreign calls");
     }
     let mut foreign_occurrence_keys: Vec<_> = projection
         .boundary_occurrences()

@@ -1,0 +1,8 @@
+use provider_replay_and_scope_test.omg as prstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_provider_replay_and_scope" };
+    _ = builder.tests.group::<|prstest|::ProviderReplayAndScopeTests::run>();
+}

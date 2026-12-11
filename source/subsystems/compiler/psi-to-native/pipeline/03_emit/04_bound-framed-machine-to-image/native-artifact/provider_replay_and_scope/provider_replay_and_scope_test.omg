@@ -1,0 +1,140 @@
+use provider_replay_and_scope.omg as prs;
+
+public trait ProviderReplayAndScopeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_execution_roster_and_stack_contribution()
+    satisfies ProviderReplayAndScopeTests::run
+    crashes? Trap
+{
+    let reqs: [u64; 3] = [10u64, 20u64, 30u64];
+    let plans_ok: [|prs|::SelectedPlanSummary; 2] = [
+        |prs|::SelectedPlanSummary {
+            report_identity: 1u64,
+            plan_digest: 111u64,
+            req_start: 0u64,
+            req_len: 2u64
+        },
+        |prs|::SelectedPlanSummary {
+            report_identity: 2u64,
+            plan_digest: 222u64,
+            req_start: 2u64,
+            req_len: 1u64
+        }
+    ];
+    let plans_bad_order: [|prs|::SelectedPlanSummary; 2] = [
+        |prs|::SelectedPlanSummary {
+            report_identity: 2u64,
+            plan_digest: 222u64,
+            req_start: 2u64,
+            req_len: 1u64
+        },
+        |prs|::SelectedPlanSummary {
+            report_identity: 1u64,
+            plan_digest: 111u64,
+            req_start: 0u64,
+            req_len: 2u64
+        }
+    ];
+
+    assert_true(|prs|::validate_foreign_stack_contribution(10u64, 1u64, 10u64, 1u64, 111u64, @plans_ok[..]));
+    assert_true(!|prs|::validate_foreign_stack_contribution(10u64, 1u64, 10u64, 1u64, 999u64, @plans_ok[..]));
+    assert_true(!|prs|::validate_foreign_stack_contribution(10u64, 1u64, 20u64, 1u64, 111u64, @plans_ok[..]));
+
+    let execs: [|prs|::ProviderExecutionKey; 2] = [
+        |prs|::ProviderExecutionKey {
+            requirement_id: 10u64,
+            plan_report_id: 1u64,
+            execution_report_id: 100u64,
+            execution_report_fingerprint: 101u64,
+            normalized_root_report_id: 102u64,
+            boundary_contract_fingerprint: 103u64
+        },
+        |prs|::ProviderExecutionKey {
+            requirement_id: 30u64,
+            plan_report_id: 2u64,
+            execution_report_id: 200u64,
+            execution_report_fingerprint: 201u64,
+            normalized_root_report_id: 202u64,
+            boundary_contract_fingerprint: 203u64
+        }
+    ];
+    let execs_dup_req: [|prs|::ProviderExecutionKey; 2] = [
+        execs[0u64],
+        |prs|::ProviderExecutionKey {
+            requirement_id: 10u64,
+            plan_report_id: 1u64,
+            execution_report_id: 101u64,
+            execution_report_fingerprint: 101u64,
+            normalized_root_report_id: 102u64,
+            boundary_contract_fingerprint: 103u64
+        }
+    ];
+
+    assert_true(|prs|::validate_provider_execution_roster(@plans_ok[..], @reqs[..], @execs[..], @execs[..]));
+    assert_true(!|prs|::validate_provider_execution_roster(@plans_bad_order[..], @reqs[..], @execs[..], @execs[..]));
+    assert_true(!|prs|::validate_provider_execution_roster(@plans_ok[..], @reqs[..], @execs_dup_req[..], @execs_dup_req[..]));
+    assert_true(!|prs|::validate_provider_execution_roster(@plans_ok[..], @reqs[..], @execs[..], @execs[0u64..1u64]));
+}
+
+public machine test_optimized_scope_survivors_and_private_originals()
+    satisfies ProviderReplayAndScopeTests::run
+    crashes? Trap
+{
+    let refs: [|prs|::D29ReferenceRow; 2] = [
+        |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 10u64 },
+        |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 12u64 }
+    ];
+    let ops_ok: [|prs|::EmittedOperationRow; 3] = [
+        |prs|::EmittedOperationRow { machine_id: 1u64, has_operation: true, operation_id: 10u64 },
+        |prs|::EmittedOperationRow { machine_id: 1u64, has_operation: true, operation_id: 11u64 },
+        |prs|::EmittedOperationRow { machine_id: 2u64, has_operation: true, operation_id: 11u64 }
+    ];
+    let res_ok: |prs|::ScopeValidationResult = |prs|::validate_optimized_scope_survivors(1u64, 1u64, @refs[..], @ops_ok[..]);
+    assert_true(res_ok.ok && res_ok.surviving_d29_count == 1u64);
+
+    let res_detached_plan: |prs|::ScopeValidationResult = |prs|::validate_optimized_scope_survivors(1u64, 2u64, @refs[..], @ops_ok[..]);
+    assert_true(!res_detached_plan.ok);
+
+    let ops_dup_same_machine: [|prs|::EmittedOperationRow; 2] = [
+        |prs|::EmittedOperationRow { machine_id: 1u64, has_operation: true, operation_id: 11u64 },
+        |prs|::EmittedOperationRow { machine_id: 1u64, has_operation: true, operation_id: 11u64 }
+    ];
+    assert_true(!|prs|::validate_optimized_scope_survivors(1u64, 1u64, @refs[..], @ops_dup_same_machine[..]).ok);
+
+    let ops_dup_d29_cross_machine: [|prs|::EmittedOperationRow; 2] = [
+        |prs|::EmittedOperationRow { machine_id: 1u64, has_operation: true, operation_id: 10u64 },
+        |prs|::EmittedOperationRow { machine_id: 2u64, has_operation: true, operation_id: 10u64 }
+    ];
+    assert_true(!|prs|::validate_optimized_scope_survivors(1u64, 1u64, @refs[..], @ops_dup_d29_cross_machine[..]).ok);
+
+    let refs_dup: [|prs|::D29ReferenceRow; 2] = [
+        |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 10u64 },
+        |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 10u64 }
+    ];
+    assert_true(!|prs|::validate_optimized_scope_survivors(1u64, 1u64, @refs_dup[..], @ops_ok[..]).ok);
+
+    let privates: [u64; 3] = [100u64, 200u64, 300u64];
+    let originals_ok: [u64; 2] = [100u64, 300u64];
+    let originals_dup: [u64; 2] = [100u64, 100u64];
+    let originals_absent: [u64; 2] = [100u64, 999u64];
+    assert_true(|prs|::validate_private_originals_roster(@originals_ok[..], @privates[..]));
+    assert_true(!|prs|::validate_private_originals_roster(@originals_dup[..], @privates[..]));
+    assert_true(!|prs|::validate_private_originals_roster(@originals_absent[..], @privates[..]));
+}
