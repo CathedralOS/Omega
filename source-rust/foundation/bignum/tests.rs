@@ -619,3 +619,85 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
         assert!(r < divisor);
     }
 }
+
+#[test]
+fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
+    // Huge-exponent zeros must short-circuit without constructing pow10(1_000_000).
+    let pos_zero = BigRational::from_decimal_str("0.000e-1000000").unwrap();
+    assert!(pos_zero.is_zero() && !pos_zero.is_negative());
+    let neg_zero = BigRational::from_decimal_str("-0.000e+1000000").unwrap();
+    assert!(neg_zero.is_zero() && neg_zero.is_negative());
+
+    // Trailing fractional and whole zeros cancel with fractional places before pow10/gcd.
+    assert_eq!(
+        BigRational::from_decimal_str("12.500000e-1").unwrap(),
+        BigRational::new(BigInt::from_i64(5), BigInt::from_i64(4)).unwrap()
+    );
+    assert_eq!(
+        BigRational::from_decimal_str("12000e-5").unwrap(),
+        BigRational::new(BigInt::from_i64(3), BigInt::from_i64(25)).unwrap()
+    );
+    assert_eq!(
+        BigRational::from_decimal_str("12.500e+1").unwrap(),
+        BigRational::from_integer(BigInt::from_i64(125))
+    );
+
+    // Unit-denominator add/sub fast paths.
+    let int_val = BigRational::from_integer(BigInt::from_i64(-3));
+    let frac = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(7)).unwrap();
+    assert_eq!(
+        int_val.add(&frac),
+        BigRational::new(BigInt::from_i64(-16), BigInt::from_i64(7)).unwrap()
+    );
+    assert_eq!(
+        frac.add(&int_val),
+        BigRational::new(BigInt::from_i64(-16), BigInt::from_i64(7)).unwrap()
+    );
+    assert_eq!(
+        int_val.sub(&frac),
+        BigRational::new(BigInt::from_i64(-26), BigInt::from_i64(7)).unwrap()
+    );
+    assert_eq!(
+        frac.sub(&int_val),
+        BigRational::new(BigInt::from_i64(26), BigInt::from_i64(7)).unwrap()
+    );
+
+    // Cross-cancelled mul & div keep exact reduced form and signed zeros.
+    let a = BigRational::new(BigInt::from_i64(-14), BigInt::from_i64(15)).unwrap();
+    let b = BigRational::new(BigInt::from_i64(25), BigInt::from_i64(21)).unwrap();
+    assert_eq!(
+        a.mul(&b),
+        BigRational::new(BigInt::from_i64(-10), BigInt::from_i64(9)).unwrap()
+    );
+    assert_eq!(
+        a.div(&b).unwrap(),
+        BigRational::new(BigInt::from_i64(-98), BigInt::from_i64(125)).unwrap()
+    );
+    let neg_div_zero = BigRational::from_decimal_str("-0.0")
+        .unwrap()
+        .div(&a)
+        .unwrap();
+    assert!(neg_div_zero.is_zero() && !neg_div_zero.is_negative());
+
+    // BigInt div_rem zero / +-1 and single-limb non-negative bitwise fast paths.
+    let big = BigInt::from_i64(-42);
+    assert_eq!(
+        BigInt::zero().div_rem(&big),
+        Some((BigInt::zero(), BigInt::zero()))
+    );
+    assert_eq!(
+        big.div_rem(&BigInt::from_i64(1)),
+        Some((big.clone(), BigInt::zero()))
+    );
+    assert_eq!(
+        big.div_rem(&BigInt::from_i64(-1)),
+        Some((BigInt::from_i64(42), BigInt::zero()))
+    );
+    assert_eq!(
+        BigInt::from_u64(0b1100).bitwise(
+            &BigInt::from_u64(0b1010),
+            crate::IntegerBitwiseOperation::Xor
+        ),
+        BigInt::from_u64(0b0110)
+    );
+}

@@ -317,6 +317,21 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     require_true(|bn|::br_eq(|bn|::br_add(q1, |bn|::br_zero()), q1));
     let nz_prod: |bn|::BigRational = |bn|::br_mul(|bn|::br_signed_zero(true), q1);
     require_true(|bn|::br_is_zero(nz_prod) && |bn|::br_is_neg(nz_prod));
+
+    // Unit-denominator add/sub and cross-cancelled mul/div fast paths.
+    let int_neg3: |bn|::BigRational = |bn|::br_from_i64(-3);
+    let frac_5_7: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(7));
+    require_true(|bn|::br_eq(|bn|::br_add(int_neg3, frac_5_7), |bn|::br_new(|bn|::bi_from_i64(-16), |bn|::bi_from_i64(7))));
+    require_true(|bn|::br_eq(|bn|::br_add(frac_5_7, int_neg3), |bn|::br_new(|bn|::bi_from_i64(-16), |bn|::bi_from_i64(7))));
+    require_true(|bn|::br_eq(|bn|::br_sub(int_neg3, frac_5_7), |bn|::br_new(|bn|::bi_from_i64(-26), |bn|::bi_from_i64(7))));
+    let r_a: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(-14), |bn|::bi_from_i64(15));
+    let r_b: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(25), |bn|::bi_from_i64(21));
+    require_true(|bn|::br_eq(|bn|::br_mul(r_a, r_b), |bn|::br_new(|bn|::bi_from_i64(-10), |bn|::bi_from_i64(9))));
+    require_true(|bn|::br_eq(|bn|::br_div(r_a, r_b), |bn|::br_new(|bn|::bi_from_i64(-98), |bn|::bi_from_i64(125))));
+    let dec_trail: [u8; 10] = [49u8, 50u8, 46u8, 53u8, 48u8, 48u8, 48u8, 101u8, 45u8, 49u8]; // "12.5000e-1"
+    require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_trail[..]), |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(4))));
+    let dec_whole_z: [u8; 8] = [49u8, 50u8, 48u8, 48u8, 48u8, 101u8, 45u8, 53u8]; // "12000e-5"
+    require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_whole_z[..]), |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(25))));
 }
 
 machine test_shifted_magnitude_comparison(

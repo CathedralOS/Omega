@@ -1873,13 +1873,41 @@ public machine br_add(
                         _ ->
                             match bi_eq(a.den, b.den) {
                                 true -> br_new(bi_add(a.num, b.num), a.den),
-                                _ -> {
-                                    let n1: BigInt = bi_mul(a.num, b.den);
-                                    let n2: BigInt = bi_mul(b.num, a.den);
-                                    let num: BigInt = bi_add(n1, n2);
-                                    let den: BigInt = bi_mul(a.den, b.den);
-                                    br_new(num, den)
-                                }
+                                _ ->
+                                    match bi_is_one(a.den) {
+                                        true -> {
+                                            let num: BigInt = bi_add(bi_mul(a.num, b.den), b.num);
+                                            match num.overflow != 0 {
+                                                true -> br_invalid(),
+                                                _ ->
+                                                    match num.len == 0 {
+                                                        true -> br_zero(),
+                                                        _ -> BigRational { num: num, den: b.den, neg_zero: 0, valid: 1, _pad: 0 }
+                                                    }
+                                            }
+                                        },
+                                        _ ->
+                                            match bi_is_one(b.den) {
+                                                true -> {
+                                                    let num: BigInt = bi_add(a.num, bi_mul(b.num, a.den));
+                                                    match num.overflow != 0 {
+                                                        true -> br_invalid(),
+                                                        _ ->
+                                                            match num.len == 0 {
+                                                                true -> br_zero(),
+                                                                _ -> BigRational { num: num, den: a.den, neg_zero: 0, valid: 1, _pad: 0 }
+                                                            }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let n1: BigInt = bi_mul(a.num, b.den);
+                                                    let n2: BigInt = bi_mul(b.num, a.den);
+                                                    let num: BigInt = bi_add(n1, n2);
+                                                    let den: BigInt = bi_mul(a.den, b.den);
+                                                    br_new(num, den)
+                                                }
+                                            }
+                                    }
                             }
                     }
             }
@@ -1903,14 +1931,48 @@ public machine br_mul(
             let neg_sign: bool = br_is_neg(a) != br_is_neg(b);
             match a.num.len == 0 || b.num.len == 0 {
                 true -> br_signed_zero(neg_sign),
-                _ -> {
-                    let num: BigInt = bi_mul(a.num, b.num);
-                    let den: BigInt = bi_mul(a.den, b.den);
-                    match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
-                        true -> br_signed_zero(neg_sign),
-                        _ -> br_new(num, den)
+                _ ->
+                    match bi_is_one(a.den) && bi_is_one(b.den) {
+                        true -> {
+                            let num: BigInt = bi_mul(a.num, b.num);
+                            match num.overflow != 0 {
+                                true -> br_invalid(),
+                                _ -> BigRational { num: num, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
+                            }
+                        },
+                        _ -> {
+                            let g1: BigInt = match bi_is_one(b.den) {
+                                true -> bi_one(),
+                                _ -> bi_gcd(a.num, b.den)
+                            };
+                            let g2: BigInt = match bi_is_one(a.den) {
+                                true -> bi_one(),
+                                _ -> bi_gcd(b.num, a.den)
+                            };
+                            let a_num_r: BigInt = match bi_is_one(g1) {
+                                true -> a.num,
+                                _ -> bi_div_rem(a.num, g1).q
+                            };
+                            let b_den_r: BigInt = match bi_is_one(g1) {
+                                true -> b.den,
+                                _ -> bi_div_rem(b.den, g1).q
+                            };
+                            let b_num_r: BigInt = match bi_is_one(g2) {
+                                true -> b.num,
+                                _ -> bi_div_rem(b.num, g2).q
+                            };
+                            let a_den_r: BigInt = match bi_is_one(g2) {
+                                true -> a.den,
+                                _ -> bi_div_rem(a.den, g2).q
+                            };
+                            let num: BigInt = bi_mul(a_num_r, b_num_r);
+                            let den: BigInt = bi_mul(a_den_r, b_den_r);
+                            match num.overflow != 0 || den.overflow != 0 || g1.overflow != 0 || g2.overflow != 0 {
+                                true -> br_invalid(),
+                                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                            }
+                        }
                     }
-                }
             }
         }
     }
@@ -1924,11 +1986,43 @@ public machine br_div(
         true -> br_invalid(),
         _ -> {
             let neg_sign: bool = br_is_neg(a) != br_is_neg(b);
-            let num: BigInt = bi_mul(a.num, b.den);
-            let den: BigInt = bi_mul(a.den, b.num);
-            match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
+            match a.num.len == 0 {
                 true -> br_signed_zero(neg_sign),
-                _ -> br_new(num, den)
+                _ -> {
+                    let g1: BigInt = bi_gcd(a.num, b.num);
+                    let g2: BigInt = match bi_is_one(a.den) || bi_is_one(b.den) {
+                        true -> bi_one(),
+                        _ -> bi_gcd(a.den, b.den)
+                    };
+                    let a_num_r: BigInt = match bi_is_one(g1) {
+                        true -> bi_abs(a.num),
+                        _ -> bi_div_rem(bi_abs(a.num), g1).q
+                    };
+                    let b_num_r: BigInt = match bi_is_one(g1) {
+                        true -> bi_abs(b.num),
+                        _ -> bi_div_rem(bi_abs(b.num), g1).q
+                    };
+                    let a_den_r: BigInt = match bi_is_one(g2) {
+                        true -> a.den,
+                        _ -> bi_div_rem(a.den, g2).q
+                    };
+                    let b_den_r: BigInt = match bi_is_one(g2) {
+                        true -> b.den,
+                        _ -> bi_div_rem(b.den, g2).q
+                    };
+                    let raw_num: BigInt = bi_mul(a_num_r, b_den_r);
+                    let den: BigInt = bi_mul(a_den_r, b_num_r);
+                    match raw_num.overflow != 0 || den.overflow != 0 || g1.overflow != 0 || g2.overflow != 0 {
+                        true -> br_invalid(),
+                        _ -> {
+                            let num: BigInt = match neg_sign {
+                                true -> bi_negate(raw_num),
+                                _ -> raw_num
+                            };
+                            BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                        }
+                    }
+                }
             }
         }
     }
