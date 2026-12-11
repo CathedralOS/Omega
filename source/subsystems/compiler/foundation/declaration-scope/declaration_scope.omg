@@ -549,3 +549,208 @@ public machine format_package_label(
             }
     }
 }
+
+public const NAME_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const NAME_TABLE_BYTE_CAP: u64 = 1024u64;
+
+public data PackageNameEntry [copy] {
+    id: |prov|::PackageKeyIdentity;
+    name_offset: u64;
+    name_len: u64;
+}
+
+public data PackageNameTable {
+    active: bool;
+    count: u64;
+    byte_len: u64;
+    entries: [PackageNameEntry; 64];
+    bytes: [u8; 1024];
+}
+
+public machine name_table_clear(
+    table: @mutable PackageNameTable
+) {
+    table.active = false;
+    table.count = 0u64;
+    table.byte_len = 0u64;
+}
+
+public machine name_table_activate(
+    table: @mutable PackageNameTable
+) {
+    table.active = true;
+    table.count = 0u64;
+    table.byte_len = 0u64;
+}
+
+public machine name_table_find(
+    table: @PackageNameTable,
+    key: |prov|::PackageKeyIdentity
+) -> u64 {
+    let n: u64 = match table.count <= NAME_TABLE_MAX_ENTRIES {
+        true -> table.count,
+        _ -> NAME_TABLE_MAX_ENTRIES
+    };
+    bsearch(table, key, 0u64, n)
+
+    machine bsearch(
+        table: @PackageNameTable,
+        key: |prov|::PackageKeyIdentity,
+        low_index: u64,
+        high_index: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= 64u64
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            true -> {
+                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+                let ord: i8 = |prov|::package_key_cmp(table.entries[middle_index].id, key);
+                match ord == 0i8 {
+                    true -> middle_index,
+                    _ ->
+                        match ord < 0i8 {
+                            true -> {
+                                let next_low_index: u64 = middle_index + 1u64;
+                                match next_low_index <= high_index && high_index - next_low_index < high_index - low_index {
+                                    true -> bsearch(table, key, next_low_index, high_index),
+                                    _ -> NAME_TABLE_MAX_ENTRIES
+                                }
+                            },
+                            _ ->
+                                match middle_index - low_index < high_index - low_index {
+                                    true -> bsearch(table, key, low_index, middle_index),
+                                    _ -> NAME_TABLE_MAX_ENTRIES
+                                }
+                        }
+                }
+            },
+            _ -> NAME_TABLE_MAX_ENTRIES
+        }
+    }
+}
+
+public machine name_table_insert(
+    table: @mutable PackageNameTable,
+    key: |prov|::PackageKeyIdentity,
+    name: @[u8]
+) -> bool {
+    let byte_len: u64 = table.byte_len;
+    match byte_len <= NAME_TABLE_BYTE_CAP && name.length <= NAME_TABLE_BYTE_CAP - byte_len {
+        false -> false,
+        _ -> {
+            let existing: u64 = name_table_find(table, key);
+            match existing < NAME_TABLE_MAX_ENTRIES {
+                true -> {
+                    copy_name_bytes(table, byte_len, name, 0u64);
+                    table.entries[existing].name_offset = byte_len;
+                    table.entries[existing].name_len = name.length;
+                    table.byte_len = byte_len + name.length;
+                    true
+                },
+                _ ->
+                    match table.count >= NAME_TABLE_MAX_ENTRIES {
+                        true -> false,
+                        _ -> {
+                            let n: u64 = table.count;
+                            let ins: u64 = find_insert_pos(table, key, 0u64, n);
+                            shift_right(table, n, ins);
+                            copy_name_bytes(table, byte_len, name, 0u64);
+                            table.entries[ins] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                            table.count = n + 1u64;
+                            table.byte_len = byte_len + name.length;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+
+    machine copy_name_bytes(
+        table: @mutable PackageNameTable,
+        base: u64,
+        src: @[u8],
+        byte_index: u64
+    )
+        requires base <= 1024u64 && src.length <= 1024u64 - base && byte_index <= src.length
+        terminates by src.length - byte_index
+    {
+        transition byte_index < src.length {
+            true -> {
+                table.bytes[base + byte_index] = src[byte_index];
+                copy_name_bytes(table, base, src, byte_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine find_insert_pos(
+        table: @PackageNameTable,
+        key: |prov|::PackageKeyIdentity,
+        entry_index: u64,
+        n: u64
+    ) -> u64
+        requires entry_index <= n && n < 64u64
+        ensures result <= n
+        terminates by n - entry_index
+    {
+        transition entry_index < n {
+            true ->
+                match |prov|::package_key_cmp(table.entries[entry_index].id, key) < 0i8 {
+                    true -> find_insert_pos(table, key, entry_index + 1u64, n),
+                    _ -> entry_index
+                },
+            _ -> n
+        }
+    }
+
+    machine shift_right(
+        table: @mutable PackageNameTable,
+        slot_index: u64,
+        stop: u64
+    )
+        requires stop <= slot_index && slot_index < 64u64
+        terminates by slot_index - stop
+    {
+        transition slot_index > stop {
+            true -> {
+                table.entries[slot_index] = table.entries[slot_index - 1u64];
+                shift_right(table, slot_index - 1u64, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine format_package_label_from_table(
+    table: @PackageNameTable,
+    identity: |prov|::PackageKeyIdentity,
+    out: @mutable [u8]
+) -> PackageLabelResult {
+    let empty_name: [u8; 0] = [];
+    match !table.active {
+        true -> format_package_label(identity, false, false, @empty_name[..], out),
+        _ -> {
+            let idx: u64 = name_table_find(table, identity);
+            match idx < NAME_TABLE_MAX_ENTRIES {
+                true -> {
+                    let start: u64 = table.entries[idx].name_offset;
+                    let len: u64 = table.entries[idx].name_len;
+                    match start <= NAME_TABLE_BYTE_CAP && len <= NAME_TABLE_BYTE_CAP {
+                        true -> {
+                            let end: u64 = start + len;
+                            match end <= NAME_TABLE_BYTE_CAP {
+                                true -> format_package_label(identity, true, true, @table.bytes[start..end], out),
+                                _ -> format_package_label(identity, true, false, @empty_name[..], out)
+                            }
+                        },
+                        _ -> format_package_label(identity, true, false, @empty_name[..], out)
+                    }
+                },
+                _ -> format_package_label(identity, true, false, @empty_name[..], out)
+            }
+        }
+    }
+}

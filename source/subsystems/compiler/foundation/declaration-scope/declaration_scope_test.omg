@@ -10,6 +10,7 @@ public data ScopeTestBufs {
     scope_c: |ds|::PackageDeclarationScope;
     scope_d: |ds|::PackageDeclarationScope;
     scope_e: |ds|::PackageDeclarationScope;
+    name_table: |ds|::PackageNameTable;
     label_buf: [u8; 128];
 }
 
@@ -224,4 +225,56 @@ public machine test_closed_contract_custody_and_labels(
     let exp_hex: [u8; 4] = "abab";
     require_true(lr3.ok && lr3.written == 64u64);
     require_true(bytes_eq(@bufs.label_buf[..4u64], @exp_hex[..]));
+}
+
+public machine test_package_name_table_sorting_dedup_and_formatting(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+{
+    let p1: |prov|::PackageKeyIdentity = fill_pkg(1u8);
+    let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
+    let p3: |prov|::PackageKeyIdentity = fill_pkg(3u8);
+    let missing: |prov|::PackageKeyIdentity = fill_pkg(4u8);
+
+    // Inactive table formats as `package <hex64>`.
+    |ds|::name_table_clear(@mutable bufs.name_table);
+    let r_inactive: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p1, @mutable bufs.label_buf[..]);
+    let exp_inactive: [u8; 10] = "package 01";
+    require_true(r_inactive.ok && r_inactive.written == 72u64);
+    require_true(bytes_eq(@bufs.label_buf[..10u64], @exp_inactive[..]));
+
+    // Active table sorts unsorted entries and keeps last write for duplicates.
+    |ds|::name_table_activate(@mutable bufs.name_table);
+    let n_gamma: [u8; 5] = "gamma";
+    let n_stale: [u8; 5] = "stale";
+    let n_beta: [u8; 4] = "beta";
+    let n_alpha: [u8; 5] = "alpha";
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p3, @n_gamma[..]));
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_stale[..]));
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p2, @n_beta[..]));
+    require_true(|ds|::name_table_insert(@mutable bufs.name_table, p1, @n_alpha[..]));
+    require_true(bufs.name_table.count == 3u64);
+
+    let r1: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p1, @mutable bufs.label_buf[..]);
+    let exp_p1: [u8; 11] = "`alpha` (01";
+    require_true(r1.ok && r1.written == 74u64);
+    require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_p1[..]));
+
+    let r2: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p2, @mutable bufs.label_buf[..]);
+    let exp_p2: [u8; 10] = "`beta` (02";
+    require_true(r2.ok && r2.written == 73u64);
+    require_true(bytes_eq(@bufs.label_buf[..10u64], @exp_p2[..]));
+
+    let r3: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, p3, @mutable bufs.label_buf[..]);
+    let exp_p3: [u8; 11] = "`gamma` (03";
+    require_true(r3.ok && r3.written == 74u64);
+    require_true(bytes_eq(@bufs.label_buf[..11u64], @exp_p3[..]));
+
+    // Unindexed entry in active table formats as bare `<hex64>`.
+    let r_miss: |ds|::PackageLabelResult = |ds|::format_package_label_from_table(@bufs.name_table, missing, @mutable bufs.label_buf[..]);
+    let exp_miss: [u8; 4] = "0404";
+    require_true(r_miss.ok && r_miss.written == 64u64);
+    require_true(bytes_eq(@bufs.label_buf[..4u64], @exp_miss[..]));
 }

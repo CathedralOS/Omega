@@ -5,7 +5,6 @@ mod custody;
 pub use custody::require_declaration_selection;
 
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::BTreeMap;
 
 pub trait DeclarationSelectionAuthority: Send + Sync {
     fn allows_declaration_selection(
@@ -68,8 +67,27 @@ impl PackageDeclarationScope {
         }
     }
 
-    pub fn with_package_names(mut self, names: BTreeMap<PackageKeyIdentity, String>) -> Self {
-        self.names = Some(names.into_iter().collect());
+    pub fn with_package_names(
+        mut self,
+        names: impl IntoIterator<Item = (PackageKeyIdentity, String)>,
+    ) -> Self {
+        let mut flat: Vec<(PackageKeyIdentity, String)> = names.into_iter().collect();
+        if !flat.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            flat.sort_by_key(|entry| entry.0);
+            let mut write_index = 0usize;
+            for read_index in 0..flat.len() {
+                if write_index > 0 && flat[write_index - 1].0 == flat[read_index].0 {
+                    flat[write_index - 1].1 = std::mem::take(&mut flat[read_index].1);
+                } else {
+                    if write_index != read_index {
+                        flat.swap(write_index, read_index);
+                    }
+                    write_index += 1;
+                }
+            }
+            flat.truncate(write_index);
+        }
+        self.names = Some(flat);
         self
     }
 
@@ -264,13 +282,39 @@ mod tests {
             unnamed.package_label(indexed_package),
             format!("package {indexed_digest}")
         );
-        let mut names = BTreeMap::new();
-        names.insert(indexed_package, "alpha".to_owned());
-        let named = unnamed.with_package_names(names);
+        let named = unnamed.with_package_names([(indexed_package, "alpha".to_owned())]);
         assert_eq!(
             named.package_label(indexed_package),
             format!("`alpha` ({indexed_digest})")
         );
         assert_eq!(named.package_label(unindexed_package), unindexed_digest);
+    }
+
+    #[test]
+    fn with_package_names_sorts_unsorted_entries_and_keeps_last_duplicate() {
+        let p1 = PackageKeyIdentity::from_digest([0x01; 32]).unwrap();
+        let p2 = PackageKeyIdentity::from_digest([0x02; 32]).unwrap();
+        let p3 = PackageKeyIdentity::from_digest([0x03; 32]).unwrap();
+        let missing = PackageKeyIdentity::from_digest([0x04; 32]).unwrap();
+        let scope = PackageDeclarationScope::from_direct_dependencies(&[p1, p2, p3], [])
+            .with_package_names([
+                (p3, "gamma".to_owned()),
+                (p1, "stale".to_owned()),
+                (p2, "beta".to_owned()),
+                (p1, "alpha".to_owned()),
+            ]);
+        assert_eq!(
+            scope.package_label(p1),
+            format!("`alpha` ({})", "01".repeat(32))
+        );
+        assert_eq!(
+            scope.package_label(p2),
+            format!("`beta` ({})", "02".repeat(32))
+        );
+        assert_eq!(
+            scope.package_label(p3),
+            format!("`gamma` ({})", "03".repeat(32))
+        );
+        assert_eq!(scope.package_label(missing), "04".repeat(32));
     }
 }
