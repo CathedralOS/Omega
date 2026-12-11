@@ -289,8 +289,9 @@ The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,
 remaps the entry ordinal, and keeps all 12 packages, 17 edges, 13 Build
 sources and requester-local Build selections. The Build observations use the complete
-Git checkout and the complete frozen deployment, respectively. The projected packet describes their
-**output** and supplies a source-capacity comparison only.
+Git checkout and the complete frozen deployment, respectively. The projected
+packet describes their **output**. The compiled comparison below uses that
+output as the separate approved input to a constructor.
 
 The bundled system Build explains one concrete difference between the two
 customers. Its 125,567 bytes are identical at `a675929dc4bc` and
@@ -667,6 +668,43 @@ byte at indices 0, 8,388,607, and 8,388,608, returning 7, 42, and 19. Applicatio
 support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
+
+### Publish a constructor for the selected hosted Product
+
+The ordinary planner first runs on both source trees. After their source and
+Build handoffs agree, `--prepare-selected-constructor` embeds the selected
+packet and the verified package roots in the Epsilon constructor from the
+specified compiler commit. It writes the source digest to `result.json`
+and packs the canonical Delta support for the next stage. Keep the independently
+supplied `selected-product.bin` for invocation.
+
+```sh
+tools=tests/bootstrap/independent
+compiler_revision=$(git rev-parse 2e8eef12c1b1)
+python3 "$tools/replay_hosted_build.py" "$revision" "$work/selected" \
+  --plan-runner "$plan_runner" --omega omega --prepare-selected-constructor "$compiler_revision"
+python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/source-compiler" \
+  --source "$work/selected/selected-constructor.epsilon"
+python3 "$tools/whole_request.py" "$work/selected" --frame-result "$work/source-compiler/module.out"
+python3 "$tools/delta_literal_compiler.py" "$work/compiled" "$work/packed-selection" \
+  --request "$work/selected/omega.dcreq"
+python3 "$tools/linux_image_compiler.py" "$work/compiled" "$work/image"
+ln -s gamma-image-compiler "$work/image/gamma-compiler"
+python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/selected-native" \
+  --application "$work/packed-selection/product.gamma"
+"$work/selected-native/deployed" < "$work/selected/selected-product.bin" > "$work/selected.out"
+```
+
+For the 425 Product files selected at `f1d28572a87d`, the constructor at
+`2e8eef12c1b1` occupied 21,203,904 source bytes. The seed-derived Epsilon
+compiler published a 57,990,575-byte module. The aligned literal lowerer
+published 116,538,774 bytes of Gamma against its 128 MiB limit. Selecting
+the 64 MiB invocation budget added one byte of Gamma source. The Linux image
+publisher emitted a 174,269,288-byte x86-64 constructor with SHA-256
+`2bf51ada007d9684c8467d840e5fa61d974ac82575fa8d0e24f35e968137078d`.
+This measures publication of the constructor. Its execution supplies the
+separate guest observation in `selected.out`. Replaying all supplier Builds
+requires the complete pre-Build deployment described above.
 
 ### Packed Delta literals on the compiled construction route
 
