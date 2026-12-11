@@ -5984,8 +5984,10 @@ public machine lower_field_assign(
             },
             is_sl_idx && fp.next_tok < 4092 -> do_sl_fld_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, is_deref, fp, n_pos, base, ir),
             is_dyn_arr && fp.next_tok < 4092 -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
-            is_mut == 1 && is_bits && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
-                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, fp.type_id, is_deref, n_pos, base, ir),
+            is_mut == 1 && is_bits && plan_id > 0 && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
+                let field_ty: u16 = packed_field_type(src, prog, fp);
+                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, field_ty, is_deref, n_pos, base, ir)
+            },
             is_mut == 1 && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
                 do_rhs(
                     src,
@@ -6063,6 +6065,33 @@ public machine lower_field_assign(
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
     }
+    machine packed_field_type(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        fp: |lcor|::FieldPathResult
+    ) -> u16
+        terminates?
+    {
+        transition fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
+            true -> {
+                let member: |ptab|::Member = prog.members[fp.member_slot];
+                let file: u64 = prog.decls[fp.owner_did].file_id;
+                let carrier: u16 = |fir|::strip_domains(prog, fp.type_id);
+                let known: u64 = |fir|::type_domain_mask(prog, fp.type_id);
+                let declared: u64 = |lcor|::field_domain_mask(src, prog, member, file, carrier);
+                let mask: u64 = known | declared;
+                transition mask != known {
+                    true -> {
+                        let cleanup: u64 = |fir|::resolve_mask_cleanup(prog, carrier, mask);
+                        |fir|::intern_qual_type(prog, carrier, mask, cleanup)
+                    },
+                    _ -> fp.type_id
+                }
+            },
+            _ -> fp.type_id
+        }
+    }
+
     machine do_bits_field_rhs(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -6084,7 +6113,7 @@ public machine lower_field_assign(
         terminates?
     {
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, f_ty, ir);
-        let dom_ok: bool = rhs.val_id > 0 && |fir|::type_domain_mask(prog, rhs.type_id) == |fir|::type_domain_mask(prog, f_ty);
+        let dom_ok: bool = rhs.val_id > 0 && rhs.type_id == f_ty;
         let edid: u64 = |lcor|::resolve_ls_or_data_did(prog, rec_ty);
         let wr_ok: bool = dom_ok && rhs.next_tok < 4095 && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |lcor|::emit_ls_bits_write_val(
             prog,
