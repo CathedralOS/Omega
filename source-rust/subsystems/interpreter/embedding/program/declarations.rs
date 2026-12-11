@@ -108,26 +108,91 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
         self.get(identity).ok_or(malformed())
     }
 
-    pub(crate) fn values(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &'storage Declaration>
-    + ExactSizeIterator
-    + Clone
-    + use<'storage, Declaration> {
-        let replacements = self.replacements;
-        self.declarations.iter().map(move |row| {
-            if replacements.is_empty() {
-                return row;
-            }
-            replacements
-                .binary_search_by(|replacement| replacement.identity().cmp(row.identity()))
-                .ok()
-                .map_or(row, |position| &replacements[position])
-        })
+    pub(crate) fn values(&self) -> ProgramDeclarationValues<'storage, Declaration> {
+        ProgramDeclarationValues {
+            declarations: self.declarations,
+            replacements: self.replacements,
+        }
     }
 
     pub(crate) fn contains_key(&self, identity: &Declaration::Identity) -> bool {
         self.get(identity).is_some()
+    }
+}
+
+pub(crate) struct ProgramDeclarationValues<'storage, Declaration> {
+    declarations: &'storage [Declaration],
+    replacements: &'storage [Declaration],
+}
+
+impl<Declaration> Clone for ProgramDeclarationValues<'_, Declaration> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Declaration> Copy for ProgramDeclarationValues<'_, Declaration> {}
+
+impl<'storage, Declaration: ProgramDeclaration> Iterator
+    for ProgramDeclarationValues<'storage, Declaration>
+{
+    type Item = &'storage Declaration;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (row, rest) = self.declarations.split_first()?;
+        self.declarations = rest;
+        if self.replacements.is_empty() {
+            return Some(row);
+        }
+        let target = row.identity();
+        while let Some((replacement, remaining)) = self.replacements.split_first() {
+            match replacement.identity().cmp(target) {
+                std::cmp::Ordering::Less => self.replacements = remaining,
+                std::cmp::Ordering::Equal => {
+                    self.replacements = remaining;
+                    return Some(replacement);
+                }
+                std::cmp::Ordering::Greater => break,
+            }
+        }
+        Some(row)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.declarations.len();
+        (remaining, Some(remaining))
+    }
+}
+
+impl<'storage, Declaration: ProgramDeclaration> DoubleEndedIterator
+    for ProgramDeclarationValues<'storage, Declaration>
+{
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (row, rest) = self.declarations.split_last()?;
+        self.declarations = rest;
+        if self.replacements.is_empty() {
+            return Some(row);
+        }
+        let target = row.identity();
+        while let Some((replacement, remaining)) = self.replacements.split_last() {
+            match replacement.identity().cmp(target) {
+                std::cmp::Ordering::Greater => self.replacements = remaining,
+                std::cmp::Ordering::Equal => {
+                    self.replacements = remaining;
+                    return Some(replacement);
+                }
+                std::cmp::Ordering::Less => break,
+            }
+        }
+        Some(row)
+    }
+}
+
+impl<Declaration: ProgramDeclaration> ExactSizeIterator
+    for ProgramDeclarationValues<'_, Declaration>
+{
+    fn len(&self) -> usize {
+        self.declarations.len()
     }
 }
 
@@ -325,5 +390,46 @@ mod tests {
             plain.scalar_array_leaf_shape(StructuralTypeId::new(4).unwrap()),
             Some((byte_scalar, 0))
         );
+    }
+
+    #[test]
+    fn lockstep_declaration_values_iterator_matches_lookup_both_ends() {
+        let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let base = vec![
+            make_type(2, StructuralTypeShape::Opaque),
+            make_type(4, StructuralTypeShape::Opaque),
+            make_type(6, StructuralTypeShape::Opaque),
+            make_type(8, StructuralTypeShape::Opaque),
+        ];
+        // Includes unmatched replacements before, between, and after base IDs.
+        let replacements = vec![
+            make_type(1, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(4, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(5, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(8, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(10, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+        ];
+        let overlaid = ProgramDeclarations::with_replacements(&base, &replacements);
+        let expected: Vec<_> = base
+            .iter()
+            .map(|row| overlaid.get(&row.id).unwrap())
+            .collect();
+
+        let forward: Vec<_> = overlaid.values().collect();
+        assert_eq!(forward, expected);
+
+        let mut backward: Vec<_> = overlaid.values().rev().collect();
+        backward.reverse();
+        assert_eq!(backward, expected);
+
+        let mut interleaved = overlaid.values();
+        assert_eq!(interleaved.len(), 4);
+        assert_eq!(interleaved.next(), Some(expected[0]));
+        assert_eq!(interleaved.next_back(), Some(expected[3]));
+        assert_eq!(interleaved.len(), 2);
+        assert_eq!(interleaved.next_back(), Some(expected[2]));
+        assert_eq!(interleaved.next(), Some(expected[1]));
+        assert_eq!(interleaved.next(), None);
+        assert_eq!(interleaved.next_back(), None);
     }
 }

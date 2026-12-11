@@ -235,7 +235,9 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
                 });
             }
         }
-        stores.sort_unstable_by_key(|store| (store.machine, store.operation));
+        if !stores.is_sorted_by_key(|store| (store.machine, store.operation)) {
+            stores.sort_unstable_by_key(|store| (store.machine, store.operation));
+        }
         stores
     }
 

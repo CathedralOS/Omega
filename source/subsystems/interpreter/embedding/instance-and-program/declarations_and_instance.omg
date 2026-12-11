@@ -590,3 +590,116 @@ public machine resolve_scalar_array_leaf_shape(
         }
     }
 }
+
+machine advance_replacement_cursor(
+    replacement_declarations: @[DeclarationEntry],
+    replacement_count: u64,
+    replacement_index: u64,
+    target_id: u64
+) -> u64
+    requires replacement_count <= replacement_declarations.length
+    requires replacement_index <= replacement_count
+    ensures result >= replacement_index
+    ensures result <= replacement_count
+    terminates by replacement_count - replacement_index
+{
+    match replacement_index >= replacement_count {
+        true -> replacement_index,
+        false -> {
+            let candidate: DeclarationEntry = replacement_declarations[replacement_index];
+            match candidate.declaration_id < target_id {
+                true -> advance_replacement_cursor(replacement_declarations, replacement_count, replacement_index + 1u64, target_id),
+                false -> replacement_index
+            }
+        }
+    }
+}
+
+machine collect_declaration_values_lockstep_step(
+    base_declarations: @[DeclarationEntry],
+    base_count: u64,
+    replacement_declarations: @[DeclarationEntry],
+    replacement_count: u64,
+    base_index: u64,
+    replacement_index: u64,
+    output_entries: @mutable [DeclarationEntry]
+) -> u64
+    requires base_count <= base_declarations.length
+    requires base_count <= output_entries.length
+    requires replacement_count <= replacement_declarations.length
+    requires base_index <= base_count
+    requires replacement_index <= replacement_count
+    terminates by base_count - base_index
+{
+    match base_index >= base_count {
+        true -> base_count,
+        false -> {
+            let base_entry: DeclarationEntry = base_declarations[base_index];
+            let aligned_replacement_index: u64 = advance_replacement_cursor(
+                replacement_declarations,
+                replacement_count,
+                replacement_index,
+                base_entry.declaration_id
+            );
+            match aligned_replacement_index < replacement_count {
+                true -> {
+                    let replacement_entry: DeclarationEntry = replacement_declarations[aligned_replacement_index];
+                    match replacement_entry.declaration_id == base_entry.declaration_id {
+                        true -> {
+                            output_entries[base_index] = replacement_entry;
+                            collect_declaration_values_lockstep_step(
+                                base_declarations,
+                                base_count,
+                                replacement_declarations,
+                                replacement_count,
+                                base_index + 1u64,
+                                aligned_replacement_index + 1u64,
+                                output_entries
+                            )
+                        },
+                        false -> {
+                            output_entries[base_index] = base_entry;
+                            collect_declaration_values_lockstep_step(
+                                base_declarations,
+                                base_count,
+                                replacement_declarations,
+                                replacement_count,
+                                base_index + 1u64,
+                                aligned_replacement_index,
+                                output_entries
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    output_entries[base_index] = base_entry;
+                    collect_declaration_values_lockstep_step(
+                        base_declarations,
+                        base_count,
+                        replacement_declarations,
+                        replacement_count,
+                        base_index + 1u64,
+                        aligned_replacement_index,
+                        output_entries
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ProgramDeclarations::values` O(N + R) lockstep overlay sweep over
+// sorted base and replacement declaration slices.
+public machine collect_declaration_values_lockstep(
+    base_declarations: @[DeclarationEntry],
+    base_count: u64,
+    replacement_declarations: @[DeclarationEntry],
+    replacement_count: u64,
+    output_entries: @mutable [DeclarationEntry]
+) -> u64
+    requires base_count <= base_declarations.length
+    requires base_count <= output_entries.length
+    requires replacement_count <= replacement_declarations.length
+{
+    collect_declaration_values_lockstep_step(base_declarations, base_count, replacement_declarations, replacement_count, 0u64, 0u64, output_entries)
+}

@@ -60,9 +60,9 @@ impl TerminalProcessExitAdmission {
         }
         let demand = execution
             .external_demands
-            .iter()
-            .find(|demand| demand.boundary == boundary)
-            .copied()
+            .binary_search_by_key(&boundary, |demand| demand.boundary)
+            .ok()
+            .map(|demand_index| execution.external_demands[demand_index])
             .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
         match demand.kind {
             semantic_vocabulary::ExternalCompletionKind::ProcessExit => {}
@@ -178,7 +178,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         &self,
         slot: BoundaryMachineId,
     ) -> Option<&terminal_psi::BoundaryMachineDeclaration> {
-        if self.closed || !self.required_imports.contains(&slot) {
+        if self.closed || self.required_imports.binary_search(&slot).is_err() {
             return None;
         }
         self.program.program.boundary_machines().get(&slot)
@@ -268,7 +268,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
         if self.closed
             || selected.receiver() != self.program.execution_identity()
-            || !self.required_imports.contains(&boundary)
+            || self.required_imports.binary_search(&boundary).is_err()
             || self.bindings.contains_key(&boundary)
             || self.components.contains_key(&boundary)
         {
@@ -324,9 +324,9 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .ok_or(TerminalBindingRejection::InstanceClosed)?;
         let demand = execution
             .external_demands
-            .iter()
-            .find(|demand| demand.boundary == boundary)
-            .copied()
+            .binary_search_by_key(&boundary, |demand| demand.boundary)
+            .ok()
+            .map(|demand_index| execution.external_demands[demand_index])
             .ok_or(TerminalBindingRejection::NotRequiredImport { boundary })?;
         if !admission.answers(
             self.program.terminal_psi(),
@@ -850,6 +850,10 @@ impl<T> BoundarySlots<T> {
     }
 
     pub(crate) fn insert(&mut self, key: BoundaryMachineId, value: T) -> Option<T> {
+        if self.0.last().is_none_or(|(last, _)| *last < key) {
+            self.0.push((key, value));
+            return None;
+        }
         match self.0.binary_search_by_key(&key, |(id, _)| *id) {
             Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
             Err(index) => {

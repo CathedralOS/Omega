@@ -107,7 +107,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     }
 
     pub fn import(&self, boundary: BoundaryMachineId) -> Option<&BoundaryMachineDeclaration> {
-        if !self.required_imports.contains(&boundary) {
+        if self.required_imports.binary_search(&boundary).is_err() {
             return None;
         }
         self.program.program.boundary_machines().get(&boundary)
@@ -152,7 +152,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     ) -> Result<(), String> {
         let boundary = binding.selected.receiving_boundary();
         if self.pending.is_some()
-            || !self.required_imports.contains(&boundary)
+            || self.required_imports.binary_search(&boundary).is_err()
             || self.bindings.contains_key(&boundary)
             || self.components.contains_key(&boundary)
             || binding.selected.receiver() != self.program.execution_identity()
