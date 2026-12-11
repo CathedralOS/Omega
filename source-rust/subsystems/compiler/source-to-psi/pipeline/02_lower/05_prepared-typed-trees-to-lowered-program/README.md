@@ -26,7 +26,7 @@ For a fixed array, lowering names the literal element paths that the machine or 
 
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
-For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement. For synchronization checking, product lowering carries the exact provider bodies shared by all settled target profiles. Other roster lowering carries the exact bodies known from fused Build selections.
+For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement. For synchronization checking, this stage also records the exact body when the fused Build selections agree on a provider.
 
 A named mathematical function can return a value of the carrier its author
 declared. Stage 05 adds its parameter types, result type and body to the

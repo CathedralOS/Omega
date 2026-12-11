@@ -21,7 +21,7 @@ checker follows the initial value and the callee’s retry condition. An entry
 requirement can prove that the wait returns. When a runtime callback can select
 several known handlers, the checker follows each handler on the caller’s actual
 storage and checks waits that follow its return.
-The checker also follows exact provider bodies on the caller’s storage. Product checking uses the bodies shared by all settled target profiles. Other roster checking uses the exact bodies known from fused Build selections.
+The checker also follows exact fused Build selections on the caller’s storage.
 Native admission checks synchronization against the installed provider bodies. A dispatcher can poll for a free
 worker and run a queued job on the branch that leaves the loop. The checker
 tests whether the poll can exit, then follows that branch to see which job

@@ -579,22 +579,15 @@ fn prepare_lower_and_check_with_mode(
             };
             predicted = false;
             match work {
-                LoweredWork::Settle {
-                    work: ProviderWork::Complete,
-                    synchronization_providers,
-                } => {
+                LoweredWork::Settle(ProviderWork::Complete) => {
                     // Provider resolution finished; free the unprepared clone before Stages 05-07.
                     unprepared = None;
                     break judge_lowered_source::SourcePublication::complete_lowering(
                         closure,
-                        synchronization_providers,
                         pass.timings,
                     );
                 }
-                LoweredWork::Settle {
-                    work: ProviderWork::JudgeProviders(supplies),
-                    ..
-                } => {
+                LoweredWork::Settle(ProviderWork::JudgeProviders(supplies)) => {
                     let mut roster = closure.into_roster();
                     roster.supplies.extend(supplies);
                     current.demanded = Some(Arc::new(demanded_for_roster(
@@ -606,10 +599,7 @@ fn prepare_lower_and_check_with_mode(
                     )?));
                     current.roster = roster;
                 }
-                LoweredWork::Settle {
-                    work: ProviderWork::PrepareLayouts(chosen),
-                    ..
-                } => {
+                LoweredWork::Settle(ProviderWork::PrepareLayouts(chosen)) => {
                     drop(closure);
                     layouts = chosen;
                     let typed = unprepared.clone().ok_or_else(|| {

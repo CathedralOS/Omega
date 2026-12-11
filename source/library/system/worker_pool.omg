@@ -1120,6 +1120,8 @@ public boundary trait FloatSliceShardTask {
 // to the coordinator. Each resident owns the shard immediately after its
 // worker index. Every resident acknowledges the epoch even for an empty shard.
 // Pass the actual resident count returned by start_float_slice_workers.
+// One coordinator owns a dispatch. A competing coordinator traps if the lock
+// remains busy after bounded polling.
 public machine dispatch_float_slice_shards(
     pool: @|pool_state|::WorkerPoolState,
     worker_count: u64,
@@ -1129,13 +1131,14 @@ public machine dispatch_float_slice_shards(
 )
     requires worker_count <= 64u64
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     transition worker_count < 2u64 || output.length == 0u64 {
         true -> dispatch_float_slice_shards_inline(weights, activations, output, 18446744073709551615u64),
-        false -> dispatch_resident_slices(pool, worker_count, weights, activations, output)
+        false -> blocks? dispatch_resident_slices(pool, worker_count, weights, activations, output)
     }
 }
 
@@ -1148,6 +1151,7 @@ machine dispatch_resident_slices(
 )
     requires worker_count <= 64u64, output.length > 0u64
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
@@ -1156,7 +1160,7 @@ machine dispatch_resident_slices(
     let output_length: u64 = output.length;
     let first_width: u64 = first_shard_width(output_length, shard_count);
     transition first_width > 0u64 && first_width <= output.length {
-        true -> publish_and_compute(pool, worker_count, shard_count, weights, activations, output, first_width),
+        true -> blocks? publish_and_compute(pool, worker_count, shard_count, weights, activations, output, first_width),
         false -> invalid_shard_geometry()
     }
 
@@ -1193,14 +1197,15 @@ machine publish_and_compute(
 )
     requires first_width > 0u64, first_width <= output.length
     reaches |core_wait|::WaitWake
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    acquire_slice_dispatch(pool);
+    acquire_slice_dispatch(pool, 64u64);
     let resident_count: u64 = pool.slice_worker_count.load(Receive);
     transition resident_count == worker_count {
-        true -> compute_locked_slice_dispatch(pool, worker_count, shard_count, weights, activations, output, first_width),
+        true -> blocks? compute_locked_slice_dispatch(pool, worker_count, shard_count, weights, activations, output, first_width),
         false -> reject_slice_worker_count(pool)
     }
 }
@@ -1226,6 +1231,7 @@ machine compute_locked_slice_dispatch(
 )
     requires first_width > 0u64, first_width <= output.length
     reaches |core_wait|::WaitWake
+    blocks?
     terminates?
     crashes? Trap
     crashes? Abort
@@ -1241,11 +1247,13 @@ machine compute_locked_slice_dispatch(
     pool.output_len.store(output.length, NoOrdering);
     pool.shard_count.store(shard_count, NoOrdering);
     pool.completed_shards.store(0u64, NoOrdering);
+    pool.active_workers.store(worker_count, Publish);
     let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
     let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
     FloatSliceShardTask::run(weights, activations, @mutable output[0u64..first_width], 0u64);
     let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
-    wait_slice_dispatch(pool, shard_count);
+    spin_for_idle(pool, 64u64);
+    blocks? wait_idle(pool);
     pool.weights_addr.store(0u64, NoOrdering);
     pool.weights_len.store(0u64, NoOrdering);
     pool.activations_addr.store(0u64, NoOrdering);
@@ -1278,53 +1286,80 @@ machine slice_base_address(
 }
 
 machine acquire_slice_dispatch(
-    pool: @|pool_state|::WorkerPoolState
+    pool: @|pool_state|::WorkerPoolState,
+    remaining: u64
 )
     reaches none
-    terminates?
+    terminates by remaining
+    crashes? Trap
 {
     let outcome: |atomic_layout|::AtomicCompareExchangeOutcome<u64> = pool.dispatch_lock
         .compare_exchange(0u64, 1u64, Receive, NoOrdering);
     transition outcome {
         |atomic_layout|::AtomicCompareExchangeOutcome::Exchanged -> {
         },
-        |atomic_layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> retry(pool)
+        |atomic_layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> retry_or_reject(pool, remaining)
     }
 
-    machine retry(
-        pool: @|pool_state|::WorkerPoolState
+    machine retry_or_reject(
+        pool: @|pool_state|::WorkerPoolState,
+        remaining: u64
     )
         reaches none
-        terminates?
+        terminates by remaining
+        crashes? Trap
+    {
+        transition remaining == 0u64 {
+            true -> reject_contention(),
+            false -> pause_before_acquiring(pool, remaining)
+        }
+    }
+
+    machine pause_before_acquiring(
+        pool: @|pool_state|::WorkerPoolState,
+        remaining: u64
+    )
+        requires remaining > 0u64
+        reaches none
+        terminates by remaining
+        crashes? Trap
     {
         |hints|::cpu_pause();
-        acquire_slice_dispatch(pool)
+        acquire_slice_dispatch(pool, remaining - 1u64)
+    }
+
+    machine reject_contention()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
     }
 }
 
-machine wait_slice_dispatch(
+machine spin_for_idle(
     pool: @|pool_state|::WorkerPoolState,
-    shard_count: u64
+    remaining: u64
 )
     reaches none
-    terminates?
+    terminates by remaining
 {
-    let completed: u64 = pool.completed_shards.load(Receive);
-    transition completed == shard_count {
+    let active: u64 = pool.active_workers.load(Receive);
+    transition active == 0u64 || remaining == 0u64 {
         true -> {
         },
-        false -> wait_again(pool, shard_count)
+        false -> pause_before_polling(pool, remaining)
     }
 
-    machine wait_again(
+    machine pause_before_polling(
         pool: @|pool_state|::WorkerPoolState,
-        shard_count: u64
+        remaining: u64
     )
+        requires remaining > 0u64
         reaches none
-        terminates?
+        terminates by remaining
     {
         |hints|::cpu_pause();
-        wait_slice_dispatch(pool, shard_count)
+        spin_for_idle(pool, remaining - 1u64)
     }
 }
 
@@ -1481,6 +1516,25 @@ public machine worker_pool_run_float_slice_loop(
         run_dispatched_slice_shard(pool, shard_index);
         record_slice_completion(pool, shard_index);
         let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
+        let previous_active: u64 = pool.active_workers.fetch_sub(1u64, ReceivePublish);
+        transition previous_active == 1u64 {
+            true -> blocks? wake_slice_coordinator(pool, shard_index, current_epoch),
+            false -> blocks? await_dispatch(pool, shard_index, current_epoch)
+        }
+    }
+
+    machine wake_slice_coordinator(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        current_epoch: u64
+    )
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let _woken: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_dispatch(pool, shard_index, current_epoch)
     }
 }

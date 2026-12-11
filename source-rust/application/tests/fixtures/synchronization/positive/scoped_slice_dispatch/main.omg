@@ -204,9 +204,9 @@ machine check_residents(
         let activations: [f32; 2] = [2.0f32, 3.0f32];
         mutable first_output: [f32; 8] = zero_output();
         mutable second_output: [f32; 8] = zero_output();
-        |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable first_output[..]);
+        blocks? |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable first_output[..]);
         expect_product(@first_output);
-        |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable second_output[..]);
+        blocks? |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable second_output[..]);
         expect_product(@second_output);
         blocks? |worker_pool|::shutdown_float_slice_workers(pool, move handles);
         let expected_completions: u64 = resident_completions(worker_count);
