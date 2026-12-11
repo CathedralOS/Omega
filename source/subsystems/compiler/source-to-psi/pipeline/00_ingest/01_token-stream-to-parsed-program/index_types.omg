@@ -4864,14 +4864,7 @@ public machine resolve_named_ranks(
     {
         let fid: u64 = prog.decls[did].file_id;
         let imp: u64 = |arena|::find_file_import(src, prog, fid, alias_s, alias_l);
-        let module_path: [u8; 26] = "language/core/math/nat.omg";
-        transition fid < |arena|::MAX_FILES && imp > 0 && imp < |arena|::MAX_IMPORTS && |arena|::resolve_pkg_dep(
-                src,
-                prog,
-                prog.mods.file_pkg_id[fid],
-                prog.mods.imp_root_start[imp],
-                prog.mods.imp_root_len[imp]
-            ) == |arena|::PKG_OMEGA && |icor|::span_eq_lit(src, prog.mods.imp_rel_start[imp], prog.mods.imp_rel_len[imp], @module_path[..]) {
+        transition |pops|::is_core_natural_import(src, prog, fid, imp) {
             true -> apply_builtin(prog, did, comp, view, arg_s, arg_l),
             false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_UNRESOLVED_VIEW, comp.aux_start)
         }

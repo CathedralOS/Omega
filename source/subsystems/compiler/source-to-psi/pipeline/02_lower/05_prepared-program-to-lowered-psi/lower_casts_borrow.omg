@@ -5690,12 +5690,7 @@ public machine apply_cast(
         terminates?
     {
         let imp: u64 = |arena|::find_file_import(src, prog, file, alias_start, alias_len);
-        transition file > 0 && file < |arena|::MAX_FILES && imp > 0 && imp < |arena|::MAX_IMPORTS {
-            true ->
-                |arena|::resolve_pkg_dep(src, prog, prog.mods.file_pkg_id[file], prog.mods.imp_root_start[imp], prog.mods.imp_root_len[imp]) == |arena|::PKG_OMEGA
-                    && |lcor|::span_eq(src, prog.mods.imp_rel_start[imp], prog.mods.imp_rel_len[imp], "language/core/math/nat.omg"),
-            _ -> false
-        }
+        file > 0 && |pops|::is_core_natural_import(src, prog, file, imp)
     }
 
     machine emit_fcvt(
