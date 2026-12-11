@@ -6110,7 +6110,7 @@ machine prove_val_le(
         let da: u64 = ir.vals[a].def_inst;
         let db: u64 = ir.vals[b].def_inst;
         transition da > 0 && da < 1024 && db > 0 && db < 1024 {
-            true -> cmp_sub(ir, cs, da, db),
+            true -> cmp_sub(ir, cs, da, db, b),
             _ -> false
         }
     }
@@ -6118,19 +6118,30 @@ machine prove_val_le(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         da: u64,
-        db: u64
+        db: u64,
+        bound: u64
     ) -> bool
         requires da < 1024, db < 1024
         terminates?
     {
         let ia: |psi|::Inst = ir.insts[da];
         let ib: |psi|::Inst = ir.insts[db];
-        ia.op == |psi|::OP_SUB_TRAP && ib.op == |psi|::OP_SUB_TRAP && |crel|::same_val_source(ir, cs, ia.arg0, ib.arg0) && |crel|::same_val_source(
+        // Unsigned saturating subtraction clamps at zero. Both zero and the
+        // exact difference are bounded above by the original minuend.
+        let unsigned: bool = |psi|::int_bit_width(ia.type_id) > 0 && !|psi|::is_signed_type(ia.type_id) && ia.type_id != |psi|::TY_BOOL;
+        let bounded: bool = ia.op == |psi|::OP_SUB_TRAP && ia.imm == |psi|::ARITH_SAT && unsigned && ib.type_id == ia.type_id && ia.arg0 > 0 && ia.arg0 < |psi|::MAX_VALS
+            && ia.arg1 > 0 && ia.arg1 < |psi|::MAX_VALS && ir.vals[ia.arg0].type_id == ia.type_id && ir.vals[ia.arg1].type_id == ia.type_id && |crel|::same_val_source(
             ir,
             cs,
-            ia.arg1,
-            ib.arg1
-        )
+            ia.arg0,
+            bound
+        );
+        bounded || (ia.op == |psi|::OP_SUB_TRAP && ib.op == |psi|::OP_SUB_TRAP && ia.type_id == ib.type_id && ia.imm == ib.imm && |crel|::same_val_source(
+            ir,
+            cs,
+            ia.arg0,
+            ib.arg0
+        ) && |crel|::same_val_source(ir, cs, ia.arg1, ib.arg1))
     }
 }
 
