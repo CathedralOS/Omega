@@ -79,20 +79,29 @@ pub(crate) fn validate(
             if left.requirement.placement_index > placement {
                 continue;
             }
-            let mut gate_ists = Vec::with_capacity(2);
-            for entry in [left, right] {
-                gate_ists.push(checks.load(
-                    builder,
-                    table_place,
-                    table,
-                    entry.gate_byte_offset + 4,
-                    1,
-                    StorageAccess::Place {
-                        indices: table_indices,
-                        byte_offset: table_prefix,
-                    },
-                )?);
-            }
+            let left_ist = checks.load(
+                builder,
+                table_place,
+                table,
+                left.gate_byte_offset + 4,
+                1,
+                StorageAccess::Place {
+                    indices: table_indices,
+                    byte_offset: table_prefix,
+                },
+            )?;
+            let right_ist = checks.load(
+                builder,
+                table_place,
+                table,
+                right.gate_byte_offset + 4,
+                1,
+                StorageAccess::Place {
+                    indices: table_indices,
+                    byte_offset: table_prefix,
+                },
+            )?;
+            let gate_ists = [left_ist, right_ist];
             let same = checks.equal(builder, gate_ists[0], gate_ists[1])?;
             checks.equal_constant(builder, same, 0)?;
 

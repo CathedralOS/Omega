@@ -1,0 +1,254 @@
+// 1:1 port of instruction-selection interrupt installation guard layout, simultaneous
+// stack pair validation, and architectural arrival/stack bounds checks
+// (`selection/structural/interrupts/interrupt_installation_guards/{layout,pairs,stacks}.rs`).
+
+public const PROTOCOL_OTHER: u64 = 0u64;
+public const PROTOCOL_ACKNOWLEDGEMENT: u64 = 1u64;
+
+public const FRAME_NO_ERROR_CODE: u64 = 0u64;
+public const FRAME_ERROR_CODE: u64 = 1u64;
+public const FRAME_OPAQUE_FATAL: u64 = 2u64;
+
+public data GuardPlacementEntry [copy] {
+    placement_index: u64;
+    gate_byte_offset: u64;
+    has_arrival: bool;
+    is_dedicated_stack: bool;
+}
+
+public data CounterpartResult [copy] {
+    found: bool;
+    entry_index: u64;
+}
+
+public data PairRelationResult [copy] {
+    valid: bool;
+    emit_disjoint_check: bool;
+}
+
+public data ArrivalFrameResult [copy] {
+    valid: bool;
+    vector: u64;
+}
+
+public data RuntimeStackCheckResult [copy] {
+    valid: bool;
+    root_word: u64;
+}
+
+public machine validate_installation_roster_len(
+    arg_count: u64
+) -> bool {
+    arg_count == 6u64 || arg_count == 7u64
+}
+
+public machine unwrap_referent_type(
+    selected_type: u64,
+    is_reference: bool,
+    referent_type: u64
+) -> u64 {
+    match is_reference {
+        true -> referent_type,
+        false -> selected_type
+    }
+}
+
+machine strictly_increasing_loop(
+    values: @[u64],
+    idx: u64
+) -> bool
+    requires values.length >= 1u64
+    requires idx <= values.length - 1u64
+    terminates by (values.length - 1u64) - idx
+{
+    match idx >= values.length - 1u64 {
+        true -> true,
+        false ->
+            match values[idx] < values[idx + 1u64] {
+                true -> strictly_increasing_loop(values, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine is_strictly_increasing(
+    values: @[u64]
+) -> bool {
+    match values.length <= 1u64 {
+        true -> true,
+        false -> strictly_increasing_loop(values, 0u64)
+    }
+}
+
+machine find_counterpart_loop(
+    entries: @[GuardPlacementEntry],
+    idx: u64,
+    target_placement: u64,
+    found_count: u64,
+    found_idx: u64
+) -> CounterpartResult
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx >= entries.length {
+        true -> CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
+        false ->
+            match entries[idx].placement_index == target_placement {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_counterpart_loop(entries, idx + 1u64, target_placement, 1u64, idx),
+                        false -> CounterpartResult { found: false, entry_index: 0u64 }
+                    },
+                false -> find_counterpart_loop(entries, idx + 1u64, target_placement, found_count, found_idx)
+            }
+    }
+}
+
+public machine find_unique_counterpart(
+    entries: @[GuardPlacementEntry],
+    target_placement: u64
+) -> CounterpartResult {
+    find_counterpart_loop(entries, 0u64, target_placement, 0u64, 0u64)
+}
+
+machine binary_search_loop(
+    sorted: @[u64],
+    lo: u64,
+    len: u64,
+    target: u64
+) -> bool
+    requires lo <= sorted.length
+    requires len <= sorted.length - lo
+    terminates by len
+{
+    match len == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = len / 2u64;
+            let mid: u64 = lo + half;
+            let v: u64 = sorted[mid];
+            match v == target {
+                true -> true,
+                false ->
+                    match v < target {
+                        true -> binary_search_loop(sorted, mid + 1u64, len - half - 1u64, target),
+                        false -> binary_search_loop(sorted, lo, half, target)
+                    }
+            }
+        }
+    }
+}
+
+public machine binary_search_placement(
+    sorted: @[u64],
+    target: u64
+) -> bool {
+    binary_search_loop(sorted, 0u64, sorted.length, target)
+}
+
+public machine validate_simultaneous_pair_relation(
+    left_placement: u64,
+    right_placement: u64,
+    left_dedicated: bool,
+    right_dedicated: bool,
+    peer_has_arrival: bool,
+    peer_placements: @[u64]
+) -> PairRelationResult {
+    let ok: bool = left_placement != right_placement && peer_has_arrival && left_dedicated && right_dedicated && binary_search_placement(
+        peer_placements,
+        left_placement
+    );
+    match ok {
+        true -> PairRelationResult {
+                valid: true,
+                emit_disjoint_check: left_placement < right_placement
+            },
+        false -> PairRelationResult { valid: false, emit_disjoint_check: false }
+    }
+}
+
+public machine intervals_are_disjoint(
+    a_base: u64,
+    a_end: u64,
+    b_base: u64,
+    b_end: u64
+) -> bool {
+    a_end <= b_base || b_end <= a_base
+}
+
+public machine x86_vector_has_error_code(
+    vector: u64
+) -> bool {
+    vector == 8u64 || (vector >= 10u64 && vector <= 14u64) || vector == 17u64 || vector == 21u64 || vector == 29u64 || vector == 30u64
+}
+
+public machine validate_arrival_frame_agreement(
+    gate_byte_offset: u64,
+    protocol: u64,
+    frame_kind: u64
+) -> ArrivalFrameResult {
+    let vector: u64 = gate_byte_offset / 16u64;
+    let expects_error: bool = x86_vector_has_error_code(vector);
+    let bad_ack: bool = protocol == PROTOCOL_ACKNOWLEDGEMENT && (vector > 255u64 || (expects_error && frame_kind != FRAME_ERROR_CODE) || (!expects_error
+        && frame_kind != FRAME_NO_ERROR_CODE));
+    match bad_ack {
+        true -> ArrivalFrameResult { valid: false, vector: 0u64 },
+        false -> ArrivalFrameResult { valid: true, vector: vector }
+    }
+}
+
+public machine validate_stack_requirement(
+    required_bytes: u64,
+    root_slot_from_top: u64,
+    alignment: u64
+) -> bool {
+    required_bytes >= root_slot_from_top && alignment >= 16u64 && (alignment & (alignment - 1u64)) == 0u64
+}
+
+public machine validate_runtime_stack_bounds(
+    ist: u64,
+    backing: u64,
+    words: u64,
+    top: u64,
+    alignment: u64,
+    required_bytes: u64,
+    root_slot_from_top: u64,
+    has_root_interval: bool,
+    root_start: u64,
+    root_end: u64,
+    is_ack: bool,
+    prior_root: u64
+) -> RuntimeStackCheckResult {
+    let invalid: RuntimeStackCheckResult = RuntimeStackCheckResult { valid: false, root_word: 0u64 };
+    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words > 1073741824u64 || backing > 4294967296u64 || alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+        true -> invalid,
+        false -> {
+            let end_addr: u64 = backing + words * 8u64;
+            let disjoint_ok: bool = match has_root_interval {
+                true -> intervals_are_disjoint(backing, end_addr, root_start, root_end),
+                false -> true
+            };
+            let aligned_ok: bool = (top & (alignment - 1u64)) == 0u64;
+            let span_ok: bool = top >= backing && top <= end_addr && (top - backing) >= required_bytes;
+            match !disjoint_ok || !aligned_ok || !span_ok {
+                true -> invalid,
+                false ->
+                    match !is_ack {
+                        true -> RuntimeStackCheckResult { valid: true, root_word: prior_root },
+                        false ->
+                            match top < root_slot_from_top {
+                                true -> invalid,
+                                false -> {
+                                    let root_word: u64 = top - root_slot_from_top;
+                                    let root_ok: bool = root_word >= backing && (prior_root == 0u64 || prior_root == root_word);
+                                    match root_ok {
+                                        true -> RuntimeStackCheckResult { valid: true, root_word: root_word },
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

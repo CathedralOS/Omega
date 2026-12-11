@@ -1,0 +1,8 @@
+use interrupt_installation_guards_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interrupt_installation_guards" };
+    _ = builder.tests.group::<|tests|::InterruptInstallationGuardsTests::run>();
+}
