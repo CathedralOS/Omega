@@ -1,0 +1,221 @@
+// Provider instance requirements, candidate conformance records, signatures,
+// and refinement descriptors.
+// Mirrors `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/providers.rs` 1:1.
+
+public const ACCESS_READ: u8 = 0u8;
+public const ACCESS_MUTABLE: u8 = 1u8;
+public const ACCESS_OWNED: u8 = 2u8;
+
+public const MULT_ONE: u8 = 0u8;
+public const MULT_MANY: u8 = 1u8;
+
+public data ProviderInstanceRequirements [copy] {
+    template: u32;
+    has_package: bool;
+    package_id: u64;
+    has_selecting_declaration: bool;
+    selecting_declaration: u64;
+    source_candidate_identity: u32;
+    required_instances_start: u64;
+    required_instances_len: u64;
+}
+
+public data RequiredProviderInstance [copy] {
+    requirement_identity: u32;
+    candidate_identity: u32;
+    declaration_application: u32;
+    receiving_application: u32;
+    receiving_region_args_start: u64;
+    receiving_region_args_len: u64;
+}
+
+public data ProviderSignatureParameter [copy] {
+    position: u32;
+    structural_type: u32;
+    multiplicity: u8;
+    access: u8;
+    qualifications_start: u64;
+    qualifications_len: u64;
+    projected_qualifications_start: u64;
+    projected_qualifications_len: u64;
+}
+
+public data ProviderSignature [copy] {
+    params_start: u64;
+    params_len: u64;
+}
+
+public data ProviderParameterRefinement [copy] {
+    boundary_index: u32;
+    candidate_index: u32;
+}
+
+public data ProviderRefinement [copy] {
+    positional_params_start: u64;
+    positional_params_len: u64;
+    required_domains_start: u64;
+    required_domains_len: u64;
+    realized_service_ceiling_start: u64;
+    realized_service_ceiling_len: u64;
+}
+
+public data ProviderCandidateConformance [copy] {
+    boundary: u32;
+    requirement_identity: u32;
+    source_requirement_identity: u32;
+    declaration_application: u32;
+    receiving_application: u32;
+    receiving_region_args_start: u64;
+    receiving_region_args_len: u64;
+    provider_identity: u32;
+    provider_declaration: u64;
+    candidate_identity: u32;
+    source_candidate_identity: u32;
+    has_source_candidate_package: bool;
+    source_candidate_package_identity: u64;
+    candidate_machine: u32;
+    signature: ProviderSignature;
+    refinement: ProviderRefinement;
+}
+
+// Mirrors `ProviderSignature::empty`.
+public machine provider_signature_empty(
+) -> ProviderSignature {
+    ProviderSignature { params_start: 0u64, params_len: 0u64 }
+}
+
+// Mirrors `ProviderRefinement::empty`.
+public machine provider_refinement_empty(
+) -> ProviderRefinement {
+    ProviderRefinement {
+        positional_params_start: 0u64,
+        positional_params_len: 0u64,
+        required_domains_start: 0u64,
+        required_domains_len: 0u64,
+        realized_service_ceiling_start: 0u64,
+        realized_service_ceiling_len: 0u64
+    }
+}
+
+public machine provider_signature_is_empty(
+    sig: ProviderSignature
+) -> bool {
+    sig.params_len == 0u64
+}
+
+public machine provider_refinement_is_empty(
+    refinement: ProviderRefinement
+) -> bool {
+    refinement.positional_params_len == 0u64 && refinement.required_domains_len == 0u64 && refinement.realized_service_ceiling_len == 0u64
+}
+
+// Lexicographic comparison mirroring `#[derive(Ord)]` on `RequiredProviderInstance`
+// (comparing fixed identity fields and region-argument sequences).
+machine region_args_cmp(
+    pool: @[u32],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64,
+    idx: u64
+) -> i8
+    requires a_start <= pool.length
+        && a_len <= pool.length - a_start
+        && b_start <= pool.length
+        && b_len <= pool.length - b_start
+        && idx <= a_len
+        && idx <= b_len
+    terminates by a_len - idx
+{
+    match idx == a_len && idx == b_len {
+        true -> 0i8,
+        false ->
+            match idx == a_len {
+                true -> -1i8,
+                false ->
+                    match idx == b_len {
+                        true -> 1i8,
+                        false -> {
+                            let va: u32 = pool[a_start + idx];
+                            let vb: u32 = pool[b_start + idx];
+                            match va < vb {
+                                true -> -1i8,
+                                false ->
+                                    match va > vb {
+                                        true -> 1i8,
+                                        false -> region_args_cmp(pool, a_start, a_len, b_start, b_len, idx + 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine cmp_u32(
+    a: u32,
+    b: u32
+) -> i8 {
+    match a < b {
+        true -> -1i8,
+        false ->
+            match a > b {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+public machine required_provider_instance_cmp(
+    a: RequiredProviderInstance,
+    b: RequiredProviderInstance,
+    region_pool: @[u32]
+) -> i8
+    requires a.receiving_region_args_start <= region_pool.length
+        && a.receiving_region_args_len <= region_pool.length - a.receiving_region_args_start
+        && b.receiving_region_args_start <= region_pool.length
+        && b.receiving_region_args_len <= region_pool.length - b.receiving_region_args_start
+{
+    let c0: i8 = cmp_u32(a.requirement_identity, b.requirement_identity);
+    match c0 != 0i8 {
+        true -> c0,
+        false -> {
+            let c1: i8 = cmp_u32(a.candidate_identity, b.candidate_identity);
+            match c1 != 0i8 {
+                true -> c1,
+                false -> {
+                    let c2: i8 = cmp_u32(a.declaration_application, b.declaration_application);
+                    match c2 != 0i8 {
+                        true -> c2,
+                        false -> {
+                            let c3: i8 = cmp_u32(a.receiving_application, b.receiving_application);
+                            match c3 != 0i8 {
+                                true -> c3,
+                                false ->
+                                    region_args_cmp(
+                                        region_pool,
+                                        a.receiving_region_args_start,
+                                        a.receiving_region_args_len,
+                                        b.receiving_region_args_start,
+                                        b.receiving_region_args_len,
+                                        0u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine provider_param_refinement_cmp(
+    a: ProviderParameterRefinement,
+    b: ProviderParameterRefinement
+) -> i8 {
+    let c0: i8 = cmp_u32(a.boundary_index, b.boundary_index);
+    match c0 != 0i8 {
+        true -> c0,
+        false -> cmp_u32(a.candidate_index, b.candidate_index)
+    }
+}

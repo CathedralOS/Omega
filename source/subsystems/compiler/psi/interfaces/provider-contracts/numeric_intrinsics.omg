@@ -1,0 +1,191 @@
+// Numeric intrinsic boundary signature validation.
+// Mirrors `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/numeric_intrinsics.rs` 1:1.
+
+public const NUMERIC_SIG_OK: u8 = 0u8;
+public const NUMERIC_SIG_ERR_UNSUPPORTED: u8 = 1u8;
+public const NUMERIC_SIG_ERR_PARAMETER: u8 = 2u8;
+public const NUMERIC_SIG_ERR_RESULT: u8 = 3u8;
+
+public data BoundaryDeclarationRole [copy] {
+    case Callable;
+    case ServiceOperation;
+    case Event;
+}
+
+public data BoundaryCompletion [copy] {
+    case NormalReturn;
+    case Diverges;
+    case Resumes;
+}
+
+public data ScalarTypeKind [copy] {
+    case Boolean;
+    case Integer;
+    case IeeeFloat;
+    case Other;
+}
+
+public data ScalarTypeTag [copy] {
+    kind: ScalarTypeKind;
+    signed: bool;
+    bits: u16;
+}
+
+public data NumericResultKind [copy] {
+    case Primitive;
+    case Boolean;
+    case FloatClass;
+}
+
+public data NumericIntrinsicSignature [copy] {
+    supported: bool;
+    operand: ScalarTypeTag;
+    operand_count: u64;
+    result_kind: NumericResultKind;
+    result_primitive: ScalarTypeTag;
+}
+
+public data BoundaryResultKind [copy] {
+    case Unit;
+    case Scalar;
+    case Structural;
+}
+
+public data StructuralTypeShape [copy] {
+    id: u32;
+    is_float_class_shape: bool;
+}
+
+public data BoundaryMachineSummary [copy] {
+    has_numeric_intrinsic: bool;
+    role: BoundaryDeclarationRole;
+    completion: BoundaryCompletion;
+    has_attachment: bool;
+    structural_param_count: u64;
+    result_kind: BoundaryResultKind;
+    result_scalar: ScalarTypeTag;
+    result_structural_type: u32;
+}
+
+public machine scalar_type_tag_eq(
+    a: ScalarTypeTag,
+    b: ScalarTypeTag
+) -> bool {
+    let kind_eq: bool = match a.kind {
+        ScalarTypeKind::Boolean ->
+            match b.kind {
+                ScalarTypeKind::Boolean -> true,
+                _ -> false
+            },
+        ScalarTypeKind::Integer ->
+            match b.kind {
+                ScalarTypeKind::Integer -> true,
+                _ -> false
+            },
+        ScalarTypeKind::IeeeFloat ->
+            match b.kind {
+                ScalarTypeKind::IeeeFloat -> true,
+                _ -> false
+            },
+        ScalarTypeKind::Other ->
+            match b.kind {
+                ScalarTypeKind::Other -> true,
+                _ -> false
+            }
+    };
+    kind_eq && a.signed == b.signed && a.bits == b.bits
+}
+
+machine all_params_match(
+    params: @[ScalarTypeTag],
+    expected: ScalarTypeTag,
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx == params.length {
+        true -> true,
+        false ->
+            match scalar_type_tag_eq(params[idx], expected) {
+                false -> false,
+                true -> all_params_match(params, expected, idx + 1u64)
+            }
+    }
+}
+
+machine structural_is_float_class(
+    types: @[StructuralTypeShape],
+    target_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx == types.length {
+        true -> false,
+        false ->
+            match types[idx].id == target_id {
+                true -> types[idx].is_float_class_shape,
+                false -> structural_is_float_class(types, target_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `numeric_intrinsics.rs::validate_numeric_intrinsic_signature` 1:1.
+public machine validate_numeric_intrinsic_signature(
+    boundary: BoundaryMachineSummary,
+    scalar_parameters: @[ScalarTypeTag],
+    signature: NumericIntrinsicSignature,
+    structural_types: @[StructuralTypeShape]
+) -> u8 {
+    match !boundary.has_numeric_intrinsic {
+        true -> NUMERIC_SIG_OK,
+        false ->
+            match !signature.supported {
+                true -> NUMERIC_SIG_ERR_UNSUPPORTED,
+                false -> {
+                    let is_callable: bool = match boundary.role {
+                        BoundaryDeclarationRole::Callable -> true,
+                        _ -> false
+                    };
+                    let is_normal: bool = match boundary.completion {
+                        BoundaryCompletion::NormalReturn -> true,
+                        _ -> false
+                    };
+                    let params_ok: bool = is_callable && is_normal && !boundary.has_attachment && boundary.structural_param_count == 0u64 && scalar_parameters.length == signature.operand_count
+                        && all_params_match(scalar_parameters, signature.operand, 0u64);
+                    match !params_ok {
+                        true -> NUMERIC_SIG_ERR_PARAMETER,
+                        false -> {
+                            let result_ok: bool = match signature.result_kind {
+                                NumericResultKind::Primitive ->
+                                    match boundary.result_kind {
+                                        BoundaryResultKind::Scalar -> scalar_type_tag_eq(boundary.result_scalar, signature.result_primitive),
+                                        _ -> false
+                                    },
+                                NumericResultKind::Boolean ->
+                                    match boundary.result_kind {
+                                        BoundaryResultKind::Scalar ->
+                                            match boundary.result_scalar.kind {
+                                                ScalarTypeKind::Boolean -> true,
+                                                _ -> false
+                                            },
+                                        _ -> false
+                                    },
+                                NumericResultKind::FloatClass ->
+                                    match boundary.result_kind {
+                                        BoundaryResultKind::Structural -> structural_is_float_class(structural_types, boundary.result_structural_type, 0u64),
+                                        _ -> false
+                                    }
+                            };
+                            match result_ok {
+                                true -> NUMERIC_SIG_OK,
+                                false -> NUMERIC_SIG_ERR_RESULT
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
