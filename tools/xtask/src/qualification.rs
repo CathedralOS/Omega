@@ -129,30 +129,30 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         let mut selection = Vec::new();
         let mut directory = None;
         let mut target = producer::host_target().to_owned();
-        let mut i = 0;
+        let mut argument_index = 0;
         let mut options = BTreeSet::new();
-        while i < args.len() {
-            if matches!(args[i].as_str(), "--help" | "-h") {
+        while argument_index < args.len() {
+            if matches!(args[argument_index].as_str(), "--help" | "-h") {
                 println!(
                     "usage: mbx xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]"
                 );
                 return Ok(());
             }
-            let option = args[i].as_str();
+            let option = args[argument_index].as_str();
             if !options.insert(option) {
                 return Err(format!("duplicate qualification option: {option}"));
             }
-            i += 1;
-            let value = args
-                .get(i)
+            argument_index += 1;
+            let option_value = args
+                .get(argument_index)
                 .ok_or_else(|| format!("{option} requires a value"))?;
             match option {
-                "--samples" => selection = exact_paths(value, "samples/")?,
-                "--target" => target = value.clone(),
-                "--output" => directory = Some(PathBuf::from(value)),
+                "--samples" => selection = exact_paths(option_value, "samples/")?,
+                "--target" => target = option_value.clone(),
+                "--output" => directory = Some(PathBuf::from(option_value)),
                 _ => return Err(format!("unknown qualification option: {option}")),
             }
-            i += 1;
+            argument_index += 1;
         }
         let count = selection.len();
         if count == 0 || count > SELECTION_BUDGET {
