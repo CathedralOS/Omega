@@ -6,6 +6,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
+use driver/driver.omg as native;
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
@@ -198,12 +199,58 @@ machine g2_layout_storage_x64_and_arm64_emit(
     let ok_sysv: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out) && out.ok && out.len > 0;
     let ok_a64: bool = |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && out.ok && out.len > 0;
 
+    // Exercise the hosted driver with the same aggregate return on all six targets.
+    mutable plan: |ra|::RegAllocPlan;
+    check_hosted_targets(prog, ir, cs, @mutable plan, out, 1);
+    let plan_runs: u32 = plan.plan_runs;
+    let output_length: u64 = out.len;
+    ir.insts[1].op = 255u8; // Unknown operation must fail selection before allocation.
+    require_true(!|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out) && plan.plan_runs == plan_runs && out.len == output_length);
+    ir.insts[1].op = |psi|::OP_READ;
+
     // Negative twin: unchecked CheckState must refuse emission on both x64 and ARM64.
     cs.ok = false;
     let neg_x64: bool = !|emit|::emit_x64(prog, ir, cs, |obuf|::ABI_WIN64, out);
     let neg_a64: bool = !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
 
     require_true(p_in == 1 && p_loc == 2 && i1 == 1 && i2 == 2 && i3 == 3 && i4 == 4 && bid == 1 && ok_win && ok_sysv && ok_a64 && neg_x64 && neg_a64);
+}
+
+machine check_hosted_targets(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    target: u8
+)
+    crashes? Trap
+    terminates?
+{
+    transition target >= 1 && target <= 6 {
+        true -> check_target(prog, ir, cs, plan, out, target),
+        _ -> {
+        }
+    }
+
+    machine check_target(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        plan: @mutable |ra|::RegAllocPlan,
+        out: @mutable |obuf|::OutputBuffer,
+        target: u8
+    )
+        requires target <= 6
+        crashes? Trap
+        terminates?
+    {
+        |obuf|::reset_output(out);
+        require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && out.ok && out.len > 0 && plan.plan_runs == (target as u32));
+        transition {
+            _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
+        }
+    }
 }
 
 // G3: Scalar OP_IO_CALL (`Console::write_byte`, IO_CONSOLE_WRITE with i32 arg0) emits cleanly on SysV64 and Win64.

@@ -32,15 +32,8 @@ public machine emit_body_with_plan(
 ) -> bool
     terminates?
 {
-    transition target {
-        1 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
-        2 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_AAPCS64, plan, out),
-        3 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
-        4 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
-        5 -> |arm64|::emit_arm64_append_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
-        6 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_MACOS_X64, plan, out),
-        _ -> false
-    }
+    let header: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+    prepare_hosted_body(header, prog, ir, false, plan) && emit_body_with_ready_plan(target, prog, ir, cs, plan, out)
 }
 
 public machine emit_body_with_plan_stats(
@@ -84,7 +77,7 @@ public machine emit_body_with_ready_plan(
         3 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, plan, out),
         4 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
         5 -> |arm64|::emit_arm64_with_ready_plan(prog, ir, cs, |arm64|::ABI_WIN_ARM64, plan, out),
-        6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+        6 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_MACOS_X64, plan, out),
         _ -> false
     }
 }
@@ -134,51 +127,55 @@ public machine emit_body_pipeline_with_stats(
         true ->
             match |tp|::target_is_wasm(target) {
                 true -> true, // Wasm targets bypass 01_select/02_allocate x86/ARM regalloc and emit via `wasm_admit_and_lower_body` + `wasm_finish_to_views`.
-                _ -> run_select(hdr, target, prog, ir, cs, disable_opt, plan, out, stats)
+                _ -> prepare_hosted_body(hdr, prog, ir, disable_opt, plan) && emit_body_with_ready_plan_stats(target, prog, ir, cs, plan, out, stats)
             },
+        _ -> false
+    }
+}
+
+machine prepare_hosted_body(
+    header: |tp|::TargetProgramHeader,
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    disable_opt: bool,
+    plan: @mutable |ra|::RegAllocPlan
+) -> bool
+    terminates?
+{
+    transition header.ok && !|tp|::target_is_wasm(header.target_id) {
+        true -> run_select(header, prog, ir, disable_opt, plan),
         _ -> false
     }
 
     machine run_select(
-        hdr: |tp|::TargetProgramHeader,
-        target: u8,
+        header: |tp|::TargetProgramHeader,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
         disable_opt: bool,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer,
-        stats: @mutable |pir|::PipelineStats
+        plan: @mutable |ra|::RegAllocPlan
     ) -> bool
         terminates?
     {
-        let s0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, ir);
-        let s1: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(s0, disable_opt);
-        transition s1.ok && s1.corresp_ok {
-            true -> run_alloc(hdr, target, prog, ir, cs, disable_opt, plan, out, stats),
+        let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(header, ir);
+        let optimized: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(selected, disable_opt);
+        transition optimized.ok && optimized.corresp_ok {
+            true -> run_alloc(header, prog, ir, disable_opt, plan),
             _ -> false
         }
     }
 
     machine run_alloc(
-        hdr: |tp|::TargetProgramHeader,
-        target: u8,
+        header: |tp|::TargetProgramHeader,
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
-        cs: @|chk|::CheckState,
         disable_opt: bool,
-        plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |obuf|::OutputBuffer,
-        stats: @mutable |pir|::PipelineStats
+        plan: @mutable |ra|::RegAllocPlan
     ) -> bool
         terminates?
     {
-        let m0: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
-        let m1: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(m0, disable_opt);
-        transition m1.ok && m1.fixed_frame_ok {
-            true -> emit_body_with_ready_plan_stats(target, prog, ir, cs, plan, out, stats),
-            _ -> false
-        }
+        let allocated: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(header, prog, ir, plan);
+        let optimized: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(allocated, disable_opt);
+        optimized.ok && optimized.fixed_frame_ok
     }
 }
 
