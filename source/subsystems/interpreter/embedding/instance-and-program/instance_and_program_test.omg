@@ -1,0 +1,158 @@
+use declarations_and_instance.omg as dai;
+
+public trait InterpreterEmbeddingInstanceAndProgramTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_overlay_and_discard_custody()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let base: [|dai|::DeclarationEntry; 3] = [
+        |dai|::DeclarationEntry { declaration_id: 2u64, payload_revision: 10u64 },
+        |dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 20u64 },
+        |dai|::DeclarationEntry { declaration_id: 9u64, payload_revision: 30u64 }
+    ];
+    let replacements: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 99u64 }];
+
+    // Empty replacements fast path hits base declaration directly.
+    let base_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 0u64, 5u64);
+    require_true(base_hit.source_kind == |dai|::DECLARATION_SOURCE_BASE && base_hit.payload_revision == 20u64);
+
+    // With replacement active, id 5 returns replacement and id 9 falls through to base.
+    let repl_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 5u64);
+    require_true(repl_hit.source_kind == |dai|::DECLARATION_SOURCE_REPLACEMENT && repl_hit.payload_revision == 99u64);
+    let fallback_hit: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 9u64);
+    require_true(fallback_hit.source_kind == |dai|::DECLARATION_SOURCE_BASE && fallback_hit.payload_revision == 30u64);
+    let miss: |dai|::DeclarationLookupResult = |dai|::lookup_program_declaration(@base[..], 3u64, @replacements[..], 1u64, 7u64);
+    require_true(miss.source_kind == |dai|::DECLARATION_SOURCE_MISSING);
+
+    let initial_discard: |dai|::DiscardCustodyState = |dai|::DiscardCustodyState {
+        has_abandoned_call: true,
+        retained_bytes: 0u64,
+        has_charge_lease: false,
+        has_charge_refusal: false,
+        has_provider_refusal: false
+    };
+    let charged: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(initial_discard, |dai|::ABANDONED_OUTCOME_OUTSTANDING, 512u64, true);
+    require_true(charged.has_abandoned_call && charged.retained_bytes == 512u64 && charged.has_charge_lease && !charged.has_charge_refusal);
+
+    let refused: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(charged, |dai|::ABANDONED_OUTCOME_PROVIDER_REFUSED, 0u64, true);
+    require_true(refused.has_abandoned_call && refused.has_provider_refusal && refused.retained_bytes == 512u64);
+
+    let settled: |dai|::DiscardCustodyState = |dai|::observe_discard_outcome(refused, |dai|::ABANDONED_OUTCOME_SETTLED, 0u64, true);
+    require_true(!settled.has_abandoned_call && settled.retained_bytes == 0u64 && !settled.has_charge_lease);
+
+    let parent_summary: |dai|::OutstandingCustodySummary = |dai|::OutstandingCustodySummary {
+        provider_operation_count: 1u64,
+        retained_bytes: 100u64,
+        has_charge_refusal: false,
+        has_provider_refusal: false
+    };
+    let nested_summary: |dai|::OutstandingCustodySummary = |dai|::OutstandingCustodySummary {
+        provider_operation_count: 2u64,
+        retained_bytes: 250u64,
+        has_charge_refusal: true,
+        has_provider_refusal: false
+    };
+    let merged: |dai|::OutstandingCustodySummary = |dai|::merge_nested_discard_custody(parent_summary, nested_summary);
+    require_true(merged.provider_operation_count == 3u64 && merged.retained_bytes == 350u64 && merged.has_charge_refusal);
+}
+
+public machine test_component_return_and_import_binding_contracts()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_linear_return: |dai|::ComponentReturnCheckInput = |dai|::ComponentReturnCheckInput {
+        instance_closed: false,
+        instance_invoked: true,
+        provider_matches: true,
+        entry_matches: true,
+        call_stack_empty: true,
+        live_claims_empty: true,
+        affine_frontier_empty: true,
+        has_normal_result: true,
+        result_kind: |dai|::RETURN_KIND_STRUCTURAL,
+        all_qualifications_admitted: true,
+        projected_qualifications_empty: true,
+        result_path_empty: true,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        returned_claim_count: 1u64,
+        returned_claim_matches_whole_root: true,
+        result_has_reference_sources: false,
+        has_matching_host_atom: true,
+        has_exposure_namespace: true
+    };
+    require_true(|dai|::validate_component_return_contract(valid_linear_return) == |dai|::COMPONENT_RETURN_OK);
+
+    let missing_transfer: |dai|::ComponentReturnCheckInput = |dai|::ComponentReturnCheckInput {
+        instance_closed: false,
+        instance_invoked: true,
+        provider_matches: true,
+        entry_matches: true,
+        call_stack_empty: true,
+        live_claims_empty: true,
+        affine_frontier_empty: true,
+        has_normal_result: true,
+        result_kind: |dai|::RETURN_KIND_STRUCTURAL,
+        all_qualifications_admitted: true,
+        projected_qualifications_empty: true,
+        result_path_empty: true,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        returned_claim_count: 1u64,
+        returned_claim_matches_whole_root: true,
+        result_has_reference_sources: false,
+        has_matching_host_atom: false,
+        has_exposure_namespace: true
+    };
+    require_true(|dai|::validate_component_return_contract(missing_transfer) == |dai|::COMPONENT_RETURN_MISSING_STORAGE_TRANSFER);
+
+    let valid_binding: |dai|::InstanceImportBindingCheck = |dai|::InstanceImportBindingCheck {
+        instance_closed_or_discarded: false,
+        declaration_exists: true,
+        declaration_is_external_completion: false,
+        supply_is_component_or_deferred: false,
+        slot_is_required_import: true,
+        supply_is_checked_provider: false,
+        slot_already_bound: false,
+        signature_matches: true,
+        adapter_serves_contained: true,
+        program_is_contained: true
+    };
+    require_true(|dai|::validate_instance_import_binding(valid_binding) == |dai|::BIND_IMPORT_OK);
+
+    let uncontained_binding: |dai|::InstanceImportBindingCheck = |dai|::InstanceImportBindingCheck {
+        instance_closed_or_discarded: false,
+        declaration_exists: true,
+        declaration_is_external_completion: false,
+        supply_is_component_or_deferred: false,
+        slot_is_required_import: true,
+        supply_is_checked_provider: false,
+        slot_already_bound: false,
+        signature_matches: true,
+        adapter_serves_contained: false,
+        program_is_contained: true
+    };
+    require_true(|dai|::validate_instance_import_binding(uncontained_binding) == |dai|::BIND_IMPORT_UNCONTAINED_ADAPTER);
+}

@@ -166,8 +166,8 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
     }
 
     pub(crate) fn require_ready(&self) -> Result<(), String> {
-        let missing = self.unbound_imports().collect::<Vec<_>>();
-        if self.pending.is_some() || !missing.is_empty() {
+        if self.pending.is_some() || self.unbound_imports().next().is_some() {
+            let missing = self.unbound_imports().collect::<Vec<_>>();
             return Err(format!(
                 "component is already active or has unbound imports: {missing:?}"
             ));
