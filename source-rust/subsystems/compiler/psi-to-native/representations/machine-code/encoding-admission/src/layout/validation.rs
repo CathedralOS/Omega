@@ -19,8 +19,8 @@ use super::geometry::{
 };
 use super::{
     OptimizedResolvedSelectedFormLayoutError as Error, ResolvedBranchEvidence,
-    ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate, ResolvedSelectedFormRow,
-    ResolvedSelectedFunctionLayout, SelectedFunctionLayoutPolicy, declared_size_matches,
+    ResolvedConditionalBranchPredicate, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
+    SelectedFunctionLayoutPolicy, declared_size_matches,
 };
 
 type PreLayoutRows<'a> = std::slice::Iter<'a, SelectedFormEncodingRow>;
@@ -429,7 +429,8 @@ pub fn derive_order(
     }
     let roots = std::iter::once(entry_pos)
         .chain((0..count).filter(|index| *index != entry_pos && preceding[*index].is_none()));
-    let mut visited = vec![false; count];
+    let visited = &mut init_visited;
+    visited.fill(false);
     let mut order = Vec::with_capacity(count);
     for root in roots {
         let mut current = Some(root);
@@ -638,7 +639,16 @@ fn validate_branch(
             }
             return Ok(());
         }
-        let effects = match architecture {
+        if actual.source_block != block.id
+            || actual.target_edge != successor.psi_edge
+            || actual.target_block != target_block
+            || actual.target_offset != target
+            || actual.decoded_effects != machine.alternative.encoded
+            || !declared_size_matches(machine.alternative.size, candidate.bytes.len() as u64)
+        {
+            return Err(Error::ArtifactMismatch);
+        }
+        let effects_match = match architecture {
             Architecture::X86_64 => {
                 let end = instruction_offset
                     .checked_add(5)
@@ -647,43 +657,32 @@ fn validate_branch(
                 if displacement != actual.byte_displacement {
                     return Err(Error::ArtifactMismatch);
                 }
-                isa_x86_64::validate_x86_64_selected_jump_form(
+                let decoded = isa_x86_64::validate_x86_64_selected_jump_form(
                     physical,
                     machine.alternative.key,
                     displacement,
                     &candidate.bytes,
                 )
-                .map_err(|_| Error::ArtifactMismatch)?
-                .footprint()
-                .encoded
-                .clone()
+                .map_err(|_| Error::ArtifactMismatch)?;
+                decoded.footprint().encoded == actual.decoded_effects
             }
             Architecture::Aarch64 => {
                 let displacement = checked_delta(target, instruction_offset)?;
                 if displacement != actual.byte_displacement {
                     return Err(Error::ArtifactMismatch);
                 }
-                isa_aarch64::validate_aarch64_selected_jump_form(
+                let decoded = isa_aarch64::validate_aarch64_selected_jump_form(
                     physical,
                     machine.alternative.key,
                     displacement,
                     &candidate.bytes,
                 )
-                .map_err(|_| Error::ArtifactMismatch)?
-                .footprint()
-                .encoded
-                .clone()
+                .map_err(|_| Error::ArtifactMismatch)?;
+                decoded.footprint().encoded == actual.decoded_effects
             }
             Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
-        if actual.source_block != block.id
-            || actual.target_edge != successor.psi_edge
-            || actual.target_block != target_block
-            || actual.target_offset != target
-            || actual.decoded_effects != effects
-            || effects != machine.alternative.encoded
-            || !declared_size_matches(machine.alternative.size, candidate.bytes.len() as u64)
-        {
+        if !effects_match {
             return Err(Error::ArtifactMismatch);
         }
         return Ok(());
@@ -728,7 +727,25 @@ fn validate_branch(
         Architecture::Aarch64 => checked_delta(taken_offset, instruction_offset)?,
         Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
-    let (register_reads, effects) = match architecture {
+    let Some(ResolvedBranchEvidence::Conditional(actual)) = candidate.branch.as_deref() else {
+        return Err(Error::ArtifactMismatch);
+    };
+    if actual.predicate != predicate
+        || actual.source_block != block.id
+        || actual.when_taken_edge != when_taken.psi_edge
+        || actual.when_taken_block != taken_block
+        || actual.when_taken_offset != taken_offset
+        || actual.when_fallthrough_edge != when_fallthrough.psi_edge
+        || actual.when_fallthrough_block != when_fallthrough.block
+        || actual.when_fallthrough_offset != fallthrough_offset
+        || actual.byte_displacement != displacement
+        || actual.decoded_effects != machine.alternative.encoded
+        || u64::try_from(candidate.bytes.len()).ok() != Some(branch_size)
+        || (!short_branch && !declared_size_matches(machine.alternative.size, branch_size))
+    {
+        return Err(Error::ArtifactMismatch);
+    }
+    let footprint_matches = match architecture {
         Architecture::X86_64 => {
             let decoded = match predicate {
                 ResolvedConditionalBranchPredicate::NonZeroV1 => {
@@ -811,10 +828,9 @@ fn validate_branch(
                 }
             }
             .map_err(|_| Error::ArtifactMismatch)?;
-            (
-                decoded.footprint().register_reads.clone(),
-                decoded.footprint().encoded.clone(),
-            )
+            let fp = decoded.footprint();
+            fp.register_reads == actual.decoded_register_reads
+                && fp.encoded == actual.decoded_effects
         }
         Architecture::Aarch64 => {
             let form = if widened {
@@ -848,35 +864,13 @@ fn validate_branch(
                 ),
             }
             .map_err(|_| Error::ArtifactMismatch)?;
-            (
-                decoded.footprint().register_reads.clone(),
-                decoded.footprint().encoded.clone(),
-            )
+            let fp = decoded.footprint();
+            fp.register_reads == actual.decoded_register_reads
+                && fp.encoded == actual.decoded_effects
         }
         Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
-    if effects != machine.alternative.encoded {
-        return Err(Error::ArtifactMismatch);
-    }
-    if u64::try_from(candidate.bytes.len()).ok() != Some(branch_size)
-        || (!short_branch && !declared_size_matches(machine.alternative.size, branch_size))
-    {
-        return Err(Error::ArtifactMismatch);
-    }
-    let evidence = ResolvedConditionalBranchEvidence {
-        predicate,
-        source_block: block.id,
-        when_taken_edge: when_taken.psi_edge,
-        when_taken_block: taken_block,
-        when_taken_offset: taken_offset,
-        when_fallthrough_edge: when_fallthrough.psi_edge,
-        when_fallthrough_block: when_fallthrough.block,
-        when_fallthrough_offset: fallthrough_offset,
-        byte_displacement: displacement,
-        decoded_register_reads: register_reads,
-        decoded_effects: effects,
-    };
-    if candidate.branch.as_deref() != Some(&ResolvedBranchEvidence::Conditional(evidence)) {
+    if !footprint_matches {
         return Err(Error::ArtifactMismatch);
     }
     Ok(())
