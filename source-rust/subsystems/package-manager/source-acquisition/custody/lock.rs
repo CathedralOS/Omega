@@ -50,11 +50,11 @@ impl StorageEntryLock {
         parent_path: &Path,
         retained_parent: &CapabilityDirectory,
         lock_name: &OsStr,
+        path: &Path,
     ) -> Result<(File, CapabilityDirectory, OsString), SourceResolveError> {
-        let path = parent_path.join(lock_name);
         let parent = retained_parent.try_clone().at(parent_path)?;
         verify_retained_cache_parent_path(kind, parent_path, &parent)?;
-        let file = open_verified_cache_lock(kind, &path, &parent, lock_name)?;
+        let file = open_verified_cache_lock(kind, path, &parent, lock_name)?;
         Ok((file, parent, lock_name.to_os_string()))
     }
 
@@ -106,7 +106,7 @@ impl StorageEntryLock {
         let kind = StorageCustodyKind::Git;
         let path = parent_path.join(lock_name);
         let opened =
-            Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name)?;
+            Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name, &path)?;
         wait_within_budget(&opened.0, &path, budget)?;
         Self::verified(kind, path, opened)
     }
@@ -134,7 +134,7 @@ impl StorageEntryLock {
         let kind = StorageCustodyKind::LocalSnapshot;
         let path = parent_path.join(lock_name);
         let opened =
-            Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name)?;
+            Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name, &path)?;
         wait_within_timeout(&opened.0, &path, timeout)?;
         Self::verified(kind, path, opened)
     }

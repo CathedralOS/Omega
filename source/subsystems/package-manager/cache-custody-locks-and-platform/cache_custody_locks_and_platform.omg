@@ -1,0 +1,263 @@
+// Per-entry cache lock acquisition/verification (`custody/lock.rs`) and
+// platform ownership/mode/identity/macOS extended ACL custody checks
+// (`custody/platform.rs` & `foundation/filesystem/filesystem.rs`), ported 1:1.
+
+public const GROUP_OTHER_WRITE_MASK: u64 = 18u64; // 0o022
+
+public const OWNER_MODE_OK: u64 = 0u64;
+public const OWNER_MODE_ERR_WRONG_OWNER: u64 = 1u64;
+public const OWNER_MODE_ERR_WRITABLE: u64 = 2u64;
+
+public const ACL_TAG_ALLOW: u64 = 1u64;
+public const ACL_TAG_DENY: u64 = 2u64;
+
+public const ACL_OK: u64 = 0u64;
+public const ACL_ERR_ALLOW_ENTRY: u64 = 1u64;
+public const ACL_ERR_UNKNOWN_TAG: u64 = 2u64;
+
+public const LOCK_VERIFY_OK: u64 = 0u64;
+public const LOCK_VERIFY_ERR_NOT_REGULAR: u64 = 1u64;
+public const LOCK_VERIFY_ERR_IDENTITY_MISMATCH: u64 = 2u64;
+public const LOCK_VERIFY_ERR_OWNER_MODE: u64 = 3u64;
+public const LOCK_VERIFY_ERR_ACL: u64 = 4u64;
+public const LOCK_VERIFY_ERR_PARENT_DRIFT: u64 = 5u64;
+
+public const TRY_LOCK_OK: u64 = 0u64;
+public const TRY_LOCK_WOULD_BLOCK: u64 = 1u64;
+public const TRY_LOCK_IO_ERROR: u64 = 2u64;
+
+public const LOCK_WAIT_ACQUIRED: u64 = 0u64;
+public const LOCK_WAIT_TIMED_OUT: u64 = 1u64;
+public const LOCK_WAIT_IO_ERROR: u64 = 2u64;
+
+public data FileIdentity [copy] {
+    volume: u64;
+    inode: u64;
+    valid: bool;
+}
+
+public data LockWaitOutcome [copy] {
+    status: u64;
+    attempts: u64;
+    total_sleep_ms: u64;
+    unlocked_after_timeout: bool;
+}
+
+public machine same_file_identity(
+    left: FileIdentity,
+    right: FileIdentity
+) -> bool {
+    left.valid && right.valid && left.volume == right.volume && left.inode == right.inode
+}
+
+public machine verify_owner_and_mode(
+    is_unix: bool,
+    owner_uid: u64,
+    effective_uid: u64,
+    mode: u64,
+    is_symlink: bool
+) -> u64 {
+    transition (is_unix) {
+        false -> OWNER_MODE_OK,
+        true -> {
+            transition (owner_uid != effective_uid) {
+                true -> OWNER_MODE_ERR_WRONG_OWNER,
+                false -> {
+                    transition (!is_symlink && (mode & GROUP_OTHER_WRITE_MASK) != 0u64) {
+                        true -> OWNER_MODE_ERR_WRITABLE,
+                        false -> OWNER_MODE_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine scan_acl_tags_loop(
+    tags: @[u64; 8],
+    count: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> ACL_OK,
+        false -> {
+            let tag: u64 = tags[idx];
+            transition (tag == ACL_TAG_ALLOW) {
+                true -> ACL_ERR_ALLOW_ENTRY,
+                false -> {
+                    transition (tag == ACL_TAG_DENY) {
+                        true -> scan_acl_tags_loop(tags, count, idx + 1u64, rem - 1u64),
+                        false -> ACL_ERR_UNKNOWN_TAG
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_extended_acl_tags(
+    tags: @[u64; 8],
+    raw_count: u64,
+    has_acl: bool
+) -> u64 {
+    transition (has_acl) {
+        false -> ACL_OK,
+        true -> {
+            let count: u64 = cap_u64(raw_count, 8u64);
+            scan_acl_tags_loop(tags, count, 0u64, 8u64)
+        }
+    }
+}
+
+public machine verify_lock_open_and_identity(
+    handle_is_file: bool,
+    path_is_symlink: bool,
+    path_is_file: bool,
+    handle_id: FileIdentity,
+    path_id: FileIdentity,
+    owner_mode_ok: bool,
+    acl_ok: bool,
+    parent_identity_ok: bool
+) -> u64 {
+    transition (path_is_symlink || !path_is_file) {
+        true -> LOCK_VERIFY_ERR_NOT_REGULAR,
+        false -> {
+            transition (!handle_is_file || !same_file_identity(handle_id, path_id)) {
+                true -> LOCK_VERIFY_ERR_IDENTITY_MISMATCH,
+                false -> {
+                    transition (owner_mode_ok) {
+                        false -> LOCK_VERIFY_ERR_OWNER_MODE,
+                        true -> {
+                            transition (acl_ok) {
+                                false -> LOCK_VERIFY_ERR_ACL,
+                                true -> {
+                                    transition (parent_identity_ok) {
+                                        false -> LOCK_VERIFY_ERR_PARENT_DRIFT,
+                                        true -> LOCK_VERIFY_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lock_wait_loop(
+    outcomes: @[u64; 8],
+    count: u64,
+    idx: u64,
+    elapsed_ms: u64,
+    total_sleep_ms: u64,
+    acquire_overhead_ms: u64,
+    timeout_ms: u64,
+    poll_interval_ms: u64,
+    rem: u64
+) -> LockWaitOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> LockWaitOutcome {
+                status: LOCK_WAIT_TIMED_OUT,
+                attempts: idx,
+                total_sleep_ms: total_sleep_ms,
+                unlocked_after_timeout: false
+            },
+        false -> {
+            let outcome: u64 = outcomes[idx];
+            transition (outcome == TRY_LOCK_IO_ERROR) {
+                true -> LockWaitOutcome {
+                        status: LOCK_WAIT_IO_ERROR,
+                        attempts: idx + 1u64,
+                        total_sleep_ms: total_sleep_ms,
+                        unlocked_after_timeout: false
+                    },
+                false -> {
+                    transition (outcome == TRY_LOCK_OK) {
+                        true -> {
+                            let finish_elapsed: u64 = (elapsed_ms & 65535u64) + (acquire_overhead_ms & 65535u64);
+                            transition (finish_elapsed >= timeout_ms) {
+                                true ->
+                                    LockWaitOutcome {
+                                        status: LOCK_WAIT_TIMED_OUT,
+                                        attempts: idx + 1u64,
+                                        total_sleep_ms: total_sleep_ms,
+                                        unlocked_after_timeout: true
+                                    },
+                                false ->
+                                    LockWaitOutcome {
+                                        status: LOCK_WAIT_ACQUIRED,
+                                        attempts: idx + 1u64,
+                                        total_sleep_ms: total_sleep_ms,
+                                        unlocked_after_timeout: false
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (elapsed_ms >= timeout_ms) {
+                                true ->
+                                    LockWaitOutcome {
+                                        status: LOCK_WAIT_TIMED_OUT,
+                                        attempts: idx + 1u64,
+                                        total_sleep_ms: total_sleep_ms,
+                                        unlocked_after_timeout: false
+                                    },
+                                false -> {
+                                    let remaining_ms: u64 = timeout_ms - elapsed_ms;
+                                    let sleep_ms: u64 = min_u64(poll_interval_ms & 65535u64, remaining_ms & 65535u64) & 65535u64;
+                                    lock_wait_loop(
+                                        outcomes,
+                                        count,
+                                        idx + 1u64,
+                                        (elapsed_ms & 65535u64) + sleep_ms,
+                                        (total_sleep_ms & 65535u64) + sleep_ms,
+                                        acquire_overhead_ms,
+                                        timeout_ms,
+                                        poll_interval_ms,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_lock_wait_within_timeout(
+    outcomes: @[u64; 8],
+    raw_count: u64,
+    acquire_overhead_ms: u64,
+    timeout_ms: u64,
+    poll_interval_ms: u64
+) -> LockWaitOutcome {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    lock_wait_loop(outcomes, count, 0u64, 0u64, 0u64, acquire_overhead_ms, timeout_ms, poll_interval_ms, 8u64)
+}
