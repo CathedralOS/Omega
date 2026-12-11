@@ -21,17 +21,13 @@ const TY_DATA_SPAN: u16 = |program_arena|::MAX_DECLS as u16;
 
 machine is_data_type_id(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_DATA_BASE && type_id < TY_DATA_BASE + TY_DATA_SPAN
 }
 
 machine data_decl_id_of(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_DATA_BASE && type_id < TY_DATA_BASE + TY_DATA_SPAN {
         true -> (type_id - TY_DATA_BASE) as u64,
         _ -> 0
@@ -49,9 +45,7 @@ public machine spans_equal(
     left_length: u64,
     right_start: u64,
     right_length: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         left_length != right_length -> false,
         left_length == 1 && left_start < source_bytes.length && right_start < source_bytes.length -> equal_one(source_bytes, left_start, right_start),
@@ -71,7 +65,6 @@ public machine spans_equal(
         right_offset: u64
     ) -> bool
         requires left_offset < source_bytes.length, right_offset < source_bytes.length
-        terminates?
     {
         source_bytes[left_offset] == source_bytes[right_offset]
     }
@@ -81,7 +74,6 @@ public machine spans_equal(
         right_offset: u64
     ) -> bool
         requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 2 <= source_bytes.length, right_offset + 2 <= source_bytes.length
-        terminates?
     {
         source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1]
     }
@@ -91,7 +83,6 @@ public machine spans_equal(
         right_offset: u64
     ) -> bool
         requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 3 <= source_bytes.length, right_offset + 3 <= source_bytes.length
-        terminates?
     {
         source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1] && source_bytes[left_offset + 2] == source_bytes[right_offset + 2]
     }
@@ -101,7 +92,6 @@ public machine spans_equal(
         right_offset: u64
     ) -> bool
         requires left_offset < 1000000000, right_offset < 1000000000, left_offset + 4 <= source_bytes.length, right_offset + 4 <= source_bytes.length
-        terminates?
     {
         source_bytes[left_offset] == source_bytes[right_offset] && source_bytes[left_offset + 1] == source_bytes[right_offset + 1] && source_bytes[left_offset + 2] == source_bytes[right_offset + 2]
             && source_bytes[left_offset + 3] == source_bytes[right_offset + 3]
@@ -113,27 +103,16 @@ public machine spans_equal(
         span_length: u64,
         byte_index: u64
     ) -> bool
-        requires left_start <= source_bytes.length, span_length <= source_bytes.length - left_start, right_start <= source_bytes.length, span_length <= source_bytes.length - right_start
-        terminates?
+        requires byte_index <= span_length, left_start <= source_bytes.length, span_length <= source_bytes.length - left_start, right_start <= source_bytes.length, span_length <= source_bytes.length - right_start
+        terminates by span_length - byte_index
     {
         transition byte_index < span_length {
-            true -> compare_byte_at(source_bytes, left_start, right_start, span_length, byte_index),
+            true ->
+                match source_bytes[left_start + byte_index] == source_bytes[right_start + byte_index] {
+                    true -> compare_bytes(source_bytes, left_start, right_start, span_length, byte_index + 1),
+                    _ -> false
+                },
             _ -> true
-        }
-    }
-    machine compare_byte_at(
-        source_bytes: @[u8],
-        left_start: u64,
-        right_start: u64,
-        span_length: u64,
-        byte_index: u64
-    ) -> bool
-        requires left_start <= source_bytes.length, span_length <= source_bytes.length - left_start, right_start <= source_bytes.length, span_length <= source_bytes.length - right_start, byte_index < span_length
-        terminates?
-    {
-        transition source_bytes[left_start + byte_index] == source_bytes[right_start + byte_index] {
-            true -> compare_bytes(source_bytes, left_start, right_start, span_length, byte_index + 1),
-            _ -> false
         }
     }
 }
@@ -143,9 +122,7 @@ public machine span_equals_literal(
     span_start: u64,
     span_length: u64,
     literal_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition span_length == literal_bytes.length && span_start <= source_bytes.length && span_length <= source_bytes.length - span_start {
         true -> compare_bytes(source_bytes, span_start, literal_bytes, 0),
         _ -> false
@@ -156,26 +133,16 @@ public machine span_equals_literal(
         literal_bytes: @[u8],
         byte_index: u64
     ) -> bool
-        requires span_start <= source_bytes.length, literal_bytes.length <= source_bytes.length - span_start
-        terminates?
+        requires byte_index <= literal_bytes.length, span_start <= source_bytes.length, literal_bytes.length <= source_bytes.length - span_start
+        terminates by literal_bytes.length - byte_index
     {
         transition byte_index < literal_bytes.length {
-            true -> compare_byte_at(source_bytes, span_start, literal_bytes, byte_index),
+            true ->
+                match source_bytes[span_start + byte_index] == literal_bytes[byte_index] {
+                    true -> compare_bytes(source_bytes, span_start, literal_bytes, byte_index + 1),
+                    _ -> false
+                },
             _ -> true
-        }
-    }
-    machine compare_byte_at(
-        source_bytes: @[u8],
-        span_start: u64,
-        literal_bytes: @[u8],
-        byte_index: u64
-    ) -> bool
-        requires span_start <= source_bytes.length, literal_bytes.length <= source_bytes.length - span_start, byte_index < literal_bytes.length
-        terminates?
-    {
-        transition source_bytes[span_start + byte_index] == literal_bytes[byte_index] {
-            true -> compare_bytes(source_bytes, span_start, literal_bytes, byte_index + 1),
-            _ -> false
         }
     }
 }
@@ -185,9 +152,7 @@ public machine parse_domain_const_argument(
     program: @|program_ops|::ProgramArena,
     span_start: u64,
     span_end: u64
-) -> DomainConstArgResult
-    terminates?
-{
+) -> DomainConstArgResult {
     transition span_start < span_end && span_end <= source_bytes.length {
         true -> find_open_angle(source_bytes, program, span_start, span_end),
         _ -> DomainConstArgResult { ok: false, value: 0 }
@@ -199,7 +164,6 @@ public machine parse_domain_const_argument(
         span_end: u64
     ) -> DomainConstArgResult
         requires span_start < span_end, span_end <= source_bytes.length
-        terminates?
     {
         let last_separator: u64 = find_last_path_separator(source_bytes, span_start, span_end, 0, span_start);
         let open_angle: u64 = match last_separator <= span_end {
@@ -219,30 +183,20 @@ public machine parse_domain_const_argument(
         best_start: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end && byte_index + 1 < span_end {
-            true -> step_path_separator(source_bytes, byte_index, span_end, angle_depth, best_start),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                match {
+                    byte_value == 58 && source_bytes[byte_index + 1] == 58 && angle_depth == 0 ->
+                        find_last_path_separator(source_bytes, byte_index + 2, span_end, 0, byte_index + 2),
+                    byte_value == 60 && angle_depth < 16 -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth + 1, best_start),
+                    byte_value == 62 && angle_depth > 0 -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth - 1, best_start),
+                    _ -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth, best_start)
+                }
+            },
             _ -> best_start
-        }
-    }
-    machine step_path_separator(
-        source_bytes: @[u8],
-        byte_index: u64,
-        span_end: u64,
-        angle_depth: u64,
-        best_start: u64
-    ) -> u64
-        requires byte_index < span_end, span_end <= source_bytes.length, byte_index + 1 < span_end
-        terminates?
-    {
-        let byte_value: u8 = source_bytes[byte_index];
-        transition {
-            byte_value == 58 && source_bytes[byte_index + 1] == 58 && angle_depth == 0 ->
-                find_last_path_separator(source_bytes, byte_index + 2, span_end, 0, byte_index + 2),
-            byte_value == 60 && angle_depth < 16 -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth + 1, best_start),
-            byte_value == 62 && angle_depth > 0 -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth - 1, best_start),
-            _ -> find_last_path_separator(source_bytes, byte_index + 1, span_end, angle_depth, best_start)
         }
     }
     machine find_left_angle(
@@ -251,7 +205,7 @@ public machine parse_domain_const_argument(
         span_end: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
             true ->
@@ -269,7 +223,6 @@ public machine parse_domain_const_argument(
         span_end: u64
     ) -> DomainConstArgResult
         requires span_end <= source_bytes.length
-        terminates?
     {
         let has_close_angle: bool = argument_start < span_end && source_bytes[span_end - 1] == 62;
         let trimmed_start: u64 = match has_close_angle {
@@ -290,8 +243,8 @@ public machine parse_domain_const_argument(
         byte_index: u64,
         span_end: u64
     ) -> u64
-        requires span_end <= source_bytes.length
-        terminates?
+        requires byte_index <= span_end, span_end <= source_bytes.length
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
             true ->
@@ -307,8 +260,8 @@ public machine parse_domain_const_argument(
         span_start: u64,
         span_end: u64
     ) -> u64
-        requires span_end <= source_bytes.length
-        terminates?
+        requires span_start <= span_end, span_end <= source_bytes.length
+        terminates by span_end - span_start
     {
         transition span_end > span_start {
             true ->
@@ -326,7 +279,6 @@ public machine parse_domain_const_argument(
         span_end: u64
     ) -> DomainConstArgResult
         requires span_end <= source_bytes.length
-        terminates?
     {
         transition span_start < span_end {
             true -> parse_digits_or_const(source_bytes, program, span_start, span_end),
@@ -340,7 +292,6 @@ public machine parse_domain_const_argument(
         span_end: u64
     ) -> DomainConstArgResult
         requires span_start < span_end, span_end <= source_bytes.length
-        terminates?
     {
         let first_byte: u8 = source_bytes[span_start];
         transition first_byte >= 48 && first_byte <= 57 {
@@ -354,29 +305,20 @@ public machine parse_domain_const_argument(
         span_end: u64,
         accumulator: u64
     ) -> DomainConstArgResult
-        requires span_end <= source_bytes.length
-        terminates?
+        requires byte_index <= span_end, span_end <= source_bytes.length
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
-            true -> step_decimal_digit(source_bytes, byte_index, span_end, accumulator),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                match {
+                    byte_value >= 48 && byte_value <= 57 && accumulator < 1000000000000000000u64 ->
+                        parse_u64_literal(source_bytes, byte_index + 1, span_end, accumulator * 10 + ((byte_value - 48) as u64)),
+                    byte_value == 95 -> parse_u64_literal(source_bytes, byte_index + 1, span_end, accumulator),
+                    _ -> DomainConstArgResult { ok: false, value: 0 }
+                }
+            },
             _ -> DomainConstArgResult { ok: true, value: accumulator }
-        }
-    }
-    machine step_decimal_digit(
-        source_bytes: @[u8],
-        byte_index: u64,
-        span_end: u64,
-        accumulator: u64
-    ) -> DomainConstArgResult
-        requires byte_index < span_end, span_end <= source_bytes.length
-        terminates?
-    {
-        let byte_value: u8 = source_bytes[byte_index];
-        transition {
-            byte_value >= 48 && byte_value <= 57 && accumulator < 1000000000000000000u64 ->
-                parse_u64_literal(source_bytes, byte_index + 1, span_end, accumulator * 10 + ((byte_value - 48) as u64)),
-            byte_value == 95 -> parse_u64_literal(source_bytes, byte_index + 1, span_end, accumulator),
-            _ -> DomainConstArgResult { ok: false, value: 0 }
         }
     }
     machine lookup_const_decl(
@@ -386,7 +328,8 @@ public machine parse_domain_const_argument(
         name_length: u64,
         decl_id: u64
     ) -> DomainConstArgResult
-        terminates?
+        requires decl_id <= |program_arena|::MAX_DECLS
+        terminates by 2 * (|program_arena|::MAX_DECLS - decl_id) + 1
     {
         transition decl_id <= program.decl_count && decl_id < |program_arena|::MAX_DECLS {
             true -> check_const_decl(source_bytes, program, name_start, name_length, decl_id),
@@ -401,7 +344,7 @@ public machine parse_domain_const_argument(
         decl_id: u64
     ) -> DomainConstArgResult
         requires decl_id < |program_arena|::MAX_DECLS
-        terminates?
+        terminates by 2 * (|program_arena|::MAX_DECLS - decl_id)
     {
         let decl_entry: |program_tables|::Decl = program.decls[decl_id];
         transition decl_entry.kind == |program_arena|::DECL_CONST && spans_equal(
@@ -424,9 +367,7 @@ public machine domain_carrier_matches(
     program: @|program_ops|::ProgramArena,
     domain_carrier: u16,
     base_type: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         domain_carrier == 0 || domain_carrier == base_type -> true,
         is_data_type_id(domain_carrier) && is_data_type_id(base_type) ->
@@ -438,9 +379,7 @@ public machine domain_carrier_matches(
         program: @|program_ops|::ProgramArena,
         domain_decl_id: u64,
         base_decl_id: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition domain_decl_id > 0 && domain_decl_id < |program_arena|::MAX_DECLS && base_decl_id > 0 && base_decl_id < |program_arena|::MAX_DECLS {
             true -> matches_mono_origin(program, domain_decl_id, base_decl_id),
             _ -> false
@@ -452,7 +391,6 @@ public machine domain_carrier_matches(
         base_decl_id: u64
     ) -> bool
         requires domain_decl_id < |program_arena|::MAX_DECLS, base_decl_id < |program_arena|::MAX_DECLS
-        terminates?
     {
         program.decls[base_decl_id].mono_origin_decl == domain_decl_id
     }
@@ -462,7 +400,6 @@ public machine domain_carrier_matches(
         base_type: u16
     ) -> bool
         requires type_slot < |program_arena|::MAX_TYPES
-        terminates?
     {
         let type_kind: u8 = program.types[type_slot].kind;
         transition {
@@ -483,7 +420,6 @@ machine domain_entry_matches(
     name_length: u64
 ) -> bool
     requires decl_id < |program_arena|::MAX_DECLS
-    terminates?
 {
     let decl_entry: |program_tables|::Decl = program.decls[decl_id];
     let base_name_length: u64 = strip_angle_argument_length(source_bytes, name_start, name_length, 0, 0);
@@ -506,9 +442,7 @@ machine domain_entry_matches(
         span_length: u64,
         offset: u64,
         angle_depth: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition span_start <= 2000000000 && span_length <= 2000000000 && span_start + span_length <= source_bytes.length && offset <= span_length {
             true -> scan_before_angle(source_bytes, span_start, span_start + offset, span_start + span_length, angle_depth),
             _ -> span_length
@@ -521,7 +455,7 @@ machine domain_entry_matches(
             angle_depth: u64
         ) -> u64
             requires span_start <= byte_index, byte_index <= span_end, span_end <= 4000000000, span_end <= source_bytes.length
-            terminates?
+            terminates by 2 * (span_end - byte_index) + 1
         {
             let full_length: u64 = span_end - span_start;
             transition byte_index < span_end {
@@ -537,7 +471,7 @@ machine domain_entry_matches(
             angle_depth: u64
         ) -> u64
             requires span_start <= byte_index, byte_index < span_end, span_end <= 4000000000, span_end <= source_bytes.length
-            terminates?
+            terminates by 2 * (span_end - byte_index)
         {
             let byte_value: u8 = source_bytes[byte_index];
             let full_length: u64 = span_end - span_start;
@@ -557,9 +491,7 @@ machine domain_entry_matches(
         decl_name_length: u64,
         name_start: u64,
         name_length: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition carrier_length > 0 && name_start <= 2000000000 && name_length <= 2000000000 && name_start + name_length <= source_bytes.length
                 && carrier_start <= 2000000000 && carrier_length <= 2000000000 && carrier_start + carrier_length <= source_bytes.length {
             true ->
@@ -589,7 +521,7 @@ machine domain_entry_matches(
         angle_depth: u64
     ) -> bool
         requires span_end <= 4000000000, span_start <= byte_index, byte_index <= span_end, span_end <= source_bytes.length, carrier_start <= 2000000000, carrier_length <= 2000000000, carrier_start + carrier_length <= source_bytes.length
-        terminates?
+        terminates by 2 * (span_end - byte_index) + 1
     {
         transition byte_index + 2 < span_end {
             true ->
@@ -608,7 +540,7 @@ machine domain_entry_matches(
             angle_depth: u64
         ) -> bool
             requires span_end <= 4000000000, span_start <= byte_index, byte_index <= span_end, byte_index + 2 < span_end, span_end <= source_bytes.length, carrier_start <= 2000000000, carrier_length <= 2000000000, carrier_start + carrier_length <= source_bytes.length
-            terminates?
+            terminates by 2 * (span_end - byte_index)
         {
             let byte_value: u8 = source_bytes[byte_index];
             transition {
@@ -673,9 +605,7 @@ machine domain_entry_matches(
         prefix_length: u64,
         suffix_start: u64,
         suffix_length: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let carrier_base_length: u64 = strip_angle_argument_length(source_bytes, carrier_start, carrier_length, 0, 0);
         let prefix_base_length: u64 = strip_angle_argument_length(source_bytes, prefix_start, prefix_length, 0, 0);
         let suffix_base_length: u64 = strip_angle_argument_length(source_bytes, suffix_start, suffix_length, 0, 0);
@@ -696,9 +626,7 @@ public machine lookup_user_domain_exact_file(
     name_start: u64,
     name_length: u64,
     file_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition file_id > 0 && program.domain_count >= 4 {
         true -> scan_domains(source_bytes, program, carrier_type, name_start, name_length, file_id, 4, 0),
         _ -> 0
@@ -713,7 +641,8 @@ public machine lookup_user_domain_exact_file(
         domain_bit: u64,
         fallback_bit: u8
     ) -> u8
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_domain(source_bytes, program, carrier_type, name_start, name_length, file_id, domain_bit, fallback_bit),
@@ -731,7 +660,7 @@ public machine lookup_user_domain_exact_file(
         fallback_bit: u8
     ) -> u8
         requires domain_bit >= 4, domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         let domain_entry: |program_tables|::DomainEntry = program.domains[domain_bit];
         let decl_id: u64 = domain_entry.decl_id;
@@ -761,9 +690,7 @@ public machine lookup_domain_bit(
     carrier_type: u16,
     name_start: u64,
     name_length: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     lookup_domain_bit_in_file(source_bytes, program, carrier_type, name_start, name_length, 0)
 }
 
@@ -775,9 +702,7 @@ public machine lookup_domain_bit_in_file(
     name_start: u64,
     name_length: u64,
     file_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     // Strip leading module qualifier `|alias|::` (e.g. `|numeric_policy|::Saturating`) before lookup.
     let qualifier_end: u64 = strip_qualifier_prefix(source_bytes, name_start, name_length);
     let has_qualifier: bool = qualifier_end > name_start && name_start <= source_bytes.length && name_length <= source_bytes.length - name_start
@@ -813,9 +738,7 @@ public machine lookup_domain_bit_in_file(
         has_qualifier: bool,
         name_start: u64,
         qualifier_end: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition has_qualifier && name_start < 1000000000 {
             true -> check_alias_bounds(source_bytes, name_start, qualifier_end),
             _ -> false
@@ -826,7 +749,6 @@ public machine lookup_domain_bit_in_file(
             qualifier_end: u64
         ) -> bool
             requires name_start < 1000000000
-            terminates?
         {
             let header_end: u64 = name_start + 4;
             transition qualifier_end > header_end {
@@ -841,7 +763,6 @@ public machine lookup_domain_bit_in_file(
             header_end: u64
         ) -> bool
             requires name_start < 1000000000, qualifier_end > header_end
-            terminates?
         {
             let numeric_policy_literal: [u8; 14] = "numeric_policy";
             let alias_start: u64 = name_start + 1;
@@ -853,9 +774,7 @@ public machine lookup_domain_bit_in_file(
         source_bytes: @[u8],
         effective_start: u64,
         effective_length: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let wrapping_literal: [u8; 8] = "Wrapping";
         let saturating_literal: [u8; 10] = "Saturating";
         let trapping_literal: [u8; 8] = "Trapping";
@@ -872,9 +791,7 @@ public machine lookup_domain_bit_in_file(
         source_bytes: @[u8],
         span_start: u64,
         span_length: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition span_length >= 5 && span_start < 1000000000 && span_length < 1000000000 && span_start + span_length <= source_bytes.length
                 && source_bytes[span_start] == 124 {
             true -> find_closing_bar(source_bytes, span_start + 1, span_start + span_length),
@@ -886,7 +803,7 @@ public machine lookup_domain_bit_in_file(
             span_end: u64
         ) -> u64
             requires byte_index <= span_end, span_end <= 2000000000, span_end <= source_bytes.length
-            terminates?
+            terminates by 2 * (span_end - byte_index) + 1
         {
             transition byte_index + 3 < span_end {
                 true -> check_closing_bar(source_bytes, byte_index, span_end),
@@ -899,7 +816,7 @@ public machine lookup_domain_bit_in_file(
             span_end: u64
         ) -> u64
             requires byte_index <= span_end, span_end <= 2000000000, byte_index + 3 < span_end, span_end <= source_bytes.length
-            terminates?
+            terminates by 2 * (span_end - byte_index)
         {
             transition source_bytes[byte_index] == 124 {
                 true ->
@@ -922,7 +839,8 @@ public machine lookup_domain_bit_in_file(
         other_file_bit: u8,
         fallback_bit: u8
     ) -> u8
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_domain_entry(source_bytes, program, carrier_type, name_start, name_length, file_id, domain_bit, other_file_bit, fallback_bit),
@@ -945,7 +863,7 @@ public machine lookup_domain_bit_in_file(
         fallback_bit: u8
     ) -> u8
         requires domain_bit >= 4, domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         let domain_entry: |program_tables|::DomainEntry = program.domains[domain_bit];
         let decl_id: u64 = domain_entry.decl_id;
@@ -980,9 +898,7 @@ public machine eval_int_bit_op(
     type_id: u16,
     bit_operation: u64,
     raw_value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let is_32_bit: bool = type_id == TY_U32 || type_id == TY_U32_WRAP;
     let bit_width: u64 = match is_32_bit {
         true -> 32,
@@ -1021,7 +937,7 @@ public machine eval_int_bit_op(
         remaining_shifts: u64
     ) -> u64
         requires remaining_shifts <= 63
-        terminates?
+        terminates by remaining_shifts
     {
         transition remaining_shifts > 0 {
             true ->
@@ -1042,8 +958,8 @@ public machine eval_int_bit_op(
         bit_limit: u64,
         zero_count: u64
     ) -> u64
-        requires bit_limit <= 64
-        terminates?
+        requires zero_count <= bit_limit, bit_limit <= 64
+        terminates by bit_limit - zero_count
     {
         transition {
             zero_count >= bit_limit -> bit_limit,
@@ -1058,8 +974,8 @@ public machine eval_int_bit_op(
         bit_mask: u64,
         zero_count: u64
     ) -> u64
-        requires bit_limit <= 64
-        terminates?
+        requires zero_count <= bit_limit, bit_limit <= 64
+        terminates by bit_limit - zero_count
     {
         transition {
             zero_count >= bit_limit || bit_mask == 0 -> bit_limit,
