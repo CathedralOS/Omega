@@ -1,0 +1,146 @@
+// Single-lookup word and punctuation classes for `declarations/machine_bodies.rs`.
+public const BODY_WORD_OTHER: u64 = 0u64;
+public const BODY_WORD_PUBLIC: u64 = 1u64;
+public const BODY_WORD_MACHINE: u64 = 2u64;
+public const BODY_WORD_BOUNDARY: u64 = 3u64;
+public const BODY_WORD_ENTRY: u64 = 4u64;
+public const BODY_WORD_STATE: u64 = 5u64;
+public const BODY_WORD_INVARIANT: u64 = 6u64;
+
+public const BODY_PUNCTUATION_OTHER: u64 = 0u64;
+public const BODY_PUNCTUATION_RIGHT_BRACE: u64 = 1u64;
+public const BODY_PUNCTUATION_LEFT_BRACE: u64 = 2u64;
+public const BODY_PUNCTUATION_ARROW: u64 = 3u64;
+
+public const ENTRY_TAIL_WORD_OTHER: u64 = 0u64;
+public const ENTRY_TAIL_WORD_REQUIRES: u64 = 1u64;
+public const ENTRY_TAIL_WORD_ENSURES: u64 = 2u64;
+public const ENTRY_TAIL_WORD_CRASHES: u64 = 3u64;
+public const ENTRY_TAIL_WORD_REACHES: u64 = 4u64;
+public const ENTRY_TAIL_WORD_BLOCKS: u64 = 5u64;
+public const ENTRY_TAIL_WORD_SUSPENDS: u64 = 6u64;
+
+// Machine body member dispatch outcomes.
+public const BODY_MEMBER_STATEMENT: u64 = 0u64;
+public const BODY_MEMBER_END_OF_BODY: u64 = 1u64;
+public const BODY_MEMBER_NESTED_MACHINE: u64 = 2u64;
+public const BODY_MEMBER_REFUSE_RETIRED_ENTRY: u64 = 10u64;
+public const BODY_MEMBER_REFUSE_RETIRED_STATE: u64 = 11u64;
+public const BODY_MEMBER_REFUSE_RETIRED_INVARIANT: u64 = 12u64;
+
+// Unannotated constant initializer kinds matching `declarations/constants.rs`.
+public const CONSTANT_INIT_INTEGER_LANDED: u64 = 1u64;
+public const CONSTANT_INIT_INTEGER_ANONYMOUS: u64 = 2u64;
+public const CONSTANT_INIT_FLOAT_LANDED: u64 = 3u64;
+public const CONSTANT_INIT_FLOAT_ANONYMOUS: u64 = 4u64;
+public const CONSTANT_INIT_BOOLEAN: u64 = 5u64;
+public const CONSTANT_INIT_PLAIN_CAST: u64 = 6u64;
+public const CONSTANT_INIT_DOMAIN_CAST: u64 = 7u64;
+public const CONSTANT_INIT_OTHER: u64 = 8u64;
+
+// Resolved shown-type verdicts matching `ShownType` in `declarations/constants.rs`.
+public const SHOWN_TYPE_NAMED: u64 = 1u64;
+public const SHOWN_TYPE_CAST_TARGET: u64 = 2u64;
+public const SHOWN_TYPE_ANONYMOUS: u64 = 3u64;
+public const SHOWN_TYPE_NEEDS_TYPING: u64 = 4u64;
+
+public machine is_retired_entry_signature_tail(
+    tail_punctuation: u64,
+    tail_word: u64
+) -> bool {
+    let punctuation_matches: bool = match tail_punctuation {
+        // BODY_PUNCTUATION_LEFT_BRACE | BODY_PUNCTUATION_ARROW
+        2u64 -> true,
+        3u64 -> true,
+        _ -> false
+    };
+    let keyword_matches: bool = match tail_word {
+        // REQUIRES..SUSPENDS (1..6)
+        1u64 -> true,
+        2u64 -> true,
+        3u64 -> true,
+        4u64 -> true,
+        5u64 -> true,
+        6u64 -> true,
+        _ -> false
+    };
+    punctuation_matches || keyword_matches
+}
+
+public machine classify_machine_body_member_start(
+    leading_punctuation: u64,
+    leading_word: u64,
+    starts_boundary_machine: bool,
+    matches_retired_entry_shape: bool,
+    matches_retired_state_shape: bool,
+    matches_retired_invariant_shape: bool
+) -> u64 {
+    match leading_punctuation {
+        // BODY_PUNCTUATION_RIGHT_BRACE
+        1u64 -> BODY_MEMBER_END_OF_BODY,
+        _ -> {
+            match leading_word {
+                // BODY_WORD_PUBLIC | BODY_WORD_MACHINE
+                1u64 -> BODY_MEMBER_NESTED_MACHINE,
+                2u64 -> BODY_MEMBER_NESTED_MACHINE,
+                // BODY_WORD_BOUNDARY
+                3u64 -> {
+                    match starts_boundary_machine {
+                        true -> BODY_MEMBER_NESTED_MACHINE,
+                        false -> BODY_MEMBER_STATEMENT
+                    }
+                },
+                // BODY_WORD_ENTRY
+                4u64 -> {
+                    match matches_retired_entry_shape {
+                        true -> BODY_MEMBER_REFUSE_RETIRED_ENTRY,
+                        false -> BODY_MEMBER_STATEMENT
+                    }
+                },
+                // BODY_WORD_STATE
+                5u64 -> {
+                    match matches_retired_state_shape {
+                        true -> BODY_MEMBER_REFUSE_RETIRED_STATE,
+                        false -> BODY_MEMBER_STATEMENT
+                    }
+                },
+                // BODY_WORD_INVARIANT
+                6u64 -> {
+                    match matches_retired_invariant_shape {
+                        true -> BODY_MEMBER_REFUSE_RETIRED_INVARIANT,
+                        false -> BODY_MEMBER_STATEMENT
+                    }
+                },
+                _ -> BODY_MEMBER_STATEMENT
+            }
+        }
+    }
+}
+
+public machine classify_constant_leaf_shown_type(
+    initializer_kind: u64
+) -> u64 {
+    match initializer_kind {
+        // CONSTANT_INIT_INTEGER_LANDED | CONSTANT_INIT_FLOAT_LANDED | CONSTANT_INIT_BOOLEAN
+        1u64 -> SHOWN_TYPE_NAMED,
+        3u64 -> SHOWN_TYPE_NAMED,
+        5u64 -> SHOWN_TYPE_NAMED,
+        // CONSTANT_INIT_INTEGER_ANONYMOUS | CONSTANT_INIT_FLOAT_ANONYMOUS
+        2u64 -> SHOWN_TYPE_ANONYMOUS,
+        4u64 -> SHOWN_TYPE_ANONYMOUS,
+        // CONSTANT_INIT_PLAIN_CAST
+        6u64 -> SHOWN_TYPE_CAST_TARGET,
+        // CONSTANT_INIT_DOMAIN_CAST | CONSTANT_INIT_OTHER
+        _ -> SHOWN_TYPE_NEEDS_TYPING
+    }
+}
+
+public machine combine_binary_constant_shown_types(
+    left_shown_type: u64,
+    right_shown_type: u64
+) -> u64 {
+    match left_shown_type == SHOWN_TYPE_ANONYMOUS && right_shown_type == SHOWN_TYPE_ANONYMOUS {
+        true -> SHOWN_TYPE_ANONYMOUS,
+        false -> SHOWN_TYPE_NEEDS_TYPING
+    }
+}

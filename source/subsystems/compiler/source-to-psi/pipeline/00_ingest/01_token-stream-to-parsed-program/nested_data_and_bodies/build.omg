@@ -1,0 +1,8 @@
+use nested_data_and_bodies_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_nested_data_and_bodies" };
+    _ = builder.tests.group::<|nested_data_and_bodies_test|::Stage01NestedDataAndBodiesTests::run>();
+}

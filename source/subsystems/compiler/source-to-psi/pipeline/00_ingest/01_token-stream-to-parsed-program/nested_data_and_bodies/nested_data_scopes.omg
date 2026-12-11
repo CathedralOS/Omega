@@ -1,0 +1,182 @@
+use {omega}/language/core/math/nat.omg;
+
+// Binder namespaces matching `declarations/data/owner.rs`.
+public const BINDER_NAMESPACE_STATIC: u64 = 1u64;
+public const BINDER_NAMESPACE_LIFETIME: u64 = 2u64;
+
+public data ScopedBinderRecord [copy] {
+    namespace_kind: u64;
+    spelling_hash: u64;
+}
+
+public data TypeReferenceCandidate [copy] {
+    in_scope: bool;
+    already_qualified: bool;
+    head_segment_hash: u64;
+}
+
+// Count how many ancestor binders are shadowed by an inner scope, skipping
+// duplicate scans completely on the single-scope <= 1 binder fast path.
+public machine count_shadowed_binders(
+    binders: [ScopedBinderRecord; 12],
+    binder_count: u64,
+    has_parent_scope: bool
+) -> u64
+    requires binder_count <= 12u64
+{
+    transition !has_parent_scope && binder_count <= 1u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            scan_binders(binders, binder_count, 0u64, 0u64)
+        }
+    }
+
+    machine scan_binders(
+        entries: [ScopedBinderRecord; 12],
+        count: u64,
+        binder_index: u64,
+        shadowed_count: u64
+    ) -> u64
+        requires count <= 12u64
+        requires binder_index <= count
+        requires shadowed_count <= binder_index
+        terminates by (count - binder_index) -> |nat|::Nat::Descending
+    {
+        transition binder_index == count {
+            true -> {
+                shadowed_count
+            },
+            false -> {
+                let current_binder: ScopedBinderRecord = entries[binder_index];
+                let seen_earlier: bool = seen_in_prefix(entries, binder_index, current_binder.namespace_kind, current_binder.spelling_hash, 0u64);
+                transition seen_earlier {
+                    true -> {
+                        scan_binders(entries, count, binder_index + 1u64, shadowed_count + 1u64)
+                    },
+                    false -> {
+                        scan_binders(entries, count, binder_index + 1u64, shadowed_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine seen_in_prefix(
+        entries: [ScopedBinderRecord; 12],
+        prefix_limit: u64,
+        namespace_kind: u64,
+        spelling_hash: u64,
+        earlier_index: u64
+    ) -> bool
+        requires prefix_limit <= 12u64
+        requires earlier_index <= prefix_limit
+        terminates by (prefix_limit - earlier_index) -> |nat|::Nat::Descending
+    {
+        transition earlier_index == prefix_limit {
+            true -> {
+                false
+            },
+            false -> {
+                let earlier_binder: ScopedBinderRecord = entries[earlier_index];
+                transition earlier_binder.namespace_kind == namespace_kind && earlier_binder.spelling_hash == spelling_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        seen_in_prefix(entries, prefix_limit, namespace_kind, spelling_hash, earlier_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Count how many type references in a data scope require qualification,
+// matching the immutable pre-check before cloning in `declarations/data/nested.rs`.
+public machine count_matching_nested_type_references(
+    candidates: [TypeReferenceCandidate; 12],
+    candidate_count: u64,
+    nested_name_hashes: [u64; 6],
+    nested_name_count: u64
+) -> u64
+    requires candidate_count <= 12u64
+    requires nested_name_count <= 6u64
+{
+    transition nested_name_count == 0u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            scan_candidates(candidates, candidate_count, nested_name_hashes, nested_name_count, 0u64, 0u64)
+        }
+    }
+
+    machine scan_candidates(
+        entries: [TypeReferenceCandidate; 12],
+        count: u64,
+        name_hashes: [u64; 6],
+        name_count: u64,
+        candidate_index: u64,
+        matched_count: u64
+    ) -> u64
+        requires count <= 12u64
+        requires name_count <= 6u64
+        requires candidate_index <= count
+        requires matched_count <= candidate_index
+        terminates by (count - candidate_index) -> |nat|::Nat::Descending
+    {
+        transition candidate_index == count {
+            true -> {
+                matched_count
+            },
+            false -> {
+                let candidate: TypeReferenceCandidate = entries[candidate_index];
+                transition candidate.in_scope && !candidate.already_qualified {
+                    false -> {
+                        scan_candidates(entries, count, name_hashes, name_count, candidate_index + 1u64, matched_count)
+                    },
+                    true -> {
+                        let name_matched: bool = contains_nested_name(name_hashes, name_count, candidate.head_segment_hash, 0u64);
+                        transition name_matched {
+                            true -> {
+                                scan_candidates(entries, count, name_hashes, name_count, candidate_index + 1u64, matched_count + 1u64)
+                            },
+                            false -> {
+                                scan_candidates(entries, count, name_hashes, name_count, candidate_index + 1u64, matched_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_nested_name(
+        name_hashes: [u64; 6],
+        name_count: u64,
+        head_hash: u64,
+        name_index: u64
+    ) -> bool
+        requires name_count <= 6u64
+        requires name_index <= name_count
+        terminates by (name_count - name_index) -> |nat|::Nat::Descending
+    {
+        transition name_index == name_count {
+            true -> {
+                false
+            },
+            false -> {
+                transition name_hashes[name_index] == head_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        contains_nested_name(name_hashes, name_count, head_hash, name_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

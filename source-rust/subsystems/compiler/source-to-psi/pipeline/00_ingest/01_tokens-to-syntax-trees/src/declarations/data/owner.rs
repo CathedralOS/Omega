@@ -68,6 +68,9 @@ impl DataOwner<'_> {
     }
 
     pub(super) fn hidden_parameters(&self, syntax: &SyntaxTrees) -> HiddenParameters {
+        if self.parent.is_none() && self.lifetimes.len() <= 1 && self.parameters.len() <= 1 {
+            return HiddenParameters::default();
+        }
         let mut seen: Vec<(Namespace, &str)> = Vec::new();
         let mut names = Vec::new();
         for (scope, binder, namespace) in self.binders(syntax) {
@@ -92,6 +95,13 @@ impl DataOwner<'_> {
         HandleSpan<TypeParameter>,
         Vec<GenericConformanceBound>,
     ) {
+        if self.parent.is_none() {
+            return (
+                self.lifetimes.to_vec(),
+                self.parameters,
+                self.bounds.to_vec(),
+            );
+        }
         let mut captures = Vec::new();
         let mut lifetimes = Vec::new();
         let mut bounds = Vec::new();
