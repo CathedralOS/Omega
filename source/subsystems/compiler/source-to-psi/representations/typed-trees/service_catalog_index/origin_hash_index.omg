@@ -1,0 +1,182 @@
+// Open-addressed power-of-two linear-probing index for ServiceOrigin keys
+// with explicit ambiguity marking when duplicate origins collide.
+
+public const ORIGIN_SLOT_EMPTY: u64 = 0u64;
+public const ORIGIN_SLOT_PRESENT: u64 = 1u64;
+public const ORIGIN_SLOT_AMBIGUOUS: u64 = 2u64;
+
+public const ORIGIN_LOOKUP_MISSING: u64 = 0u64;
+public const ORIGIN_LOOKUP_UNIQUE: u64 = 1u64;
+public const ORIGIN_LOOKUP_AMBIGUOUS: u64 = 2u64;
+
+public data OriginKey [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+    c: u64;
+}
+
+public data OriginSlot [copy] {
+    state: u64;
+    key: OriginKey;
+    handle: u64;
+}
+
+public data OriginLookupResult [copy] {
+    status: u64;
+    handle: u64;
+}
+
+public data OriginInsertResult [copy] {
+    inserted_new: bool;
+    became_ambiguous: bool;
+    table_full: bool;
+}
+
+public machine origin_key_eq(
+    left: OriginKey,
+    right: OriginKey
+) -> bool {
+    left.kind == right.kind && left.a == right.a && left.b == right.b && left.c == right.c
+}
+
+public machine origin_hash_bucket(
+    key: OriginKey,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && cap <= 1000000u64
+{
+    let h0: u64 = (key.kind % 65521u64) * 131u64 + (key.a % 65521u64);
+    let h1: u64 = (h0 % 65521u64) * 257u64 + (key.b % 65521u64);
+    let h2: u64 = (h1 % 65521u64) * 521u64 + (key.c % 65521u64);
+    h2 % cap
+}
+
+public machine origin_index_needs_grow(
+    len: u64,
+    cap: u64
+) -> bool
+    requires len <= 1000000u64 && cap <= 1000000u64
+{
+    cap == 0u64 || (len + 1u64) * 10u64 >= cap * 7u64
+}
+
+machine probe_lookup_loop(
+    slots: @[OriginSlot],
+    cap: u64,
+    key: OriginKey,
+    idx: u64,
+    remaining: u64
+) -> OriginLookupResult
+    requires cap > 0u64 && cap <= slots.length && idx < cap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> OriginLookupResult { status: ORIGIN_LOOKUP_MISSING, handle: 0u64 },
+        false -> {
+            let slot: OriginSlot = slots[idx];
+            match slot.state == ORIGIN_SLOT_EMPTY {
+                true -> OriginLookupResult { status: ORIGIN_LOOKUP_MISSING, handle: 0u64 },
+                false ->
+                    match origin_key_eq(slot.key, key) {
+                        true ->
+                            match slot.state == ORIGIN_SLOT_AMBIGUOUS {
+                                true -> OriginLookupResult { status: ORIGIN_LOOKUP_AMBIGUOUS, handle: 0u64 },
+                                false -> OriginLookupResult { status: ORIGIN_LOOKUP_UNIQUE, handle: slot.handle }
+                            },
+                        false -> {
+                            let next_idx: u64 = match idx + 1u64 == cap {
+                                true -> 0u64,
+                                false -> idx + 1u64
+                            };
+                            probe_lookup_loop(slots, cap, key, next_idx, remaining - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine origin_index_lookup(
+    slots: @[OriginSlot],
+    cap: u64,
+    key: OriginKey
+) -> OriginLookupResult
+    requires cap > 0u64 && cap <= 1000000u64 && cap <= slots.length
+{
+    let start: u64 = origin_hash_bucket(key, cap);
+    match start < cap {
+        true -> probe_lookup_loop(slots, cap, key, start, cap),
+        false -> OriginLookupResult { status: ORIGIN_LOOKUP_MISSING, handle: 0u64 }
+    }
+}
+
+machine probe_insert_loop(
+    slots: @mutable [OriginSlot],
+    cap: u64,
+    key: OriginKey,
+    handle: u64,
+    idx: u64,
+    remaining: u64
+) -> OriginInsertResult
+    requires cap > 0u64 && cap <= slots.length && idx < cap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> OriginInsertResult {
+                inserted_new: false,
+                became_ambiguous: false,
+                table_full: true
+            },
+        false -> {
+            let slot: OriginSlot = slots[idx];
+            match slot.state == ORIGIN_SLOT_EMPTY {
+                true -> {
+                    slots[idx] = OriginSlot { state: ORIGIN_SLOT_PRESENT, key: key, handle: handle };
+                    OriginInsertResult {
+                        inserted_new: true,
+                        became_ambiguous: false,
+                        table_full: false
+                    }
+                },
+                false ->
+                    match origin_key_eq(slot.key, key) {
+                        true -> {
+                            slots[idx] = OriginSlot { state: ORIGIN_SLOT_AMBIGUOUS, key: slot.key, handle: 0u64 };
+                            OriginInsertResult {
+                                inserted_new: false,
+                                became_ambiguous: true,
+                                table_full: false
+                            }
+                        },
+                        false -> {
+                            let next_idx: u64 = match idx + 1u64 == cap {
+                                true -> 0u64,
+                                false -> idx + 1u64
+                            };
+                            probe_insert_loop(slots, cap, key, handle, next_idx, remaining - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine origin_index_insert_or_mark_ambiguous(
+    slots: @mutable [OriginSlot],
+    cap: u64,
+    key: OriginKey,
+    handle: u64
+) -> OriginInsertResult
+    requires cap > 0u64 && cap <= 1000000u64 && cap <= slots.length
+{
+    let start: u64 = origin_hash_bucket(key, cap);
+    match start < cap {
+        true -> probe_insert_loop(slots, cap, key, handle, start, cap),
+        false -> OriginInsertResult {
+                inserted_new: false,
+                became_ambiguous: false,
+                table_full: true
+            }
+    }
+}

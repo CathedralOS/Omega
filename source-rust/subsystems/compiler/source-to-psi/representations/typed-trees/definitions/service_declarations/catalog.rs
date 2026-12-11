@@ -299,16 +299,21 @@ impl PreparedServiceCatalog {
                 projection::from_typed(context, declaration),
                 &[],
             );
-            match boundary_trait_declarations.binary_search_by_key(
-                &(
-                    declaration.symbol.arena_index(),
-                    declaration.symbol.generation(),
-                ),
-                |&(s, _)| (s.arena_index(), s.generation()),
-            ) {
-                Ok(idx) => boundary_trait_declarations[idx].1 = handle,
-                Err(idx) => boundary_trait_declarations.insert(idx, (declaration.symbol, handle)),
+            boundary_trait_declarations.push((declaration.symbol, handle));
+        }
+        if boundary_trait_declarations.len() > 1 {
+            boundary_trait_declarations.sort_by_key(|&(s, _)| (s.arena_index(), s.generation()));
+            let mut write = 0usize;
+            for read in 0..boundary_trait_declarations.len() {
+                let entry = boundary_trait_declarations[read];
+                if write > 0 && boundary_trait_declarations[write - 1].0 == entry.0 {
+                    boundary_trait_declarations[write - 1].1 = entry.1;
+                } else {
+                    boundary_trait_declarations[write] = entry;
+                    write += 1;
+                }
             }
+            boundary_trait_declarations.truncate(write);
         }
 
         for root in applied_roots {
@@ -507,6 +512,9 @@ impl<'catalog> ServiceCatalog<'catalog> {
         self,
         applications: &[(SymbolHandle, &str)],
     ) -> Result<Vec<RetainedServiceSurface>, Diagnostic> {
+        if applications.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut wanted = applications
             .iter()
             .enumerate()
@@ -517,12 +525,14 @@ impl<'catalog> ServiceCatalog<'catalog> {
                 )
             })
             .collect::<Vec<_>>();
-        wanted.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        if wanted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(
-                Diagnostic::error("service namespace repeats an exact schema application")
-                    .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid),
-            );
+        if wanted.len() > 1 {
+            wanted.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if wanted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(Diagnostic::error(
+                    "service namespace repeats an exact schema application",
+                )
+                .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid));
+            }
         }
         let mut retained = vec![None::<RetainedServiceSurface>; applications.len()];
         for (handle, record) in self.catalog.records.iter() {
@@ -765,17 +775,21 @@ impl PreparedServiceCatalog {
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) {
         let program = context.typed;
+        if program.access_view_plans.is_empty() {
+            return;
+        }
         let mut symbols = Vec::new();
         for view in &program.access_view_plans {
             for field in &view.fields {
                 for target in &field.accessor_targets {
-                    for symbol in [target.machine_symbol, target.state_symbol] {
-                        if !symbols.contains(&symbol) {
-                            symbols.push(symbol);
-                        }
-                    }
+                    symbols.push(target.machine_symbol);
+                    symbols.push(target.state_symbol);
                 }
             }
+        }
+        if symbols.len() > 1 {
+            symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+            symbols.dedup();
         }
         for symbol in symbols {
             let declaration =
