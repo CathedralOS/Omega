@@ -37,42 +37,36 @@ data NodeLookup [copy] {
 
 machine binary_search_node_summary_loop(
     sorted_nodes: @[IndexedNodeSummary],
+    count: u64,
     target_type_id: u64,
     low_index: u64,
-    high_index: u64,
-    remaining: u64
+    span: u64
 ) -> NodeLookup
-    requires high_index <= sorted_nodes.length
-    requires low_index <= high_index
-    ensures !result.found || result.node_index < high_index
-    terminates by remaining
+    requires count <= sorted_nodes.length
+    requires low_index <= count
+    requires span <= count - low_index
+    ensures !result.found || result.node_index < count
+    terminates by span
 {
-    match low_index < high_index {
-        false -> NodeLookup { found: false, node_index: 0u64 },
-        true -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            let middle_index: u64 = low_index + half_span;
-            let middle_id: u64 = sorted_nodes[middle_index].structural_type_id;
-            match middle_id == target_type_id {
-                true -> NodeLookup { found: true, node_index: middle_index },
-                false ->
-                    match middle_id < target_type_id {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            let next_rem: u64 = high_index - next_low;
-                            match next_rem < remaining {
-                                true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, next_low, high_index, next_rem),
-                                false -> NodeLookup { found: false, node_index: 0u64 }
+    match span == 0u64 {
+        true -> NodeLookup { found: false, node_index: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - low_index {
+                false -> NodeLookup { found: false, node_index: 0u64 },
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let middle_id: u64 = sorted_nodes[middle_index].structural_type_id;
+                    match middle_id == target_type_id {
+                        true -> NodeLookup { found: true, node_index: middle_index },
+                        false ->
+                            match middle_id < target_type_id {
+                                true -> binary_search_node_summary_loop(sorted_nodes, count, target_type_id, middle_index + 1u64, span_minus_one - half),
+                                false -> binary_search_node_summary_loop(sorted_nodes, count, target_type_id, low_index, half)
                             }
-                        },
-                        false -> {
-                            let next_rem: u64 = middle_index - low_index;
-                            match next_rem < remaining {
-                                true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, low_index, middle_index, next_rem),
-                                false -> NodeLookup { found: false, node_index: 0u64 }
-                            }
-                        }
                     }
+                }
             }
         }
     }
@@ -159,7 +153,7 @@ machine summarize_record_fields_single_pass_loop(
                 false ->
                     match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
                         true -> {
-                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, field.child_structural_type_id, 0u64, node_count, node_count);
+                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, node_count, field.child_structural_type_id, 0u64, node_count);
                             match lookup.found {
                                 false ->
                                     AggregateSummaryResult {

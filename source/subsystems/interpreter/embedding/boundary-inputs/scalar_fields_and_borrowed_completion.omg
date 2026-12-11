@@ -43,47 +43,35 @@ public data TypeRequirementLookup [copy] {
 
 machine binary_search_type_requirement_loop(
     sorted_table: @[TypeRequirementEntry],
+    count: u64,
     target_type_id: u64,
     low_index: u64,
-    high_index: u64,
-    remaining: u64
+    span: u64
 ) -> TypeRequirementLookup
-    requires high_index <= sorted_table.length
-    requires low_index <= high_index
-    requires remaining == high_index - low_index
-    terminates by remaining
+    requires count <= sorted_table.length
+    requires low_index <= count
+    requires span <= count - low_index
+    terminates by span
 {
-    match low_index < high_index {
-        false -> TypeRequirementLookup { found: false, requires_contents: true },
-        true -> {
-            let half_span: u64 = remaining / 2u64;
-            let middle_index: u64 = low_index + half_span;
-            let entry: TypeRequirementEntry = sorted_table[middle_index];
-            match entry.structural_type_id == target_type_id {
-                true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
-                false ->
-                    match entry.structural_type_id < target_type_id {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            match next_low <= high_index {
-                                false -> TypeRequirementLookup { found: false, requires_contents: true },
-                                true -> {
-                                    let next_rem: u64 = high_index - next_low;
-                                    match next_rem < remaining {
-                                        true -> binary_search_type_requirement_loop(sorted_table, target_type_id, next_low, high_index, next_rem),
-                                        false -> TypeRequirementLookup { found: false, requires_contents: true }
-                                    }
-                                }
+    match span == 0u64 {
+        true -> TypeRequirementLookup { found: false, requires_contents: true },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - low_index {
+                false -> TypeRequirementLookup { found: false, requires_contents: true },
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let entry: TypeRequirementEntry = sorted_table[middle_index];
+                    match entry.structural_type_id == target_type_id {
+                        true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
+                        false ->
+                            match entry.structural_type_id < target_type_id {
+                                true -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, middle_index + 1u64, span_minus_one - half),
+                                false -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, low_index, half)
                             }
-                        },
-                        false -> {
-                            let next_rem: u64 = middle_index - low_index;
-                            match next_rem < remaining {
-                                true -> binary_search_type_requirement_loop(sorted_table, target_type_id, low_index, middle_index, next_rem),
-                                false -> TypeRequirementLookup { found: false, requires_contents: true }
-                            }
-                        }
                     }
+                }
             }
         }
     }
@@ -100,7 +88,7 @@ public machine fixed_array_requires_element_walk(
     match array_length == 0u64 {
         true -> false,
         false -> {
-            let lookup: TypeRequirementLookup = binary_search_type_requirement_loop(sorted_table, element_type_id, 0u64, table_count, table_count);
+            let lookup: TypeRequirementLookup = binary_search_type_requirement_loop(sorted_table, table_count, element_type_id, 0u64, table_count);
             match lookup.found {
                 true -> lookup.requires_contents,
                 false -> true
@@ -150,35 +138,29 @@ public data SortedLeafByteValue [copy] {
 
 machine lower_bound_parent_key_loop(
     sorted_values: @[SortedLeafByteValue],
+    count: u64,
     target_parent_key: u64,
     low_index: u64,
-    high_index: u64,
-    remaining: u64
+    span: u64
 ) -> u64
-    requires high_index <= sorted_values.length
-    requires low_index <= high_index
-    ensures result <= high_index
-    terminates by remaining
+    requires count <= sorted_values.length
+    requires low_index <= count
+    requires span <= count - low_index
+    ensures result <= count
+    terminates by span
 {
-    match low_index < high_index {
-        false -> low_index,
-        true -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            let middle_index: u64 = low_index + half_span;
-            match sorted_values[middle_index].parent_path_key < target_parent_key {
+    match span == 0u64 {
+        true -> low_index,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - low_index {
+                false -> low_index,
                 true -> {
-                    let next_low: u64 = middle_index + 1u64;
-                    let next_rem: u64 = high_index - next_low;
-                    match next_rem < remaining {
-                        true -> lower_bound_parent_key_loop(sorted_values, target_parent_key, next_low, high_index, next_rem),
-                        false -> low_index
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = middle_index - low_index;
-                    match next_rem < remaining {
-                        true -> lower_bound_parent_key_loop(sorted_values, target_parent_key, low_index, middle_index, next_rem),
-                        false -> low_index
+                    let middle_index: u64 = low_index + half;
+                    match sorted_values[middle_index].parent_path_key < target_parent_key {
+                        true -> lower_bound_parent_key_loop(sorted_values, count, target_parent_key, middle_index + 1u64, span_minus_one - half),
+                        false -> lower_bound_parent_key_loop(sorted_values, count, target_parent_key, low_index, half)
                     }
                 }
             }
@@ -242,7 +224,7 @@ public machine extract_contiguous_byte_array_elements(
     requires value_count <= sorted_values.length
     requires array_length <= output_bytes.length
 {
-    let start_index: u64 = lower_bound_parent_key_loop(sorted_values, target_parent_key, 0u64, value_count, value_count);
+    let start_index: u64 = lower_bound_parent_key_loop(sorted_values, value_count, target_parent_key, 0u64, value_count);
     extract_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length, output_bytes)
 }
 
