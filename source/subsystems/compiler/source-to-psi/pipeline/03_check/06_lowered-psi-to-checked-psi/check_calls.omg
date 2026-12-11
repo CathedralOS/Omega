@@ -599,15 +599,16 @@ machine release_one_call_loan(
             }
         };
         // A write frame for the carrier does not describe writes through the
-        // exclusive loan stored inside an owned, consumed record.
-        let keep_facts: bool = !consumed_record && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
+        // exclusive loan carried by an owned record.
+        let owns_backing_loan: bool = |psi|::is_data_type(|psi|::strip_domains(prog, ir.vals[vid].type_id));
+        let keep_facts: bool = !owns_backing_loan && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
         match di > 0 && di < 1024 && !keep_facts {
             true -> widen_mut_borrow_arg(ir, di, cs),
             _ -> {
             }
         };
-        match lid > 0 && lid < 32 && !keep_facts && cs.loan_kind[lid] != (|psi|::ACCESS_SHARED as u8) {
-            true -> taint_mut_call_loan(prog, ir, lid, cs),
+        match lid > 0 && lid < 32 && !keep_facts {
+            true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 1, cs),
             _ -> {
             }
         };
@@ -664,6 +665,47 @@ machine release_one_call_loan(
             _ -> di
         }
     }
+    // A result may aggregate backing loans with different access modes.
+    // Invalidate each live mutable backing even when its loan survives this call.
+    machine invalidate_call_backing(
+        program: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        pending: u32,
+        visited: u32,
+        loan: u64,
+        state: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        transition {
+            pending == 0 -> {
+            },
+            loan >= 32 -> invalidate_call_backing(program, ir, pending, visited, 1, state),
+            loan > 0 && loan < 32 -> {
+                let bit: u32 = (1u64 << loan) as u32;
+                transition (pending & bit) != 0 {
+                    true -> {
+                        let live: bool = state.loan_active[loan] != |cst|::LOAN_DEAD;
+                        match live && state.loan_kind[loan] != (|psi|::ACCESS_SHARED as u8) {
+                            true -> taint_mut_call_loan(program, ir, loan, state),
+                            _ -> {
+                            }
+                        };
+                        let next_visited: u32 = visited | bit;
+                        let aliases: u32 = match live {
+                            true -> state.loan_alias_mask[loan],
+                            _ -> 0
+                        };
+                        invalidate_call_backing(program, ir, (pending | aliases) & ~(next_visited | 1u32), next_visited, loan + 1, state)
+                    },
+                    _ -> invalidate_call_backing(program, ir, pending, visited, loan + 1, state)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
     machine taint_mut_call_loan(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -685,12 +727,14 @@ machine release_one_call_loan(
             _ -> {
             }
         };
-        match cs.loan_carrier[lid] != 0 && root > 0 && root < 128 {
-            true ->
+        match root > 0 && root < 128 {
+            true -> {
+                |crel|::invalidate_elem_cache_place(root, cs);
                 match rfidx < 65535 {
                     true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, rfidx, cs),
                     _ -> |cown|::invalidate_root_facts_p(prog, ir, root, cs)
-                },
+                };
+            },
             _ -> {
             }
         };
