@@ -154,9 +154,9 @@ fn dense_id_scan_requires_a_populated_catalog() {
 fn dense_id_maps_catches_backend_selected_ids() {
     let ids = std::collections::BTreeSet::new();
     let sample = r#"
-        let a: HashSet<VirtualRegisterId> = HashSet::new();
-        let b: HashMap<SelectedBlockId, usize> = HashMap::new();
-        let c: BTreeSet<selected_instructions::SelectedInstructionId> = BTreeSet::new();
+        let virtual_registers: HashSet<VirtualRegisterId> = HashSet::new();
+        let block_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
+        let selected_instructions: BTreeSet<selected_instructions::SelectedInstructionId> = BTreeSet::new();
         let ok: HashMap<String, usize> = HashMap::new();
     "#;
     assert_eq!(super::ratchets::count_dense_id_maps(sample, &ids), 3);
