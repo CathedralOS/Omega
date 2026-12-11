@@ -1,3 +1,4 @@
+use entry_reachability_and_homes.omg as er;
 use payload_reachability.omg as pr;
 
 public trait PayloadReachabilityTests {
@@ -260,4 +261,70 @@ public machine test_predecessors_and_compatible_frontier()
     };
     let f3: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], after, filtered);
     require_true(!f3.compatible);
+}
+
+public machine test_reaches_entry_dense_and_pending_homes()
+    satisfies PayloadReachabilityTests::run
+    crashes? Trap
+{
+    let no_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 };
+    // Graph: 0 -> 1 -> 2, plus disconnected island 3 -> 4
+    let edges: [|pr|::FlowEdgeDesc; 3] = [
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 3u64,
+            dst: 4u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    mutable known: [bool; 5];
+    // Querying 1 reaches entry 0 and marks known[1] = true
+    let r1: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 1u64, @mutable known[..]);
+    require_true(r1.valid && r1.reaches && known[1u64]);
+    // Querying 2 hits known[1] immediately and marks known[2] = true
+    let r2: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 2u64, @mutable known[..]);
+    require_true(r2.valid && r2.reaches && known[2u64]);
+    // Disconnected node 4 cannot reach entry 0 and stays false in known
+    let r4: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 4u64, @mutable known[..]);
+    require_true(r4.valid && !r4.reaches && !known[4u64]);
+    // Mismatched known slice length fails closed (valid == false)
+    let r_bad: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 4u64, 0u64, 1u64, @mutable known[..]);
+    require_true(!r_bad.valid);
+
+    // PendingHomes sorted binary-search removal (mirrors match_reference_initializer)
+    mutable pending: |er|::PendingHomes;
+    pending.len = 3u64;
+    pending.ids[0u64] = 10u64;
+    pending.ids[1u64] = 25u64;
+    pending.ids[2u64] = 40u64;
+    // Absent capture leaves pending unchanged
+    require_true(!|er|::pending_homes_remove(@mutable pending, 15u64) && pending.len == 3u64);
+    // Remove middle, then first, then last -> returns true when drained
+    require_true(!|er|::pending_homes_remove(@mutable pending, 25u64) && pending.len == 2u64);
+    require_true(!|er|::pending_homes_remove(@mutable pending, 10u64) && pending.len == 1u64);
+    require_true(|er|::pending_homes_remove(@mutable pending, 40u64) && pending.len == 0u64);
 }

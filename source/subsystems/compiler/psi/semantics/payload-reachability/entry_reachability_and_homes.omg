@@ -1,0 +1,230 @@
+/*
+Semantics/payload-reachability/entry_reachability_and_homes.omg:
+1:1 Omega port of:
+- `descriptors/descriptor_results/payload/reachability.rs::reaches_entry_with_incoming`
+  using a dense boolean table `known_reaches_entry` indexed by position id
+  (replacing `HashSet<DescriptorPosition>`),
+- `descriptors/replay/analysis/storage_queries.rs::match_reference_initializer`
+  sorted pending home elimination (replacing `BTreeSet` in `borrowed_call_frame.rs`
+  and `supply/packages/restoration.rs`).
+*/
+
+use payload_reachability.omg as pr;
+
+public const ER_MAX_POSITIONS: u64 = 16u64;
+public const ER_MAX_STEPS: u64 = 128u64;
+
+public data EntryReachWork [copy] {
+    visited: [bool; 16];
+    queue: [u64; 16];
+    head: u64;
+    tail: u64;
+}
+
+public data EntryReachOutcome [copy] {
+    valid: bool;
+    reaches: bool;
+}
+
+machine scan_incoming_edges(
+    edges: @[|pr|::FlowEdgeDesc],
+    edge_idx: u64,
+    dst: u64,
+    entry: u64,
+    pos_count: u64,
+    known: @[bool],
+    work: @mutable EntryReachWork
+) -> bool
+    requires edge_idx <= edges.length
+    requires pos_count <= ER_MAX_POSITIONS && pos_count <= known.length
+    reaches none
+    terminates by edges.length - edge_idx
+{
+    match edge_idx < edges.length {
+        false -> false,
+        true -> {
+            let e: |pr|::FlowEdgeDesc = edges[edge_idx];
+            let hit_entry: bool = match e.dst == dst && e.src < pos_count {
+                true -> {
+                    match e.src == entry || known[e.src] {
+                        true -> true,
+                        false -> {
+                            match !work.visited[e.src] {
+                                true -> {
+                                    work.visited[e.src] = true;
+                                    let tail: u64 = work.tail;
+                                    match tail < ER_MAX_POSITIONS {
+                                        true -> {
+                                            work.queue[tail] = e.src;
+                                            work.tail = tail + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            false
+                        }
+                    }
+                },
+                false -> false
+            };
+            match hit_entry {
+                true -> true,
+                false -> scan_incoming_edges(edges, edge_idx + 1u64, dst, entry, pos_count, known, work)
+            }
+        }
+    }
+}
+
+machine bfs_reaches_entry(
+    edges: @[|pr|::FlowEdgeDesc],
+    entry: u64,
+    pos_count: u64,
+    known: @[bool],
+    work: @mutable EntryReachWork,
+    budget: u64
+) -> EntryReachOutcome
+    requires pos_count <= ER_MAX_POSITIONS && pos_count <= known.length
+    reaches none
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> EntryReachOutcome { valid: false, reaches: false },
+        false -> {
+            let head: u64 = work.head;
+            let tail: u64 = work.tail;
+            match head < tail && head < ER_MAX_POSITIONS {
+                false -> EntryReachOutcome { valid: true, reaches: false },
+                true -> {
+                    let dst: u64 = work.queue[head];
+                    work.head = head + 1u64;
+                    match scan_incoming_edges(edges, 0u64, dst, entry, pos_count, known, work) {
+                        true -> EntryReachOutcome { valid: true, reaches: true },
+                        false -> bfs_reaches_entry(edges, entry, pos_count, known, work, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `QueryFlow::reaches_entry_with_incoming` (predicate-free fast path)
+// with dense `known[0..pos_count]` array instead of a HashSet.
+public machine reaches_entry_dense(
+    edges: @[|pr|::FlowEdgeDesc],
+    pos_count: u64,
+    entry: u64,
+    query: u64,
+    known: @mutable [bool]
+) -> EntryReachOutcome
+    reaches none
+{
+    match pos_count > ER_MAX_POSITIONS || known.length != pos_count || entry >= pos_count || query >= pos_count {
+        true -> EntryReachOutcome { valid: false, reaches: false },
+        false -> {
+            match query == entry || known[query] {
+                true -> EntryReachOutcome { valid: true, reaches: true },
+                false -> {
+                    mutable work: EntryReachWork;
+                    work.visited[query] = true;
+                    work.queue[0u64] = query;
+                    work.head = 0u64;
+                    work.tail = 1u64;
+                    let outcome: EntryReachOutcome = bfs_reaches_entry(edges, entry, pos_count, @known[0u64..pos_count], @mutable work, ER_MAX_STEPS);
+                    match outcome.valid && outcome.reaches {
+                        true -> {
+                            known[query] = true;
+                            outcome
+                        },
+                        false -> outcome
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `storage_queries.rs::match_reference_initializer` sorted pending removal.
+public data PendingHomes [copy] {
+    ids: [u64; 16];
+    len: u64;
+}
+
+machine home_lower_bound(
+    xs: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match xs[mid] < target {
+                        true -> home_lower_bound(xs, mid + 1u64, span_m1 - half, target),
+                        false -> home_lower_bound(xs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine home_shift_left(
+    pending: @mutable PendingHomes,
+    cur: u64,
+    last: u64
+)
+    requires cur <= last && last < ER_MAX_POSITIONS
+    reaches none
+    terminates by last - cur
+{
+    transition cur < last {
+        true -> {
+            pending.ids[cur] = pending.ids[cur + 1u64];
+            home_shift_left(pending, cur + 1u64, last)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine pending_homes_remove(
+    pending: @mutable PendingHomes,
+    capture_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = pending.len;
+    match len > 0u64 && len <= ER_MAX_POSITIONS {
+        true -> {
+            let pos: u64 = home_lower_bound(@pending.ids[0u64..len], 0u64, len, capture_id);
+            match pos < len {
+                true -> {
+                    match pending.ids[pos] == capture_id {
+                        true -> {
+                            home_shift_left(pending, pos, len - 1u64);
+                            pending.len = len - 1u64;
+                            pending.len == 0u64
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> len == 0u64
+    }
+}

@@ -283,7 +283,9 @@ impl BorrowedCallFrame<'_> {
         }
         let slot = self.types.descriptor_location(place, root, path, None)?;
         let homes = references.local_reference_homes(self.flow.id, self.at, &slot)?;
-        let mut pending: std::collections::BTreeSet<_> = homes.iter().collect();
+        let mut pending: Vec<_> = homes.iter().collect();
+        pending.sort_unstable();
+        pending.dedup();
         for init in initializers
             .iter()
             .filter(|init| (init.record, init.field) == member)

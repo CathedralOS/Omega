@@ -205,10 +205,7 @@ impl<'a> DescriptorAnalysis<'a> {
         at: DescriptorPosition,
         input: &DescriptorLocation,
         reference: semantic_vocabulary::StructuralTypeId,
-        pending: &mut std::collections::BTreeSet<&(
-            PlaceId,
-            Vec<terminal_psi::StructuralPathSegment>,
-        )>,
+        pending: &mut Vec<&(PlaceId, Vec<terminal_psi::StructuralPathSegment>)>,
     ) -> Option<bool> {
         if pending.is_empty() {
             return Some(true);
@@ -222,8 +219,9 @@ impl<'a> DescriptorAnalysis<'a> {
                     *flow.place_types.get(&capture.0)?,
                     &capture.1,
                     reference,
-                ) {
-                    pending.remove(capture);
+                ) && let Ok(index) = pending.binary_search(&capture)
+                {
+                    pending.remove(index);
                 }
             }
         }
