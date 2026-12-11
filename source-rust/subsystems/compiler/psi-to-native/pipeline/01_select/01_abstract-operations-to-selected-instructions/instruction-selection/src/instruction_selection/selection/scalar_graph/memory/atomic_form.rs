@@ -52,9 +52,7 @@ pub(crate) fn form(
         (Some(custody), Some((result, layout)))
             if terminal_psi::types::atomic_once_result_is_plain(result, custody)
                 && signature
-                    .structural_types
-                    .iter()
-                    .find(|row| row.id == result.structural_type)
+                    .structural_type(result.structural_type)
                     .and_then(|row| {
                         target_vocabulary::conventional_atomic_once_layout_closed(
                             row,

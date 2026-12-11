@@ -175,11 +175,14 @@ pub(crate) fn emit(
         .transpose()?;
     // Stable swap reads the displaced value before installing the replacement.
     // Both instructions retain the single swap contract and resolved address.
-    let source_values = operand
-        .iter()
-        .copied()
-        .chain(row.result.map(|result| result.value))
-        .collect::<Vec<_>>();
+    let mut source_values =
+        Vec::with_capacity(usize::from(operand.is_some()) + usize::from(row.result.is_some()));
+    if let Some(value) = operand {
+        source_values.push(*value);
+    }
+    if let Some(result) = row.result {
+        source_values.push(result.value);
+    }
     let mut provenance = operation_provenance(row, source_values);
     for (write, register) in [(false, output), (true, replacement)] {
         let Some(register) = register else {

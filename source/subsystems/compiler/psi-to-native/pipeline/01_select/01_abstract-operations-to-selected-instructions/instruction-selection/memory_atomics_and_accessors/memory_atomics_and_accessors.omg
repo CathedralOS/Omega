@@ -1,0 +1,185 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/memory/`:
+//   - `atomic_form.rs`: atomic access custody, alignment, single-attempt
+//     outcome, and result presence validation.
+//   - `atomic_access.rs`: x86-64 128-bit CAS gating, Read/Write memory role
+//     selection, and operand register sizing.
+//   - `byte_input.rs`: HostedReadByte shape, ownership, and settlement index.
+//   - `accessor_scalar_access.rs`: Read/Write/Swap structural and scalar
+//     transfer validation and two-phase swap emission planning.
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+
+public const ACCESSOR_OP_READ: u64 = 0u64;
+public const ACCESSOR_OP_WRITE: u64 = 1u64;
+public const ACCESSOR_OP_SWAP: u64 = 2u64;
+
+// ============================================================================
+// Part 1: atomic_form.rs & atomic_access.rs
+// ============================================================================
+
+public machine validate_atomic_form_admission(
+    root_access: u64,
+    location_access: u64,
+    observes_resident: bool,
+    has_single_attempt_custody: bool,
+    has_outcome: bool,
+    outcome_layout_matches: bool,
+    has_row_result: bool,
+    logical_type_matches: bool,
+    geom_byte_offset: u64,
+    field_byte_offset: u64,
+    geom_byte_size: u64,
+    form_width_bytes: u64
+) -> bool {
+    let access_ok: bool = root_access == location_access && !(observes_resident && root_access == ACCESS_WRITE_ONLY);
+    let result_ok: bool = has_row_result == (observes_resident && !has_single_attempt_custody);
+    let outcome_ok: bool = match has_single_attempt_custody {
+        false -> !has_outcome,
+        true -> has_outcome && outcome_layout_matches
+    };
+    let align_ok: bool = geom_byte_size > 0u64 && geom_byte_offset == field_byte_offset && geom_byte_size == form_width_bytes && (geom_byte_offset % geom_byte_size) == 0u64;
+    access_ok && result_ok && outcome_ok && logical_type_matches && align_ok
+}
+
+public machine atomic_form_supported_on_target(
+    arch: u64,
+    width_bytes: u64,
+    x86_wide_cas_enabled: bool,
+    has_constraint_key: bool
+) -> bool {
+    let wide_blocked: bool = width_bytes == 16u64 && arch == ARCH_X86_64 && !x86_wide_cas_enabled;
+    !wide_blocked && has_constraint_key
+}
+
+public data AtomicEmitPlan [copy] {
+    operand_count: u64;
+    reads_place: bool;
+    writes_place: bool;
+    needs_wide_cas_path: bool;
+}
+
+public machine plan_atomic_emission(
+    width_bytes: u64,
+    value_operand_count: u64,
+    has_row_result: bool,
+    has_outcome: bool,
+    observes_resident: bool,
+    modifies_resident: bool
+) -> AtomicEmitPlan {
+    match width_bytes == 16u64 {
+        true -> AtomicEmitPlan {
+                operand_count: 7u64,
+                reads_place: true,
+                writes_place: true,
+                needs_wide_cas_path: true
+            },
+        false -> {
+            let raw_slot: u64 = match has_row_result || has_outcome {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let tag_slot: u64 = match has_outcome {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let base_ops: u64 = match value_operand_count <= 4u64 {
+                true -> 1u64 + value_operand_count + raw_slot + tag_slot,
+                false -> 1u64 + raw_slot + tag_slot
+            };
+            AtomicEmitPlan {
+                operand_count: base_ops,
+                reads_place: observes_resident,
+                writes_place: modifies_resident,
+                needs_wide_cas_path: false
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Part 2: byte_input.rs — HostedReadByte admission & settlement index
+// ============================================================================
+
+public data HostedReadBytePlan [copy] {
+    ok: bool;
+    instruction_index: u64;
+}
+
+public machine plan_hosted_read_byte(
+    valid_shape: bool,
+    has_scalar_result: bool,
+    has_empty_claim_completion: bool,
+    has_constraint_key: bool,
+    instructions_len: u64,
+    block_start: u64
+) -> HostedReadBytePlan {
+    match valid_shape && !has_scalar_result && has_empty_claim_completion && has_constraint_key && instructions_len >= block_start {
+        true -> HostedReadBytePlan { ok: true, instruction_index: instructions_len - block_start },
+        false -> HostedReadBytePlan { ok: false, instruction_index: 0u64 }
+    }
+}
+
+// ============================================================================
+// Part 3: accessor_scalar_access.rs — Structural & scalar accessor transfers
+// ============================================================================
+
+public machine validate_accessor_structural_transfer(
+    op_kind: u64,
+    uses_stable_observation: bool,
+    shape_matches: bool,
+    has_row_result: bool,
+    has_replacement: bool,
+    has_displaced: bool,
+    displaced_type_matches: bool
+) -> bool {
+    let returns_old: bool = op_kind != ACCESSOR_OP_WRITE;
+    let writes: bool = op_kind == ACCESSOR_OP_WRITE || op_kind == ACCESSOR_OP_SWAP;
+    uses_stable_observation && shape_matches && !has_row_result && has_replacement == writes && has_displaced == returns_old && (!has_displaced
+        || displaced_type_matches)
+}
+
+public data AccessorScalarPlan [copy] {
+    ok: bool;
+    bytes: u64;
+    emits_read: bool;
+    emits_write: bool;
+    clears_work_before_write: bool;
+}
+
+public machine plan_accessor_scalar_transfer(
+    op_kind: u64,
+    transfer_width_bits: u64,
+    has_operand: bool,
+    has_row_result: bool,
+    operand_type_matches: bool,
+    result_type_matches: bool
+) -> AccessorScalarPlan {
+    let bytes: u64 = transfer_width_bits / 8u64;
+    let width_ok: bool = (bytes == 1u64 || bytes == 2u64 || bytes == 4u64 || bytes == 8u64) && transfer_width_bits == bytes * 8u64;
+    let returns_old: bool = op_kind != ACCESSOR_OP_WRITE;
+    let writes: bool = op_kind == ACCESSOR_OP_WRITE || op_kind == ACCESSOR_OP_SWAP;
+    let ok: bool = width_ok && has_operand == writes && has_row_result == returns_old && (!has_operand || operand_type_matches) && (!has_row_result
+        || result_type_matches);
+    match ok {
+        false -> AccessorScalarPlan {
+                ok: false,
+                bytes: 0u64,
+                emits_read: false,
+                emits_write: false,
+                clears_work_before_write: false
+            },
+        true -> AccessorScalarPlan {
+                ok: true,
+                bytes: bytes,
+                emits_read: returns_old,
+                emits_write: writes,
+                clears_work_before_write: returns_old && writes
+            }
+    }
+}
