@@ -1,0 +1,150 @@
+// 1:1 port of `lock_order/lock_order.rs`:
+// Top-level execution-order gating, concurrent worker validation, interrupt-handler
+// wait discharge, parameter-0 `@Context` coordinate remapping, and single-CPU
+// preemption conflict checks.
+
+public const MAX_PENDING_WORKERS: u64 = 1024u64;
+
+public const CHECK_OK: u64 = 0u64;
+public const CHECK_UNPROVED: u64 = 1u64;
+public const CHECK_DEADLOCK: u64 = 2u64;
+
+// 1:1 with `check_execution_order` entry gating before cycle/protocol checks.
+public machine gate_execution_order_entry(
+    summarized: bool,
+    check_entry_self_loops: bool,
+    has_prepared_workers: bool,
+    prepares_workers: bool,
+    serial: bool,
+    spawns_async_callbacks: bool,
+    open_interface: bool,
+    has_unresolved_binding: bool,
+    has_cycle_wait_formals: bool,
+    has_unknown_while_holding: bool,
+    has_unknown_call: bool
+) -> u64 {
+    transition !summarized {
+        true -> CHECK_UNPROVED,
+        false -> {
+            let strict_mode: bool = check_entry_self_loops || has_prepared_workers || (prepares_workers && !serial) || spawns_async_callbacks;
+            transition strict_mode {
+                true -> {
+                    transition has_unresolved_binding || (!open_interface && has_cycle_wait_formals) || has_unknown_while_holding || ((check_entry_self_loops
+                            || !serial || spawns_async_callbacks) && has_unknown_call) {
+                        true -> CHECK_UNPROVED,
+                        false -> CHECK_OK
+                    }
+                },
+                false -> {
+                    transition open_interface && has_unknown_while_holding {
+                        true -> CHECK_UNPROVED,
+                        false -> CHECK_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with per-worker soundness checks in `check_concurrent_workers_with_analyzer`.
+public machine check_concurrent_worker_summary(
+    serial: bool,
+    summarized: bool,
+    has_unresolved_binding: bool,
+    has_cycle_wait_formals: bool,
+    has_self_loop: bool,
+    holds_on_return: bool,
+    has_nonformal_or_unknown: bool,
+    nested_count_after_push: u64,
+    nested_has_local_arg: bool
+) -> u64 {
+    transition serial {
+        true -> CHECK_OK,
+        false -> {
+            transition !summarized || has_unresolved_binding || has_cycle_wait_formals {
+                true -> CHECK_UNPROVED,
+                false -> {
+                    transition has_self_loop || holds_on_return {
+                        true -> CHECK_DEADLOCK,
+                        false -> {
+                            transition has_nonformal_or_unknown || nested_count_after_push > MAX_PENDING_WORKERS || nested_has_local_arg {
+                                true -> CHECK_UNPROVED,
+                                false -> CHECK_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `handler_enables_subject` in `check_installed_interrupts_with_analyzer`.
+public machine handler_enables_interrupt_wait(
+    handler_may_diverge: bool,
+    has_required_predicates: bool,
+    all_predicates_implied: bool,
+    has_nonzero_write_effect: bool,
+    has_guaranteed_nonzero_signal: bool,
+    has_guaranteed_zero_with_counter_signal: bool
+) -> bool {
+    transition handler_may_diverge {
+        true -> false,
+        false -> {
+            transition has_required_predicates {
+                true -> all_predicates_implied,
+                false -> {
+                    has_nonzero_write_effect || has_guaranteed_nonzero_signal || has_guaranteed_zero_with_counter_signal
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `swap_param` in `check_summary_in_machine_coords` (normalizing `@Context` parameter `p <-> 0`).
+public machine swap_context_param(
+    p: u64,
+    context_param_idx: u64
+) -> u64 {
+    transition p == context_param_idx {
+        true -> 0u64,
+        false -> {
+            transition p == 0u64 {
+                true -> context_param_idx,
+                false -> p
+            }
+        }
+    }
+}
+
+// 1:1 with `collect_interrupt_preemption_edges` conflict decision.
+public machine check_preemption_pair(
+    has_unresolved_binding: bool,
+    work_held_conflicts_handler_acquire: bool,
+    cross_context_blocking_write: bool,
+    has_handlers: bool,
+    work_unknown_while_holding: bool
+) -> u64 {
+    transition has_unresolved_binding {
+        true -> CHECK_UNPROVED,
+        false -> {
+            transition work_held_conflicts_handler_acquire {
+                true -> CHECK_DEADLOCK,
+                false -> {
+                    transition cross_context_blocking_write || (has_handlers && work_unknown_while_holding) {
+                        true -> CHECK_UNPROVED,
+                        false -> CHECK_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with registration-wide `@Context` edge filter (`before.parameter == 0 && after.parameter == 0`).
+public machine is_shared_context_edge(
+    before_param: u64,
+    after_param: u64
+) -> bool {
+    before_param == 0u64 && after_param == 0u64
+}

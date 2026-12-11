@@ -152,8 +152,9 @@ pub(super) fn check_execution_order(
         && body.prepared_workers.is_empty()
         && !body.all_protocol_events.is_empty()
     {
-        let events = if open_interface {
-            body.all_protocol_events
+        if open_interface {
+            let events: Vec<_> = body
+                .all_protocol_events
                 .iter()
                 .filter(|ev| match ev {
                     ProtocolEvent::AcquireLock { subject, .. }
@@ -162,12 +163,14 @@ pub(super) fn check_execution_order(
                     | ProtocolEvent::MayResetSignal { subject } => subject.as_formal().is_none(),
                 })
                 .cloned()
-                .collect()
-        } else {
-            body.all_protocol_events.clone()
-        };
-        if !events.is_empty()
-            && let Some(failure) = check_worker_protocols(&[events], &[])
+                .collect();
+            if !events.is_empty()
+                && let Some(failure) = check_worker_protocols(&[events], &[])
+            {
+                return Some(failure);
+            }
+        } else if let Some(failure) =
+            check_worker_protocols(std::slice::from_ref(&body.all_protocol_events), &[])
         {
             return Some(failure);
         }
@@ -769,22 +772,23 @@ fn check_installed_interrupts_with_analyzer<
                                 if handler.may_diverge {
                                     return false;
                                 }
-                                let required_preds: Vec<
-                                    crate::storage::synchronization::sync_model::ValuePredicate,
-                                > = work
+                                let has_required_preds = work
                                     .summary
                                     .interrupt_wait_predicates
                                     .iter()
-                                    .filter(|(s, _)| s == subject)
-                                    .map(|(_, p)| *p)
-                                    .collect();
-                                if !required_preds.is_empty() {
-                                    return required_preds.iter().all(|&pred| {
-                                        handler
-                                            .guaranteed_write_effects
-                                            .iter()
-                                            .any(|(w, eff)| w == subject && eff.implies(pred))
-                                    });
+                                    .any(|(s, _)| s == subject);
+                                if has_required_preds {
+                                    return work
+                                        .summary
+                                        .interrupt_wait_predicates
+                                        .iter()
+                                        .filter(|(s, _)| s == subject)
+                                        .all(|(_, pred)| {
+                                            handler
+                                                .guaranteed_write_effects
+                                                .iter()
+                                                .any(|(w, eff)| w == subject && eff.implies(*pred))
+                                        });
                                 }
                                 if handler.guaranteed_write_effects.iter().any(|(w, eff)| {
                                     w == subject
@@ -1008,8 +1012,11 @@ fn check_installed_interrupts_with_analyzer<
                             .and_then(|m| m.structural_parameters.get(param))
                             .is_some_and(|p| context_types.contains(&p.structural_type))
                 };
-                let mut substituted = work.summary.clone();
-                substituted.held_while_unmasked.clear();
+                let mut substituted = LockOrderSummary {
+                    unresolved_binding: work.summary.unresolved_binding,
+                    unknown_while_holding: work.summary.unknown_while_holding,
+                    ..LockOrderSummary::default()
+                };
                 for (subj, m, op) in &work.summary.held_while_unmasked {
                     let Some(targets) = substitute_in_bindings(subj, args) else {
                         return Some(PrivateWaitFailure {
@@ -1047,29 +1054,35 @@ fn check_installed_interrupts_with_analyzer<
                 }
                 let mut formal_constraints = Vec::with_capacity(sub_edges.len());
                 for e in sub_edges {
-                    if let (Some(before), Some(after)) = (e.before.as_formal(), e.after.as_formal())
-                        && before.parameter == after.parameter
-                        && param_matches_context(before.parameter)
-                    {
-                        formal_constraints.push(LockOrderEdge {
-                            before: before.clone(),
-                            after: after.clone(),
-                            machine: e.machine,
-                            operation: e.operation,
-                        });
-                    } else if has_shared_edges || any_handler_acquires || any_unsummarized_handler {
-                        // A concurrent worker's lock-order edge on a caller-local,
-                        // wrapper-typed, or cross-parameter target may alias the
-                        // interrupt scope's `@Context` storage; fail closed.
-                        return Some(PrivateWaitFailure {
-                            machine: e.machine,
-                            operation: e.operation,
-                            cause: ProgressFailure::Unproved,
-                        });
+                    match (e.before, e.after) {
+                        (LockResource::Formal(before), LockResource::Formal(after))
+                            if before.parameter == after.parameter
+                                && param_matches_context(before.parameter) =>
+                        {
+                            formal_constraints.push(LockOrderEdge {
+                                before,
+                                after,
+                                machine: e.machine,
+                                operation: e.operation,
+                            });
+                        }
+                        _ if has_shared_edges
+                            || any_handler_acquires
+                            || any_unsummarized_handler =>
+                        {
+                            // A concurrent worker's lock-order edge on a caller-local,
+                            // wrapper-typed, or cross-parameter target may alias the
+                            // interrupt scope's `@Context` storage; fail closed.
+                            return Some(PrivateWaitFailure {
+                                machine: e.machine,
+                                operation: e.operation,
+                                cause: ProgressFailure::Unproved,
+                            });
+                        }
+                        _ => {}
                     }
                 }
                 substituted.constraints = formal_constraints;
-                substituted.protocol_events.clear();
                 let worker_fallback_site = || {
                     let op = module
                         .machine(work_id)
@@ -1108,13 +1121,13 @@ fn check_installed_interrupts_with_analyzer<
                             machine,
                             operation,
                         } => {
-                            if let Some(formal) = subject.as_formal()
+                            if let LockResource::Formal(formal) = subject
                                 && param_matches_context(formal.parameter)
                             {
                                 substituted
                                     .protocol_events
                                     .push(ProtocolEvent::AcquireLock {
-                                        subject: formal.clone(),
+                                        subject: formal,
                                         while_value,
                                         machine,
                                         operation,
@@ -1132,13 +1145,13 @@ fn check_installed_interrupts_with_analyzer<
                             value,
                             guaranteed,
                         } => {
-                            if let Some(formal) = subject.as_formal()
+                            if let LockResource::Formal(formal) = subject
                                 && param_matches_context(formal.parameter)
                             {
                                 substituted
                                     .protocol_events
                                     .push(ProtocolEvent::WriteSignal {
-                                        subject: formal.clone(),
+                                        subject: formal,
                                         value,
                                         guaranteed,
                                     });
@@ -1163,14 +1176,12 @@ fn check_installed_interrupts_with_analyzer<
                             }
                         }
                         ProtocolEvent::MayResetSignal { subject } => {
-                            if let Some(formal) = subject.as_formal()
+                            if let LockResource::Formal(formal) = subject
                                 && param_matches_context(formal.parameter)
                             {
                                 substituted
                                     .protocol_events
-                                    .push(ProtocolEvent::MayResetSignal {
-                                        subject: formal.clone(),
-                                    });
+                                    .push(ProtocolEvent::MayResetSignal { subject: formal });
                             } else if any_handler_acquires
                                 || any_handler_waits
                                 || any_unsummarized_handler
@@ -1190,15 +1201,18 @@ fn check_installed_interrupts_with_analyzer<
                             machine,
                             operation,
                         } => {
-                            if let Some(formal) = subject.as_formal()
+                            if let LockResource::Formal(formal) = subject
                                 && param_matches_context(formal.parameter)
                             {
                                 let formal_held = held_locks
                                     .into_iter()
-                                    .filter_map(|h| h.as_formal().cloned())
+                                    .filter_map(|h| match h {
+                                        LockResource::Formal(s) => Some(s),
+                                        _ => None,
+                                    })
                                     .collect();
                                 substituted.protocol_events.push(ProtocolEvent::WaitSignal {
-                                    subject: formal.clone(),
+                                    subject: formal,
                                     while_value,
                                     held_locks: formal_held,
                                     machine,
@@ -1359,7 +1373,7 @@ fn collect_interrupt_preemption_edges(
     }) {
         return Some(failure);
     }
-    let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::new();
+    let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::with_capacity(work.constraints.len());
     for edge in &work.constraints {
         insert_edge(&mut combined, edge.clone());
     }
