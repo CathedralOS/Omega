@@ -189,3 +189,81 @@ public machine test_member_repository_namespace_isolation_and_metadata_match()
     assert_true(|gsmm|::snapshot_metadata_matches(id1, id1));
     assert_true(!|gsmm|::snapshot_metadata_matches(id1, id2));
 }
+
+public machine test_zero_clone_cursor_shape_verification()
+    satisfies GitSnapshotAndMemberMaterializationTests::run
+    crashes? Trap
+{
+    let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
+    let leaves: [|gsmm|::ExpectedLeaf; 8] = [
+        |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
+        |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::ExpectedLeaf {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        blank_leaf,
+        blank_leaf,
+        blank_leaf,
+        blank_leaf,
+        blank_leaf
+    ];
+    let blank_cap: |gsmm|::CapturedNode = |gsmm|::CapturedNode { path_id: 0u64, kind: 0u64, executable: false };
+
+    // Sorted capture hits O(1) cursor fast path for all 5 entries with 0 fallback searches and 0 clones.
+    let sorted_cap: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
+        |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::CapturedNode {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    let fast_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @sorted_cap, 5u64);
+    assert_eq_u64(fast_out.status, |gsmm|::SHAPE_OK);
+    assert_eq_u64(fast_out.matched_dirs, 2u64);
+    assert_eq_u64(fast_out.matched_leaves, 3u64);
+    assert_eq_u64(fast_out.cursor_hits, 5u64);
+    assert_eq_u64(fast_out.fallback_searches, 0u64);
+    assert_eq_u64(fast_out.dir_path_clones, 0u64);
+
+    // Reversed capture succeeds via fallback searches.
+    let reversed_cap: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    let rev_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @reversed_cap, 5u64);
+    assert_eq_u64(rev_out.status, |gsmm|::SHAPE_OK);
+    assert_eq_u64(rev_out.fallback_searches, 5u64);
+
+    // Duplicate directory rejected even after cursor advances.
+    let dup_dir: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @dup_dir, 2u64).status, |gsmm|::SHAPE_ERR_UNDECLARED_DIR);
+}

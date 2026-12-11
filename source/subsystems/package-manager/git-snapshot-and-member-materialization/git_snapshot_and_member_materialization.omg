@@ -404,3 +404,291 @@ public machine member_roots_are_disjoint(
 ) -> bool {
     repo_a_namespace_id != repo_b_namespace_id || member_tree_a != member_tree_b
 }
+
+// Single-pass borrowed partition + O(1) sorted-cursor fast path mirroring
+// `verify_captured_git_snapshot_shape` in `git/snapshot.rs` (zero directory path clones).
+public data CursorShapeOutcome [copy] {
+    status: u64;
+    matched_dirs: u64;
+    matched_leaves: u64;
+    cursor_hits: u64;
+    fallback_searches: u64;
+    dir_path_clones: u64;
+}
+
+machine find_dir_linear(
+    expected_dirs: @[u64; 8],
+    dir_count: u64,
+    path_id: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= dir_count || idx >= 8u64) {
+        true -> 8u64,
+        false -> {
+            transition (expected_dirs[idx] == path_id) {
+                true -> idx,
+                false -> find_dir_linear(expected_dirs, dir_count, path_id, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine find_leaf_linear(
+    expected_leaves: @[ExpectedLeaf; 8],
+    leaf_count: u64,
+    path_id: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= leaf_count || idx >= 8u64) {
+        true -> 8u64,
+        false -> {
+            transition (expected_leaves[idx].path_id == path_id) {
+                true -> idx,
+                false -> find_leaf_linear(expected_leaves, leaf_count, path_id, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine inc_small(
+    v: u64
+) -> u64 {
+    transition (v < 255u64) {
+        true -> {
+            v + 1u64
+        },
+        false -> v
+    }
+}
+
+machine verify_shape_cursor_loop(
+    expected_dirs: @[u64; 8],
+    dir_count: u64,
+    expected_leaves: @[ExpectedLeaf; 8],
+    leaf_count: u64,
+    captured: @[CapturedNode; 8],
+    cap_count: u64,
+    idx: u64,
+    dir_cursor: u64,
+    leaf_cursor: u64,
+    seen_dirs_mask: u64,
+    seen_leaves_mask: u64,
+    matched_dirs: u64,
+    matched_leaves: u64,
+    cursor_hits: u64,
+    fallback_searches: u64,
+    rem: u64
+) -> CursorShapeOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cap_count || idx >= 8u64) {
+        true -> {
+            transition (matched_dirs == dir_count && matched_leaves == leaf_count) {
+                true ->
+                    CursorShapeOutcome {
+                        status: SHAPE_OK,
+                        matched_dirs: matched_dirs,
+                        matched_leaves: matched_leaves,
+                        cursor_hits: cursor_hits,
+                        fallback_searches: fallback_searches,
+                        dir_path_clones: 0u64
+                    },
+                false ->
+                    CursorShapeOutcome {
+                        status: SHAPE_ERR_MISSING_ENTRIES,
+                        matched_dirs: matched_dirs,
+                        matched_leaves: matched_leaves,
+                        cursor_hits: cursor_hits,
+                        fallback_searches: fallback_searches,
+                        dir_path_clones: 0u64
+                    }
+            }
+        },
+        false -> {
+            let cap: CapturedNode = captured[idx];
+            transition (cap.kind == KIND_DIR) {
+                true -> {
+                    let hit_cursor: bool = dir_cursor < dir_count && dir_cursor < 8u64 && expected_dirs[dir_cursor] == cap.path_id;
+                    let pos: u64 = match hit_cursor {
+                        true -> dir_cursor,
+                        false -> find_dir_linear(expected_dirs, dir_count, cap.path_id, 0u64, 8u64)
+                    };
+                    let next_hits: u64 = match hit_cursor {
+                        true -> inc_small(cursor_hits),
+                        false -> cursor_hits
+                    };
+                    let next_fallbacks: u64 = match hit_cursor {
+                        true -> fallback_searches,
+                        false -> inc_small(fallback_searches)
+                    };
+                    transition (pos >= dir_count || pos >= 8u64) {
+                        true ->
+                            CursorShapeOutcome {
+                                status: SHAPE_ERR_UNDECLARED_DIR,
+                                matched_dirs: matched_dirs,
+                                matched_leaves: matched_leaves,
+                                cursor_hits: next_hits,
+                                fallback_searches: next_fallbacks,
+                                dir_path_clones: 0u64
+                            },
+                        false -> {
+                            let bit: u64 = 1u64 << (pos & 7u64);
+                            transition ((seen_dirs_mask & bit) != 0u64) {
+                                true ->
+                                    CursorShapeOutcome {
+                                        status: SHAPE_ERR_UNDECLARED_DIR,
+                                        matched_dirs: matched_dirs,
+                                        matched_leaves: matched_leaves,
+                                        cursor_hits: next_hits,
+                                        fallback_searches: next_fallbacks,
+                                        dir_path_clones: 0u64
+                                    },
+                                false ->
+                                    verify_shape_cursor_loop(
+                                        expected_dirs,
+                                        dir_count,
+                                        expected_leaves,
+                                        leaf_count,
+                                        captured,
+                                        cap_count,
+                                        idx + 1u64,
+                                        pos + 1u64,
+                                        leaf_cursor,
+                                        seen_dirs_mask | bit,
+                                        seen_leaves_mask,
+                                        inc_small(matched_dirs),
+                                        matched_leaves,
+                                        next_hits,
+                                        next_fallbacks,
+                                        rem - 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let hit_cursor: bool = leaf_cursor < leaf_count && leaf_cursor < 8u64 && expected_leaves[leaf_cursor].path_id == cap.path_id;
+                    let pos: u64 = match hit_cursor {
+                        true -> leaf_cursor,
+                        false -> find_leaf_linear(expected_leaves, leaf_count, cap.path_id, 0u64, 8u64)
+                    };
+                    let next_hits: u64 = match hit_cursor {
+                        true -> inc_small(cursor_hits),
+                        false -> cursor_hits
+                    };
+                    let next_fallbacks: u64 = match hit_cursor {
+                        true -> fallback_searches,
+                        false -> inc_small(fallback_searches)
+                    };
+                    let undeclared_err: u64 = match cap.kind == KIND_FILE {
+                        true -> SHAPE_ERR_UNDECLARED_FILE,
+                        false -> SHAPE_ERR_UNDECLARED_SYMLINK
+                    };
+                    transition (pos >= leaf_count || pos >= 8u64) {
+                        true ->
+                            CursorShapeOutcome {
+                                status: undeclared_err,
+                                matched_dirs: matched_dirs,
+                                matched_leaves: matched_leaves,
+                                cursor_hits: next_hits,
+                                fallback_searches: next_fallbacks,
+                                dir_path_clones: 0u64
+                            },
+                        false -> {
+                            let bit: u64 = 1u64 << (pos & 7u64);
+                            transition ((seen_leaves_mask & bit) != 0u64) {
+                                true ->
+                                    CursorShapeOutcome {
+                                        status: undeclared_err,
+                                        matched_dirs: matched_dirs,
+                                        matched_leaves: matched_leaves,
+                                        cursor_hits: next_hits,
+                                        fallback_searches: next_fallbacks,
+                                        dir_path_clones: 0u64
+                                    },
+                                false -> {
+                                    let exp: ExpectedLeaf = expected_leaves[pos];
+                                    let kind_ok: bool = match cap.kind == KIND_FILE {
+                                        true -> exp.kind == KIND_FILE && exp.executable == cap.executable,
+                                        false -> exp.kind == KIND_SYMLINK
+                                    };
+                                    let kind_err: u64 = match cap.kind == KIND_FILE {
+                                        true -> SHAPE_ERR_FILE_MODE_OR_KIND,
+                                        false -> SHAPE_ERR_SYMLINK_KIND
+                                    };
+                                    transition (kind_ok) {
+                                        false ->
+                                            CursorShapeOutcome {
+                                                status: kind_err,
+                                                matched_dirs: matched_dirs,
+                                                matched_leaves: matched_leaves,
+                                                cursor_hits: next_hits,
+                                                fallback_searches: next_fallbacks,
+                                                dir_path_clones: 0u64
+                                            },
+                                        true ->
+                                            verify_shape_cursor_loop(
+                                                expected_dirs,
+                                                dir_count,
+                                                expected_leaves,
+                                                leaf_count,
+                                                captured,
+                                                cap_count,
+                                                idx + 1u64,
+                                                dir_cursor,
+                                                pos + 1u64,
+                                                seen_dirs_mask,
+                                                seen_leaves_mask | bit,
+                                                matched_dirs,
+                                                inc_small(matched_leaves),
+                                                next_hits,
+                                                next_fallbacks,
+                                                rem - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_captured_snapshot_shape_with_cursor(
+    expected_dirs: @[u64; 8],
+    raw_dir_count: u64,
+    expected_leaves: @[ExpectedLeaf; 8],
+    raw_leaf_count: u64,
+    captured: @[CapturedNode; 8],
+    raw_cap_count: u64
+) -> CursorShapeOutcome {
+    let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
+    let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
+    let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
+    verify_shape_cursor_loop(
+        expected_dirs,
+        dir_count,
+        expected_leaves,
+        leaf_count,
+        captured,
+        cap_count,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        8u64
+    )
+}
