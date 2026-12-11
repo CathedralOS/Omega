@@ -115,14 +115,15 @@ pub fn receives_expired_address(
     if incoming.is_empty() {
         return false;
     }
-    incoming.sort_unstable_by_key(|&(callee, _, _, _)| callee);
-    let mut visited: Vec<(MachineId, ValueId)> = Vec::new();
+    if !incoming.is_sorted_by_key(|&(callee, _, _, _)| callee) {
+        incoming.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+    }
+    let mut visited: std::collections::BTreeSet<(MachineId, ValueId)> =
+        std::collections::BTreeSet::new();
     let mut pending = vec![(borrower, formal)];
     while let Some((callee, formal)) = pending.pop() {
-        let key = (callee.id, formal);
-        match visited.binary_search(&key) {
-            Ok(_) => continue,
-            Err(pos) => visited.insert(pos, key),
+        if !visited.insert((callee.id, formal)) {
+            continue;
         }
         let Some(ordinal) = callee.parameters.iter().position(|p| p.id == formal) else {
             continue;

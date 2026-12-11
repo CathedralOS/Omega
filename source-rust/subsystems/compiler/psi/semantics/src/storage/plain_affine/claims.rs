@@ -227,10 +227,15 @@ impl ClaimsState {
         {
             return Err(Error::malformed("claim transport overlaps an owned path"));
         }
-        let position = self.at_place[place]
-            .binary_search(&slot)
-            .expect_err("an absent claim has no live place slot");
-        self.at_place[place].insert(position, slot);
+        let place_slots = &mut self.at_place[place];
+        if place_slots.last().is_some_and(|&last| last < slot) {
+            place_slots.push(slot);
+        } else {
+            let position = place_slots
+                .binary_search(&slot)
+                .expect_err("an absent claim has no live place slot");
+            place_slots.insert(position, slot);
+        }
         self.claims[slot] = Some(claim);
         self.live_count += 1;
         Ok(())
@@ -284,12 +289,20 @@ impl ClaimsPlan {
         self.unreachable.binary_search(&site).is_ok()
     }
     fn record_frontier(&mut self, site: InvocationSite, claims: Vec<ClaimLocation>) {
+        if self.frontiers.last().is_some_and(|(last, _)| *last < site) {
+            self.frontiers.push((site, claims));
+            return;
+        }
         match self.frontiers.binary_search_by_key(&site, |(key, _)| *key) {
             Ok(position) => self.frontiers[position].1 = claims,
             Err(position) => self.frontiers.insert(position, (site, claims)),
         }
     }
     fn mark_unreachable(&mut self, site: InvocationSite) {
+        if self.unreachable.last().is_some_and(|last| *last < site) {
+            self.unreachable.push(site);
+            return;
+        }
         if let Err(position) = self.unreachable.binary_search(&site) {
             self.unreachable.insert(position, site);
         }
@@ -739,6 +752,10 @@ impl<'types> Flow<'types> {
             publish_claims(&mut contract, &mut cache)?;
         }
         fn insert_unique_claim(assigned: &mut Vec<ClaimId>, id: ClaimId) -> bool {
+            if assigned.last().is_some_and(|&last| last < id) {
+                assigned.push(id);
+                return true;
+            }
             match assigned.binary_search(&id) {
                 Ok(_) => false,
                 Err(position) => {
@@ -1406,10 +1423,18 @@ impl<'types> Flow<'types> {
             }
             if settled {
                 let rows = &mut self.plan.loan_completions;
-                let key = |row: &terminal_psi::LoanCompletion| {
-                    (row.operation, row.place, row.path.clone())
-                };
-                if let Err(position) = rows.binary_search_by_key(&key(&completion), key) {
+                let completion_key = (
+                    completion.operation,
+                    completion.place,
+                    completion.path.as_slice(),
+                );
+                if rows.last().is_some_and(|last| {
+                    (last.operation, last.place, last.path.as_slice()) < completion_key
+                }) {
+                    rows.push(completion);
+                } else if let Err(position) = rows.binary_search_by(|row| {
+                    (row.operation, row.place, row.path.as_slice()).cmp(&completion_key)
+                }) {
                     rows.insert(position, completion);
                 }
             }
@@ -1573,9 +1598,13 @@ impl<'types> Flow<'types> {
             }
             if settled {
                 let rows = &mut self.plan.released_claims;
-                match rows.binary_search_by_key(&operation.id, |row| row.0) {
-                    Ok(position) => rows[position].1 = released.identity,
-                    Err(position) => rows.insert(position, (operation.id, released.identity)),
+                if rows.last().is_some_and(|last| last.0 < operation.id) {
+                    rows.push((operation.id, released.identity));
+                } else {
+                    match rows.binary_search_by_key(&operation.id, |row| row.0) {
+                        Ok(position) => rows[position].1 = released.identity,
+                        Err(position) => rows.insert(position, (operation.id, released.identity)),
+                    }
                 }
             }
             return self.record_result(operation, state);

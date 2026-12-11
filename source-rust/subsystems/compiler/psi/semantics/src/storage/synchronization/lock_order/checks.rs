@@ -489,7 +489,9 @@ pub(super) fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
 
 pub(super) fn dedup_unmasked<R: Ord>(entries: &mut Vec<(R, MachineId, OperationId)>) {
     if entries.len() > 1 {
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+        }
         entries.dedup_by(|a, b| a.0 == b.0);
     }
 }
@@ -500,6 +502,10 @@ pub(super) fn insert_unmasked<R: Ord>(
     machine: MachineId,
     operation: OperationId,
 ) {
+    if entries.last().is_some_and(|(last, _, _)| *last < resource) {
+        entries.push((resource, machine, operation));
+        return;
+    }
     if let Err(pos) = entries.binary_search_by(|(existing, _, _)| existing.cmp(&resource)) {
         entries.insert(pos, (resource, machine, operation));
     }

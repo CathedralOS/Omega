@@ -72,6 +72,10 @@ impl Contents {
     }
 
     fn insert(&mut self, slot: Slot, field: Field) {
+        if self.0.last().is_some_and(|(last, _)| *last < slot) {
+            self.0.push((slot, field));
+            return;
+        }
         match self.0.binary_search_by(|(key, _)| key.cmp(&slot)) {
             Ok(position) => self.0[position].1 = field,
             Err(position) => self.0.insert(position, (slot, field)),
