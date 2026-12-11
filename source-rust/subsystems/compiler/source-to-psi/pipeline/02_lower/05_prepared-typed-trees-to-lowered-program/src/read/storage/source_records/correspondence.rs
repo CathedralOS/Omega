@@ -194,14 +194,30 @@ impl Program<'_> {
         records: &[SourceRecordCorrespondence],
         module: &mut terminal_psi::TerminalModule,
     ) -> Checked<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let result = (|| {
             for source in records {
-                let position = module
-                    .types
-                    .structural_types
-                    .binary_search_by_key(&source.record, |row| row.id)
-                    .map_err(|_| malformed(machine, "source fields lost their canonical record"))?;
+                let dense = usize::try_from(source.record.get() - 1).ok();
+                let position = if let Some(index) = dense
+                    && module
+                        .types
+                        .structural_types
+                        .get(index)
+                        .is_some_and(|row| row.id == source.record)
+                {
+                    index
+                } else {
+                    module
+                        .types
+                        .structural_types
+                        .binary_search_by_key(&source.record, |row| row.id)
+                        .map_err(|_| {
+                            malformed(machine, "source fields lost their canonical record")
+                        })?
+                };
                 let declaration = &mut module.types.structural_types[position];
                 let (identity, _) =
                     crate::source_state::reflection::construction::exact_symbol_identity(
@@ -267,8 +283,10 @@ impl Program<'_> {
                         })?;
                     fields.push((field.field, identities.intern(&identity)));
                 }
-                fields.sort_unstable_by_key(|(field, ..)| *field);
-                if fields.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                if fields.len() > 1 {
+                    fields.sort_unstable_by_key(|(field, ..)| *field);
+                }
+                if (fields.len() > 1 && fields.windows(2).any(|pair| pair[0].0 == pair[1].0))
                     || shape.fields().count() != fields.len()
                 {
                     return Err(malformed(
@@ -277,11 +295,22 @@ impl Program<'_> {
                     ));
                 }
                 for field in shape.fields_mut() {
-                    let position = fields
-                        .binary_search_by_key(&field.id, |(field, ..)| *field)
-                        .map_err(|_| {
-                            malformed(machine, "canonical field has no source declaration")
-                        })?;
+                    let position = if fields.len() == 1 {
+                        if fields[0].0 == field.id {
+                            0
+                        } else {
+                            return Err(malformed(
+                                machine,
+                                "canonical field has no source declaration",
+                            ));
+                        }
+                    } else {
+                        fields
+                            .binary_search_by_key(&field.id, |(field, ..)| *field)
+                            .map_err(|_| {
+                                malformed(machine, "canonical field has no source declaration")
+                            })?
+                    };
                     if !field.declaration_identity.is_absent() {
                         return Err(malformed(
                             machine,
