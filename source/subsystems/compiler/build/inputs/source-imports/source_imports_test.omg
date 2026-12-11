@@ -113,3 +113,35 @@ public machine test_product_subject_source_filtering()
     require_true(out[0u64].start == 9u64 && out[0u64].len == 8u64);
     require_true(out[1u64].start == 41u64 && out[1u64].len == 14u64);
 }
+
+public machine test_registered_build_files_sorted_unique_set()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+{
+    // Pool: "z.omg"(0..5) + "a.omg"(5..10) + "m.omg"(10..15) + "x.omg"(15..20)
+    let pool: [u8; 20] = "z.omga.omgm.omgx.omg";
+    let pz: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 5u64 };
+    let pa: |iq|::PathSlice = |iq|::PathSlice { start: 5u64, len: 5u64 };
+    let pm: |iq|::PathSlice = |iq|::PathSlice { start: 10u64, len: 5u64 };
+    let px: |iq|::PathSlice = |iq|::PathSlice { start: 15u64, len: 5u64 };
+    let empty: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 0u64 };
+
+    mutable files: [|iq|::PathSlice; 4] = [empty, empty, empty, empty];
+    let r1: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], 0u64, pz);
+    require_true(r1.inserted && r1.new_len == 1u64);
+    let r2: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], r1.new_len, pa);
+    require_true(r2.inserted && r2.new_len == 2u64);
+    let r3: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], r2.new_len, pm);
+    require_true(r3.inserted && r3.new_len == 3u64);
+
+    // Negative twin: duplicate insert is a no-op and absent path returns false.
+    let dup: |iq|::InsertPathResult = |iq|::insert_sorted_build_file(@pool[..], @mutable files[..], r3.new_len, pa);
+    require_true(!dup.inserted && dup.new_len == 3u64);
+    require_true(!|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, px));
+
+    // Positive checks: sorted order [a.omg, m.omg, z.omg] and membership hits.
+    require_true(files[0u64].start == 5u64 && files[1u64].start == 10u64 && files[2u64].start == 0u64);
+    require_true(|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, pa));
+    require_true(|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, pm));
+    require_true(|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, pz));
+}
