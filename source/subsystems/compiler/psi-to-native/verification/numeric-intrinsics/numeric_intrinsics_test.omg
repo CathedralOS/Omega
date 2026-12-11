@@ -12,8 +12,7 @@ public data Trap [copy] {}
 
 public trait NumericIntrinsicsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -86,7 +85,6 @@ machine builtin_id(
 machine test_catalog_realization_complete()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
-    terminates?
 {
     let f32: u8 = |sc|::IEEE_FMT_BINARY32;
     let f64: u8 = |sc|::IEEE_FMT_BINARY64;
@@ -228,7 +226,6 @@ machine test_catalog_realization_complete()
 machine test_custody_and_reconcile_numeric_meaning()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
-    terminates?
 {
     let exec1: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(1u8) };
     let exec2: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(2u8) };
@@ -285,7 +282,6 @@ machine test_custody_and_reconcile_numeric_meaning()
 machine test_retained_provider_owners_and_signatures()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
-    terminates?
 {
     let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
     let rows: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 900u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
@@ -337,7 +333,6 @@ machine test_retained_provider_owners_and_signatures()
 machine test_deployed_fma_requires_exact_features()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
-    terminates?
 {
     let linux_fma: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
         present: true,

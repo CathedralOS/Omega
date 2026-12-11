@@ -116,9 +116,7 @@ public data IncomingOriginEdge [copy] {
 public machine source_operation_position(
     rows: @[SourceOpRow],
     operation: u64
-) -> SourceOpPositionResult
-    terminates?
-{
+) -> SourceOpPositionResult {
     scan(rows, operation, 0u64, false, 0u32, 0u32)
 
     machine scan(
@@ -130,7 +128,7 @@ public machine source_operation_position(
         found_ord: u32
     ) -> SourceOpPositionResult
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -187,9 +185,7 @@ public machine verify_resident_backing(
     resident_carrier: u32,
     resident_schema: u32,
     resident_commitment: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(plans, resident_carrier, resident_schema, resident_commitment, 0u64, false, 0u64)
 
     machine scan(
@@ -202,7 +198,7 @@ public machine verify_resident_backing(
         found_idx: u64
     ) -> u8
         requires i <= plans.length && (!seen || found_idx < plans.length)
-        terminates?
+        terminates by plans.length - i
     {
         transition i < plans.length {
             true ->
@@ -233,9 +229,7 @@ public machine verify_resident_backing(
 public machine verify_ram_backing_geometry(
     check: RamGeometryCheck,
     slots: @[LocalAllocationSlot]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !check.projection_exact || check.projection_indirect || check.has_window || check.has_captured_at {
         true -> BG_ERR_PROJECTION_INEXACT,
         _ -> find_and_check(check, slots, 0u64, false, 0u64)
@@ -249,7 +243,7 @@ public machine verify_ram_backing_geometry(
         found_idx: u64
     ) -> u8
         requires i <= slots.length && (!seen || found_idx < slots.length)
-        terminates?
+        terminates by slots.length - i
     {
         transition i < slots.length {
             true -> {
@@ -296,9 +290,7 @@ public machine verify_incoming_origin_closure(
     start_machine: u32,
     start_origin_id: u32,
     edges: @[IncomingOriginEdge]
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable stack_m: [u32; 32];
     mutable stack_o: [u32; 32];
     mutable stack_edge: [u64; 32];
@@ -318,7 +310,7 @@ public machine verify_incoming_origin_closure(
         i: u64
     ) -> bool
         requires top <= stack_m.length && top <= stack_o.length && i <= top
-        terminates?
+        terminates by top - i
     {
         transition i < top {
             true ->
@@ -346,7 +338,7 @@ public machine verify_incoming_origin_closure(
             && stack_had_in.length >= MAX_BG_WORK
             && top <= MAX_BG_WORK
             && steps <= 256u64
-        terminates?
+        terminates by 256u64 - steps
     {
         transition top > 0u64 {
             true ->

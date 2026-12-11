@@ -153,9 +153,7 @@ data UniqueLowered [copy] {
 public machine verify_function_abis(
     emitted: @[EmittedFunctionAbi],
     targeted: @[LoweredFunctionAbi]
-) -> u8
-    terminates?
-{
+) -> u8 {
     loop_emitted(emitted, targeted, 0u64)
 
     machine find_unique_lowered(
@@ -167,7 +165,7 @@ public machine verify_function_abis(
     ) -> UniqueLowered
         requires i <= targeted.length && (!seen || found_idx < targeted.length)
         ensures !result.unique || result.index < targeted.length
-        terminates?
+        terminates by targeted.length - i
     {
         transition i < targeted.length {
             true ->
@@ -193,7 +191,7 @@ public machine verify_function_abis(
         i: u64
     ) -> u8
         requires i <= emitted.length
-        terminates?
+        terminates by emitted.length - i
     {
         transition i < emitted.length {
             true -> {

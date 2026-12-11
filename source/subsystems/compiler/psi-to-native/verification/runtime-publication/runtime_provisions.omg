@@ -166,9 +166,7 @@ public data NativePlanAdmitResult [copy] {
 machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(@a[..], @b[..], 0u64)
 
     machine scan(
@@ -177,7 +175,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires xs.length == 32u64 && ys.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -194,7 +192,6 @@ machine digest32_is_zero(
     d: @[u8]
 ) -> bool
     requires d.length == 32u64
-    terminates?
 {
     scan(d, 0u64)
 
@@ -203,7 +200,7 @@ machine digest32_is_zero(
         i: u64
     ) -> bool
         requires xs.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -222,9 +219,7 @@ public machine require_native_providers(
     provider_artifact_matches: bool,
     provider_scope_hash: u64,
     bindings_digest: [u8; 32]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !provider_artifact_matches {
         true -> PROV_ERR_ARTIFACT_MISMATCH,
         _ ->
@@ -245,9 +240,7 @@ public machine capture_scalar_applications(
     expected_psi: [u8; 32],
     expected_target_hash: u64,
     has_installation: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     let bad_target: bool = !digest32_eq(input.psi_identity, expected_psi) || !input.has_target_context || !digest32_eq(input.target_context_psi, expected_psi)
         || input.target_name_hash != expected_target_hash;
     match bad_target {
@@ -279,9 +272,7 @@ public machine admit_runtime_foreign_call(
     param_order: @[u8],
     scalar_types: @[u8],
     out_scalars: @mutable [ScalarFormalPos]
-) -> ForeignCallAdmissionResult
-    terminates?
-{
+) -> ForeignCallAdmissionResult {
     let sc_count: u64 = count_scalars(param_order, 0u64, 0u64);
     match sc_count != scalar_types.length {
         true -> ForeignCallAdmissionResult {
@@ -313,7 +304,7 @@ public machine admit_runtime_foreign_call(
         acc: u64
     ) -> u64
         requires i <= order.length && acc <= i
-        terminates?
+        terminates by order.length - i
     {
         transition i < order.length {
             true ->
@@ -333,7 +324,7 @@ public machine admit_runtime_foreign_call(
         s_idx: u64
     )
         requires i <= order.length && s_idx <= types.length && types.length <= dst.length
-        terminates?
+        terminates by order.length - i
     {
         transition i < order.length {
             true ->
@@ -361,9 +352,7 @@ public machine admit_host_provision_entry(
     input: @RuntimeInputSummary,
     boundary_ids: @[u64],
     provision: @mutable HostProvisionInput
-) -> u8
-    terminates?
-{
+) -> u8 {
     match provision.realization_kind != REALIZATION_NORMALIZED_FOREIGN_CALL {
         true -> PROV_OK,
         _ -> {
@@ -400,7 +389,7 @@ public machine admit_host_provision_entry(
         acc: u64
     ) -> u64
         requires i <= ids.length && acc <= i
-        terminates?
+        terminates by ids.length - i
     {
         transition i < ids.length {
             true ->
@@ -415,9 +404,7 @@ public machine admit_host_provision_entry(
     machine check_foreign_or_native(
         inp: @RuntimeInputSummary,
         prov: @mutable HostProvisionInput
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         match prov.native_binding_match_count > 1u64 {
             true -> PROV_ERR_COMPETING_NATIVE_BINDINGS,
             _ -> {
@@ -473,9 +460,7 @@ public machine matches_host_requirement(
     selected_requirement_hash: u64,
     source_contract: [u8; 32],
     binding_hash: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(rows, boundary_id, boundary_identity_hash, selected_requirement_hash, source_contract, binding_hash, 0u64, 0u64, false)
 
     machine scan(
@@ -490,7 +475,7 @@ public machine matches_host_requirement(
         first_ok: bool
     ) -> bool
         requires i <= rs.length && found_count <= i
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true ->
@@ -524,9 +509,7 @@ public machine admit_callable_runtime_provisions(
     installation_psi: [u8; 32],
     host_borrowed_storage_hash: u64,
     input: @RuntimeInputSummary
-) -> CallableAdmitResult
-    terminates?
-{
+) -> CallableAdmitResult {
     let empty: CallableProvisionsState = CallableProvisionsState {
         psi_identity: artifact_psi,
         manifest_identity: input.manifest_identity,
@@ -568,9 +551,7 @@ public machine admit_callable_runtime_provisions(
 public machine admit_native_runtime_plan(
     req: @NativePlanAdmitInput,
     input: @RuntimeInputSummary
-) -> NativePlanAdmitResult
-    terminates?
-{
+) -> NativePlanAdmitResult {
     mutable z: [u8; 32];
     let empty: NativeRuntimePlanState = NativeRuntimePlanState {
         psi_identity: z,
@@ -647,9 +628,7 @@ public machine native_plan_matches_retained_program(
     proposal_target_hash: u64,
     source_providers: [u8; 32],
     source_native_bindings: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     has_program_entry && digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.entry_machine == terminal_entry
         && plan.native_entry_machine == physical_entry && digest32_eq(plan.source_signature_identity, source_signature) && plan.target_slot_owner_hash == target_slot_owner_hash
         && plan.target_slot_id == target_slot_id && plan.target_slot_owner_hash == proposal_target_hash && digest32_eq(plan.source_providers, source_providers)
@@ -664,9 +643,7 @@ public machine native_plan_matches_image(
     native_entry: u64,
     profile_hash: u64,
     selected_providers: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.native_entry_machine == native_entry
         && plan.target_slot_owner_hash == profile_hash && digest32_eq(plan.selected_providers, selected_providers)
 }

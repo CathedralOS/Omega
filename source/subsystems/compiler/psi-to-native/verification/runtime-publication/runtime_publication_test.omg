@@ -3,8 +3,7 @@ use runtime_provisions.omg as rp;
 
 public trait RuntimePublicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -78,7 +77,6 @@ machine make_component(
 public machine test_roster_dag_cycles_and_refusals()
     satisfies RuntimePublicationTests::run
     crashes? Trap
-    terminates?
 {
     let psi_root: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
     let psi_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -177,7 +175,6 @@ public machine test_roster_dag_cycles_and_refusals()
 public machine test_host_provision_admission_and_foreign_call_formals()
     satisfies RuntimePublicationTests::run
     crashes? Trap
-    terminates?
 {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     let man: [u8; 32] = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
@@ -279,7 +276,6 @@ public machine test_host_provision_admission_and_foreign_call_formals()
 public machine test_callable_and_native_runtime_plan_admission()
     satisfies RuntimePublicationTests::run
     crashes? Trap
-    terminates?
 {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     let psi_other: [u8; 32] = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";

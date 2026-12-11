@@ -63,9 +63,7 @@ public machine boundary_contract_matches_selected_schema(
     plan_rows: @[PlanRowContract],
     schema_methods: @[SchemaMethodContract],
     requirement_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let row_idx: u64 = find_unique_row(plan_rows, requirement_id, 0u64, plan_rows.length);
     transition row_idx >= plan_rows.length {
         true -> false,
@@ -91,7 +89,7 @@ public machine boundary_contract_matches_selected_schema(
     ) -> u64
         requires i <= rows.length
         requires found <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -117,7 +115,7 @@ public machine boundary_contract_matches_selected_schema(
     ) -> u64
         requires i <= methods.length
         requires found <= methods.length
-        terminates?
+        terminates by methods.length - i
     {
         transition i < methods.length {
             true -> {
@@ -141,9 +139,7 @@ public machine float_arithmetic_signature(
     boundary: BoundaryDeclSummary,
     scalar_params: @[|sc|::ScalarTypeDesc],
     structural_types: @[StructuralTypeSummary]
-) -> SignatureResult
-    terminates?
-{
+) -> SignatureResult {
     transition realization.operation == |cat|::OP_CLASSIFY {
         true -> {
             let cheap_ok: bool = boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
@@ -196,7 +192,7 @@ public machine float_arithmetic_signature(
     ) -> u64
         requires i <= types.length
         requires found <= types.length
-        terminates?
+        terminates by types.length - i
     {
         transition i < types.length {
             true -> {

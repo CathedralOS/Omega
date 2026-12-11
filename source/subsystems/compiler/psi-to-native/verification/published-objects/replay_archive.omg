@@ -32,9 +32,7 @@ public data LookupResult [copy] {
 public machine cmp_key32(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     scan(a, b, 0)
 
     machine scan(
@@ -43,7 +41,7 @@ public machine cmp_key32(
         i: u64
     ) -> i8
         requires i <= 32
-        terminates?
+        terminates by 32 - i
     {
         transition i < 32 {
             true ->
@@ -62,17 +60,18 @@ public machine cmp_key32(
 
 public machine validate_sorted_private_bodies(
     entries: @[PrivateBodyEntry]
-) -> u8
-    terminates?
-{
-    scan(entries, 1)
+) -> u8 {
+    match entries.length <= 1u64 {
+        true -> REPLAY_OK,
+        _ -> scan(entries, 1u64)
+    }
 
     machine scan(
         es: @[PrivateBodyEntry],
         i: u64
     ) -> u8
-        requires i >= 1
-        terminates?
+        requires i >= 1u64 && i <= es.length
+        terminates by es.length - i
     {
         transition i < es.length {
             true -> {
@@ -94,31 +93,30 @@ public machine validate_sorted_private_bodies(
 public machine lookup_private_body(
     entries: @[PrivateBodyEntry],
     identity: @[u8; 32]
-) -> LookupResult
-    terminates?
-{
-    bsearch(entries, identity, 0, entries.length)
+) -> LookupResult {
+    bsearch(entries, identity, 0u64, entries.length, entries.length)
 
     machine bsearch(
         es: @[PrivateBodyEntry],
         key: @[u8; 32],
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> LookupResult
         requires lo <= hi
         requires hi <= es.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let mid: u64 = lo + (hi - lo) / 2u64;
                 let cmp: i8 = cmp_key32(@es[mid].identity, key);
                 match cmp == 0i8 {
                     true -> LookupResult { found: true, index: mid },
                     _ ->
                         match cmp < 0i8 {
-                            true -> bsearch(es, key, mid + 1, hi),
-                            _ -> bsearch(es, key, lo, mid)
+                            true -> bsearch(es, key, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(es, key, lo, mid, remaining - 1u64)
                         }
                 }
             },
@@ -132,17 +130,18 @@ public machine lookup_private_body(
 // duplicate `(slot, encoding_id)` entries.
 public machine validate_sorted_components(
     entries: @[ComponentBodyEntry]
-) -> u8
-    terminates?
-{
-    scan(entries, 1)
+) -> u8 {
+    match entries.length <= 1u64 {
+        true -> REPLAY_OK,
+        _ -> scan(entries, 1u64)
+    }
 
     machine scan(
         es: @[ComponentBodyEntry],
         i: u64
     ) -> u8
-        requires i >= 1
-        terminates?
+        requires i >= 1u64 && i <= es.length
+        terminates by es.length - i
     {
         transition i < es.length {
             true -> {
@@ -168,7 +167,7 @@ public machine validate_sorted_components(
     ) -> bool
         requires cur < es.length
         requires k <= cur
-        terminates?
+        terminates by k
     {
         transition k > 0 {
             true -> {
@@ -192,10 +191,8 @@ public machine lookup_component_body(
     slot: @[u8; 32],
     physical_id: u64,
     encoding_id: u64
-) -> LookupResult
-    terminates?
-{
-    let start: u64 = lower_bound(entries, slot, 0, entries.length);
+) -> LookupResult {
+    let start: u64 = lower_bound(entries, slot, 0u64, entries.length, entries.length);
     match start <= entries.length {
         true -> scan_run(entries, slot, physical_id, encoding_id, start),
         _ -> LookupResult { found: false, index: 0 }
@@ -205,18 +202,19 @@ public machine lookup_component_body(
         es: @[ComponentBodyEntry],
         key: @[u8; 32],
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= es.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let mid: u64 = lo + (hi - lo) / 2u64;
                 match cmp_key32(@es[mid].slot, key) < 0i8 {
-                    true -> lower_bound(es, key, mid + 1, hi),
-                    _ -> lower_bound(es, key, lo, mid)
+                    true -> lower_bound(es, key, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(es, key, lo, mid, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -231,7 +229,7 @@ public machine lookup_component_body(
         i: u64
     ) -> LookupResult
         requires i <= es.length
-        terminates?
+        terminates by es.length - i
     {
         transition i < es.length {
             true ->
@@ -252,9 +250,7 @@ public machine check_selected_optimization_replay(
     has_replay: bool,
     is_rewritten: bool,
     replay_valid: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match has_replay {
         true ->
             match replay_valid {

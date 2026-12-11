@@ -27,9 +27,7 @@ public data HomeLookupResult [copy] {
 
 public machine validate_allocation_roots(
     roots: AllocationRootsCheck
-) -> u8
-    terminates?
-{
+) -> u8 {
     match roots.selected_matches && roots.homes_matches && roots.manifest_matches && roots.register_env_matches && roots.physical_model_matches
             && roots.target_matches {
         true -> ALLOC_OK,
@@ -44,9 +42,7 @@ public machine validate_preservation_replay(
     abi_matches: bool,
     callee_saved_matches: bool,
     functions_match: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     let root_status: u8 = validate_allocation_roots(roots);
     match root_status != ALLOC_OK {
         true -> root_status,
@@ -69,20 +65,22 @@ public machine validate_preservation_replay(
 public machine validate_keyed_homes_roster(
     sorted_home_machines: @[u32],
     expected_function_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match sorted_home_machines.length != expected_function_count {
         true -> ALLOC_ROSTER_MISMATCH,
-        _ -> scan(sorted_home_machines, 1)
+        _ ->
+            match sorted_home_machines.length <= 1u64 {
+                true -> ALLOC_OK,
+                _ -> scan(sorted_home_machines, 1u64)
+            }
     }
 
     machine scan(
         ms: @[u32],
         i: u64
     ) -> u8
-        requires i >= 1
-        terminates?
+        requires i >= 1u64 && i <= ms.length
+        terminates by ms.length - i
     {
         transition i < ms.length {
             true ->
@@ -98,31 +96,30 @@ public machine validate_keyed_homes_roster(
 public machine lookup_keyed_home(
     sorted_home_machines: @[u32],
     machine_id: u32
-) -> HomeLookupResult
-    terminates?
-{
-    bsearch(sorted_home_machines, machine_id, 0, sorted_home_machines.length)
+) -> HomeLookupResult {
+    bsearch(sorted_home_machines, machine_id, 0u64, sorted_home_machines.length, sorted_home_machines.length)
 
     machine bsearch(
         ms: @[u32],
         target: u32,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> HomeLookupResult
         requires lo <= hi
         requires hi <= ms.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let mid: u64 = lo + (hi - lo) / 2u64;
                 let cur: u32 = ms[mid];
                 match cur == target {
                     true -> HomeLookupResult { found: true, index: mid },
                     _ ->
                         match cur < target {
-                            true -> bsearch(ms, target, mid + 1, hi),
-                            _ -> bsearch(ms, target, lo, mid)
+                            true -> bsearch(ms, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(ms, target, lo, mid, remaining - 1u64)
                         }
                 }
             },
