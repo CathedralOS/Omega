@@ -5,7 +5,7 @@
 use levels.omg as lvl;
 use term.omg as tm;
 use subst.omg as sub;
-use whnf.omg as whnf;
+use whnf.omg;
 use typing.omg as typ;
 use inductive.omg as ind;
 use signature.omg as sig;
@@ -13,19 +13,42 @@ use quotient.omg as quot;
 use proof_evidence.omg as evidence;
 use decl_expr.omg as dexpr;
 
-machine check_sig_n(ks: @mutable |evidence|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes terminates? {
+machine check_sig_n(
+    ks: @mutable |evidence|::MathKernelState,
+    decls: @[|tm|::Declaration; 64],
+    n: u32,
+    b: @mutable |lvl|::Budget
+) -> |sig|::SigCheckRes {
     transition n <= 64 {
         true -> run(ks, decls, n, b),
         _ -> |sig|::SigCheckRes { failed_decl: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
     }
-    machine run(ks: @mutable |evidence|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes
-    requires n <= 64 terminates? {
-        |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[0..(n as u64)], b)
+    machine run(
+        ks: @mutable |evidence|::MathKernelState,
+        decls: @[|tm|::Declaration; 64],
+        n: u32,
+        b: @mutable |lvl|::Budget
+    ) -> |sig|::SigCheckRes
+        requires n <= 64
+    {
+        |sig|::check_signature(
+            @mutable ks.la,
+            @mutable ks.ta,
+            @mutable ks.sa,
+            @mutable ks.rs,
+            @mutable ks.ws,
+            @mutable ks.ts,
+            @mutable ks.inf,
+            @decls[0..(n as u64)],
+            b
+        )
     }
 }
 
 // --- G1: Layer A — Predicative Universe Levels ---
-machine test_g1_levels(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g1_levels(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let c0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let c1: u16 = |lvl|::level_const(@mutable ks.la, 1);
@@ -36,11 +59,11 @@ machine test_g1_levels(ks: @mutable |evidence|::MathKernelState) -> bool termina
     let m_u_su: u16 = |lvl|::level_max(@mutable ks.la, u, su);
     let m_0_u: u16 = |lvl|::level_max(@mutable ks.la, c0, u);
     let m_u_v: u16 = |lvl|::level_max(@mutable ks.la, u, v);
-    let pos1: bool = su_r.err == |lvl|::ERR_OK
-        && |lvl|::levels_equal(@ks.la, m_u_su, su)
-        && |lvl|::levels_equal(@ks.la, m_0_u, u)
-        && |lvl|::level_leq(@ks.la, u, m_u_v)
-        && |lvl|::level_leq(@ks.la, c0, c1);
+    let pos1: bool = su_r.err == |lvl|::ERR_OK && |lvl|::levels_equal(@ks.la, m_u_su, su) && |lvl|::levels_equal(@ks.la, m_0_u, u) && |lvl|::level_leq(
+        @ks.la,
+        u,
+        m_u_v
+    ) && |lvl|::level_leq(@ks.la, c0, c1);
     // Instantiate max(u, succ(v)) with [1, 2] -> max(1, 3) == 3
     let sv_r: |lvl|::LevelRes = |lvl|::level_succ(@mutable ks.la, v);
     let m_u_sv: u16 = |lvl|::level_max(@mutable ks.la, u, sv_r.handle);
@@ -59,7 +82,9 @@ machine test_g1_levels(ks: @mutable |evidence|::MathKernelState) -> bool termina
 }
 
 // --- G2: Layer A — TermArena, TERM_DUMMY & RemapScratch Substitution ---
-machine test_g2_term_and_subst(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g2_term_and_subst(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let o1: u32 = |tm|::term_two_one(@mutable ks.ta);
@@ -71,19 +96,43 @@ machine test_g2_term_and_subst(ks: @mutable |evidence|::MathKernelState) -> bool
     let subbed: u32 = |sub|::substitute(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, lam, o1);
     let p_v0_o1: u32 = |tm|::term_pair(@mutable ks.ta, v0, o1);
     let expected: u32 = |tm|::term_lam(@mutable ks.ta, two, p_v0_o1);
-    let pos: bool = |tm|::TERM_DUMMY == 0
-        && |tm|::term_contains_free_var(@ks.ta, lam, 0)
-        && !|tm|::term_contains_free_var(@ks.ta, lam, 1)
-        && |tm|::term_structurally_equal(@ks.la, @ks.ta, subbed, expected);
+    let pos: bool = |tm|::TERM_DUMMY == 0 && |tm|::term_contains_free_var(@ks.ta, lam, 0) && !|tm|::term_contains_free_var(@ks.ta, lam, 1) && |tm|::term_structurally_equal(
+        @ks.la,
+        @ks.ta,
+        subbed,
+        expected
+    );
     // Negative twins: DummyTerm & UnboundVariable
     mutable b: |lvl|::Budget = |lvl|::budget_default();
-    let r_dum: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, |tm|::TERM_DUMMY, @mutable b);
-    let r_unb: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, v0, @mutable b);
+    let r_dum: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        |tm|::TERM_DUMMY,
+        @mutable b
+    );
+    let r_unb: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        v0,
+        @mutable b
+    );
     pos && r_dum.err == |lvl|::ERR_DUMMY_TERM && r_unb.err == |lvl|::ERR_UNBOUND_VARIABLE
 }
 
 // --- G3: Layer A — Iterative WHNF β/δ Reduction & Explicit Budget ---
-machine test_g3_whnf_and_budget(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g3_whnf_and_budget(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -101,10 +150,17 @@ machine test_g3_whnf_and_budget(ks: @mutable |evidence|::MathKernelState) -> boo
     let r2: |sub|::TermRes = |whnf|::weak_head_normalize(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, f_pr, @mutable b);
     let r3: |sub|::TermRes = |whnf|::weak_head_normalize(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, s_pr, @mutable b);
     let r4: |sub|::TermRes = |whnf|::weak_head_normalize(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, c2, @mutable b);
-    let pos: bool = r1.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r1.handle, z0)
-        && r2.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r2.handle, z0)
-        && r3.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r3.handle, o1)
-        && r4.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r4.handle, o1);
+    let pos: bool = r1.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r1.handle, z0) && r2.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(
+        @ks.la,
+        @ks.ta,
+        r2.handle,
+        z0
+    ) && r3.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(@ks.la, @ks.ta, r3.handle, o1) && r4.err == |lvl|::ERR_OK && |tm|::term_structurally_equal(
+        @ks.la,
+        @ks.ta,
+        r4.handle,
+        o1
+    );
     // Negative twin: Budget(0) -> ERR_STEP_CEILING (never Ok(false))
     mutable b0: |lvl|::Budget = |lvl|::budget_new(0);
     let r_ceil: |sub|::TermRes = |whnf|::weak_head_normalize(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, app_t, @mutable b0);
@@ -112,7 +168,9 @@ machine test_g3_whnf_and_budget(ks: @mutable |evidence|::MathKernelState) -> boo
 }
 
 // --- G4: Layer A — Bidirectional Typing, Function Eta & Pair Eta ---
-machine test_g4_typing_and_eta(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g4_typing_and_eta(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -126,32 +184,85 @@ machine test_g4_typing_and_eta(ks: @mutable |evidence|::MathKernelState) -> bool
     _ = |typ|::ctx_push(@mutable ks.ts, pi_tt);
     let app_10: u32 = |tm|::term_app(@mutable ks.ta, v1, v0);
     let eta_f: u32 = |tm|::term_lam(@mutable ks.ta, two, app_10);
-    let cf: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, eta_f, v0, pi_tt, @mutable b);
+    let cf: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        eta_f,
+        v0,
+        pi_tt,
+        @mutable b
+    );
     // Context: [p : Sigma Two Two] -> check (Fst p, Snd p) == p at Sigma Two Two
     |typ|::ctx_reset(@mutable ks.ts, 0);
     _ = |typ|::ctx_push(@mutable ks.ts, sig_tt);
     let fst_0: u32 = |tm|::term_fst(@mutable ks.ta, v0);
     let snd_0: u32 = |tm|::term_snd(@mutable ks.ta, v0);
     let eta_p: u32 = |tm|::term_pair(@mutable ks.ta, fst_0, snd_0);
-    let cp: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, eta_p, v0, sig_tt, @mutable b);
+    let cp: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        eta_p,
+        v0,
+        sig_tt,
+        @mutable b
+    );
     // Negative twins: NotAFunction, NotAPair, ArgumentTypeMismatch
     |typ|::ctx_reset(@mutable ks.ts, 0);
     let bad_app: u32 = |tm|::term_app(@mutable ks.ta, z0, z0);
     let bad_fst: u32 = |tm|::term_fst(@mutable ks.ta, z0);
     let id_two: u32 = |tm|::term_lam(@mutable ks.ta, two, v0);
     let bad_arg: u32 = |tm|::term_app(@mutable ks.ta, id_two, two);
-    let r_nf: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, bad_app, @mutable b);
-    let r_np: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, bad_fst, @mutable b);
-    let r_am: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, bad_arg, @mutable b);
-    cf.err == |lvl|::ERR_OK && cf.value
-        && cp.err == |lvl|::ERR_OK && cp.value
-        && r_nf.err == |lvl|::ERR_NOT_A_FUNCTION
-        && r_np.err == |lvl|::ERR_NOT_A_PAIR
+    let r_nf: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        bad_app,
+        @mutable b
+    );
+    let r_np: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        bad_fst,
+        @mutable b
+    );
+    let r_am: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        bad_arg,
+        @mutable b
+    );
+    cf.err == |lvl|::ERR_OK && cf.value && cp.err == |lvl|::ERR_OK && cp.value && r_nf.err == |lvl|::ERR_NOT_A_FUNCTION && r_np.err == |lvl|::ERR_NOT_A_PAIR
         && r_am.err == |lvl|::ERR_ARG_TYPE_MISMATCH
 }
 
 // --- G5: Layer A — Strict Proof Irrelevance without K/UIP, Id/Refl/J, Squash/Box ---
-machine test_g5_strict_and_id(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g5_strict_and_id(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -166,7 +277,19 @@ machine test_g5_strict_and_id(ks: @mutable |evidence|::MathKernelState) -> bool 
     mutable b: |lvl|::Budget = |lvl|::budget_default();
     |typ|::ctx_reset(@mutable ks.ts, 0);
     // Positive: Strict proof irrelevance on Squash(Two)
-    let c_sq: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, si0, si1, sq_two, @mutable b);
+    let c_sq: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        si0,
+        si1,
+        sq_two,
+        @mutable b
+    );
     // Negative: No K/UIP! In context [x:Two, p:Id Two x x, q:Id Two x x], p != q at Id Two x x
     _ = |typ|::ctx_push(@mutable ks.ts, two);
     let id_xx0: u32 = |tm|::term_id(@mutable ks.ta, two, v0, v0);
@@ -174,7 +297,19 @@ machine test_g5_strict_and_id(ks: @mutable |evidence|::MathKernelState) -> bool 
     let id_xx1: u32 = |tm|::term_id(@mutable ks.ta, two, v1, v1);
     _ = |typ|::ctx_push(@mutable ks.ts, id_xx1);
     let id_xx2: u32 = |tm|::term_id(@mutable ks.ta, two, v2, v2);
-    let c_uip: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, v1, v0, id_xx2, @mutable b);
+    let c_uip: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        v1,
+        v0,
+        id_xx2,
+        @mutable b
+    );
     // Negative layer errors: Squash(Empty), Box(Two), Id(Empty, ...), SquashElim into Two
     |typ|::ctx_reset(@mutable ks.ts, 0);
     let sq_emp: u32 = |tm|::term_squash(@mutable ks.ta, emp);
@@ -182,20 +317,58 @@ machine test_g5_strict_and_id(ks: @mutable |evidence|::MathKernelState) -> bool 
     let id_emp: u32 = |tm|::term_id(@mutable ks.ta, emp, z0, z0);
     let id_fn: u32 = |tm|::term_lam(@mutable ks.ta, two, v0);
     let sq_el_bad: u32 = |tm|::term_squash_elim(@mutable ks.ta, two, id_fn, si0);
-    let r_sq_e: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, sq_emp, @mutable b);
-    let r_bx_t: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, bx_two, @mutable b);
-    let r_id_e: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, id_emp, @mutable b);
-    let r_sq_el: |sub|::TermRes = |typ|::infer_type(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, sq_el_bad, @mutable b);
-    c_sq.err == |lvl|::ERR_OK && c_sq.value
-        && c_uip.err == |lvl|::ERR_OK && !c_uip.value
-        && r_sq_e.err == |lvl|::ERR_STRICT_SQUASH_DOMAIN
-        && r_bx_t.err == |lvl|::ERR_NON_STRICT_BOX_DOMAIN
-        && r_id_e.err == |lvl|::ERR_STRICT_ID_DOMAIN
-        && r_sq_el.err == |lvl|::ERR_SQUASH_TARGET_NOT_STRICT
+    let r_sq_e: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        sq_emp,
+        @mutable b
+    );
+    let r_bx_t: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        bx_two,
+        @mutable b
+    );
+    let r_id_e: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        id_emp,
+        @mutable b
+    );
+    let r_sq_el: |sub|::TermRes = |typ|::infer_type(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        sq_el_bad,
+        @mutable b
+    );
+    c_sq.err == |lvl|::ERR_OK && c_sq.value && c_uip.err == |lvl|::ERR_OK && !c_uip.value && r_sq_e.err == |lvl|::ERR_STRICT_SQUASH_DOMAIN && r_bx_t.err == |lvl|::ERR_NON_STRICT_BOX_DOMAIN
+        && r_id_e.err == |lvl|::ERR_STRICT_ID_DOMAIN && r_sq_el.err == |lvl|::ERR_SQUASH_TARGET_NOT_STRICT
 }
 
 // --- G6: Layer B — Prefix-Checked SignatureArena & Exact Assumption Closure ---
-machine test_g6_signature_and_closure(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g6_signature_and_closure(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -215,25 +388,55 @@ machine test_g6_signature_and_closure(ks: @mutable |evidence|::MathKernelState) 
     decls[1] = |tm|::decl_definition(0, pi_cc, lam_c);
     decls[2] = |tm|::decl_definition(0, pi_tt, lam_t);
     mutable b: |lvl|::Budget = |lvl|::budget_default();
-    let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[0..3], @mutable b);
+    let sr: |sig|::SigCheckRes = |sig|::check_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @decls[0..3],
+        @mutable b
+    );
     let cl1: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, 1);
     let cl2: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, 2);
     // Negative: forward reference (decl 0 references decl 1) -> ERR_UNKNOWN_DECLARATION
     mutable bad: [|tm|::Declaration; 2];
     bad[0] = |tm|::decl_assumption(0, c1);
     bad[1] = |tm|::decl_assumption(0, ty0);
-    let sr_fwd: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @bad[0..2], @mutable b);
+    let sr_fwd: |sig|::SigCheckRes = |sig|::check_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @bad[0..2],
+        @mutable b
+    );
     // Negative: self reference (decl 0 references decl 0) -> ERR_UNKNOWN_DECLARATION
     mutable bad_self: [|tm|::Declaration; 1];
     bad_self[0] = |tm|::decl_assumption(0, c0);
-    let sr_self: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @bad_self[0..1], @mutable b);
-    sr.err == |lvl|::ERR_OK && cl1 == 1 && cl2 == 0
-        && sr_fwd.err == |lvl|::ERR_UNKNOWN_DECLARATION
-        && sr_self.err == |lvl|::ERR_UNKNOWN_DECLARATION
+    let sr_self: |sig|::SigCheckRes = |sig|::check_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @bad_self[0..1],
+        @mutable b
+    );
+    sr.err == |lvl|::ERR_OK && cl1 == 1 && cl2 == 0 && sr_fwd.err == |lvl|::ERR_UNKNOWN_DECLARATION && sr_self.err == |lvl|::ERR_UNKNOWN_DECLARATION
 }
 
 // --- G7: Layer B — Native Inductive `Nat`, ι-Reduction & Positivity/Universe Checks ---
-machine test_g7_nat_inductive(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g7_nat_inductive(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -247,7 +450,19 @@ machine test_g7_nat_inductive(ks: @mutable |evidence|::MathKernelState) -> bool 
     let ctgts: [u32; 2] = [0, 0];
     let ctys: [u32; 2] = [nat_c, succ_ty];
     mutable decls: [|tm|::Declaration; 64];
-    let n: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 0, @ind_tys[0..1], @ctgts[0..2], @ctys[0..2], @mutable decls, 0);
+    let n: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        0,
+        @ind_tys[0..1],
+        @ctgts[0..2],
+        @ctys[0..2],
+        @mutable decls,
+        0
+    );
     mutable b: |lvl|::Budget = |lvl|::budget_default();
     let sr: |sig|::SigCheckRes = check_sig_n(ks, @decls, n, @mutable b);
     // Test 1-step ι-reduction: Nat.rec[0] (\_:Nat. Nat) zero (\n:Nat. \ih:Nat. n) (succ zero) ~> zero
@@ -260,32 +475,79 @@ machine test_g7_nat_inductive(ks: @mutable |evidence|::MathKernelState) -> bool 
     let one: u32 = |tm|::term_app(@mutable ks.ta, succ_c, zero_c);
     let rargs: [u32; 4] = [mot, zero_c, m_succ, one];
     let pred_one: u32 = |tm|::term_apply_args(@mutable ks.ta, rec_c, @rargs[0..4]);
-    let conv: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, pred_one, zero_c, nat_c, @mutable b);
+    let conv: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        pred_one,
+        zero_c,
+        nat_c,
+        @mutable b
+    );
     // Negative 1: Non-strictly-positive ((Bad -> Two) -> Bad) -> ERR_NON_STRICTLY_POSITIVE
     let bad_dom: u32 = |tm|::term_pi(@mutable ks.ta, nat_c, two);
     let bad_neg_ty: u32 = |tm|::term_pi(@mutable ks.ta, bad_dom, nat_c);
     let ct_bad1: [u32; 1] = [bad_neg_ty];
     let tg1: [u32; 1] = [0];
-    let n1: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 0, @ind_tys[0..1], @tg1[0..1], @ct_bad1[0..1], @mutable decls, 0);
+    let n1: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        0,
+        @ind_tys[0..1],
+        @tg1[0..1],
+        @ct_bad1[0..1],
+        @mutable decls,
+        0
+    );
     let r_nsp: |sig|::SigCheckRes = check_sig_n(ks, @decls, n1, @mutable b);
     // Negative 2: Universe violation (Type 0 : Type 1 field in Type 0 inductive) -> ERR_INDUCTIVE_UNIVERSE_VIOLATION
     let bad_univ_ty: u32 = |tm|::term_pi(@mutable ks.ta, ty0, nat_c);
     let ct_bad2: [u32; 1] = [bad_univ_ty];
-    let n2: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 0, @ind_tys[0..1], @tg1[0..1], @ct_bad2[0..1], @mutable decls, 0);
+    let n2: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        0,
+        @ind_tys[0..1],
+        @tg1[0..1],
+        @ct_bad2[0..1],
+        @mutable decls,
+        0
+    );
     let r_uv: |sig|::SigCheckRes = check_sig_n(ks, @decls, n2, @mutable b);
     // Negative 3: Strict sort inductive -> ERR_INDUCTIVE_SORT_NOT_RELEVANT
     let bad_ind_s: [u32; 1] = [st0];
-    let n3: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 0, @bad_ind_s[0..1], @tg1[0..1], @ctys[0..1], @mutable decls, 0);
+    let n3: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        0,
+        @bad_ind_s[0..1],
+        @tg1[0..1],
+        @ctys[0..1],
+        @mutable decls,
+        0
+    );
     let r_st: |sig|::SigCheckRes = check_sig_n(ks, @decls, n3, @mutable b);
-    sr.err == |lvl|::ERR_OK && n == 4
-        && conv.err == |lvl|::ERR_OK && conv.value
-        && r_nsp.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
-        && r_uv.err == |lvl|::ERR_INDUCTIVE_UNIVERSE_VIOLATION
+    sr.err == |lvl|::ERR_OK && n == 4 && conv.err == |lvl|::ERR_OK && conv.value && r_nsp.err == |lvl|::ERR_NON_STRICTLY_POSITIVE && r_uv.err == |lvl|::ERR_INDUCTIVE_UNIVERSE_VIOLATION
         && r_st.err == |lvl|::ERR_INDUCTIVE_SORT_NOT_RELEVANT
 }
 
 // --- G8: Layer B — Mutual Inductives `Even`/`Odd` ---
-machine test_g8_mutual_even_odd(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g8_mutual_even_odd(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -305,7 +567,19 @@ machine test_g8_mutual_even_odd(ks: @mutable |evidence|::MathKernelState) -> boo
     let ctgts: [u32; 3] = [0, 0, 1];
     let ctys: [u32; 3] = [ev_c, pi_oe, pi_eo];
     mutable decls: [|tm|::Declaration; 64];
-    let n: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 0, @ind_tys[0..2], @ctgts[0..3], @ctys[0..3], @mutable decls, 0);
+    let n: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        0,
+        @ind_tys[0..2],
+        @ctgts[0..3],
+        @ctys[0..3],
+        @mutable decls,
+        0
+    );
     mutable b: |lvl|::Budget = |lvl|::budget_default();
     let sr: |sig|::SigCheckRes = check_sig_n(ks, @decls, n, @mutable b);
     // Mutual ι-reduction: Even.rec[0] (\_. Two) (\_. Two) z0 (\_ ih. ih) (\_ ih. o1) (ev_succ (od_succ ev_zero)) ~> o1
@@ -321,17 +595,29 @@ machine test_g8_mutual_even_odd(ks: @mutable |evidence|::MathKernelState) -> boo
     let two_ev: u32 = |tm|::term_app(@mutable ks.ta, es_c, one_od);
     let rargs: [u32; 6] = [m_ev, m_od, z0, min_es, min_os, two_ev];
     let term: u32 = |tm|::term_apply_args(@mutable ks.ta, erec, @rargs[0..6]);
-    let conv: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, term, o1, two, @mutable b);
+    let conv: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        term,
+        o1,
+        two,
+        @mutable b
+    );
     // Negative twin: tampered recursor type -> ERR_INVALID_RECURSOR_TYPE
     decls[5] = |tm|::decl_recursor(1, 0, ty0);
     let sr_bad: |sig|::SigCheckRes = check_sig_n(ks, @decls, n, @mutable b);
-    sr.err == |lvl|::ERR_OK && n == 7
-        && conv.err == |lvl|::ERR_OK && conv.value
-        && sr_bad.err == |lvl|::ERR_INVALID_RECURSOR_TYPE
+    sr.err == |lvl|::ERR_OK && n == 7 && conv.err == |lvl|::ERR_OK && conv.value && sr_bad.err == |lvl|::ERR_INVALID_RECURSOR_TYPE
 }
 
 // --- G9: Layer C — 7-Assumption Set-Quotient Scheme + 13 Derived Theorems ---
-machine test_g9_quotient_scheme(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g9_quotient_scheme(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     mutable decls: [|tm|::Declaration; 64];
     let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
@@ -349,17 +635,25 @@ machine test_g9_quotient_scheme(ks: @mutable |evidence|::MathKernelState) -> boo
     let two_bad: u32 = |tm|::term_two(@mutable ks.ta);
     decls[4] = |tm|::decl_assumption(2, two_bad);
     ks.sa.count = 4;
-    let sr_bad: |sig|::SigCheckRes = |sig|::extend_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[4..7], @mutable b);
-    n == 20 && sr.err == |lvl|::ERR_OK
-        && cl_trans == 0
-        && (cl_lb & beta_bit) != 0
-        && (cl_lb & eff_bit) == 0
-        && (cl_cov & beta_bit) == 0
-        && sr_bad.err != |lvl|::ERR_OK && sr_bad.failed_decl == 6
+    let sr_bad: |sig|::SigCheckRes = |sig|::extend_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @decls[4..7],
+        @mutable b
+    );
+    n == 20 && sr.err == |lvl|::ERR_OK && cl_trans == 0 && (cl_lb & beta_bit) != 0 && (cl_lb & eff_bit) == 0 && (cl_cov & beta_bit) == 0 && sr_bad.err != |lvl|::ERR_OK
+        && sr_bad.failed_decl == 6
 }
 
 // --- G10: Layer B — Well-Founded Indexed `Acc` Inductive (Higher-Order Recursive Field) ---
-machine test_g10_well_founded_acc(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g10_well_founded_acc(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -396,7 +690,19 @@ machine test_g10_well_founded_acc(ks: @mutable |evidence|::MathKernelState) -> b
     let ctgts: [u32; 1] = [0];
     let ctys: [u32; 1] = [ctor_ty];
     mutable decls: [|tm|::Declaration; 64];
-    let n: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 2, @ind_tys[0..1], @ctgts[0..1], @ctys[0..1], @mutable decls, 0);
+    let n: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        2,
+        @ind_tys[0..1],
+        @ctgts[0..1],
+        @ctys[0..1],
+        @mutable decls,
+        0
+    );
     mutable b: |lvl|::Budget = |lvl|::budget_default();
     let sr: |sig|::SigCheckRes = check_sig_n(ks, @decls, n, @mutable b);
     // Negative twin: well-typed constructor returning wrong param (Acc Two (\_ _. Two) z0 instead of Acc A R a) -> ERR_INDUCTIVE_PARAM_MISMATCH
@@ -411,13 +717,27 @@ machine test_g10_well_founded_acc(ks: @mutable |evidence|::MathKernelState) -> b
     let bct1: u32 = |tm|::term_pi(@mutable ks.ta, rel_ty, bct2);
     let bad_ct: u32 = |tm|::term_pi(@mutable ks.ta, ty0, bct1);
     let bad_ctys: [u32; 1] = [bad_ct];
-    let n2: u32 = |ind|::declare_mutual_inductive_family(@mutable ks.la, @mutable ks.ta, @mutable ks.rs, 0, 0, 2, @ind_tys[0..1], @ctgts[0..1], @bad_ctys[0..1], @mutable decls, 0);
+    let n2: u32 = |ind|::declare_mutual_inductive_family(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.rs,
+        0,
+        0,
+        2,
+        @ind_tys[0..1],
+        @ctgts[0..1],
+        @bad_ctys[0..1],
+        @mutable decls,
+        0
+    );
     let sr_bad: |sig|::SigCheckRes = check_sig_n(ks, @decls, n2, @mutable b);
     n == 3 && sr.err == |lvl|::ERR_OK && sr_bad.err == |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH
 }
 
 // --- G11: Layer A — InferredTypes Memo Cache & convertible_retaining ---
-machine test_g11_retaining_and_cache(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g11_retaining_and_cache(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -427,23 +747,69 @@ machine test_g11_retaining_and_cache(ks: @mutable |evidence|::MathKernelState) -
     decls[0] = |tm|::decl_definition(0, two, z0);
     decls[1] = |tm|::decl_definition(0, two, c0);
     mutable b: |lvl|::Budget = |lvl|::budget_default();
-    let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[0..2], @mutable b);
+    let sr: |sig|::SigCheckRes = |sig|::check_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @decls[0..2],
+        @mutable b
+    );
     |typ|::ctx_reset(@mutable ks.ts, 0);
     // Unfolded: c1 == z0
-    let c_open: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, c1, z0, two, @mutable b);
+    let c_open: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        c1,
+        z0,
+        two,
+        @mutable b
+    );
     // Retained: mask = 1 (retain decl 0) -> c1 unfolds to c0, stops, so c1 != z0!
-    let c_ret: |typ|::BoolRes = |typ|::convertible_retaining(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, c1, z0, two, @mutable b, 1);
+    let c_ret: |typ|::BoolRes = |typ|::convertible_retaining(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        c1,
+        z0,
+        two,
+        @mutable b,
+        1
+    );
     // Negative: Budget(1) on c1 == z0 (needs 2 δ-unfold steps) -> ERR_STEP_CEILING
     mutable b1: |lvl|::Budget = |lvl|::budget_new(1);
-    let c_ceil: |typ|::BoolRes = |typ|::convertible(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, c1, z0, two, @mutable b1);
-    sr.err == |lvl|::ERR_OK
-        && c_open.err == |lvl|::ERR_OK && c_open.value
-        && c_ret.err == |lvl|::ERR_OK && !c_ret.value
-        && c_ceil.err == |lvl|::ERR_STEP_CEILING
+    let c_ceil: |typ|::BoolRes = |typ|::convertible(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        c1,
+        z0,
+        two,
+        @mutable b1
+    );
+    sr.err == |lvl|::ERR_OK && c_open.err == |lvl|::ERR_OK && c_open.value && c_ret.err == |lvl|::ERR_OK && !c_ret.value && c_ceil.err == |lvl|::ERR_STEP_CEILING
 }
 
 // --- G12: Layer C — Proof evidence records, 3-Color Cycle Rejection, Strict Lifting & Batch Replay ---
-machine test_g12_proof_evidence_and_batch(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g12_proof_evidence_and_batch(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     |evidence|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -486,18 +852,26 @@ machine test_g12_proof_evidence_and_batch(ks: @mutable |evidence|::MathKernelSta
     let cyc_h: u32 = |tm|::term_fst(@mutable ks.ta, z0);
     let cyc_ok: bool = inject_and_reject_cycle(ks, cyc_h, two, @mutable b);
 
-    se == |lvl|::ERR_OK
-        && se_dep == |lvl|::ERR_DEPENDENT_CONCLUSION
-        && br.err == |lvl|::ERR_OK && br.cache_hits == 2
-        && cyc_ok
+    se == |lvl|::ERR_OK && se_dep == |lvl|::ERR_DEPENDENT_CONCLUSION && br.err == |lvl|::ERR_OK && br.cache_hits == 2 && cyc_ok
 
-    machine inject_and_reject_cycle(ks: @mutable |evidence|::MathKernelState, h: u32, two: u32, b: @mutable |lvl|::Budget) -> bool terminates? {
+    machine inject_and_reject_cycle(
+        ks: @mutable |evidence|::MathKernelState,
+        h: u32,
+        two: u32,
+        b: @mutable |lvl|::Budget
+    ) -> bool {
         transition h > 0 && h < 16384 {
             true -> do_cyc(ks, h, two, b),
             _ -> false
         }
-        machine do_cyc(ks: @mutable |evidence|::MathKernelState, h: u32, two: u32, b: @mutable |lvl|::Budget) -> bool
-        requires h < 16384 terminates? {
+        machine do_cyc(
+            ks: @mutable |evidence|::MathKernelState,
+            h: u32,
+            two: u32,
+            b: @mutable |lvl|::Budget
+        ) -> bool
+            requires h < 16384
+        {
             ks.ta.c0[h] = h; // self-cycle!
             mutable c_cyc: |evidence|::MathematicalProofEvidence = |evidence|::closed_proof_evidence(h, two);
             let ce: u8 = |evidence|::verify_mathematical_proof_evidence(ks, @mutable c_cyc, b);
@@ -507,7 +881,9 @@ machine test_g12_proof_evidence_and_batch(ks: @mutable |evidence|::MathKernelSta
 }
 
 // --- G13: AST-to-TermArena Lowering, Quotient Wiring & End-to-End Decl Verification ---
-machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
+machine test_g13_ast_lowering_and_quotient_wiring(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
 
     // 1. Quotient wiring directly through proof_evidence.omg:
@@ -519,9 +895,7 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathK
     let qc_pos_err: u8 = |evidence|::verify_quotient_proof_evidence(ks, @mutable qc_pos, @mutable b);
     mutable qc_neg: |evidence|::MathematicalProofEvidence = |evidence|::closed_proof_evidence(two, two);
     let qc_neg_err: u8 = |evidence|::verify_quotient_proof_evidence(ks, @mutable qc_neg, @mutable b);
-    let ok_quot_wire: bool = q_ok == |lvl|::ERR_OK
-        && qc_pos_err == |lvl|::ERR_OK
-        && qc_neg_err == |lvl|::ERR_TYPE_MISMATCH;
+    let ok_quot_wire: bool = q_ok == |lvl|::ERR_OK && qc_pos_err == |lvl|::ERR_OK && qc_neg_err == |lvl|::ERR_TYPE_MISMATCH;
 
     // 2. Positive end-to-end AST-to-TermArena lowering:
     //    axiom A : Type 0
@@ -558,19 +932,21 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathK
     d_pos[3] = |evidence|::math_decl_theorem(73, 7, 81, 21, 103, 16);
     mutable d_nat: |evidence|::MathDeclDesc = |evidence|::math_decl_empty();
     d_nat.kind = |evidence|::MATH_DECL_INDUCTIVE;
-    d_nat.name_start = 120; d_nat.name_len = 5;
-    d_nat.type_start = 2;   d_nat.type_len = 6;
+    d_nat.name_start = 120;
+    d_nat.name_len = 5;
+    d_nat.type_start = 2;
+    d_nat.type_len = 6;
     d_nat.ctor_count = 2;
-    d_nat.ctor_type_start[0] = 120; d_nat.ctor_type_len[0] = 5;
-    d_nat.ctor_type_start[1] = 126; d_nat.ctor_type_len[1] = 14;
+    d_nat.ctor_type_start[0] = 120;
+    d_nat.ctor_type_len[0] = 5;
+    d_nat.ctor_type_start[1] = 126;
+    d_nat.ctor_type_len[1] = 14;
     d_pos[4] = d_nat;
     d_pos[5] = |evidence|::math_decl_quotient(141, 1, |evidence|::QUOT_FLAG_REQUIRED, 2, 6);
     d_pos[6] = |evidence|::math_decl_proof_term(143, 3, 147, 12);
 
     let r_pos: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_pos, @d_pos[0..7], @aliases[0..0], @parameters[0..0], @mutable b);
-    let ok_pos: bool = r_pos.err == |lvl|::ERR_OK
-        && r_pos.verified_count == 7
-        && (r_pos.assumption_mask & 1u64) != 0;
+    let ok_pos: bool = r_pos.err == |lvl|::ERR_OK && r_pos.verified_count == 7 && (r_pos.assumption_mask & 1u64) != 0;
 
     // 3. Negative twin 1: ill-typed theorem proof (`bad : Two = Type 0`) -> ERR_TYPE_MISMATCH
     let src_n1: @[u8] = "bad|Two|Type 0";
@@ -586,17 +962,18 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathK
     let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
     mutable d_bad_ind: |evidence|::MathDeclDesc = |evidence|::math_decl_empty();
     d_bad_ind.kind = |evidence|::MATH_DECL_INDUCTIVE;
-    d_bad_ind.name_start = 0; d_bad_ind.name_len = 3;
-    d_bad_ind.type_start = 4; d_bad_ind.type_len = 6;
+    d_bad_ind.name_start = 0;
+    d_bad_ind.name_len = 3;
+    d_bad_ind.type_start = 4;
+    d_bad_ind.type_len = 6;
     d_bad_ind.ctor_count = 1;
-    d_bad_ind.ctor_type_start[0] = 11; d_bad_ind.ctor_type_len[0] = 19;
+    d_bad_ind.ctor_type_start[0] = 11;
+    d_bad_ind.ctor_type_len[0] = 19;
     let d_n3: [|evidence|::MathDeclDesc; 1] = [d_bad_ind];
     let r_n3: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n3, @d_n3[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 6. Negative twin 4: quotient missing `QUOT_FLAG_IS_MERE` -> ERR_INVALID_INDUCTIVE
-    let d_n4: [|evidence|::MathDeclDesc; 1] = [
-        |evidence|::math_decl_quotient(0, 3, |evidence|::QUOT_FLAG_MERE_EQ | |evidence|::QUOT_FLAG_OPAQUE, 4, 6)
-    ];
+    let d_n4: [|evidence|::MathDeclDesc; 1] = [|evidence|::math_decl_quotient(0, 3, |evidence|::QUOT_FLAG_MERE_EQ | |evidence|::QUOT_FLAG_OPAQUE, 4, 6)];
     let r_n4: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n3, @d_n4[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 7. Negative twin 5: unbound identifier in proof body -> ERR_UNBOUND_VARIABLE
@@ -608,22 +985,21 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |evidence|::MathK
     let d_n6: [|evidence|::MathDeclDesc; 1] = [|evidence|::math_decl_theorem(0, 7, 8, 3, 0, 0)];
     let r_n6: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n5, @d_n6[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
-    ok_quot_wire
-        && ok_pos
-        && r_n1.err == |lvl|::ERR_TYPE_MISMATCH
-        && r_n2.err == |lvl|::ERR_TYPE_MISMATCH
-        && r_n3.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
-        && r_n4.err == |lvl|::ERR_INVALID_INDUCTIVE
-        && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE
-        && r_n6.err == |lvl|::ERR_DUMMY_TERM
-        && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK
-        && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH
-        && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
+    ok_quot_wire && ok_pos && r_n1.err == |lvl|::ERR_TYPE_MISMATCH && r_n2.err == |lvl|::ERR_TYPE_MISMATCH && r_n3.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
+        && r_n4.err == |lvl|::ERR_INVALID_INDUCTIVE && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE && r_n6.err == |lvl|::ERR_DUMMY_TERM && identity_verdict(
+        ks,
+        47,
+        1
+    ) == |lvl|::ERR_OK && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
 }
 
 // In id(A: |foundation|::Type<0>, x: A): A, only x has the required type.
 // An alias belonging to a different file cannot introduce the universe.
-machine identity_verdict(ks: @mutable |evidence|::MathKernelState, body: u32, import_file: u64) -> u8 terminates? {
+machine identity_verdict(
+    ks: @mutable |evidence|::MathKernelState,
+    body: u32,
+    import_file: u64
+) -> u8 {
     let src: @[u8] = "foundation id A: |foundation|::Type<0>, x: A A x";
     mutable definition: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(11, 2, 45, 1, body, 1);
     definition.authored = true;
@@ -642,33 +1018,52 @@ machine identity_verdict(ks: @mutable |evidence|::MathKernelState, body: u32, im
 
 // Keep the mathematical type of an identity separate from evidence for it.
 // Even different Boolean endpoints form a type. Neither endpoint can be a type.
-machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
-    verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(false,true)", 12) == |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Strict<0> |f|::Identity::<bool>(false,true)", 14) == |lvl|::ERR_TYPE_MISMATCH
-        && verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(bool,true)", 12) != |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Type<0> Two", 12) == |lvl|::ERR_UNBOUND_VARIABLE
-        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Identity::<bool>(true,false)>", 14) == |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Type<0> |f|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Type<0> |f|::Box::<bool>", 12) == |lvl|::ERR_NON_STRICT_BOX_DOMAIN
-        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Squash::<bool>>", 14) == |lvl|::ERR_STRICT_SQUASH_DOMAIN
-        && verdict(ks, "f |f|::Type<0> |other|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_UNBOUND_VARIABLE
-        && verdict(ks, "f |f|::Strict<0> Squash(bool)", 14) == |lvl|::ERR_UNBOUND_VARIABLE
-        && verdict(ks, "f |f|::Type<0> |f|::Box<|f|::Squash<bool>>", 12) != |lvl|::ERR_OK
-        && verdict(ks, "f |f|::Box<|f|::Squash<bool>> true", 27) == |lvl|::ERR_TYPE_MISMATCH
+machine test_authored_foundation(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
+    verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(false,true)", 12) == |lvl|::ERR_OK && verdict(
+        ks,
+        "f |f|::Strict<0> |f|::Identity::<bool>(false,true)",
+        14
+    ) == |lvl|::ERR_TYPE_MISMATCH && verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(bool,true)", 12) != |lvl|::ERR_OK && verdict(
+        ks,
+        "f |f|::Type<0> Two",
+        12
+    ) == |lvl|::ERR_UNBOUND_VARIABLE && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Identity::<bool>(true,false)>", 14) == |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> |f|::Box::<|f|::Squash::<bool>>", 12) == |lvl|::ERR_OK && verdict(ks, "f |f|::Type<0> |f|::Box::<bool>", 12) == |lvl|::ERR_NON_STRICT_BOX_DOMAIN
+        && verdict(ks, "f |f|::Strict<0> |f|::Squash::<|f|::Squash::<bool>>", 14) == |lvl|::ERR_STRICT_SQUASH_DOMAIN && verdict(
+        ks,
+        "f |f|::Type<0> |other|::Box::<|f|::Squash::<bool>>",
+        12
+    ) == |lvl|::ERR_UNBOUND_VARIABLE && verdict(ks, "f |f|::Strict<0> Squash(bool)", 14) == |lvl|::ERR_UNBOUND_VARIABLE && verdict(
+        ks,
+        "f |f|::Type<0> |f|::Box<|f|::Squash<bool>>",
+        12
+    ) != |lvl|::ERR_OK && verdict(ks, "f |f|::Box<|f|::Squash<bool>> true", 27) == |lvl|::ERR_TYPE_MISMATCH
 
-    machine verdict(ks: @mutable |evidence|::MathKernelState, source: @[u8], type_length: u32) -> u8 terminates? {
+    machine verdict(
+        ks: @mutable |evidence|::MathKernelState,
+        source: @[u8],
+        type_length: u32
+    ) -> u8 {
         let body: u64 = 3 + (type_length as u64);
         transition body < source.length && source.length < 1024 {
             true -> {
-                mutable definition: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(0, 1, 2, type_length,
-                    body as u32, (source.length - body) as u32);
+                mutable definition: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(0, 1, 2, type_length, body as u32, (source.length - body) as u32);
                 definition.authored = true;
                 definition.file_id = 1;
                 let declarations: [|evidence|::MathDeclDesc; 1] = [definition];
                 let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
                 mutable unused: [|dexpr|::MathParameter; 1];
                 mutable budget: |lvl|::Budget = |lvl|::budget_default();
-                let result: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, source, @declarations[..], @aliases[..], @unused[0..0], @mutable budget);
+                let result: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(
+                    ks,
+                    source,
+                    @declarations[..],
+                    @aliases[..],
+                    @unused[0..0],
+                    @mutable budget
+                );
                 result.err
             },
             false -> |lvl|::ERR_DUMMY_TERM
@@ -679,38 +1074,82 @@ machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bo
 // Data type axioms (`MATH_AXIOM_TYPE0`), record field projections (`MATH_AXIOM_FIELD_PROJ`),
 // and cross-file machine signatures type-check `int_pair_equivalent`-shaped propositions while
 // rejecting unknown fields, ill-typed applications, and private cross-file references.
-machine test_data_fields_and_machine_axioms(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
-    run_case(ks, 68, 90, true, false) == |lvl|::ERR_OK
-        && run_case(ks, 159, 92, true, false) == |lvl|::ERR_UNBOUND_VARIABLE
-        && run_case(ks, 252, 86, true, false) != |lvl|::ERR_OK
-        && run_case(ks, 68, 90, false, true) == |lvl|::ERR_UNBOUND_VARIABLE
-        && run_nat_core(ks, 68, 90) == |lvl|::ERR_OK
-        && run_nat_core(ks, 159, 92) == |lvl|::ERR_UNBOUND_VARIABLE
-        && run_nat_core(ks, 252, 86) != |lvl|::ERR_OK
+machine test_data_fields_and_machine_axioms(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
+    run_case(ks, 68, 90, true, false) == |lvl|::ERR_OK && run_case(ks, 159, 92, true, false) == |lvl|::ERR_UNBOUND_VARIABLE && run_case(
+        ks,
+        252,
+        86,
+        true,
+        false
+    ) != |lvl|::ERR_OK && run_case(ks, 68, 90, false, true) == |lvl|::ERR_UNBOUND_VARIABLE && run_nat_core(ks, 68, 90) == |lvl|::ERR_OK && run_nat_core(
+        ks,
+        159,
+        92
+    ) == |lvl|::ERR_UNBOUND_VARIABLE && run_nat_core(ks, 252, 86) != |lvl|::ERR_OK
 
-    machine run_case(ks: @mutable |evidence|::MathKernelState, body_s: u32, body_l: u32, add_pub: bool, nat_pub_only: bool) -> u8 terminates? {
+    machine run_case(
+        ks: @mutable |evidence|::MathKernelState,
+        body_s: u32,
+        body_l: u32,
+        add_pub: bool,
+        nat_pub_only: bool
+    ) -> u8 {
         |evidence|::math_kernel_reset(ks);
         let src: @[u8] = "p nat Nat IntPair neg pos add |nat|::Nat |p|::Type<0> left right eq |p|::Identity::<|nat|::Nat>(|nat|::add(left.pos,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left.bogus,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left,right.neg),|nat|::add(right.pos,left.neg))";
         mutable d_nat: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(6, 3, 0, 0);
-        d_nat.authored = true; d_nat.exported = true; d_nat.file_id = 1; d_nat.flags = |evidence|::MATH_AXIOM_TYPE0;
+        d_nat.authored = true;
+        d_nat.exported = true;
+        d_nat.file_id = 1;
+        d_nat.flags = |evidence|::MATH_AXIOM_TYPE0;
         mutable d_pair: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(10, 7, 0, 0);
-        d_pair.authored = true; d_pair.exported = true; d_pair.file_id = 2; d_pair.flags = |evidence|::MATH_AXIOM_TYPE0;
+        d_pair.authored = true;
+        d_pair.exported = true;
+        d_pair.file_id = 2;
+        d_pair.flags = |evidence|::MATH_AXIOM_TYPE0;
         mutable d_neg: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(18, 3, 30, 10);
-        d_neg.authored = true; d_neg.exported = true; d_neg.file_id = 2; d_neg.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
-        d_neg.first_parameter = 0; d_neg.parameter_count = 1;
+        d_neg.authored = true;
+        d_neg.exported = true;
+        d_neg.file_id = 2;
+        d_neg.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
+        d_neg.first_parameter = 0;
+        d_neg.parameter_count = 1;
         mutable d_pos: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(22, 3, 30, 10);
-        d_pos.authored = true; d_pos.exported = true; d_pos.file_id = 2; d_pos.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
-        d_pos.first_parameter = 1; d_pos.parameter_count = 1;
+        d_pos.authored = true;
+        d_pos.exported = true;
+        d_pos.file_id = 2;
+        d_pos.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
+        d_pos.first_parameter = 1;
+        d_pos.parameter_count = 1;
         mutable d_add: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(26, 3, 6, 3);
-        d_add.authored = true; d_add.exported = add_pub; d_add.file_id = 1;
-        d_add.first_parameter = 2; d_add.parameter_count = 2;
+        d_add.authored = true;
+        d_add.exported = add_pub;
+        d_add.file_id = 1;
+        d_add.first_parameter = 2;
+        d_add.parameter_count = 2;
         mutable d_eq: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(65, 2, 41, 12, body_s, body_l);
-        d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
-        d_eq.first_parameter = 4; d_eq.parameter_count = 2;
+        d_eq.authored = true;
+        d_eq.exported = false;
+        d_eq.file_id = 2;
+        d_eq.first_parameter = 4;
+        d_eq.parameter_count = 2;
         let decls: [|evidence|::MathDeclDesc; 6] = [d_nat, d_pair, d_neg, d_pos, d_add, d_eq];
         let aliases: [|dexpr|::MathImport; 2] = [
-            |dexpr|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false },
-            |dexpr|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: 1, public_only: nat_pub_only }
+            |dexpr|::MathImport {
+                file_id: 2,
+                name_start: 0,
+                name_len: 1,
+                target_file: |evidence|::FOUNDATION_FILE,
+                public_only: false
+            },
+            |dexpr|::MathImport {
+                file_id: 2,
+                name_start: 2,
+                name_len: 3,
+                target_file: 1,
+                public_only: nat_pub_only
+            }
         ];
         let params: [|dexpr|::MathParameter; 6] = [
             |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
@@ -724,24 +1163,54 @@ machine test_data_fields_and_machine_axioms(ks: @mutable |evidence|::MathKernelS
         let res: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
         res.err
     }
-    machine run_nat_core(ks: @mutable |evidence|::MathKernelState, body_s: u32, body_l: u32) -> u8 terminates? {
+    machine run_nat_core(
+        ks: @mutable |evidence|::MathKernelState,
+        body_s: u32,
+        body_l: u32
+    ) -> u8 {
         |evidence|::math_kernel_reset(ks);
         let src: @[u8] = "p nat Nat IntPair neg pos add |nat|::Nat |p|::Type<0> left right eq |p|::Identity::<|nat|::Nat>(|nat|::add(left.pos,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left.bogus,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left,right.neg),|nat|::add(right.pos,left.neg))";
         mutable d_pair: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(10, 7, 0, 0);
-        d_pair.authored = true; d_pair.exported = true; d_pair.file_id = 2; d_pair.flags = |evidence|::MATH_AXIOM_TYPE0;
+        d_pair.authored = true;
+        d_pair.exported = true;
+        d_pair.file_id = 2;
+        d_pair.flags = |evidence|::MATH_AXIOM_TYPE0;
         mutable d_neg: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(18, 3, 30, 10);
-        d_neg.authored = true; d_neg.exported = true; d_neg.file_id = 2; d_neg.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
-        d_neg.first_parameter = 0; d_neg.parameter_count = 1;
+        d_neg.authored = true;
+        d_neg.exported = true;
+        d_neg.file_id = 2;
+        d_neg.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
+        d_neg.first_parameter = 0;
+        d_neg.parameter_count = 1;
         mutable d_pos: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(22, 3, 30, 10);
-        d_pos.authored = true; d_pos.exported = true; d_pos.file_id = 2; d_pos.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
-        d_pos.first_parameter = 1; d_pos.parameter_count = 1;
+        d_pos.authored = true;
+        d_pos.exported = true;
+        d_pos.file_id = 2;
+        d_pos.flags = |evidence|::MATH_AXIOM_FIELD_PROJ;
+        d_pos.first_parameter = 1;
+        d_pos.parameter_count = 1;
         mutable d_eq: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(65, 2, 41, 12, body_s, body_l);
-        d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
-        d_eq.first_parameter = 2; d_eq.parameter_count = 2;
+        d_eq.authored = true;
+        d_eq.exported = false;
+        d_eq.file_id = 2;
+        d_eq.first_parameter = 2;
+        d_eq.parameter_count = 2;
         let decls: [|evidence|::MathDeclDesc; 4] = [d_pair, d_neg, d_pos, d_eq];
         let aliases: [|dexpr|::MathImport; 2] = [
-            |dexpr|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false },
-            |dexpr|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: |evidence|::NAT_CORE_FILE, public_only: false }
+            |dexpr|::MathImport {
+                file_id: 2,
+                name_start: 0,
+                name_len: 1,
+                target_file: |evidence|::FOUNDATION_FILE,
+                public_only: false
+            },
+            |dexpr|::MathImport {
+                file_id: 2,
+                name_start: 2,
+                name_len: 3,
+                target_file: |evidence|::NAT_CORE_FILE,
+                public_only: false
+            }
         ];
         let params: [|dexpr|::MathParameter; 4] = [
             |dexpr|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
@@ -759,31 +1228,37 @@ machine test_data_fields_and_machine_axioms(ks: @mutable |evidence|::MathKernelS
 // parameters + `const` parameters + turbofish calls (`terminal_relation::<T, Limit>(value)`),
 // and universe level parameters (`u: |p|::Level`, `|p|::Type<u>`), each paired
 // with negative twins that must be rejected by the kernel.
-machine test_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKernelState) -> bool terminates? {
-    run_vec(ks, 37, 21, 37, 21) == |lvl|::ERR_OK
-        && run_vec(ks, 37, 21, 59, 21) == |lvl|::ERR_TYPE_MISMATCH
-        && run_vec(ks, 81, 19, 81, 19) == |lvl|::ERR_ARG_TYPE_MISMATCH
-        && run_vec(ks, 101, 12, 101, 12) == |lvl|::ERR_OK
-        && run_turbo(ks, 88, 36) == |lvl|::ERR_OK
-        && run_turbo(ks, 234, 33) == |lvl|::ERR_OK
-        && run_turbo(ks, 125, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH
-        && run_turbo(ks, 162, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH
-        && run_turbo(ks, 199, 34) != |lvl|::ERR_OK
-        && run_levels(ks, 17, 12, false) == |lvl|::ERR_OK
-        && run_levels(ks, 17, 12, true) == |lvl|::ERR_OK
-        && run_levels(ks, 30, 12, false) == |lvl|::ERR_TYPE_MISMATCH
+machine test_generic_params_turbofish_and_levels(
+    ks: @mutable |evidence|::MathKernelState
+) -> bool {
+    run_vec(ks, 37, 21, 37, 21) == |lvl|::ERR_OK && run_vec(ks, 37, 21, 59, 21) == |lvl|::ERR_TYPE_MISMATCH && run_vec(ks, 81, 19, 81, 19) == |lvl|::ERR_ARG_TYPE_MISMATCH
+        && run_vec(ks, 101, 12, 101, 12) == |lvl|::ERR_OK && run_turbo(ks, 88, 36) == |lvl|::ERR_OK && run_turbo(ks, 234, 33) == |lvl|::ERR_OK
+        && run_turbo(ks, 125, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH && run_turbo(ks, 162, 36) == |lvl|::ERR_ARG_TYPE_MISMATCH && run_turbo(ks, 199, 34) != |lvl|::ERR_OK
+        && run_levels(ks, 17, 12, false) == |lvl|::ERR_OK && run_levels(ks, 17, 12, true) == |lvl|::ERR_OK && run_levels(ks, 30, 12, false) == |lvl|::ERR_TYPE_MISMATCH
         && run_levels(ks, 43, 12, false) == |lvl|::ERR_UNBOUND_LEVEL_PARAM
 
-    machine run_vec(ks: @mutable |evidence|::MathKernelState, p_ty_s: u32, p_ty_l: u32, r_ty_s: u32, r_ty_l: u32) -> u8 terminates? {
+    machine run_vec(
+        ks: @mutable |evidence|::MathKernelState,
+        p_ty_s: u32,
+        p_ty_l: u32,
+        r_ty_s: u32,
+        r_ty_l: u32
+    ) -> u8 {
         |evidence|::math_kernel_reset(ks);
         let src: @[u8] = "Vector Length Total u64 retain value Vector<Length, Total> Vector<Total, Length> Vector<true, Total> Vector<0, 0>";
         mutable d_vec: |evidence|::MathDeclDesc = |evidence|::math_decl_axiom(0, 6, 0, 0);
-        d_vec.authored = true; d_vec.exported = true; d_vec.file_id = 1;
+        d_vec.authored = true;
+        d_vec.exported = true;
+        d_vec.file_id = 1;
         d_vec.flags = |evidence|::MATH_AXIOM_TYPE0;
-        d_vec.first_parameter = 0; d_vec.parameter_count = 2;
+        d_vec.first_parameter = 0;
+        d_vec.parameter_count = 2;
         mutable d_ret: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(24, 6, r_ty_s, r_ty_l, 31, 5);
-        d_ret.authored = true; d_ret.exported = false; d_ret.file_id = 1;
-        d_ret.first_parameter = 2; d_ret.parameter_count = 3;
+        d_ret.authored = true;
+        d_ret.exported = false;
+        d_ret.file_id = 1;
+        d_ret.first_parameter = 2;
+        d_ret.parameter_count = 3;
         let decls: [|evidence|::MathDeclDesc; 2] = [d_vec, d_ret];
         mutable aliases: [|dexpr|::MathImport; 1];
         let params: [|dexpr|::MathParameter; 5] = [
@@ -791,25 +1266,38 @@ machine test_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKe
             |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 20, type_len: 3 },
             |dexpr|::MathParameter { name_start: 7, name_len: 6, type_start: 20, type_len: 3 },
             |dexpr|::MathParameter { name_start: 14, name_len: 5, type_start: 20, type_len: 3 },
-            |dexpr|::MathParameter { name_start: 31, name_len: 5, type_start: p_ty_s, type_len: p_ty_l }
+            |dexpr|::MathParameter {
+                name_start: 31,
+                name_len: 5,
+                type_start: p_ty_s,
+                type_len: p_ty_l
+            }
         ];
         mutable budget: |lvl|::Budget = |lvl|::budget_default();
         let res: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src, @decls[..], @aliases[0..0], @params[..], @mutable budget);
         res.err
     }
-    machine run_turbo(ks: @mutable |evidence|::MathKernelState, alias_body_s: u32, alias_body_l: u32) -> u8 terminates? {
+    machine run_turbo(
+        ks: @mutable |evidence|::MathKernelState,
+        alias_body_s: u32,
+        alias_body_l: u32
+    ) -> u8 {
         |evidence|::math_kernel_reset(ks);
         let src: @[u8] = "p T Limit u32 value |p|::Strict<0> terminal_relation Limit == 7 terminal_relation_alias terminal_relation::<T, Limit>(value) terminal_relation::<Limit, T>(value) terminal_relation::<T, Limit>(Limit) terminal_relation<T, Limit>(value) terminal_relation::<i32, 7>(7i32)";
         mutable d_rel: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(35, 17, 20, 14, 53, 10);
-        d_rel.authored = true; d_rel.exported = false; d_rel.file_id = 1;
-        d_rel.first_parameter = 0; d_rel.parameter_count = 3;
+        d_rel.authored = true;
+        d_rel.exported = false;
+        d_rel.file_id = 1;
+        d_rel.first_parameter = 0;
+        d_rel.parameter_count = 3;
         mutable d_alias: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(64, 23, 20, 14, alias_body_s, alias_body_l);
-        d_alias.authored = true; d_alias.exported = false; d_alias.file_id = 1;
-        d_alias.first_parameter = 3; d_alias.parameter_count = 3;
+        d_alias.authored = true;
+        d_alias.exported = false;
+        d_alias.file_id = 1;
+        d_alias.first_parameter = 3;
+        d_alias.parameter_count = 3;
         let decls: [|evidence|::MathDeclDesc; 2] = [d_rel, d_alias];
-        let aliases: [|dexpr|::MathImport; 1] = [
-            |dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }
-        ];
+        let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
         let params: [|dexpr|::MathParameter; 6] = [
             |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 0, type_len: 0 },
             |dexpr|::MathParameter { name_start: 4, name_len: 5, type_start: 10, type_len: 3 },
@@ -822,18 +1310,24 @@ machine test_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKe
         let res: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
         res.err
     }
-    machine run_levels(ks: @mutable |evidence|::MathKernelState, ret_s: u32, ret_l: u32, is_mere: bool) -> u8 terminates? {
+    machine run_levels(
+        ks: @mutable |evidence|::MathKernelState,
+        ret_s: u32,
+        ret_l: u32,
+        is_mere: bool
+    ) -> u8 {
         |evidence|::math_kernel_reset(ks);
         let src: @[u8] = "p u |p|::Level A |p|::Type<u> |p|::Type<0> |p|::Type<w> left right same_result |p|::Identity::<A>(left, right) IsMere P (p: P) -> (q: P) -> |p|::Identity::<P>(p, q)";
-        let aliases: [|dexpr|::MathImport; 1] = [
-            |dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }
-        ];
+        let aliases: [|dexpr|::MathImport; 1] = [|dexpr|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |evidence|::FOUNDATION_FILE, public_only: false }];
         mutable budget: |lvl|::Budget = |lvl|::budget_default();
         transition is_mere {
             true -> {
                 mutable d_mere: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(111, 6, ret_s, ret_l, 120, 44);
-                d_mere.authored = true; d_mere.exported = true; d_mere.file_id = 1;
-                d_mere.first_parameter = 0; d_mere.parameter_count = 2;
+                d_mere.authored = true;
+                d_mere.exported = true;
+                d_mere.file_id = 1;
+                d_mere.first_parameter = 0;
+                d_mere.parameter_count = 2;
                 let decls: [|evidence|::MathDeclDesc; 1] = [d_mere];
                 let params: [|dexpr|::MathParameter; 2] = [
                     |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 4, type_len: 10 },
@@ -844,8 +1338,11 @@ machine test_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKe
             },
             false -> {
                 mutable d_same: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(67, 11, ret_s, ret_l, 79, 31);
-                d_same.authored = true; d_same.exported = false; d_same.file_id = 1;
-                d_same.first_parameter = 0; d_same.parameter_count = 4;
+                d_same.authored = true;
+                d_same.exported = false;
+                d_same.file_id = 1;
+                d_same.first_parameter = 0;
+                d_same.parameter_count = 4;
                 let decls: [|evidence|::MathDeclDesc; 1] = [d_same];
                 let params: [|dexpr|::MathParameter; 4] = [
                     |dexpr|::MathParameter { name_start: 2, name_len: 1, type_start: 4, type_len: 10 },
@@ -861,96 +1358,116 @@ machine test_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKe
 }
 
 public trait MathKernelTests {
-    machine run(ks: @mutable |evidence|::MathKernelState) crashes? Trap terminates?;
+    machine run(
+        ks: @mutable |evidence|::MathKernelState
+    )
+        crashes? Trap;
 }
 
-public data MathKernelTestFn = machine(ks: @mutable |evidence|::MathKernelState) crashes? Trap terminates?;
+public data MathKernelTestFn = machine(ks: @mutable |evidence|::MathKernelState) crashes? Trap;
 
 public machine with_math_kernel<const Test: MathKernelTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
 {
     mutable ks: |evidence|::MathKernelState;
     Test(@mutable ks);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
-machine g1_levels(ks: @mutable |evidence|::MathKernelState)
+machine g1_levels(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g1_levels(ks));
 }
 
-machine g2_term_and_subst(ks: @mutable |evidence|::MathKernelState)
+machine g2_term_and_subst(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g2_term_and_subst(ks));
 }
 
-machine g3_whnf_and_budget(ks: @mutable |evidence|::MathKernelState)
+machine g3_whnf_and_budget(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g3_whnf_and_budget(ks));
 }
 
-machine g4_typing_and_eta(ks: @mutable |evidence|::MathKernelState)
+machine g4_typing_and_eta(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g4_typing_and_eta(ks));
 }
 
-machine g5_strict_and_id(ks: @mutable |evidence|::MathKernelState)
+machine g5_strict_and_id(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g5_strict_and_id(ks));
 }
 
-machine g6_signature_and_closure(ks: @mutable |evidence|::MathKernelState)
+machine g6_signature_and_closure(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g6_signature_and_closure(ks));
 }
 
-machine g7_nat_inductive(ks: @mutable |evidence|::MathKernelState)
+machine g7_nat_inductive(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g7_nat_inductive(ks));
 }
 
-machine g8_mutual_even_odd(ks: @mutable |evidence|::MathKernelState)
+machine g8_mutual_even_odd(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g8_mutual_even_odd(ks));
 }
 
-machine g9a_quotient_scheme_and_closures(ks: @mutable |evidence|::MathKernelState)
+machine g9a_quotient_scheme_and_closures(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     |evidence|::math_kernel_reset(ks);
     mutable decls: [|tm|::Declaration; 64];
@@ -962,19 +1479,14 @@ machine g9a_quotient_scheme_and_closures(ks: @mutable |evidence|::MathKernelStat
     let cl_cov: u64 = |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, |quot|::QUOTIENT_COVERAGE);
     let beta_bit: u64 = (1 as u64) << 8;
     let eff_bit: u64 = (1 as u64) << 5;
-    require_true(
-        n == 20 && sr.err == |lvl|::ERR_OK
-            && cl_trans == 0
-            && (cl_lb & beta_bit) != 0
-            && (cl_lb & eff_bit) == 0
-            && (cl_cov & beta_bit) == 0
-    );
+    require_true(n == 20 && sr.err == |lvl|::ERR_OK && cl_trans == 0 && (cl_lb & beta_bit) != 0 && (cl_lb & eff_bit) == 0 && (cl_cov & beta_bit) == 0);
 }
 
-machine g9b_quotient_scheme_negative(ks: @mutable |evidence|::MathKernelState)
+machine g9b_quotient_scheme_negative(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     |evidence|::math_kernel_reset(ks);
     mutable decls: [|tm|::Declaration; 64];
@@ -984,41 +1496,52 @@ machine g9b_quotient_scheme_negative(ks: @mutable |evidence|::MathKernelState)
     let two_bad: u32 = |tm|::term_two(@mutable ks.ta);
     decls[4] = |tm|::decl_assumption(2, two_bad);
     ks.sa.count = 4;
-    let sr_bad: |sig|::SigCheckRes = |sig|::extend_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[4..7], @mutable b);
-    require_true(
-        n == 20 && sr_prefix.err == |lvl|::ERR_OK
-            && sr_bad.err != |lvl|::ERR_OK && sr_bad.failed_decl == 6
+    let sr_bad: |sig|::SigCheckRes = |sig|::extend_signature(
+        @mutable ks.la,
+        @mutable ks.ta,
+        @mutable ks.sa,
+        @mutable ks.rs,
+        @mutable ks.ws,
+        @mutable ks.ts,
+        @mutable ks.inf,
+        @decls[4..7],
+        @mutable b
     );
+    require_true(n == 20 && sr_prefix.err == |lvl|::ERR_OK && sr_bad.err != |lvl|::ERR_OK && sr_bad.failed_decl == 6);
 }
 
-machine g10_well_founded_acc(ks: @mutable |evidence|::MathKernelState)
+machine g10_well_founded_acc(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g10_well_founded_acc(ks));
 }
 
-machine g11_retaining_and_cache(ks: @mutable |evidence|::MathKernelState)
+machine g11_retaining_and_cache(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g11_retaining_and_cache(ks));
 }
 
-machine g12_proof_evidence_and_batch(ks: @mutable |evidence|::MathKernelState)
+machine g12_proof_evidence_and_batch(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_g12_proof_evidence_and_batch(ks));
 }
 
-machine g13a_quotient_scheme(ks: @mutable |evidence|::MathKernelState)
+machine g13a_quotient_scheme(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     |evidence|::math_kernel_reset(ks);
@@ -1026,10 +1549,11 @@ machine g13a_quotient_scheme(ks: @mutable |evidence|::MathKernelState)
     require_true(q_ok == |lvl|::ERR_OK);
 }
 
-machine g13b_quotient_cert_pos(ks: @mutable |evidence|::MathKernelState)
+machine g13b_quotient_cert_pos(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     |evidence|::math_kernel_reset(ks);
@@ -1040,10 +1564,11 @@ machine g13b_quotient_cert_pos(ks: @mutable |evidence|::MathKernelState)
     require_true(qc_pos_err == |lvl|::ERR_OK);
 }
 
-machine g13c_quotient_cert_neg(ks: @mutable |evidence|::MathKernelState)
+machine g13c_quotient_cert_neg(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     |evidence|::math_kernel_reset(ks);
@@ -1053,10 +1578,11 @@ machine g13c_quotient_cert_neg(ks: @mutable |evidence|::MathKernelState)
     require_true(qc_neg_err == |lvl|::ERR_TYPE_MISMATCH);
 }
 
-machine g13d_ast_lowering_pos(ks: @mutable |evidence|::MathKernelState)
+machine g13d_ast_lowering_pos(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     let src_pos: @[u8] = "A|Type 0|id_two|(x : Two) -> Two|\\x : Two. x|id_a|(x : A) -> A|\\x : A. x|eq_zero|Id(Two, false, false)|refl(Two, false)|MyNat|MyNat -> MyNat|Q|Two|id_two(true)";
@@ -1069,43 +1595,43 @@ machine g13d_ast_lowering_pos(ks: @mutable |evidence|::MathKernelState)
     d_pos[3] = |evidence|::math_decl_theorem(73, 7, 81, 21, 103, 16);
     mutable d_nat: |evidence|::MathDeclDesc = |evidence|::math_decl_empty();
     d_nat.kind = |evidence|::MATH_DECL_INDUCTIVE;
-    d_nat.name_start = 120; d_nat.name_len = 5;
-    d_nat.type_start = 2;   d_nat.type_len = 6;
+    d_nat.name_start = 120;
+    d_nat.name_len = 5;
+    d_nat.type_start = 2;
+    d_nat.type_len = 6;
     d_nat.ctor_count = 2;
-    d_nat.ctor_type_start[0] = 120; d_nat.ctor_type_len[0] = 5;
-    d_nat.ctor_type_start[1] = 126; d_nat.ctor_type_len[1] = 14;
+    d_nat.ctor_type_start[0] = 120;
+    d_nat.ctor_type_len[0] = 5;
+    d_nat.ctor_type_start[1] = 126;
+    d_nat.ctor_type_len[1] = 14;
     d_pos[4] = d_nat;
     d_pos[5] = |evidence|::math_decl_quotient(141, 1, |evidence|::QUOT_FLAG_REQUIRED, 2, 6);
     d_pos[6] = |evidence|::math_decl_proof_term(143, 3, 147, 12);
 
     let r_pos: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_pos, @d_pos[0..7], @aliases[0..0], @parameters[0..0], @mutable b);
-    require_true(
-        r_pos.err == |lvl|::ERR_OK
-            && r_pos.verified_count == 7
-            && (r_pos.assumption_mask & 1u64) != 0
-    );
+    require_true(r_pos.err == |lvl|::ERR_OK && r_pos.verified_count == 7 && (r_pos.assumption_mask & 1u64) != 0);
 }
 
-machine g13e_ast_lowering_neg_quotient(ks: @mutable |evidence|::MathKernelState)
+machine g13e_ast_lowering_neg_quotient(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
     mutable aliases: [|dexpr|::MathImport; 1];
     mutable parameters: [|dexpr|::MathParameter; 1];
-    let d_n4: [|evidence|::MathDeclDesc; 1] = [
-        |evidence|::math_decl_quotient(0, 3, |evidence|::QUOT_FLAG_MERE_EQ | |evidence|::QUOT_FLAG_OPAQUE, 4, 6)
-    ];
+    let d_n4: [|evidence|::MathDeclDesc; 1] = [|evidence|::math_decl_quotient(0, 3, |evidence|::QUOT_FLAG_MERE_EQ | |evidence|::QUOT_FLAG_OPAQUE, 4, 6)];
     let r_n4: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n3, @d_n4[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
     require_true(r_n4.err == |lvl|::ERR_INVALID_INDUCTIVE);
 }
 
-machine g13f_ast_lowering_neg_and_identity(ks: @mutable |evidence|::MathKernelState)
+machine g13f_ast_lowering_neg_and_identity(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |lvl|::Budget = |lvl|::budget_new(200000);
     mutable aliases: [|dexpr|::MathImport; 1];
@@ -1122,10 +1648,13 @@ machine g13f_ast_lowering_neg_and_identity(ks: @mutable |evidence|::MathKernelSt
     let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
     mutable d_bad_ind: |evidence|::MathDeclDesc = |evidence|::math_decl_empty();
     d_bad_ind.kind = |evidence|::MATH_DECL_INDUCTIVE;
-    d_bad_ind.name_start = 0; d_bad_ind.name_len = 3;
-    d_bad_ind.type_start = 4; d_bad_ind.type_len = 6;
+    d_bad_ind.name_start = 0;
+    d_bad_ind.name_len = 3;
+    d_bad_ind.type_start = 4;
+    d_bad_ind.type_len = 6;
     d_bad_ind.ctor_count = 1;
-    d_bad_ind.ctor_type_start[0] = 11; d_bad_ind.ctor_type_len[0] = 19;
+    d_bad_ind.ctor_type_start[0] = 11;
+    d_bad_ind.ctor_type_len[0] = 19;
     let d_n3: [|evidence|::MathDeclDesc; 1] = [d_bad_ind];
     let r_n3: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n3, @d_n3[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
@@ -1136,38 +1665,37 @@ machine g13f_ast_lowering_neg_and_identity(ks: @mutable |evidence|::MathKernelSt
     let d_n6: [|evidence|::MathDeclDesc; 1] = [|evidence|::math_decl_theorem(0, 7, 8, 3, 0, 0)];
     let r_n6: |evidence|::MathVerifyResult = |evidence|::verify_math_decl_slice(ks, src_n5, @d_n6[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
-    require_true(
-        r_n1.err == |lvl|::ERR_TYPE_MISMATCH
-            && r_n2.err == |lvl|::ERR_TYPE_MISMATCH
-            && r_n3.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
-            && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE
-            && r_n6.err == |lvl|::ERR_DUMMY_TERM
-            && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK
-            && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH
-            && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
-    );
+    require_true(r_n1.err == |lvl|::ERR_TYPE_MISMATCH && r_n2.err == |lvl|::ERR_TYPE_MISMATCH && r_n3.err == |lvl|::ERR_NON_STRICTLY_POSITIVE
+        && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE && r_n6.err == |lvl|::ERR_DUMMY_TERM && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK && identity_verdict(
+        ks,
+        45,
+        1
+    ) == |lvl|::ERR_TYPE_MISMATCH && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE);
 }
 
-machine g14_authored_foundation(ks: @mutable |evidence|::MathKernelState)
+machine g14_authored_foundation(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_authored_foundation(ks));
 }
 
-machine g15_data_fields_and_machine_axioms(ks: @mutable |evidence|::MathKernelState)
+machine g15_data_fields_and_machine_axioms(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_data_fields_and_machine_axioms(ks));
 }
 
-machine g16_generic_params_turbofish_and_levels(ks: @mutable |evidence|::MathKernelState)
+machine g16_generic_params_turbofish_and_levels(
+    ks: @mutable |evidence|::MathKernelState
+)
     satisfies MathKernelTests::run
     crashes? Trap
-    terminates?
 {
     require_true(test_generic_params_turbofish_and_levels(ks));
 }

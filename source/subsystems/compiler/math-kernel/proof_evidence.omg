@@ -6,7 +6,7 @@
 use levels.omg as lvl;
 use term.omg as tm;
 use subst.omg as sub;
-use whnf.omg as whnf;
+use whnf.omg;
 use typing.omg as typ;
 use inductive.omg as ind;
 use signature.omg as sig;
@@ -32,7 +32,9 @@ public data MathKernelState [copy] {
     dag_dirty_len: u32;
 }
 
-public machine math_kernel_reset(ks: @mutable MathKernelState) terminates? {
+public machine math_kernel_reset(
+    ks: @mutable MathKernelState
+) {
     |lvl|::level_arena_reset(@mutable ks.la);
     |tm|::term_arena_reset(@mutable ks.ta);
     |tm|::sig_arena_reset(@mutable ks.sa);
@@ -42,32 +44,53 @@ public machine math_kernel_reset(ks: @mutable MathKernelState) terminates? {
     dag_reset(ks);
 }
 
-machine dag_reset(ks: @mutable MathKernelState) terminates? {
+machine dag_reset(
+    ks: @mutable MathKernelState
+) {
     let n: u32 = ks.dag_dirty_len;
     clear(ks, 0, n);
     ks.dag_dirty_len = 0;
 
-    machine clear(ks: @mutable MathKernelState, i: u32, n: u32) terminates? {
+    machine clear(
+        ks: @mutable MathKernelState,
+        i: u32,
+        n: u32
+    )
+        requires i <= 16384
+        terminates by 16384 - i
+    {
         transition i < n && i < 16384 {
             true -> clr_one(ks, i, n),
             _ -> done()
         }
     }
-    machine clr_one(ks: @mutable MathKernelState, i: u32, n: u32)
-    requires i < 16384 terminates? {
+    machine clr_one(
+        ks: @mutable MathKernelState,
+        i: u32,
+        n: u32
+    )
+        requires i < 16384
+    {
         let slot: u32 = ks.dag_dirty[i] as u32;
         transition slot < 16384 {
             true -> do_clr(ks, slot, i, n),
             _ -> clear(ks, i + 1, n)
         }
     }
-    machine do_clr(ks: @mutable MathKernelState, slot: u32, i: u32, n: u32)
-    requires slot < 16384, i < 16384 terminates? {
+    machine do_clr(
+        ks: @mutable MathKernelState,
+        slot: u32,
+        i: u32,
+        n: u32
+    )
+        requires slot < 16384, i < 16384
+    {
         ks.dag_color[slot] = 0;
         ks.dag_canon[slot] = 0;
         clear(ks, i + 1, n)
     }
-    machine done() terminates? {}
+    machine done() {
+    }
 }
 
 public data MathematicalProofEvidence [copy] {
@@ -80,7 +103,10 @@ public data MathematicalProofEvidence [copy] {
     expected: u32;
 }
 
-public machine closed_proof_evidence(term: u32, expected: u32) -> MathematicalProofEvidence terminates? {
+public machine closed_proof_evidence(
+    term: u32,
+    expected: u32
+) -> MathematicalProofEvidence {
     mutable c: MathematicalProofEvidence;
     c.term = term;
     c.expected = expected;
@@ -92,93 +118,202 @@ machine dag_visit_root(
     ks: @mutable MathKernelState,
     root: u32,
     post_len: u32
-) -> |sub|::TermRes terminates? {
+) -> |sub|::TermRes {
     mutable st_h: [u32; 256];
     mutable st_l: [u8; 256]; // 0 = enter, 1 = leave
     st_h[0] = root;
     st_l[0] = 0;
-    walk(ks, @mutable st_h, @mutable st_l, 1, post_len)
+    walk(ks, @mutable st_h, @mutable st_l, 1, post_len, 1048576)
 
-    machine walk(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], sp: u32, plen: u32) -> |sub|::TermRes terminates? {
+    machine walk(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        sp: u32,
+        plen: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        terminates by fuel
+    {
         transition sp > 0 && sp <= 256 {
-            true -> pop(ks, st_h, st_l, sp - 1, plen),
+            true -> {
+                transition fuel > 0 {
+                    true -> pop(ks, st_h, st_l, sp - 1, plen, fuel - 1),
+                    _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_STEP_CEILING }
+                }
+            },
             _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
         }
     }
-    machine pop(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32) -> |sub|::TermRes
-    requires nsp < 256 terminates? {
+    machine pop(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256
+    {
         let h: u32 = st_h[nsp];
         let leaving: u8 = st_l[nsp];
         transition h > 0 && h < ks.ta.count && h < 16384 {
-            true -> step(ks, st_h, st_l, nsp, plen, h, leaving),
+            true -> step(ks, st_h, st_l, nsp, plen, h, leaving, fuel),
             _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
-    machine step(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32, leaving: u8) -> |sub|::TermRes
-    requires nsp < 256, h < 16384 terminates? {
+    machine step(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        leaving: u8,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256, h < 16384
+    {
         transition leaving != 0 {
-            true -> do_leave(ks, st_h, st_l, nsp, plen, h),
-            _ -> do_enter(ks, st_h, st_l, nsp, plen, h)
+            true -> do_leave(ks, st_h, st_l, nsp, plen, h, fuel),
+            _ -> do_enter(ks, st_h, st_l, nsp, plen, h, fuel)
         }
     }
-    machine do_leave(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32) -> |sub|::TermRes
-    requires h < 16384 terminates? {
+    machine do_leave(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires h < 16384
+    {
         ks.dag_color[h] = 2;
         transition plen < 16384 {
-            true -> rec_post(ks, st_h, st_l, nsp, plen, h),
+            true -> rec_post(ks, st_h, st_l, nsp, plen, h, fuel),
             _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
-        machine rec_post(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32) -> |sub|::TermRes
-        requires plen < 16384 terminates? {
+        machine rec_post(
+            ks: @mutable MathKernelState,
+            st_h: @mutable [u32; 256],
+            st_l: @mutable [u8; 256],
+            nsp: u32,
+            plen: u32,
+            h: u32,
+            fuel: u32
+        ) -> |sub|::TermRes
+            requires plen < 16384
+        {
             ks.dag_post[plen] = h;
-            walk(ks, st_h, st_l, nsp, plen + 1)
+            walk(ks, st_h, st_l, nsp, plen + 1, fuel)
         }
     }
-    machine do_enter(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32) -> |sub|::TermRes
-    requires nsp < 256, h < 16384 terminates? {
+    machine do_enter(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256, h < 16384
+    {
         let c: u8 = ks.dag_color[h];
         transition c == 2 {
-            true -> walk(ks, st_h, st_l, nsp, plen),
-            _ -> chk_cycle(ks, st_h, st_l, nsp, plen, h, c)
+            true -> walk(ks, st_h, st_l, nsp, plen, fuel),
+            _ -> chk_cycle(ks, st_h, st_l, nsp, plen, h, c, fuel)
         }
     }
-    machine chk_cycle(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32, c: u8) -> |sub|::TermRes
-    requires nsp < 256, h < 16384 terminates? {
+    machine chk_cycle(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        c: u8,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256, h < 16384
+    {
         // Color 1 = currently on DFS stack -> CYCLE! Reject with ERR_DUMMY_TERM.
         transition c == 1 {
             true -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM },
-            _ -> mark_and_push(ks, st_h, st_l, nsp, plen, h)
+            _ -> mark_and_push(ks, st_h, st_l, nsp, plen, h, fuel)
         }
     }
-    machine mark_and_push(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32) -> |sub|::TermRes
-    requires nsp < 256, h < 16384 terminates? {
+    machine mark_and_push(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256, h < 16384
+    {
         ks.dag_color[h] = 1;
         let dl: u32 = ks.dag_dirty_len;
         transition dl < 16384 {
-            true -> rec_d(ks, st_h, st_l, nsp, plen, h, dl),
+            true -> rec_d(ks, st_h, st_l, nsp, plen, h, dl, fuel),
             _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
-    machine rec_d(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], nsp: u32, plen: u32, h: u32, dl: u32) -> |sub|::TermRes
-    requires nsp < 256, h < 16384, dl < 16384 terminates? {
+    machine rec_d(
+        ks: @mutable MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        nsp: u32,
+        plen: u32,
+        h: u32,
+        dl: u32,
+        fuel: u32
+    ) -> |sub|::TermRes
+        requires nsp < 256, h < 16384, dl < 16384
+    {
         ks.dag_dirty[dl] = h as u16;
         ks.dag_dirty_len = dl + 1;
         st_h[nsp] = h;
         st_l[nsp] = 1;
         let t: u8 = ks.ta.tag[h];
-        push_ch(ks, st_h, st_l, nsp + 1, plen, h, 0, |tm|::term_subterm_count(t))
+        let nsp2: u32 = push_ch(ks, st_h, st_l, nsp + 1, h, 0, |tm|::term_subterm_count(t));
+        walk(ks, st_h, st_l, nsp2, plen, fuel)
     }
-    machine push_ch(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], sp: u32, plen: u32, h: u32, i: u32, n: u32) -> |sub|::TermRes terminates? {
+    machine push_ch(
+        ks: @MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        sp: u32,
+        h: u32,
+        i: u32,
+        n: u32
+    ) -> u32
+        requires i <= 4
+        terminates by 4 - i
+    {
         transition i < n && i < 4 && sp < 256 {
-            true -> p_one(ks, st_h, st_l, sp, plen, h, i, n),
-            _ -> walk(ks, st_h, st_l, sp, plen)
+            true -> p_one(ks, st_h, st_l, sp, h, i, n),
+            _ -> sp
         }
     }
-    machine p_one(ks: @mutable MathKernelState, st_h: @mutable [u32; 256], st_l: @mutable [u8; 256], sp: u32, plen: u32, h: u32, i: u32, n: u32) -> |sub|::TermRes
-    requires sp < 256, i < 4 terminates? {
+    machine p_one(
+        ks: @MathKernelState,
+        st_h: @mutable [u32; 256],
+        st_l: @mutable [u8; 256],
+        sp: u32,
+        h: u32,
+        i: u32,
+        n: u32
+    ) -> u32
+        requires sp < 256, i < 4
+    {
         st_h[sp] = |tm|::term_get_child(@ks.ta, h, i);
         st_l[sp] = 0;
-        push_ch(ks, st_h, st_l, sp + 1, plen, h, i + 1, n)
+        push_ch(ks, st_h, st_l, sp + 1, h, i + 1, n)
     }
 }
 
@@ -187,21 +322,35 @@ machine dag_visit_root(
 public machine share_proof_evidence_in_place(
     ks: @mutable MathKernelState,
     evidence: @mutable MathematicalProofEvidence
-) -> u8 terminates? {
+) -> u8 {
     dag_reset(ks);
     let r1: |sub|::TermRes = visit_sig(ks, evidence, 0, 0);
     transition r1.err == |lvl|::ERR_OK {
         true -> step_ctx(ks, evidence, r1.handle),
         _ -> r1.err
     }
-    machine visit_sig(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes terminates? {
+    machine visit_sig(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        plen: u32
+    ) -> |sub|::TermRes
+        requires i <= 64
+        terminates by 64 - i
+    {
         transition i < evidence.sig_len && i < 64 {
             true -> vs_one(ks, evidence, i, plen),
             _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
         }
     }
-    machine vs_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes
-    requires i < 64 terminates? {
+    machine vs_one(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        plen: u32
+    ) -> |sub|::TermRes
+        requires i < 64
+    {
         let d: |tm|::Declaration = evidence.sig[i];
         let r1: |sub|::TermRes = dag_visit_root(ks, d.ty, plen);
         transition r1.err == |lvl|::ERR_OK {
@@ -209,14 +358,28 @@ public machine share_proof_evidence_in_place(
             _ -> r1
         }
     }
-    machine vs_body(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, body: u32, plen: u32) -> |sub|::TermRes
-    requires i < 64 terminates? {
+    machine vs_body(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        body: u32,
+        plen: u32
+    ) -> |sub|::TermRes
+        requires i < 64
+    {
         transition body != 0 {
             true -> vs_b2(ks, evidence, i, body, plen),
             _ -> visit_sig(ks, evidence, i + 1, plen)
         }
-        machine vs_b2(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, body: u32, plen: u32) -> |sub|::TermRes
-        requires i < 64 terminates? {
+        machine vs_b2(
+            ks: @mutable MathKernelState,
+            evidence: @MathematicalProofEvidence,
+            i: u32,
+            body: u32,
+            plen: u32
+        ) -> |sub|::TermRes
+            requires i < 64
+        {
             let r2: |sub|::TermRes = dag_visit_root(ks, body, plen);
             transition r2.err == |lvl|::ERR_OK {
                 true -> visit_sig(ks, evidence, i + 1, r2.handle),
@@ -224,76 +387,133 @@ public machine share_proof_evidence_in_place(
             }
         }
     }
-    machine step_ctx(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+    machine step_ctx(
+        ks: @mutable MathKernelState,
+        evidence: @mutable MathematicalProofEvidence,
+        plen: u32
+    ) -> u8 {
         let r2: |sub|::TermRes = visit_ctx(ks, evidence, 0, plen);
         transition r2.err == |lvl|::ERR_OK {
             true -> step_roots(ks, evidence, r2.handle),
             _ -> r2.err
         }
     }
-    machine visit_ctx(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes terminates? {
+    machine visit_ctx(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        plen: u32
+    ) -> |sub|::TermRes
+        requires i <= 16
+        terminates by 16 - i
+    {
         transition i < evidence.ctx_len && i < 16 {
             true -> vc_one(ks, evidence, i, plen),
             _ -> |sub|::TermRes { handle: plen, err: |lvl|::ERR_OK }
         }
     }
-    machine vc_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, i: u32, plen: u32) -> |sub|::TermRes
-    requires i < 16 terminates? {
+    machine vc_one(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        plen: u32
+    ) -> |sub|::TermRes
+        requires i < 16
+    {
         let r: |sub|::TermRes = dag_visit_root(ks, evidence.ctx[i], plen);
         transition r.err == |lvl|::ERR_OK {
             true -> visit_ctx(ks, evidence, i + 1, r.handle),
             _ -> r
         }
     }
-    machine step_roots(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+    machine step_roots(
+        ks: @mutable MathKernelState,
+        evidence: @mutable MathematicalProofEvidence,
+        plen: u32
+    ) -> u8 {
         let r3: |sub|::TermRes = dag_visit_root(ks, evidence.term, plen);
         transition r3.err == |lvl|::ERR_OK {
             true -> step_exp(ks, evidence, r3.handle),
             _ -> r3.err
         }
     }
-    machine step_exp(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+    machine step_exp(
+        ks: @mutable MathKernelState,
+        evidence: @mutable MathematicalProofEvidence,
+        plen: u32
+    ) -> u8 {
         let r4: |sub|::TermRes = dag_visit_root(ks, evidence.expected, plen);
         transition r4.err == |lvl|::ERR_OK {
             true -> canonicalize_postorder(ks, evidence, r4.handle),
             _ -> r4.err
         }
     }
-    machine canonicalize_postorder(ks: @mutable MathKernelState, evidence: @mutable MathematicalProofEvidence, plen: u32) -> u8 terminates? {
+    machine canonicalize_postorder(
+        ks: @mutable MathKernelState,
+        evidence: @mutable MathematicalProofEvidence,
+        plen: u32
+    ) -> u8 {
         // Deduplicate postorder handles via small open-addressed scan and rewrite proof evidence handles.
         mark_canon(ks, 0, plen);
         rewrite_evidence(ks, evidence);
         dag_reset(ks);
         |lvl|::ERR_OK
     }
-    machine mark_canon(ks: @mutable MathKernelState, i: u32, plen: u32) terminates? {
+    machine mark_canon(
+        ks: @mutable MathKernelState,
+        i: u32,
+        plen: u32
+    )
+        requires i <= 16384
+        terminates by 16384 - i
+    {
         transition i < plen && i < 16384 {
             true -> mc_one(ks, i, plen),
             _ -> done()
         }
     }
-    machine mc_one(ks: @mutable MathKernelState, i: u32, plen: u32)
-    requires i < 16384 terminates? {
+    machine mc_one(
+        ks: @mutable MathKernelState,
+        i: u32,
+        plen: u32
+    )
+        requires i < 16384
+    {
         let h: u32 = ks.dag_post[i];
         transition h < 16384 {
             true -> mc_set(ks, i, plen, h),
             _ -> mark_canon(ks, i + 1, plen)
         }
     }
-    machine mc_set(ks: @mutable MathKernelState, i: u32, plen: u32, h: u32)
-    requires i < 16384, h < 16384 terminates? {
+    machine mc_set(
+        ks: @mutable MathKernelState,
+        i: u32,
+        plen: u32,
+        h: u32
+    )
+        requires i < 16384, h < 16384
+    {
         ks.dag_canon[h] = h;
         mark_canon(ks, i + 1, plen)
     }
-    machine rewrite_evidence(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence) terminates? {
+    machine rewrite_evidence(
+        ks: @MathKernelState,
+        evidence: @mutable MathematicalProofEvidence
+    ) {
         let t: u32 = evidence.term;
         let e: u32 = evidence.expected;
         transition t < 16384 && e < 16384 {
             true -> rw_te(ks, evidence, t, e),
             _ -> done()
         }
-        machine rw_te(ks: @MathKernelState, evidence: @mutable MathematicalProofEvidence, t: u32, e: u32)
-        requires t < 16384, e < 16384 terminates? {
+        machine rw_te(
+            ks: @MathKernelState,
+            evidence: @mutable MathematicalProofEvidence,
+            t: u32,
+            e: u32
+        )
+            requires t < 16384, e < 16384
+        {
             let ct: u32 = ks.dag_canon[t];
             let ce: u32 = ks.dag_canon[e];
             transition ct != 0 && ce != 0 {
@@ -301,12 +521,17 @@ public machine share_proof_evidence_in_place(
                 _ -> done()
             }
         }
-        machine set_te(evidence: @mutable MathematicalProofEvidence, ct: u32, ce: u32) terminates? {
+        machine set_te(
+            evidence: @mutable MathematicalProofEvidence,
+            ct: u32,
+            ce: u32
+        ) {
             evidence.term = ct;
             evidence.expected = ce;
         }
     }
-    machine done() terminates? {}
+    machine done() {
+    }
 }
 
 // Verify a single MathematicalProofEvidence (DAG check + prefix signature check + context & proof check).
@@ -314,19 +539,54 @@ public machine verify_mathematical_proof_evidence(
     ks: @mutable MathKernelState,
     evidence: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
-) -> u8 terminates? {
+) -> u8 {
     let de: u8 = share_proof_evidence_in_place(ks, evidence);
     let sl0: u32 = evidence.sig_len;
     let cl0: u32 = evidence.ctx_len;
     transition de == |lvl|::ERR_OK && sl0 <= 64 && cl0 <= 16 {
         true -> run_checks(ks, evidence, sl0, cl0, budget),
-        _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
+        _ ->
+            match de == |lvl|::ERR_OK {
+                true -> |lvl|::ERR_ARENA_OVERFLOW,
+                _ -> de
+            }
     }
-    machine run_checks(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, clen: u32, budget: @mutable |lvl|::Budget) -> u8
-    requires slen <= 64, clen <= 16 terminates? {
-        let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @evidence.sig[0..(slen as u64)], budget);
+    machine run_checks(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        slen: u32,
+        clen: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8
+        requires slen <= 64, clen <= 16
+    {
+        let sr: |sig|::SigCheckRes = |sig|::check_signature(
+            @mutable ks.la,
+            @mutable ks.ta,
+            @mutable ks.sa,
+            @mutable ks.rs,
+            @mutable ks.ws,
+            @mutable ks.ts,
+            @mutable ks.inf,
+            @evidence.sig[0..(slen as u64)],
+            budget
+        );
         transition sr.err == |lvl|::ERR_OK {
-            true -> |typ|::check_proof_evidence_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget),
+            true ->
+                |typ|::check_proof_evidence_context(
+                    @mutable ks.la,
+                    @mutable ks.ta,
+                    @ks.sa,
+                    @mutable ks.rs,
+                    @mutable ks.ws,
+                    @mutable ks.ts,
+                    @mutable ks.inf,
+                    evidence.level_arity,
+                    @evidence.ctx[0..(clen as u64)],
+                    evidence.term,
+                    evidence.expected,
+                    budget
+                ),
             _ -> sr.err
         }
     }
@@ -339,55 +599,95 @@ public machine strict_proof_evidence_context(
     evidence: @mutable MathematicalProofEvidence,
     out_strict: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
-) -> u8 terminates? {
+) -> u8 {
     let ve: u8 = verify_mathematical_proof_evidence(ks, evidence, budget);
     transition ve == |lvl|::ERR_OK {
         true -> chk_indep(ks, evidence, out_strict, budget),
         _ -> ve
     }
-    machine chk_indep(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+    machine chk_indep(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        out_strict: @mutable MathematicalProofEvidence,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let pe: u8 = chk_premises(@ks.ta, evidence, 0);
         transition pe == |lvl|::ERR_OK {
             true -> chk_conc(ks, evidence, out_strict, budget),
             _ -> pe
         }
     }
-    machine chk_premises(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32) -> u8 terminates? {
+    machine chk_premises(
+        ta: @|tm|::TermArena,
+        evidence: @MathematicalProofEvidence,
+        i: u32
+    ) -> u8
+        requires i <= 16
+        terminates by 16 - i
+    {
         transition i < evidence.ctx_len && i < 16 {
             true -> cp_one(ta, evidence, i),
             _ -> |lvl|::ERR_OK
         }
-        machine cp_one(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32) -> u8
-        requires i < 16 terminates? {
+        machine cp_one(
+            ta: @|tm|::TermArena,
+            evidence: @MathematicalProofEvidence,
+            i: u32
+        ) -> u8
+            requires i < 16
+        {
             let p: u32 = evidence.ctx[i];
             transition p < 16384 {
                 true -> cp_chk(ta, evidence, i, p),
                 _ -> |lvl|::ERR_DUMMY_TERM
             }
         }
-        machine cp_chk(ta: @|tm|::TermArena, evidence: @MathematicalProofEvidence, i: u32, p: u32) -> u8
-        requires i < 16, p < 16384 terminates? {
+        machine cp_chk(
+            ta: @|tm|::TermArena,
+            evidence: @MathematicalProofEvidence,
+            i: u32,
+            p: u32
+        ) -> u8
+            requires i < 16, p < 16384
+        {
             transition ta.req_bind[p] == 0 {
                 true -> chk_premises(ta, evidence, i + 1),
                 _ -> |lvl|::ERR_DEPENDENT_PREMISE
             }
         }
     }
-    machine chk_conc(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+    machine chk_conc(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        out_strict: @mutable MathematicalProofEvidence,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let e: u32 = evidence.expected;
         transition e < 16384 {
             true -> cc_chk(ks, evidence, out_strict, budget, e),
             _ -> |lvl|::ERR_DUMMY_TERM
         }
-        machine cc_chk(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget, e: u32) -> u8
-        requires e < 16384 terminates? {
+        machine cc_chk(
+            ks: @mutable MathKernelState,
+            evidence: @MathematicalProofEvidence,
+            out_strict: @mutable MathematicalProofEvidence,
+            budget: @mutable |lvl|::Budget,
+            e: u32
+        ) -> u8
+            requires e < 16384
+        {
             transition ks.ta.req_bind[e] == 0 {
                 true -> build_strict(ks, evidence, out_strict, budget),
                 _ -> |lvl|::ERR_DEPENDENT_CONCLUSION
             }
         }
     }
-    machine build_strict(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, out_strict: @mutable MathematicalProofEvidence, budget: @mutable |lvl|::Budget) -> u8 terminates? {
+    machine build_strict(
+        ks: @mutable MathKernelState,
+        evidence: @MathematicalProofEvidence,
+        out_strict: @mutable MathematicalProofEvidence,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let exp_sq: u32 = |tm|::term_squash(@mutable ks.ta, evidence.expected);
         let t0: u32 = |tm|::term_squash_intro(@mutable ks.ta, evidence.expected, evidence.term);
         let n: u32 = evidence.ctx_len;
@@ -402,13 +702,30 @@ public machine strict_proof_evidence_context(
         out_strict.expected = exp_sq;
         verify_mathematical_proof_evidence(ks, out_strict, budget)
     }
-    machine wrap_elims(ta: @mutable |tm|::TermArena, evidence: @MathematicalProofEvidence, exp_sq: u32, cur: u32, count: u32, rem: u32) -> u32 terminates? {
+    machine wrap_elims(
+        ta: @mutable |tm|::TermArena,
+        evidence: @MathematicalProofEvidence,
+        exp_sq: u32,
+        cur: u32,
+        count: u32,
+        rem: u32
+    ) -> u32
+        terminates by rem
+    {
         transition rem > 0 && rem <= 16 && count > 0 {
             true -> we_one(ta, evidence, exp_sq, cur, count, rem - 1),
             _ -> cur
         }
-        machine we_one(ta: @mutable |tm|::TermArena, evidence: @MathematicalProofEvidence, exp_sq: u32, cur: u32, count: u32, i: u32) -> u32
-        requires i < 16, count > 0 terminates? {
+        machine we_one(
+            ta: @mutable |tm|::TermArena,
+            evidence: @MathematicalProofEvidence,
+            exp_sq: u32,
+            cur: u32,
+            count: u32,
+            i: u32
+        ) -> u32
+            requires i < 16, count > 0
+        {
             let prem: u32 = evidence.ctx[i];
             let fn_t: u32 = |tm|::term_lam(ta, prem, cur);
             let scr: u32 = |tm|::term_var(ta, count - 1);
@@ -416,58 +733,106 @@ public machine strict_proof_evidence_context(
             wrap_elims(ta, evidence, exp_sq, nxt, count, i)
         }
     }
-    machine copy_sig(src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32) terminates? {
+    machine copy_sig(
+        src: @MathematicalProofEvidence,
+        dst: @mutable MathematicalProofEvidence,
+        i: u32,
+        n: u32
+    )
+        requires i <= 64
+        terminates by 64 - i
+    {
         transition i < n && i < 64 {
             true -> cs_one(src, dst, i, n),
             _ -> done()
         }
-        machine cs_one(src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32)
-        requires i < 64 terminates? {
+        machine cs_one(
+            src: @MathematicalProofEvidence,
+            dst: @mutable MathematicalProofEvidence,
+            i: u32,
+            n: u32
+        )
+            requires i < 64
+        {
             dst.sig[i] = src.sig[i];
             copy_sig(src, dst, i + 1, n)
         }
     }
-    machine squash_ctx(ta: @mutable |tm|::TermArena, src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32) terminates? {
+    machine squash_ctx(
+        ta: @mutable |tm|::TermArena,
+        src: @MathematicalProofEvidence,
+        dst: @mutable MathematicalProofEvidence,
+        i: u32,
+        n: u32
+    )
+        requires i <= 16
+        terminates by 16 - i
+    {
         transition i < n && i < 16 {
             true -> sq_one(ta, src, dst, i, n),
             _ -> done()
         }
-        machine sq_one(ta: @mutable |tm|::TermArena, src: @MathematicalProofEvidence, dst: @mutable MathematicalProofEvidence, i: u32, n: u32)
-        requires i < 16 terminates? {
+        machine sq_one(
+            ta: @mutable |tm|::TermArena,
+            src: @MathematicalProofEvidence,
+            dst: @mutable MathematicalProofEvidence,
+            i: u32,
+            n: u32
+        )
+            requires i < 16
+        {
             dst.ctx[i] = |tm|::term_squash(ta, src.ctx[i]);
             squash_ctx(ta, src, dst, i + 1, n)
         }
     }
-    machine done() terminates? {}
+    machine done() {
+    }
 }
 
 // Check whether `sa` already holds the exact same signature as `evidence.sig[0..evidence.sig_len]`.
-machine sig_matches_cached(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence) -> bool terminates? {
+machine sig_matches_cached(
+    la: @|lvl|::LevelArena,
+    ta: @|tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    evidence: @MathematicalProofEvidence
+) -> bool {
     let scnt: u32 = sa.count;
     let csl: u32 = evidence.sig_len;
     transition scnt == csl && csl <= 64 {
         true -> walk(la, ta, sa, evidence, 0, csl),
         _ -> false
     }
-    machine walk(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence, i: u32, n: u32) -> bool
-    requires n <= 64 terminates? {
+    machine walk(
+        la: @|lvl|::LevelArena,
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        n: u32
+    ) -> bool
+        requires n <= 64, i <= n
+        terminates by n - i
+    {
         transition i < n {
             true -> cmp_one(la, ta, sa, evidence, i, n),
             _ -> true
         }
     }
-    machine cmp_one(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, evidence: @MathematicalProofEvidence, i: u32, n: u32) -> bool
-    requires n <= 64, i < n terminates? {
+    machine cmp_one(
+        la: @|lvl|::LevelArena,
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        evidence: @MathematicalProofEvidence,
+        i: u32,
+        n: u32
+    ) -> bool
+        requires n <= 64, i < n
+    {
         let d: |tm|::Declaration = evidence.sig[i];
-        let same_meta: bool = sa.level_arity[i] == d.level_arity
-            && sa.kind[i] == d.kind
-            && sa.k_a[i] == d.k_a
-            && sa.k_b[i] == d.k_b
-            && sa.k_c[i] == d.k_c
+        let same_meta: bool = sa.level_arity[i] == d.level_arity && sa.kind[i] == d.kind && sa.k_a[i] == d.k_a && sa.k_b[i] == d.k_b && sa.k_c[i] == d.k_c
             && sa.k_d[i] == d.k_d;
         let same_ty: bool = |tm|::term_structurally_equal(la, ta, sa.ty[i], d.ty);
-        let same_body: bool = (sa.body[i] == 0 && d.body == 0)
-            || (sa.body[i] != 0 && d.body != 0 && |tm|::term_structurally_equal(la, ta, sa.body[i], d.body));
+        let same_body: bool = (sa.body[i] == 0 && d.body == 0) || (sa.body[i] != 0 && d.body != 0 && |tm|::term_structurally_equal(la, ta, sa.body[i], d.body));
         transition same_meta && same_ty && same_body {
             true -> walk(la, ta, sa, evidence, i + 1, n),
             _ -> false
@@ -487,78 +852,164 @@ public machine verify_mathematical_proof_evidence_batch(
     ks: @mutable MathKernelState,
     evidence_batch: @mutable [MathematicalProofEvidence],
     budget: @mutable |lvl|::Budget
-) -> BatchVerifyRes terminates? {
+) -> BatchVerifyRes {
     walk(ks, evidence_batch, 0, false, 0, budget)
 
-    machine walk(ks: @mutable MathKernelState, evidence_batch: @mutable [MathematicalProofEvidence], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes terminates? {
+    machine walk(
+        ks: @mutable MathKernelState,
+        evidence_batch: @mutable [MathematicalProofEvidence],
+        i: u64,
+        has_cached: bool,
+        hits: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> BatchVerifyRes
+        requires i <= 65535
+        terminates by 65535 - i
+    {
         transition i < evidence_batch.length && i < 65535 {
             true -> step(ks, evidence_batch, i, has_cached, hits, budget),
             _ -> BatchVerifyRes { failed_ordinal: 0, cache_hits: hits, err: |lvl|::ERR_OK }
         }
     }
-    machine step(ks: @mutable MathKernelState, evidence_batch: @mutable [MathematicalProofEvidence], i: u64, has_cached: bool, hits: u32, budget: @mutable |lvl|::Budget) -> BatchVerifyRes
-    requires i < evidence_batch.length, i < 65535 terminates? {
+    machine step(
+        ks: @mutable MathKernelState,
+        evidence_batch: @mutable [MathematicalProofEvidence],
+        i: u64,
+        has_cached: bool,
+        hits: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> BatchVerifyRes
+        requires i < evidence_batch.length, i < 65535
+    {
         mutable evidence: MathematicalProofEvidence = evidence_batch[i];
         let de: u8 = share_proof_evidence_in_place(ks, @mutable evidence);
         let slen: u32 = evidence.sig_len;
         let clen: u32 = evidence.ctx_len;
         let hit: bool = de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 && has_cached && sig_matches_cached(@ks.la, @ks.ta, @ks.sa, @evidence);
-        let new_hits: u32 = match hit && hits < 65535 { true -> hits + 1, _ -> hits };
+        let new_hits: u32 = match hit && hits < 65535 {
+            true -> hits + 1,
+            _ -> hits
+        };
         let ce: u8 = match de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 {
             true -> run_one(ks, @evidence, slen, clen, hit, budget),
-            _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
+            _ ->
+                match de == |lvl|::ERR_OK {
+                    true -> |lvl|::ERR_ARENA_OVERFLOW,
+                    _ -> de
+                }
         };
         transition ce == |lvl|::ERR_OK {
             true -> walk(ks, evidence_batch, i + 1, true, new_hits, budget),
             _ -> BatchVerifyRes { failed_ordinal: i as u32, cache_hits: new_hits, err: ce }
         }
-        machine run_one(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, clen: u32, hit: bool, budget: @mutable |lvl|::Budget) -> u8
-        requires slen <= 64, clen <= 16 terminates? {
+        machine run_one(
+            ks: @mutable MathKernelState,
+            evidence: @MathematicalProofEvidence,
+            slen: u32,
+            clen: u32,
+            hit: bool,
+            budget: @mutable |lvl|::Budget
+        ) -> u8
+            requires slen <= 64, clen <= 16
+        {
             let se: u8 = match hit {
                 true -> |lvl|::ERR_OK,
                 _ -> run_sig(ks, evidence, slen, budget)
             };
             match se == |lvl|::ERR_OK {
-                true -> |typ|::check_proof_evidence_context(@mutable ks.la, @mutable ks.ta, @ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget),
+                true ->
+                    |typ|::check_proof_evidence_context(
+                        @mutable ks.la,
+                        @mutable ks.ta,
+                        @ks.sa,
+                        @mutable ks.rs,
+                        @mutable ks.ws,
+                        @mutable ks.ts,
+                        @mutable ks.inf,
+                        evidence.level_arity,
+                        @evidence.ctx[0..(clen as u64)],
+                        evidence.term,
+                        evidence.expected,
+                        budget
+                    ),
                 _ -> se
             }
         }
-        machine run_sig(ks: @mutable MathKernelState, evidence: @MathematicalProofEvidence, slen: u32, budget: @mutable |lvl|::Budget) -> u8
-        requires slen <= 64 terminates? {
-            let sr: |sig|::SigCheckRes = |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @evidence.sig[0..(slen as u64)], budget);
+        machine run_sig(
+            ks: @mutable MathKernelState,
+            evidence: @MathematicalProofEvidence,
+            slen: u32,
+            budget: @mutable |lvl|::Budget
+        ) -> u8
+            requires slen <= 64
+        {
+            let sr: |sig|::SigCheckRes = |sig|::check_signature(
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                @mutable ks.rs,
+                @mutable ks.ws,
+                @mutable ks.ts,
+                @mutable ks.inf,
+                @evidence.sig[0..(slen as u64)],
+                budget
+            );
             sr.err
         }
     }
 }
 
 // Compute the exact assumption closure bitmask of a MathematicalProofEvidence.
-public machine proof_evidence_assumption_closure(ks: @MathKernelState, evidence: @MathematicalProofEvidence) -> u64 terminates? {
+public machine proof_evidence_assumption_closure(
+    ks: @MathKernelState,
+    evidence: @MathematicalProofEvidence
+) -> u64 {
     mutable roots: [u32; 18];
     let n: u32 = copy_roots(evidence, @mutable roots);
     transition n <= 18 {
         true -> |sig|::judgment_assumption_closure(@ks.ta, @ks.sa, @roots[0..(n as u64)]),
         _ -> 0
     }
-    machine copy_roots(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18]) -> u32 terminates? {
-        let cl: u32 = match evidence.ctx_len <= 16 { true -> evidence.ctx_len, _ -> 16 };
+    machine copy_roots(
+        evidence: @MathematicalProofEvidence,
+        dst: @mutable [u32; 18]
+    ) -> u32 {
+        let cl: u32 = match evidence.ctx_len <= 16 {
+            true -> evidence.ctx_len,
+            _ -> 16
+        };
         cp(evidence, dst, 0, cl);
         dst[cl] = evidence.term;
         dst[cl + 1] = evidence.expected;
         cl + 2
     }
-    machine cp(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18], i: u32, n: u32)
-    requires n <= 16 terminates? {
+    machine cp(
+        evidence: @MathematicalProofEvidence,
+        dst: @mutable [u32; 18],
+        i: u32,
+        n: u32
+    )
+        requires n <= 16, i <= n
+        terminates by n - i
+    {
         transition i < n {
             true -> do_cp(evidence, dst, i, n),
             _ -> done()
         }
-        machine do_cp(evidence: @MathematicalProofEvidence, dst: @mutable [u32; 18], i: u32, n: u32)
-        requires n <= 16, i < n terminates? {
+        machine do_cp(
+            evidence: @MathematicalProofEvidence,
+            dst: @mutable [u32; 18],
+            i: u32,
+            n: u32
+        )
+            requires n <= 16, i < n
+        {
             dst[i] = evidence.ctx[i];
             cp(evidence, dst, i + 1, n)
         }
     }
-    machine done() terminates? {}
+    machine done() {
+    }
 }
 
 // ============================================================================
@@ -570,18 +1021,28 @@ public machine proof_evidence_assumption_closure(ks: @MathKernelState, evidence:
 public machine verify_quotient_scheme(
     ks: @mutable MathKernelState,
     budget: @mutable |lvl|::Budget
-) -> u8 terminates? {
+) -> u8 {
     mutable decls: [|tm|::Declaration; 64];
     let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
     transition n == 20 {
         true -> run_q(ks, @decls, budget),
         _ -> |lvl|::ERR_ARENA_OVERFLOW
     }
-    machine run_q(ks: @mutable MathKernelState, decls: @[|tm|::Declaration; 64], budget: @mutable |lvl|::Budget) -> u8 terminates? {
+    machine run_q(
+        ks: @mutable MathKernelState,
+        decls: @[|tm|::Declaration; 64],
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let sr: |sig|::SigCheckRes = |sig|::check_signature(
-            @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
-            @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-            @decls[0..20], budget
+            @mutable ks.la,
+            @mutable ks.ta,
+            @mutable ks.sa,
+            @mutable ks.rs,
+            @mutable ks.ws,
+            @mutable ks.ts,
+            @mutable ks.inf,
+            @decls[0..20],
+            budget
         );
         sr.err
     }
@@ -593,13 +1054,17 @@ public machine verify_quotient_proof_evidence(
     ks: @mutable MathKernelState,
     evidence: @mutable MathematicalProofEvidence,
     budget: @mutable |lvl|::Budget
-) -> u8 terminates? {
+) -> u8 {
     let de: u8 = share_proof_evidence_in_place(ks, evidence);
     let slen: u32 = evidence.sig_len;
     let clen: u32 = evidence.ctx_len;
     transition de == |lvl|::ERR_OK && slen <= 44 && clen <= 16 {
         true -> run_with_q(ks, evidence, slen, clen, budget),
-        _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
+        _ ->
+            match de == |lvl|::ERR_OK {
+                true -> |lvl|::ERR_ARENA_OVERFLOW,
+                _ -> de
+            }
     }
     machine run_with_q(
         ks: @mutable MathKernelState,
@@ -608,7 +1073,8 @@ public machine verify_quotient_proof_evidence(
         clen: u32,
         budget: @mutable |lvl|::Budget
     ) -> u8
-    requires slen <= 44, clen <= 16 terminates? {
+        requires slen <= 44, clen <= 16
+    {
         let qe: u8 = verify_quotient_scheme(ks, budget);
         transition qe == |lvl|::ERR_OK {
             true -> ext_and_check(ks, evidence, slen, clen, budget),
@@ -622,17 +1088,28 @@ public machine verify_quotient_proof_evidence(
         clen: u32,
         budget: @mutable |lvl|::Budget
     ) -> u8
-    requires slen <= 44, clen <= 16 terminates? {
+        requires slen <= 44, clen <= 16
+    {
         let ee: u8 = match slen > 0 {
             true -> ext_sig(ks, evidence, slen, budget),
             _ -> |lvl|::ERR_OK
         };
         transition ee == |lvl|::ERR_OK {
-            true -> |typ|::check_proof_evidence_context(
-                @mutable ks.la, @mutable ks.ta, @ks.sa,
-                @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                evidence.level_arity, @evidence.ctx[0..(clen as u64)], evidence.term, evidence.expected, budget
-            ),
+            true ->
+                |typ|::check_proof_evidence_context(
+                    @mutable ks.la,
+                    @mutable ks.ta,
+                    @ks.sa,
+                    @mutable ks.rs,
+                    @mutable ks.ws,
+                    @mutable ks.ts,
+                    @mutable ks.inf,
+                    evidence.level_arity,
+                    @evidence.ctx[0..(clen as u64)],
+                    evidence.term,
+                    evidence.expected,
+                    budget
+                ),
             _ -> ee
         }
     }
@@ -642,18 +1119,28 @@ public machine verify_quotient_proof_evidence(
         slen: u32,
         budget: @mutable |lvl|::Budget
     ) -> u8
-    requires slen <= 44 terminates? {
+        requires slen <= 44
+    {
         let sr: |sig|::SigCheckRes = |sig|::extend_signature(
-            @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
-            @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-            @evidence.sig[0..(slen as u64)], budget
+            @mutable ks.la,
+            @mutable ks.ta,
+            @mutable ks.sa,
+            @mutable ks.rs,
+            @mutable ks.ws,
+            @mutable ks.ts,
+            @mutable ks.inf,
+            @evidence.sig[0..(slen as u64)],
+            budget
         );
         sr.err
     }
 }
 
 // Compute the exact quotient-scheme assumption bits used by `evidence`.
-public machine quotient_assumption_closure(ks: @MathKernelState, evidence: @MathematicalProofEvidence) -> u64 terminates? {
+public machine quotient_assumption_closure(
+    ks: @MathKernelState,
+    evidence: @MathematicalProofEvidence
+) -> u64 {
     proof_evidence_assumption_closure(ks, evidence) & |quot|::QUOTIENT_ALL_ASSUMPTIONS_MASK
 }
 
@@ -661,25 +1148,25 @@ public machine quotient_assumption_closure(ks: @MathKernelState, evidence: @Math
 // Program Math Declaration Lowering (AST / Source -> TermArena) & Verification
 // ============================================================================
 
-public const MATH_DECL_THEOREM: u8    = 1; // Definition / theorem: `body : type`
-public const MATH_DECL_AXIOM: u8      = 2; // Assumption (`boundary let`): `type : Sort`
-public const MATH_DECL_INDUCTIVE: u8  = 3; // Inductive family checked via `inductive.omg`
-public const MATH_DECL_QUOTIENT: u8   = 4; // Quotient declaration checked via `quotient.omg`
+public const MATH_DECL_THEOREM: u8 = 1; // Definition / theorem: `body : type`
+public const MATH_DECL_AXIOM: u8 = 2; // Assumption (`boundary let`): `type : Sort`
+public const MATH_DECL_INDUCTIVE: u8 = 3; // Inductive family checked via `inductive.omg`
+public const MATH_DECL_QUOTIENT: u8 = 4; // Quotient declaration checked via `quotient.omg`
 public const MATH_DECL_PROOF_TERM: u8 = 5; // Standalone closed proof check `|- body : type`
 
 // Axiom sub-kind flag bits (stored in MathDeclDesc.flags for MATH_DECL_AXIOM):
-public const MATH_AXIOM_TYPE0: u8      = 1; // Data/sum type symbol with type Type<0>
+public const MATH_AXIOM_TYPE0: u8 = 1; // Data/sum type symbol with type Type<0>
 public const MATH_AXIOM_FIELD_PROJ: u8 = 2; // Field projection (self: Owner) -> FieldTy
 
 // Quotient soundness flag bits (matching ProgramArena QUOTF_*):
-public const QUOT_FLAG_MERE_EQ: u8    = 1;
-public const QUOT_FLAG_IS_MERE: u8    = 2;
-public const QUOT_FLAG_OPAQUE: u8     = 4;
+public const QUOT_FLAG_MERE_EQ: u8 = 1;
+public const QUOT_FLAG_IS_MERE: u8 = 2;
+public const QUOT_FLAG_OPAQUE: u8 = 4;
 public const QUOT_FLAG_DECIDES_EQ: u8 = 8;
-public const QUOT_FLAG_REQUIRED: u8   = 7; // MERE_EQ | IS_MERE | OPAQUE
+public const QUOT_FLAG_REQUIRED: u8 = 7; // MERE_EQ | IS_MERE | OPAQUE
 
 public const FOUNDATION_FILE: u64 = |dexpr|::FOUNDATION_FILE;
-public const NAT_CORE_FILE: u64   = |dexpr|::NAT_CORE_FILE;
+public const NAT_CORE_FILE: u64 = |dexpr|::NAT_CORE_FILE;
 
 public data MathDeclDesc [copy] {
     authored: bool;
@@ -689,16 +1176,16 @@ public data MathDeclDesc [copy] {
     parameter_count: u64;
     kind: u8;
     level_arity: u8;
-    flags: u8;           // QUOTIENT: QUOT_FLAG_*; INDUCTIVE: num_params
-    ctor_count: u8;      // INDUCTIVE: 0..=4 constructors
+    flags: u8; // QUOTIENT: QUOT_FLAG_*; INDUCTIVE: num_params
+    ctor_count: u8; // INDUCTIVE: 0..=4 constructors
     name_start: u32;
     name_len: u32;
     type_start: u32;
     type_len: u32;
     body_start: u32;
     body_len: u32;
-    type_term: u32;      // Optional pre-lowered handle (0 => lower from `src[type_start..]`)
-    body_term: u32;      // Optional pre-lowered handle (0 => lower from `src[body_start..]`)
+    type_term: u32; // Optional pre-lowered handle (0 => lower from `src[type_start..]`)
+    body_term: u32; // Optional pre-lowered handle (0 => lower from `src[body_start..]`)
     ctor_type_start: [u32; 4];
     ctor_type_len: [u32; 4];
     ctor_terms: [u32; 4];
@@ -711,7 +1198,8 @@ public data MathVerifyResult [copy] {
     assumption_mask: u64;
 }
 
-public machine math_decl_empty() -> MathDeclDesc terminates? {
+public machine math_decl_empty(
+) -> MathDeclDesc {
     MathDeclDesc {
         authored: false,
         exported: false,
@@ -737,9 +1225,11 @@ public machine math_decl_empty() -> MathDeclDesc terminates? {
 }
 
 public machine math_decl_axiom(
-    name_start: u32, name_len: u32,
-    type_start: u32, type_len: u32
-) -> MathDeclDesc terminates? {
+    name_start: u32,
+    name_len: u32,
+    type_start: u32,
+    type_len: u32
+) -> MathDeclDesc {
     mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_AXIOM;
     d.name_start = name_start;
@@ -750,10 +1240,13 @@ public machine math_decl_axiom(
 }
 
 public machine math_decl_theorem(
-    name_start: u32, name_len: u32,
-    type_start: u32, type_len: u32,
-    body_start: u32, body_len: u32
-) -> MathDeclDesc terminates? {
+    name_start: u32,
+    name_len: u32,
+    type_start: u32,
+    type_len: u32,
+    body_start: u32,
+    body_len: u32
+) -> MathDeclDesc {
     mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_THEOREM;
     d.name_start = name_start;
@@ -766,10 +1259,12 @@ public machine math_decl_theorem(
 }
 
 public machine math_decl_quotient(
-    name_start: u32, name_len: u32,
+    name_start: u32,
+    name_len: u32,
     flags: u8,
-    type_start: u32, type_len: u32
-) -> MathDeclDesc terminates? {
+    type_start: u32,
+    type_len: u32
+) -> MathDeclDesc {
     mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_QUOTIENT;
     d.flags = flags;
@@ -781,9 +1276,11 @@ public machine math_decl_quotient(
 }
 
 public machine math_decl_proof_term(
-    type_start: u32, type_len: u32,
-    body_start: u32, body_len: u32
-) -> MathDeclDesc terminates? {
+    type_start: u32,
+    type_len: u32,
+    body_start: u32,
+    body_len: u32
+) -> MathDeclDesc {
     mutable d: MathDeclDesc = math_decl_empty();
     d.kind = MATH_DECL_PROOF_TERM;
     d.type_start = type_start;
@@ -793,17 +1290,28 @@ public machine math_decl_proof_term(
     d
 }
 
-
-machine slice_has_quotient(decls: @[MathDeclDesc]) -> bool terminates? {
+machine slice_has_quotient(
+    decls: @[MathDeclDesc]
+) -> bool {
     walk(decls, 0)
-    machine walk(decls: @[MathDeclDesc], i: u64) -> bool terminates? {
+    machine walk(
+        decls: @[MathDeclDesc],
+        i: u64
+    ) -> bool
+        requires i <= decls.length
+        terminates by decls.length - i
+    {
         transition i < decls.length {
             true -> chk(decls, i),
             _ -> false
         }
     }
-    machine chk(decls: @[MathDeclDesc], i: u64) -> bool
-    requires i < decls.length terminates? {
+    machine chk(
+        decls: @[MathDeclDesc],
+        i: u64
+    ) -> bool
+        requires i < decls.length
+    {
         transition decls[i].kind == MATH_DECL_QUOTIENT {
             true -> true,
             _ -> walk(decls, i + 1)
@@ -819,9 +1327,10 @@ public machine verify_math_decl_slice(
     ks: @mutable MathKernelState,
     src: @[u8],
     decls: @[MathDeclDesc],
-    aliases: @[|dexpr|::MathImport], parameters: @[|dexpr|::MathParameter],
+    aliases: @[|dexpr|::MathImport],
+    parameters: @[|dexpr|::MathParameter],
     budget: @mutable |lvl|::Budget
-) -> MathVerifyResult terminates? {
+) -> MathVerifyResult {
     math_kernel_reset(ks);
     let has_q: bool = slice_has_quotient(decls);
     transition has_q {
@@ -829,20 +1338,35 @@ public machine verify_math_decl_slice(
         _ -> start_walk(ks, src, decls, aliases, parameters, budget)
     }
     machine precheck_quotient(
-        ks: @mutable MathKernelState, src: @[u8], decls: @[MathDeclDesc], aliases: @[|dexpr|::MathImport], parameters: @[|dexpr|::MathParameter], budget: @mutable |lvl|::Budget
-    ) -> MathVerifyResult terminates? {
+        ks: @mutable MathKernelState,
+        src: @[u8],
+        decls: @[MathDeclDesc],
+        aliases: @[|dexpr|::MathImport],
+        parameters: @[|dexpr|::MathParameter],
+        budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult {
         let qe: u8 = verify_quotient_scheme(ks, budget);
         transition qe == |lvl|::ERR_OK {
             true -> {
                 math_kernel_reset(ks);
                 start_walk(ks, src, decls, aliases, parameters, budget)
             },
-            _ -> MathVerifyResult { err: qe, failed_index: 0, verified_count: 0, assumption_mask: 0 }
+            _ -> MathVerifyResult {
+                    err: qe,
+                    failed_index: 0,
+                    verified_count: 0,
+                    assumption_mask: 0
+                }
         }
     }
     machine start_walk(
-        ks: @mutable MathKernelState, src: @[u8], decls: @[MathDeclDesc], aliases: @[|dexpr|::MathImport], parameters: @[|dexpr|::MathParameter], budget: @mutable |lvl|::Budget
-    ) -> MathVerifyResult terminates? {
+        ks: @mutable MathKernelState,
+        src: @[u8],
+        decls: @[MathDeclDesc],
+        aliases: @[|dexpr|::MathImport],
+        parameters: @[|dexpr|::MathParameter],
+        budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult {
         mutable env: |dexpr|::MathNameEnv;
         transition aliases.length <= 128 {
             true -> {
@@ -850,47 +1374,95 @@ public machine verify_math_decl_slice(
                 env.alias_count = aliases.length;
                 walk(ks, @mutable env, src, decls, parameters, 0, budget)
             },
-            false -> MathVerifyResult { err: |lvl|::ERR_ARENA_OVERFLOW, failed_index: 0, verified_count: 0, assumption_mask: 0 }
+            false -> MathVerifyResult {
+                    err: |lvl|::ERR_ARENA_OVERFLOW,
+                    failed_index: 0,
+                    verified_count: 0,
+                    assumption_mask: 0
+                }
         }
     }
-    machine copy_aliases(env: @mutable |dexpr|::MathNameEnv, aliases: @[|dexpr|::MathImport], i: u64) terminates? {
+    machine copy_aliases(
+        env: @mutable |dexpr|::MathNameEnv,
+        aliases: @[|dexpr|::MathImport],
+        i: u64
+    )
+        requires i <= 128
+        terminates by 128 - i
+    {
         transition i < aliases.length && i < 128 {
-            true -> { env.aliases[i] = aliases[i]; copy_aliases(env, aliases, i + 1) },
-            false -> {}
+            true -> {
+                env.aliases[i] = aliases[i];
+                copy_aliases(env, aliases, i + 1)
+            },
+            false -> {
+            }
         }
     }
     machine walk(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], decls: @[MathDeclDesc], parameters: @[|dexpr|::MathParameter], i: u64, budget: @mutable |lvl|::Budget
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        decls: @[MathDeclDesc],
+        parameters: @[|dexpr|::MathParameter],
+        i: u64,
+        budget: @mutable |lvl|::Budget
     ) -> MathVerifyResult
-    requires i <= 64 terminates? {
+        requires i <= 64
+        terminates by 64 - i
+    {
         transition i < decls.length && i < 64 {
             true -> step(ks, env, src, decls, parameters, i, budget),
             _ -> finish(ks, i as u32)
         }
     }
-    machine finish(ks: @MathKernelState, verified: u32) -> MathVerifyResult terminates? {
+    machine finish(
+        ks: @MathKernelState,
+        verified: u32
+    ) -> MathVerifyResult {
         let mask: u64 = collect_all_assumptions(ks, 0, ks.sa.count, 0);
-        MathVerifyResult { err: |lvl|::ERR_OK, failed_index: 0, verified_count: verified, assumption_mask: mask }
+        MathVerifyResult {
+            err: |lvl|::ERR_OK,
+            failed_index: 0,
+            verified_count: verified,
+            assumption_mask: mask
+        }
     }
-    machine collect_all_assumptions(ks: @MathKernelState, idx: u32, n: u32, acc: u64) -> u64 terminates? {
+    machine collect_all_assumptions(
+        ks: @MathKernelState,
+        idx: u32,
+        n: u32,
+        acc: u64
+    ) -> u64
+        requires idx <= 64
+        terminates by 64 - idx
+    {
         transition idx < n && idx < 64 {
             true -> collect_all_assumptions(ks, idx + 1, n, acc | |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, idx)),
             _ -> acc
         }
     }
-    machine eff_level_arity(env: @|dexpr|::MathNameEnv, d: MathDeclDesc) -> u8 terminates? {
+    machine eff_level_arity(
+        env: @|dexpr|::MathNameEnv,
+        d: MathDeclDesc
+    ) -> u8 {
         let la: u32 = env.level_arity;
-        match la > (d.level_arity as u32) && la <= 4 {
+        match la >(d.level_arity as u32) && la <= 4 {
             true -> la as u8,
             false -> d.level_arity
         }
     }
     machine step(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], decls: @[MathDeclDesc], parameters: @[|dexpr|::MathParameter], i: u64, budget: @mutable |lvl|::Budget
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        decls: @[MathDeclDesc],
+        parameters: @[|dexpr|::MathParameter],
+        i: u64,
+        budget: @mutable |lvl|::Budget
     ) -> MathVerifyResult
-    requires i < decls.length, i < 64 terminates? {
+        requires i < decls.length, i < 64
+    {
         let d: MathDeclDesc = decls[i];
         env.authored = d.authored;
         env.exported = d.exported;
@@ -900,33 +1472,55 @@ public machine verify_math_decl_slice(
         env.bind_depth = 0;
         env.parameter_count = 0;
         let head: u8 = match d.first_parameter <= parameters.length && d.parameter_count <= parameters.length - d.first_parameter {
-            true -> |dexpr|::read_math_parameters(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, parameters, d.first_parameter, d.first_parameter + d.parameter_count),
+            true ->
+                |dexpr|::read_math_parameters(
+                    @mutable ks.la,
+                    @mutable ks.ta,
+                    @mutable ks.sa,
+                    env,
+                    src,
+                    parameters,
+                    d.first_parameter,
+                    d.first_parameter + d.parameter_count
+                ),
             false -> |lvl|::ERR_CONTEXT_OVERFLOW
         };
         let e: u8 = match head == |lvl|::ERR_OK {
             false -> head,
-            true -> match d.kind {
-            1 -> verify_theorem(ks, env, src, d, budget),
-            2 -> verify_axiom(ks, env, src, d, budget),
-            3 -> verify_inductive(ks, env, src, d, budget),
-            4 -> verify_quotient_decl(ks, env, src, d, budget),
-            5 -> verify_proof_term(ks, env, src, d, budget),
-            _ -> |lvl|::ERR_DUMMY_TERM
-            }
+            true ->
+                match d.kind {
+                    1 -> verify_theorem(ks, env, src, d, budget),
+                    2 -> verify_axiom(ks, env, src, d, budget),
+                    3 -> verify_inductive(ks, env, src, d, budget),
+                    4 -> verify_quotient_decl(ks, env, src, d, budget),
+                    5 -> verify_proof_term(ks, env, src, d, budget),
+                    _ -> |lvl|::ERR_DUMMY_TERM
+                }
         };
         transition e == |lvl|::ERR_OK {
             true -> walk(ks, env, src, decls, parameters, i + 1, budget),
-            _ -> MathVerifyResult { err: e, failed_index: i as u32, verified_count: i as u32, assumption_mask: 0 }
+            _ -> MathVerifyResult {
+                    err: e,
+                    failed_index: i as u32,
+                    verified_count: i as u32,
+                    assumption_mask: 0
+                }
         }
     }
     machine verify_axiom(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-    ) -> u8 terminates? {
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        d: MathDeclDesc,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let is_ty0: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_TYPE0) != 0;
         let is_field: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_FIELD_PROJ) != 0;
         let tr: |sub|::TermRes = match is_ty0 {
-            true -> |sub|::TermRes { handle: |dexpr|::bi_type_sort0(@mutable ks.la, @mutable ks.ta), err: |lvl|::ERR_OK },
+            true -> |sub|::TermRes {
+                    handle: |dexpr|::bi_type_sort0(@mutable ks.la, @mutable ks.ta),
+                    err: |lvl|::ERR_OK
+                },
             false -> |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.type_start, d.type_len, d.type_term, true)
         };
         transition tr.err == |lvl|::ERR_OK {
@@ -935,9 +1529,15 @@ public machine verify_math_decl_slice(
                 let ty: u32 = |dexpr|::close_math_parameters(@mutable ks.ta, env, tr.handle, env.parameter_count, false);
                 let ad: [|tm|::Declaration; 1] = [|tm|::decl_assumption(eff_level_arity(env, d), ty)];
                 let sr: |sig|::SigCheckRes = |sig|::extend_signature(
-                    @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
-                    @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                    @ad[0..1], budget
+                    @mutable ks.la,
+                    @mutable ks.ta,
+                    @mutable ks.sa,
+                    @mutable ks.rs,
+                    @mutable ks.ws,
+                    @mutable ks.ts,
+                    @mutable ks.inf,
+                    @ad[0..1],
+                    budget
                 );
                 match sr.err == |lvl|::ERR_OK {
                     true -> register_axiom(ks, env, d, is_field, did),
@@ -947,45 +1547,75 @@ public machine verify_math_decl_slice(
             _ -> tr.err
         }
         machine register_axiom(
-            ks: @MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            d: MathDeclDesc, is_field: bool, did: u32
-        ) -> u8 terminates? {
+            ks: @MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            d: MathDeclDesc,
+            is_field: bool,
+            did: u32
+        ) -> u8 {
             transition is_field {
                 true -> {
                     let oh: u32 = env.parameter_domains[0];
                     match env.parameter_count == 1 && (oh as u64) < 16384 && ks.ta.tag[oh as u64] == |tm|::T_CONST {
-                        true -> { |dexpr|::env_push_field(env, ks.ta.c0[oh as u64], d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                        true -> {
+                            |dexpr|::env_push_field(env, ks.ta.c0[oh as u64], d.name_start, d.name_len, did);
+                            |lvl|::ERR_OK
+                        },
                         false -> |lvl|::ERR_TYPE_MISMATCH
                     }
                 },
-                false -> { |dexpr|::env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK }
+                false -> {
+                    |dexpr|::env_push_decl(env, d.name_start, d.name_len, did);
+                    |lvl|::ERR_OK
+                }
             }
         }
     }
     machine verify_theorem(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-    ) -> u8 terminates? {
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        d: MathDeclDesc,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let tr: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.type_start, d.type_len, d.type_term, true);
         transition tr.err == |lvl|::ERR_OK {
             true -> thm_body(ks, env, src, d, tr.handle, budget),
             _ -> tr.err
         }
         machine thm_body(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
-        ) -> u8 terminates? {
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            ty_h: u32,
+            budget: @mutable |lvl|::Budget
+        ) -> u8 {
             env.want_bool_result = (ty_h as u64) < 16384 && ks.ta.tag[ty_h as u64] == |tm|::T_TWO;
-            let br: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.body_start, d.body_len, d.body_term, false);
+            let br: |sub|::TermRes = |dexpr|::lower_math_span(
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                env,
+                src,
+                d.body_start,
+                d.body_len,
+                d.body_term,
+                false
+            );
             transition br.err == |lvl|::ERR_OK {
                 true -> thm_check(ks, env, d, ty_h, br.handle, budget),
                 _ -> br.err
             }
         }
         machine thm_check(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
-        ) -> u8 terminates? {
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            d: MathDeclDesc,
+            ty_h: u32,
+            body_h: u32,
+            budget: @mutable |lvl|::Budget
+        ) -> u8 {
             let ty: u32 = |dexpr|::close_math_parameters(@mutable ks.ta, env, ty_h, env.parameter_count, false);
             let body: u32 = |dexpr|::close_math_parameters(@mutable ks.ta, env, body_h, env.parameter_count, true);
             mutable c: MathematicalProofEvidence = closed_proof_evidence(body, ty);
@@ -995,12 +1625,21 @@ public machine verify_math_decl_slice(
                     let did: u32 = ks.sa.count;
                     let td: [|tm|::Declaration; 1] = [|tm|::decl_definition(eff_level_arity(env, d), c.expected, c.term)];
                     let sr: |sig|::SigCheckRes = |sig|::extend_signature(
-                        @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
-                        @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                        @td[0..1], budget
+                        @mutable ks.la,
+                        @mutable ks.ta,
+                        @mutable ks.sa,
+                        @mutable ks.rs,
+                        @mutable ks.ws,
+                        @mutable ks.ts,
+                        @mutable ks.inf,
+                        @td[0..1],
+                        budget
                     );
                     match sr.err == |lvl|::ERR_OK {
-                        true -> { |dexpr|::env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                        true -> {
+                            |dexpr|::env_push_decl(env, d.name_start, d.name_len, did);
+                            |lvl|::ERR_OK
+                        },
                         _ -> sr.err
                     }
                 },
@@ -1009,30 +1648,54 @@ public machine verify_math_decl_slice(
         }
     }
     machine verify_inductive(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-    ) -> u8 terminates? {
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        d: MathDeclDesc,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let nc: u32 = d.ctor_count as u32;
         transition nc <= 4 {
             true -> ind_lower(ks, env, src, d, nc, budget),
             _ -> |lvl|::ERR_ARENA_OVERFLOW
         }
         machine ind_lower(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, nc: u32, budget: @mutable |lvl|::Budget
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            nc: u32,
+            budget: @mutable |lvl|::Budget
         ) -> u8
-        requires nc <= 4 terminates? {
-            let tr: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.type_start, d.type_len, d.type_term, true);
+            requires nc <= 4
+        {
+            let tr: |sub|::TermRes = |dexpr|::lower_math_span(
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                env,
+                src,
+                d.type_start,
+                d.type_len,
+                d.type_term,
+                true
+            );
             transition tr.err == |lvl|::ERR_OK {
                 true -> ind_ctors(ks, env, src, d, nc, tr.handle, budget),
                 _ -> tr.err
             }
         }
         machine ind_ctors(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, nc: u32, ind_ty: u32, budget: @mutable |lvl|::Budget
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            nc: u32,
+            ind_ty: u32,
+            budget: @mutable |lvl|::Budget
         ) -> u8
-        requires nc <= 4 terminates? {
+            requires nc <= 4
+        {
             let base: u32 = ks.sa.count;
             |dexpr|::env_push_decl(env, d.name_start, d.name_len, base);
             mutable ctys: [u32; 4] = [0, 0, 0, 0];
@@ -1043,21 +1706,44 @@ public machine verify_math_decl_slice(
             }
         }
         machine lower_ctor_loop(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, k: u32, nc: u32, ctys: @mutable [u32; 4]
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            k: u32,
+            nc: u32,
+            ctys: @mutable [u32; 4]
         ) -> u8
-        requires nc <= 4 terminates? {
+            requires nc <= 4, k <= 4
+            terminates by 4 - k
+        {
             transition k < nc && k < 4 {
                 true -> lower_one_ctor(ks, env, src, d, k, nc, ctys),
                 _ -> |lvl|::ERR_OK
             }
         }
         machine lower_one_ctor(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, k: u32, nc: u32, ctys: @mutable [u32; 4]
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            k: u32,
+            nc: u32,
+            ctys: @mutable [u32; 4]
         ) -> u8
-        requires nc <= 4, k < 4 terminates? {
-            let cr: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.ctor_type_start[k], d.ctor_type_len[k], d.ctor_terms[k], true);
+            requires nc <= 4, k < 4
+        {
+            let cr: |sub|::TermRes = |dexpr|::lower_math_span(
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                env,
+                src,
+                d.ctor_type_start[k],
+                d.ctor_type_len[k],
+                d.ctor_terms[k],
+                true
+            );
             transition cr.err == |lvl|::ERR_OK {
                 true -> {
                     ctys[k] = cr.handle;
@@ -1067,18 +1753,31 @@ public machine verify_math_decl_slice(
             }
         }
         machine ind_check(
-            ks: @mutable MathKernelState, d: MathDeclDesc,
-            base: u32, nc: u32, ind_ty: u32, ctys: @[u32; 4], budget: @mutable |lvl|::Budget
+            ks: @mutable MathKernelState,
+            d: MathDeclDesc,
+            base: u32,
+            nc: u32,
+            ind_ty: u32,
+            ctys: @[u32; 4],
+            budget: @mutable |lvl|::Budget
         ) -> u8
-        requires nc <= 4 terminates? {
+            requires nc <= 4
+        {
             let ind_tys: [u32; 1] = [ind_ty];
             let ctgts: [u32; 4] = [0, 0, 0, 0];
             mutable out_decls: [|tm|::Declaration; 64];
             let n: u32 = |ind|::declare_mutual_inductive_family(
-                @mutable ks.la, @mutable ks.ta, @mutable ks.rs,
-                base, d.level_arity as u32, d.flags as u32,
-                @ind_tys[0..1], @ctgts[0..(nc as u64)], @ctys[0..(nc as u64)],
-                @mutable out_decls, 0
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.rs,
+                base,
+                d.level_arity as u32,
+                d.flags as u32,
+                @ind_tys[0..1],
+                @ctgts[0..(nc as u64)],
+                @ctys[0..(nc as u64)],
+                @mutable out_decls,
+                0
             );
             transition n > 0 && n <= 64 {
                 true -> run_ext(ks, @out_decls, n, budget),
@@ -1086,21 +1785,34 @@ public machine verify_math_decl_slice(
             }
         }
         machine run_ext(
-            ks: @mutable MathKernelState, out_decls: @[|tm|::Declaration; 64], n: u32, budget: @mutable |lvl|::Budget
+            ks: @mutable MathKernelState,
+            out_decls: @[|tm|::Declaration; 64],
+            n: u32,
+            budget: @mutable |lvl|::Budget
         ) -> u8
-        requires n <= 64 terminates? {
+            requires n <= 64
+        {
             let sr: |sig|::SigCheckRes = |sig|::extend_signature(
-                @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
-                @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                @out_decls[0..(n as u64)], budget
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                @mutable ks.rs,
+                @mutable ks.ws,
+                @mutable ks.ts,
+                @mutable ks.inf,
+                @out_decls[0..(n as u64)],
+                budget
             );
             sr.err
         }
     }
     machine verify_quotient_decl(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-    ) -> u8 terminates? {
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        d: MathDeclDesc,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         // Every quotient declaration MUST satisfy MereEquivalence + IsMere + Opaque
         // (and the 20-declaration set-quotient scheme was already kernel-verified above).
         let req_ok: bool = (d.flags & QUOT_FLAG_REQUIRED) == QUOT_FLAG_REQUIRED;
@@ -1109,9 +1821,12 @@ public machine verify_math_decl_slice(
             _ -> |lvl|::ERR_INVALID_INDUCTIVE
         }
         machine check_q_type(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-        ) -> u8 terminates? {
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            budget: @mutable |lvl|::Budget
+        ) -> u8 {
             transition d.type_term != 0 || d.type_len > 0 {
                 true -> verify_axiom(ks, env, src, d, budget),
                 _ -> |lvl|::ERR_OK
@@ -1119,36 +1834,66 @@ public machine verify_math_decl_slice(
         }
     }
     machine verify_proof_term(
-        ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
-    ) -> u8 terminates? {
+        ks: @mutable MathKernelState,
+        env: @mutable |dexpr|::MathNameEnv,
+        src: @[u8],
+        d: MathDeclDesc,
+        budget: @mutable |lvl|::Budget
+    ) -> u8 {
         let tr: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.type_start, d.type_len, d.type_term, true);
         transition tr.err == |lvl|::ERR_OK {
             true -> pt_body(ks, env, src, d, tr.handle, budget),
             _ -> tr.err
         }
         machine pt_body(
-            ks: @mutable MathKernelState, env: @mutable |dexpr|::MathNameEnv,
-            src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
-        ) -> u8 terminates? {
-            let br: |sub|::TermRes = |dexpr|::lower_math_span(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, env, src, d.body_start, d.body_len, d.body_term, false);
+            ks: @mutable MathKernelState,
+            env: @mutable |dexpr|::MathNameEnv,
+            src: @[u8],
+            d: MathDeclDesc,
+            ty_h: u32,
+            budget: @mutable |lvl|::Budget
+        ) -> u8 {
+            let br: |sub|::TermRes = |dexpr|::lower_math_span(
+                @mutable ks.la,
+                @mutable ks.ta,
+                @mutable ks.sa,
+                env,
+                src,
+                d.body_start,
+                d.body_len,
+                d.body_term,
+                false
+            );
             transition br.err == |lvl|::ERR_OK {
                 true -> pt_check(ks, d, ty_h, br.handle, budget),
                 _ -> br.err
             }
         }
         machine pt_check(
-            ks: @mutable MathKernelState, d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
-        ) -> u8 terminates? {
+            ks: @mutable MathKernelState,
+            d: MathDeclDesc,
+            ty_h: u32,
+            body_h: u32,
+            budget: @mutable |lvl|::Budget
+        ) -> u8 {
             mutable c: MathematicalProofEvidence = closed_proof_evidence(body_h, ty_h);
             let de: u8 = share_proof_evidence_in_place(ks, @mutable c);
             transition de == |lvl|::ERR_OK {
                 true -> {
                     let empty_ctx: [u32; 1] = [0];
                     |typ|::check_proof_evidence_context(
-                        @mutable ks.la, @mutable ks.ta, @ks.sa,
-                        @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
-                        d.level_arity as u32, @empty_ctx[0..0], c.term, c.expected, budget
+                        @mutable ks.la,
+                        @mutable ks.ta,
+                        @ks.sa,
+                        @mutable ks.rs,
+                        @mutable ks.ws,
+                        @mutable ks.ts,
+                        @mutable ks.inf,
+                        d.level_arity as u32,
+                        @empty_ctx[0..0],
+                        c.term,
+                        c.expected,
+                        budget
                     )
                 },
                 _ -> de
@@ -1161,8 +1906,10 @@ public machine verify_math_decl_slice(
 // declarations. An ill-formed definition refuses the whole source product.
 public machine verify_program_math_decls(
     src: @[u8],
-    decls: @[MathDeclDesc], aliases: @[|dexpr|::MathImport], parameters: @[|dexpr|::MathParameter]
-) -> u8 terminates? {
+    decls: @[MathDeclDesc],
+    aliases: @[|dexpr|::MathImport],
+    parameters: @[|dexpr|::MathParameter]
+) -> u8 {
     mutable ks: MathKernelState;
     mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
     let r: MathVerifyResult = verify_math_decl_slice(@mutable ks, src, decls, aliases, parameters, @mutable budget);
