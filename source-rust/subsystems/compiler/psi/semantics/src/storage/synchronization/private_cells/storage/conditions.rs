@@ -14,6 +14,11 @@ pub(in super::super) struct Witness<T> {
 
 impl<T: PartialEq> Witness<T> {
     pub(super) fn include(rows: &mut Vec<Self>, value: T, mut when: Vec<Assumption>) {
+        if when.is_empty() {
+            rows.retain(|row| row.value != value);
+            rows.push(Self { value, when });
+            return;
+        }
         let mut index = 0;
         while index < rows.len() {
             let row = &rows[index];
@@ -21,10 +26,10 @@ impl<T: PartialEq> Witness<T> {
                 index += 1;
                 continue;
             }
-            if row.when.iter().all(|guard| when.contains(guard)) {
+            if row.when.len() <= when.len() && row.when.iter().all(|guard| when.contains(guard)) {
                 return;
             }
-            if when.iter().all(|guard| row.when.contains(guard)) {
+            if when.len() <= row.when.len() && when.iter().all(|guard| row.when.contains(guard)) {
                 rows.swap_remove(index);
                 continue;
             }
@@ -156,14 +161,16 @@ impl ActiveConditions {
     }
 
     pub(super) fn select<'a>(&mut self, explanations: impl Iterator<Item = &'a [Assumption]>) {
+        let branches = self.branches();
         let mut allowed = Vec::new();
         for guards in explanations {
-            if guards.iter().all(|guard| self.branches().requires(guard)) {
+            if guards.is_empty() || guards.iter().all(|guard| branches.requires(guard)) {
                 return;
             }
-            self.branches().visit(|prior| {
+            branches.visit(|prior| {
                 if compatible(prior, guards) {
-                    let mut when = prior.to_vec();
+                    let mut when = Vec::with_capacity(prior.len() + guards.len());
+                    when.extend_from_slice(prior);
                     when.extend(guards.iter().filter(|guard| !prior.contains(guard)));
                     Witness::include(&mut allowed, (), when);
                 }

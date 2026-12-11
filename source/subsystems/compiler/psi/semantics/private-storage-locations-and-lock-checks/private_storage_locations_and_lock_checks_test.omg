@@ -1,0 +1,227 @@
+use branch_conditions_and_witnesses.omg as bcw;
+use storage_locations.omg as sl;
+
+public trait PrivateStorageLocationsAndLockChecksTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_storage_location_predicates_and_suffixes()
+    satisfies PrivateStorageLocationsAndLockChecksTests::run
+    crashes? Trap
+    terminates?
+{
+    let priv1: |sl|::HomeSpec = |sl|::HomeSpec {
+        alloc_kind: |sl|::ALLOC_PRIVATE,
+        alloc_id: 1u64,
+        range_count: 0u64,
+        path_len: 1u64,
+        seg0: 10u64,
+        seg1: 0u64
+    };
+    let priv2: |sl|::HomeSpec = |sl|::HomeSpec {
+        alloc_kind: |sl|::ALLOC_PRIVATE,
+        alloc_id: 2u64,
+        range_count: 1u64,
+        path_len: 1u64,
+        seg0: 20u64,
+        seg1: 0u64
+    };
+    let shared5: |sl|::HomeSpec = |sl|::HomeSpec {
+        alloc_kind: |sl|::ALLOC_SHARED_INPUT,
+        alloc_id: 5u64,
+        range_count: 0u64,
+        path_len: 0u64,
+        seg0: 0u64,
+        seg1: 0u64
+    };
+
+    let loc_priv: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: false,
+        choice_count: 1u64,
+        root_id: 1u64,
+        h0: priv1,
+        h1: |sl|::empty_home(),
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 1u64,
+        tail_seg0: 10u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+    let loc_priv_child: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: false,
+        choice_count: 1u64,
+        root_id: 1u64,
+        h0: priv1,
+        h1: |sl|::empty_home(),
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 2u64,
+        tail_seg0: 10u64,
+        tail_seg1: 30u64,
+        index_count: 0u64
+    };
+    let loc_priv_disjoint: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: false,
+        choice_count: 1u64,
+        root_id: 1u64,
+        h0: priv1,
+        h1: |sl|::empty_home(),
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 1u64,
+        tail_seg0: 99u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+
+    assert_true(!|sl|::includes_shared(loc_priv));
+    assert_true(|sl|::is_async_shared(loc_priv, 2u64));
+    assert_true(!|sl|::is_async_shared(loc_priv, 4u64));
+    assert_true(|sl|::location_stable(loc_priv));
+    assert_true(!|sl|::tracks_selection(loc_priv));
+    assert_true(|sl|::location_may_be_written_by(loc_priv, loc_priv_child));
+    assert_true(!|sl|::location_may_be_written_by(loc_priv, loc_priv_disjoint));
+    assert_true(|sl|::location_has_suffix(loc_priv, loc_priv_child));
+    assert_true(!|sl|::location_has_suffix(loc_priv_child, loc_priv));
+
+    // Choice over priv1 + shared5 includes_shared; not async-shared; Arrivals::record skips shared.
+    let loc_choice_shared: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: true,
+        choice_count: 2u64,
+        root_id: 77u64,
+        h0: priv1,
+        h1: shared5,
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 0u64,
+        tail_seg0: 0u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+    assert_true(|sl|::includes_shared(loc_choice_shared));
+    assert_true(!|sl|::is_async_shared(loc_choice_shared, 2u64 | 32u64));
+    assert_true(!|sl|::arrivals_should_record(loc_choice_shared, true));
+
+    // Choice over priv1 (0 ranges) + priv2 (1 range) with index_count=0 is unstable!
+    let loc_unstable: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: true,
+        choice_count: 2u64,
+        root_id: 88u64,
+        h0: priv1,
+        h1: priv2,
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 0u64,
+        tail_seg0: 0u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+    assert_true(!|sl|::location_stable(loc_unstable));
+    assert_true(!|sl|::arrivals_should_record(loc_unstable, true));
+
+    // Stable private choice records in Arrivals when contents are known.
+    let priv2_zero: |sl|::HomeSpec = |sl|::HomeSpec {
+        alloc_kind: |sl|::ALLOC_PRIVATE,
+        alloc_id: 2u64,
+        range_count: 0u64,
+        path_len: 1u64,
+        seg0: 20u64,
+        seg1: 0u64
+    };
+    let loc_stable_choice: |sl|::LocationSpec = |sl|::LocationSpec {
+        is_choice: true,
+        choice_count: 2u64,
+        root_id: 99u64,
+        h0: priv1,
+        h1: priv2_zero,
+        h2: |sl|::empty_home(),
+        tail_range_count: 0u64,
+        tail_len: 0u64,
+        tail_seg0: 0u64,
+        tail_seg1: 0u64,
+        index_count: 0u64
+    };
+    assert_true(|sl|::tracks_selection(loc_stable_choice));
+    assert_true(|sl|::arrivals_should_record(loc_stable_choice, true));
+    assert_true(!|sl|::arrivals_should_record(loc_stable_choice, false));
+}
+
+public machine test_witness_resolution_and_subsumption()
+    satisfies PrivateStorageLocationsAndLockChecksTests::run
+    crashes? Trap
+    terminates?
+{
+    // Guard bits: g0 = bit 0 (1), g1 = bit 1 (2).
+    // Include (g0 & g1) and (g0 & !g1) => resolves to single witness (g0)!
+    let g0_g1: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 3u64, neg_mask: 0u64 };
+    let g0_ng1: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 2u64 };
+    let ng0: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 0u64, neg_mask: 1u64 };
+
+    let s1: |bcw|::ActiveCondSet = |bcw|::witness_include(|bcw|::unrestricted_conds(), g0_g1);
+    let s2: |bcw|::ActiveCondSet = |bcw|::witness_include(s1, g0_ng1);
+    assert_true(s2.len == 1u64);
+    assert_true(s2.pos[0u64] == 1u64 && s2.neg[0u64] == 0u64);
+
+    // Adding a more specific (g0 & g1) is subsumed and ignored.
+    let s3: |bcw|::ActiveCondSet = |bcw|::witness_include(s2, g0_g1);
+    assert_true(s3.len == 1u64);
+
+    // Adding !g0 resolves (g0) and (!g0) into empty witness (tautology)!
+    let s4: |bcw|::ActiveCondSet = |bcw|::witness_include(s3, ng0);
+    assert_true(s4.len == 1u64 && s4.pos[0u64] == 0u64 && s4.neg[0u64] == 0u64);
+}
+
+public machine test_active_conditions_common_select_and_join()
+    satisfies PrivateStorageLocationsAndLockChecksTests::run
+    crashes? Trap
+    terminates?
+{
+    // s_left = { g0 & g1, g0 & !g2 } -> common = { g0 }.
+    let c_a: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 3u64, neg_mask: 0u64 };
+    let c_b: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 4u64 };
+    let s_left: |bcw|::ActiveCondSet = |bcw|::witness_include(|bcw|::witness_include(|bcw|::unrestricted_conds(), c_a), c_b);
+    let comm: |bcw|::GuardConj = |bcw|::active_common(s_left);
+    assert_true(comm.pos_mask == 1u64 && comm.neg_mask == 0u64);
+
+    // permits: compatible with g0 & g2, incompatible with !g0.
+    let q_ok: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 5u64, neg_mask: 0u64 };
+    let q_bad: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 0u64, neg_mask: 1u64 };
+    assert_true(|bcw|::active_permits(s_left, q_ok));
+    assert_true(!|bcw|::active_permits(s_left, q_bad));
+
+    // select with { !g1 & g2 } leaves only { g0 & !g1 & !g2 }? No, !g1 & g2 contradicts BOTH (g0&g1) and (g0&!g2)!
+    // Missing evidence preserves prior active conditions (`allowed.is_empty() => s_left`).
+    mutable contra: [|bcw|::GuardConj; 1];
+    contra[0u64] = |bcw|::GuardConj { pos_mask: 4u64, neg_mask: 2u64 };
+    let after_contra: |bcw|::ActiveCondSet = |bcw|::active_select(s_left, @contra[..]);
+    assert_true(after_contra.len == 2u64);
+
+    // select with { g2 } keeps only { g0 & g1 & g2 } (drops g0 & !g2).
+    mutable only_g2: [|bcw|::GuardConj; 1];
+    only_g2[0u64] = |bcw|::GuardConj { pos_mask: 4u64, neg_mask: 0u64 };
+    let after_g2: |bcw|::ActiveCondSet = |bcw|::active_select(s_left, @only_g2[..]);
+    assert_true(after_g2.len == 1u64 && after_g2.pos[0u64] == 7u64 && after_g2.neg[0u64] == 0u64);
+
+    // join of { g0 } and { !g0 } collapses to unrestricted (len == 0).
+    let only_g0: |bcw|::ActiveCondSet = |bcw|::witness_include(|bcw|::unrestricted_conds(), |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 0u64 });
+    let only_ng0: |bcw|::ActiveCondSet = |bcw|::witness_include(|bcw|::unrestricted_conds(), q_bad);
+    let joined: |bcw|::ActiveCondSet = |bcw|::active_join(only_g0, only_ng0);
+    assert_true(joined.len == 0u64);
+}

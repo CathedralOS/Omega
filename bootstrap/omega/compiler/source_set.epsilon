@@ -72,7 +72,7 @@ machine OmegaSourceSet::identifier_range(@mutable self, source: @[u8], start: i3
 
 machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     transition (self.package_count > 0) && (self.package_count <= 64) &&
-        (self.unit_count > 0) && (self.unit_count <= 512) &&
+        (self.unit_count > 0) && (self.unit_count <= 1024) &&
         (self.dependency_count >= 0) && (self.dependency_count <= 256) {
         true -> package(0)
         _ -> return 0

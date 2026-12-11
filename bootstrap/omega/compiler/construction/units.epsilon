@@ -1,6 +1,7 @@
 // Ordinary declarations keep their position in the whole program. Each
 // file's first row is also the end of the preceding file's range.
 data OmegaConstructionUnit {
+    syntax_slot: i32;
     machine_count: i32;
     state_count: i32;
     parameter_count: i32;
@@ -59,8 +60,8 @@ data OmegaRetainedFile {
     case Parsed(syntax: OmegaParser);
 }
 
-// The immutable source-unit ordinal owns its parsed syntax through checking
-// and emission. Only the initialized prefix needs clearing on refusal or reuse.
+// The source directory maps captured ordinals to this dense prefix of retained
+// syntax. Skipped dependency files need only their descriptors.
 data OmegaConstructionSyntax {
     entries: [OmegaRetainedFile; 512];
     count: i32;
@@ -70,7 +71,7 @@ data OmegaConstructionDirectory {
     pooled_expressions: i32;
     pooled_members: i32;
     syntax: OmegaConstructionSyntax;
-    import_prefixes: [OmegaConstructionImportPrefix; 512];
+    import_prefixes: [OmegaConstructionImportPrefix; 1024];
     prefix_imports: [OmegaUseSyntax; 8192];
     prefix_members: [OmegaRelativeSpan; 32768];
     prefix_import_count: i32;
@@ -99,14 +100,14 @@ data OmegaConstructionDirectory {
     aliases: [OmegaConstructionDeclaration; 4096];
     boundary_machines: [OmegaConstructionDeclaration; 4096];
     implementations: [OmegaConstructionDeclaration; 4096];
-    units: [OmegaConstructionUnit; 513];
+    units: [OmegaConstructionUnit; 1025];
     total: OmegaConstructionUnit;
     active: i32;
     unit_first: i32;
     unit_end: i32;
     parameter_cells: i32;
     ineligible_coordinate: i32;
-    demand_queue: [i32; 512];
+    demand_queue: [i32; 1024];
     demand_head: i32;
     demand_tail: i32;
 }
@@ -176,6 +177,7 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.active = 0;
     self.construction.prefix_import_count = 0;
     self.construction.prefix_member_count = 0;
+    self.construction.total.syntax_slot = -1;
     self.construction.total.machine_count = 0;
     self.construction.total.state_count = 0;
     self.construction.total.nested_parameters = 0;
@@ -257,7 +259,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         // Subject units check every root strictly; dependency units keep their
         // declaration environment for name resolution and defer out-of-profile
         // declarations unless demanded by the subject closure.
-        transition (eligible == 1) &&
+        transition (eligible == 1) && (self.construction.syntax.count < 512) &&
             ((is_subject == 0) ||
                 ((self.parser.first_scoped_data_type < 0) &&
                 (self.first_non_policy_domain(source) < 0) &&
@@ -562,8 +564,10 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         transition true { true -> implementation_item(unit, local + 1) }
     }
     machine next(unit: i32) {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Indexed(self.parser);
-        self.construction.syntax.count = unit + 1;
+        let slot: i32 = self.construction.syntax.count;
+        self.construction.units[unit].syntax_slot = slot;
+        self.construction.syntax.entries[slot] = OmegaRetainedFile::Indexed(self.parser);
+        self.construction.syntax.count = slot + 1;
         self.construction.total.machine_count = self.construction.total.machine_count + self.parser.machine_count;
         self.construction.total.state_count = self.construction.total.state_count + self.parser.machine_state_count;
         self.construction.total.data_count = self.construction.total.data_count + self.parser.data_count;
@@ -656,7 +660,14 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         _ -> retained()
     }
     machine retained() {
-        transition self.construction.syntax.entries[unit] {
+        let slot: i32 = self.construction.units[unit].syntax_slot;
+        transition (slot >= 0) && (slot < self.construction.syntax.count) {
+            true -> file(slot)
+            _ -> missing()
+        }
+    }
+    machine file(slot: i32) {
+        transition self.construction.syntax.entries[slot] {
             OmegaRetainedFile::Indexed{syntax} -> link(syntax)
             OmegaRetainedFile::Parsed{syntax} -> restore(syntax)
             OmegaRetainedFile::Vacant -> missing()
@@ -674,7 +685,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         }
     }
     machine replace_indexed() {
-        self.construction.syntax.entries[unit] = OmegaRetainedFile::Parsed(self.parser);
+        self.construction.syntax.entries[self.construction.units[unit].syntax_slot] = OmegaRetainedFile::Parsed(self.parser);
     }
     machine parse() {
         self.parse_construction_unit(source, unit);

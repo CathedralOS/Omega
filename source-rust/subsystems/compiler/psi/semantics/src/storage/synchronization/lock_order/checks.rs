@@ -311,24 +311,22 @@ pub(super) fn check_worker_protocols(
         participants.push(ParticipantProtocol { steps });
     }
 
-    if held_lock_waits.is_empty() {
-        return (ProtocolComposition {
-            initial_signals,
-            pools,
-            participants,
-        })
-        .check();
-    }
-
-    if let Some(failure) = (ProtocolComposition {
-        initial_signals: initial_signals.clone(),
-        pools: pools.clone(),
-        participants: participants.clone(),
-    })
-    .check()
-    {
+    let base = ProtocolComposition {
+        initial_signals,
+        pools,
+        participants,
+    };
+    if let Some(failure) = base.check() {
         return Some(failure);
     }
+    if held_lock_waits.is_empty() {
+        return None;
+    }
+    let ProtocolComposition {
+        initial_signals,
+        pools,
+        participants,
+    } = base;
 
     // Scheduler-adversarial lock-signal check: if participant `w_idx` can reach
     // `WaitSignal(signal)` while holding locks `held_pools`, simulate those locks
@@ -440,15 +438,22 @@ pub(super) fn bind_constraints(
                 if !before.can_pair(first, &after, second) {
                     continue;
                 }
-                insert_edge(
-                    combined,
-                    LockOrderEdge {
-                        before: first.clone(),
-                        after: second.clone(),
-                        machine: edge.machine,
-                        operation: edge.operation,
-                    },
-                );
+                if let Err(pos) = combined.binary_search_by(|existing| {
+                    existing
+                        .before
+                        .cmp(first)
+                        .then_with(|| existing.after.cmp(second))
+                }) {
+                    combined.insert(
+                        pos,
+                        LockOrderEdge {
+                            before: first.clone(),
+                            after: second.clone(),
+                            machine: edge.machine,
+                            operation: edge.operation,
+                        },
+                    );
+                }
             }
         }
     }
@@ -476,13 +481,17 @@ pub(super) fn insert_edge<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>, edge: LockO
 }
 
 pub(super) fn dedup_edges<R: Ord>(edges: &mut Vec<LockOrderEdge<R>>) {
-    edges.sort_by(|a, b| a.before.cmp(&b.before).then_with(|| a.after.cmp(&b.after)));
-    edges.dedup_by(|a, b| a.before == b.before && a.after == b.after);
+    if edges.len() > 1 {
+        edges.sort_by(|a, b| a.before.cmp(&b.before).then_with(|| a.after.cmp(&b.after)));
+        edges.dedup_by(|a, b| a.before == b.before && a.after == b.after);
+    }
 }
 
 pub(super) fn dedup_unmasked<R: Ord>(entries: &mut Vec<(R, MachineId, OperationId)>) {
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries.dedup_by(|a, b| a.0 == b.0);
+    if entries.len() > 1 {
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.dedup_by(|a, b| a.0 == b.0);
+    }
 }
 
 pub(super) fn insert_unmasked<R: Ord>(

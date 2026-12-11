@@ -1,0 +1,168 @@
+// 1:1 port of private-cell wait observation, witness classification,
+// periodic trip assessment, and progress scope enforcement
+// (source-rust/.../storage/synchronization/private_cells/wait.rs).
+
+public const SCOPE_OPEN_INTERFACE: u64 = 0u64;
+public const SCOPE_EXECUTABLE: u64 = 1u64;
+
+public const OBS_KNOWN_FALSE: u64 = 0u64;
+public const OBS_KNOWN_TRUE: u64 = 1u64;
+public const OBS_UNPROVED: u64 = 2u64;
+public const OBS_SUPPLIED: u64 = 3u64;
+public const OBS_PENDING_PROVIDER: u64 = 4u64;
+
+public const FAIL_NONE: u64 = 0u64;
+public const FAIL_DEADLOCK: u64 = 1u64;
+public const FAIL_UNPROVED: u64 = 2u64;
+public const FAIL_UNPROVED_EXTERNAL: u64 = 3u64;
+
+public data WitnessOutcome [copy] {
+    cause: u64;
+    awaits_provider: bool;
+}
+
+data WitnessFold [copy] {
+    all_block: bool;
+    can_block: bool;
+    awaits_provider: bool;
+}
+
+/// 1:1 port of `wait::require_progress`.
+public machine require_progress(
+    obs: u64,
+    scope: u64
+) -> u64 {
+    transition (obs == OBS_KNOWN_FALSE || obs == OBS_PENDING_PROVIDER) {
+        true -> FAIL_NONE,
+        false -> {
+            transition (obs == OBS_KNOWN_TRUE) {
+                true -> FAIL_DEADLOCK,
+                false -> {
+                    transition (obs == OBS_SUPPLIED) {
+                        true -> {
+                            transition (scope == SCOPE_OPEN_INTERFACE) {
+                                true -> FAIL_NONE,
+                                false -> FAIL_UNPROVED_EXTERNAL
+                            }
+                        },
+                        false -> FAIL_UNPROVED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fold_witnesses_loop(
+    witnesses: @[WitnessOutcome],
+    idx: u64,
+    acc: WitnessFold
+) -> WitnessFold
+    requires idx <= witnesses.length
+    terminates by witnesses.length - idx
+{
+    transition (idx < witnesses.length) {
+        false -> acc,
+        true -> {
+            let w: WitnessOutcome = witnesses[idx];
+            let next_all: bool = acc.all_block && (w.cause == FAIL_DEADLOCK);
+            let is_pending: bool = w.cause == FAIL_UNPROVED && w.awaits_provider;
+            let next_await: bool = acc.awaits_provider || is_pending;
+            let next_can: bool = acc.can_block || (!is_pending && w.cause != FAIL_NONE);
+            fold_witnesses_loop(witnesses, idx + 1u64, WitnessFold { all_block: next_all, can_block: next_can, awaits_provider: next_await })
+        }
+    }
+}
+
+/// 1:1 port of `wait::observation` with lazy unresolved check.
+public machine classify_witnesses(
+    has_witnesses: bool,
+    witnesses: @[WitnessOutcome],
+    includes_pending_provider: bool,
+    unresolved_cause: u64
+) -> u64 {
+    let init: WitnessFold = WitnessFold { all_block: true, can_block: false, awaits_provider: false };
+    let folded: WitnessFold = fold_witnesses_loop(witnesses, 0u64, init);
+    let pending_unresolved: bool = !folded.awaits_provider && includes_pending_provider && (unresolved_cause != FAIL_NONE);
+    transition (folded.awaits_provider || pending_unresolved) {
+        true -> {
+            transition (folded.can_block) {
+                true -> OBS_UNPROVED,
+                false -> OBS_PENDING_PROVIDER
+            }
+        },
+        false -> {
+            transition (!has_witnesses) {
+                true -> {
+                    transition (unresolved_cause == FAIL_DEADLOCK) {
+                        true -> OBS_KNOWN_TRUE,
+                        false -> {
+                            transition (unresolved_cause == FAIL_NONE) {
+                                true -> OBS_KNOWN_FALSE,
+                                false -> OBS_UNPROVED
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (folded.all_block && folded.can_block) {
+                        true -> OBS_KNOWN_TRUE,
+                        false -> {
+                            transition (folded.can_block) {
+                                true -> OBS_UNPROVED,
+                                false -> OBS_KNOWN_FALSE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `classify_entries` (`Supplied` upgrade) and `classify` (`PendingProvider` upgrade).
+public machine classify_with_caller_and_operands(
+    base_obs: u64,
+    only_caller_can_block: bool,
+    pivot_awaits_provider: bool,
+    update_awaits_provider: bool
+) -> u64 {
+    let after_caller: u64 = apply_caller_supplied(base_obs, only_caller_can_block);
+    transition (after_caller == OBS_UNPROVED && (pivot_awaits_provider || update_awaits_provider)) {
+        true -> OBS_PENDING_PROVIDER,
+        false -> after_caller
+    }
+}
+
+machine apply_caller_supplied(
+    base_obs: u64,
+    only_caller_can_block: bool
+) -> u64 {
+    transition (base_obs != OBS_KNOWN_FALSE && only_caller_can_block) {
+        true -> OBS_SUPPLIED,
+        false -> base_obs
+    }
+}
+
+/// 1:1 port of `WaitRule::Periodic` trip assessment (`wait.rs:97-114`).
+public machine periodic_trip_assess(
+    immediate_ok: bool,
+    location_shared: bool,
+    orbit_known: bool,
+    orbit_stuck: bool
+) -> u64 {
+    transition (immediate_ok) {
+        true -> FAIL_NONE,
+        false -> {
+            transition (location_shared || !orbit_known) {
+                true -> FAIL_UNPROVED,
+                false -> {
+                    transition (orbit_stuck) {
+                        true -> FAIL_DEADLOCK,
+                        false -> FAIL_NONE
+                    }
+                }
+            }
+        }
+    }
+}

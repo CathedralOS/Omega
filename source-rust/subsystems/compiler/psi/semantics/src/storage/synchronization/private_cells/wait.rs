@@ -256,22 +256,32 @@ fn observation(
             can_block |= cause.is_some();
         }
     });
-    let unresolved = failure(None, evidence);
-    let unresolved_can_block = unresolved.is_some();
-    if awaits_provider || stored.includes_pending_provider() && unresolved_can_block {
+    let unresolved = || failure(None, evidence);
+    if awaits_provider {
         return if can_block {
             Observation::Unproved
         } else {
             Observation::PendingProvider
         };
     }
-    if visited.is_none() {
-        match unresolved {
-            Some(ProgressFailure::Deadlock) => Observation::Known(true),
-            Some(_) => Observation::Unproved,
-            None => Observation::Known(false),
+    if visited.is_none() || stored.includes_pending_provider() {
+        let unresolved = unresolved();
+        if stored.includes_pending_provider() && unresolved.is_some() {
+            return if can_block {
+                Observation::Unproved
+            } else {
+                Observation::PendingProvider
+            };
         }
-    } else if all_block && can_block {
+        if visited.is_none() {
+            return match unresolved {
+                Some(ProgressFailure::Deadlock) => Observation::Known(true),
+                Some(_) => Observation::Unproved,
+                None => Observation::Known(false),
+            };
+        }
+    }
+    if all_block && can_block {
         Observation::Known(true)
     } else if can_block {
         Observation::Unproved

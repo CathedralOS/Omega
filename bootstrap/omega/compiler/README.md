@@ -396,7 +396,13 @@ The construction application is [construct_omega.epsilon](../construct_omega.eps
 It reads package, direct-alias and unit rows followed by a borrowed arena
 for source bytes, logical paths and names. The arena must exactly fill the
 input after the tables. It can exceed 8 MiB only for a v2 input that matches
-the complete independently supplied deployment byte for byte. Package roles distinguish ordinary packages from the explicitly
+the complete independently supplied deployment byte for byte. A matched
+v2 deployment can describe up to 1,024 Product and Build files combined.
+The compiler preserves their source ordinals for package resolution,
+absolute diagnostic coordinates and Build selections. Only demanded
+files receive a slot in the per-file syntax cache, which retains at most
+512 parser states. Guest-only inputs retain their 512 Product-row limit.
+Package roles distinguish ordinary packages from the explicitly
 trusted core and standard library; spelling alone grants no such role. The
 selected entry is a source-unit ordinal and name span. This internal input
 context is separate from OCREQ package acquisition and admission. A successful
