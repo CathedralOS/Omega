@@ -1,0 +1,159 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/boundary_and_numeric_declarations/`.
+
+use boundary_and_numeric_declarations.omg as bnd;
+
+public trait BoundaryAndNumericDeclarationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_boundary_completion_and_calling_vocab()
+    satisfies BoundaryAndNumericDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let exit_ok: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
+        is_boundary: true,
+        is_public: true,
+        trait_lifetime_count: 0u32,
+        trait_type_param_count: 0u32,
+        trait_signature_count: 1u32,
+        sig_lifetime_count: 0u32,
+        sig_type_param_count: 0u32,
+        sig_callback_param_count: 0u32,
+        suspends: false,
+        blocks: false,
+        declares_no_crash_route: true,
+        unconditional_terminates: true,
+        param_count: 1u32,
+        param_is_erased: false,
+        param_is_const: false,
+        param_is_mutable: false,
+        param_is_i32: true,
+        return_is_nominal_never: true,
+        sealed_process_exit_intrinsic: true
+    };
+    let exit_mut: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
+        is_boundary: true,
+        is_public: true,
+        trait_lifetime_count: 0u32,
+        trait_type_param_count: 0u32,
+        trait_signature_count: 1u32,
+        sig_lifetime_count: 0u32,
+        sig_type_param_count: 0u32,
+        sig_callback_param_count: 0u32,
+        suspends: false,
+        blocks: false,
+        declares_no_crash_route: true,
+        unconditional_terminates: true,
+        param_count: 1u32,
+        param_is_erased: false,
+        param_is_const: false,
+        param_is_mutable: true,
+        param_is_i32: true,
+        return_is_nominal_never: true,
+        sealed_process_exit_intrinsic: true
+    };
+    let sat_ext: [u8; 2] = [|bnd|::COMP_NORMAL_RETURN, |bnd|::COMP_EXTERNAL_PROCESS_EXIT];
+    let prop_bodyless: u8 = |bnd|::propagate_external_completion(false, @sat_ext[..], |bnd|::COMP_NORMAL_RETURN);
+    let prop_with_body: u8 = |bnd|::propagate_external_completion(true, @sat_ext[..], |bnd|::COMP_NORMAL_RETURN);
+
+    let vocab_ok: |bnd|::CallingVocabularyCandidate = |bnd|::CallingVocabularyCandidate {
+        same_source_file: true,
+        calling_is_boundary: false,
+        calling_has_refines: false,
+        policy_is_boundary: false,
+        policy_has_refines: false,
+        calling_param_count: 1u32,
+        valid_policy_binder: true,
+        calling_sig_count: 0u32,
+        policy_type_param_count: 0u32,
+        policy_plan_sig_count: 1u32,
+        plan_param_count: 1u32,
+        plan_type_param_count: 0u32,
+        plan_callback_param_count: 0u32,
+        plan_param_is_const: false,
+        plan_param_is_relevant: true,
+        plan_param_is_boundary_sig: true,
+        plan_return_is_boundary_plan_result: true
+    };
+    let vocab_dup_plan: |bnd|::CallingVocabularyCandidate = |bnd|::CallingVocabularyCandidate {
+        same_source_file: true,
+        calling_is_boundary: false,
+        calling_has_refines: false,
+        policy_is_boundary: false,
+        policy_has_refines: false,
+        calling_param_count: 1u32,
+        valid_policy_binder: true,
+        calling_sig_count: 0u32,
+        policy_type_param_count: 0u32,
+        policy_plan_sig_count: 2u32,
+        plan_param_count: 1u32,
+        plan_type_param_count: 0u32,
+        plan_callback_param_count: 0u32,
+        plan_param_is_const: false,
+        plan_param_is_relevant: true,
+        plan_param_is_boundary_sig: true,
+        plan_return_is_boundary_plan_result: true
+    };
+
+    require_true(|bnd|::classify_process_exit_completion(exit_ok) == |bnd|::COMP_EXTERNAL_PROCESS_EXIT && |bnd|::classify_process_exit_completion(exit_mut) == |bnd|::COMP_NORMAL_RETURN
+        && prop_bodyless == |bnd|::COMP_EXTERNAL_PROCESS_EXIT && prop_with_body == |bnd|::COMP_NORMAL_RETURN && |bnd|::is_valid_calling_vocabulary_pair(vocab_ok)
+        && !|bnd|::is_valid_calling_vocabulary_pair(vocab_dup_plan));
+}
+
+machine test_numeric_conversions_policies_and_owner_walk()
+    satisfies BoundaryAndNumericDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let conv_i32_f64: bool = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
+    let conv_f32_f32: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
+    let conv_i32_i64: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);
+    let conv_with_dom: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, false, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
+
+    let wrap_only: [|bnd|::DomainConstraintRow; 2] = [
+        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_OTHER, policy: |bnd|::ARITH_SATURATING },
+        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_WRAPPING }
+    ];
+    let conflict: [|bnd|::DomainConstraintRow; 2] = [
+        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_WRAPPING },
+        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_TRAPPING }
+    ];
+    let pol_wrap: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_EXACT, @wrap_only[..]);
+    let pol_conf: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_EXACT, @conflict[..]);
+    let pol_legacy: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_SATURATING, @conflict[..]);
+
+    // Lifetime declaration owner walk: chain 30 -> 20 -> 10, ambiguous 40, cyclic 50 <-> 51.
+    let steps: [|bnd|::TemplateStep; 5] = [
+        |bnd|::TemplateStep { owner: 30u32, template: 20u32, ambiguous: false },
+        |bnd|::TemplateStep { owner: 20u32, template: 10u32, ambiguous: false },
+        |bnd|::TemplateStep { owner: 40u32, template: 10u32, ambiguous: true },
+        |bnd|::TemplateStep { owner: 50u32, template: 51u32, ambiguous: false },
+        |bnd|::TemplateStep { owner: 51u32, template: 50u32, ambiguous: false }
+    ];
+    mutable vis: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let own_chain: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 30u32, @mutable vis[..]);
+    let own_root: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 10u32, @mutable vis[..]);
+    let own_ambig: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 40u32, @mutable vis[..]);
+    let own_cyc: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 50u32, @mutable vis[..]);
+
+    require_true(conv_i32_f64 && conv_f32_f32 && conv_i32_i64 && conv_with_dom && pol_wrap == |bnd|::ARITH_WRAPPING && pol_conf == |bnd|::ARITH_EXACT
+        && pol_legacy == |bnd|::ARITH_SATURATING && own_chain == 10u32 && own_root == 10u32 && own_ambig == |bnd|::INVALID_SYMBOL && own_cyc == |bnd|::INVALID_SYMBOL);
+}

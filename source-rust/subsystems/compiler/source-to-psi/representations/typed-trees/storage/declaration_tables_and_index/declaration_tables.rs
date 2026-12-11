@@ -163,39 +163,53 @@ impl TypedTrees {
                 Some((symbol.arena_index(), symbol.generation()))
             })
             .collect::<Vec<_>>();
-        authors.sort_unstable();
-        authors.dedup();
-        let occurrences = crate::source_state::product_operand::selections_in_machines(
-            self,
-            self.machines().iter().filter(|machine| {
-                let author = self.symbols.authored_origin(machine.symbol);
-                authors
-                    .binary_search(&(author.arena_index(), author.generation()))
-                    .is_ok()
-            }),
-        );
-        let mut live = self
-            .product_operand_applications
-            .iter()
-            .filter_map(|(handle, selected)| {
-                let role = selected.role?;
-                let author = self.symbols.authored_origin(selected.owner);
-                occurrences
+        let mut live = if authors.is_empty() {
+            Vec::new()
+        } else {
+            if authors.len() > 1 {
+                authors.sort_unstable();
+                authors.dedup();
+            }
+            let occurrences = crate::source_state::product_operand::selections_in_machines(
+                self,
+                self.machines().iter().filter(|machine| {
+                    let author = self.symbols.authored_origin(machine.symbol);
+                    authors
+                        .binary_search(&(author.arena_index(), author.generation()))
+                        .is_ok()
+                }),
+            );
+            if occurrences.is_empty() {
+                Vec::new()
+            } else {
+                self.product_operand_applications
                     .iter()
-                    .any(|occurrence| {
-                        self.symbols.authored_origin(occurrence.machine) == author
-                            && occurrence.request.operands.iter().enumerate().any(
-                                |(ordinal, operand)| {
-                                    occurrence.request.operation.product_operand_role(ordinal)
-                                        == Some(role)
-                                        && self
-                                            .same_product_operand_source(operand, &selected.operand)
-                                },
-                            )
+                    .filter_map(|(handle, selected)| {
+                        let role = selected.role?;
+                        let author = self.symbols.authored_origin(selected.owner);
+                        occurrences
+                            .iter()
+                            .any(|occurrence| {
+                                self.symbols.authored_origin(occurrence.machine) == author
+                                    && occurrence.request.operands.iter().enumerate().any(
+                                        |(ordinal, operand)| {
+                                            occurrence
+                                                .request
+                                                .operation
+                                                .product_operand_role(ordinal)
+                                                == Some(role)
+                                                && self.same_product_operand_source(
+                                                    operand,
+                                                    &selected.operand,
+                                                )
+                                        },
+                                    )
+                            })
+                            .then_some(handle)
                     })
-                    .then_some(handle)
-            })
-            .collect::<Vec<_>>();
+                    .collect::<Vec<_>>()
+            }
+        };
         for handle in self
             .retained_product_application_handles
             .span_or_empty(self.roots.retained_product_applications)
@@ -312,23 +326,10 @@ impl TypedTrees {
         &mut self,
         removed: impl Fn(symbols::SymbolHandle) -> bool,
     ) {
-        let supply_key =
-            |handle: StaticMachineApplicationHandle| (handle.arena_index(), handle.generation());
-        let mut captured_supplies = Vec::new();
-        for (_, capture) in self.captured_machine_applications.iter() {
-            if capture
-                .declarations
-                .iter()
-                .any(|declaration| self.machine_by_symbol(declaration.instance).is_some())
-            {
-                captured_supplies.push((
-                    capture.supplying_application,
-                    &capture.conformance_application,
-                ));
-            }
-        }
-        if captured_supplies.len() > 1 {
-            captured_supplies.sort_unstable_by_key(|(supply, _)| supply_key(*supply));
+        if self.data_implementation_applications.is_empty()
+            && self.trait_implementation_applications.is_empty()
+        {
+            return;
         }
         let owner_removed = |mut owner: symbols::SymbolHandle| {
             while owner.is_valid() {
@@ -339,25 +340,51 @@ impl TypedTrees {
             }
             false
         };
-        let selected = self
-            .data_implementation_applications
-            .iter()
-            .filter(|(_, selected)| {
-                !owner_removed(selected.lexical_owner) || {
-                    let target = supply_key(selected.supplying_application);
-                    let start = captured_supplies
-                        .partition_point(|(supply, _)| supply_key(*supply) < target);
-                    captured_supplies[start..]
-                        .iter()
-                        .take_while(|(supply, _)| *supply == selected.supplying_application)
-                        .any(|(_, application)| **application == selected.application)
+        if !self.data_implementation_applications.is_empty() {
+            let supply_key = |handle: StaticMachineApplicationHandle| {
+                (handle.arena_index(), handle.generation())
+            };
+            let mut captured_supplies = Vec::new();
+            for (_, capture) in self.captured_machine_applications.iter() {
+                if capture
+                    .declarations
+                    .iter()
+                    .any(|declaration| self.machine_by_symbol(declaration.instance).is_some())
+                {
+                    captured_supplies.push((
+                        capture.supplying_application,
+                        &capture.conformance_application,
+                    ));
                 }
-            })
-            .map(|(_, selected)| selected.clone())
-            .collect::<Vec<_>>();
-        let mut applications = arena::Arena::new();
-        applications.insert_many(selected);
-        self.data_implementation_applications = applications.into();
+            }
+            if captured_supplies.len() > 1 {
+                captured_supplies.sort_unstable_by_key(|(supply, _)| supply_key(*supply));
+            }
+            let selected = self
+                .data_implementation_applications
+                .iter()
+                .filter(|(_, selected)| {
+                    !owner_removed(selected.lexical_owner) || {
+                        let target = supply_key(selected.supplying_application);
+                        let start = captured_supplies
+                            .partition_point(|(supply, _)| supply_key(*supply) < target);
+                        captured_supplies[start..]
+                            .iter()
+                            .take_while(|(supply, _)| *supply == selected.supplying_application)
+                            .any(|(_, application)| **application == selected.application)
+                    }
+                })
+                .map(|(_, selected)| selected.clone())
+                .collect::<Vec<_>>();
+            if selected.len() != self.data_implementation_applications.len() {
+                let mut applications = arena::Arena::new();
+                applications.insert_many(selected);
+                self.data_implementation_applications = applications.into();
+            }
+        }
+        if self.trait_implementation_applications.is_empty() {
+            return;
+        }
         let known_live = self
             .trait_implementation_applications
             .iter()
@@ -374,9 +401,11 @@ impl TypedTrees {
             })
             .map(|(_, selected)| selected.clone())
             .collect::<Vec<_>>();
-        let mut applications = arena::Arena::default();
-        applications.insert_many(known_live);
-        self.trait_implementation_applications = applications.into();
+        if known_live.len() != self.trait_implementation_applications.len() {
+            let mut applications = arena::Arena::default();
+            applications.insert_many(known_live);
+            self.trait_implementation_applications = applications.into();
+        }
         if self.trait_implementation_applications.is_empty() {
             return;
         }
@@ -391,17 +420,26 @@ impl TypedTrees {
                 let mut live = false;
                 for root in &roots {
                     root.visit(self, &mut |current| {
-                        live |= current.argument_owner == scope.argument_owner
-                            && current.same_application(self, &scope);
+                        if !live
+                            && current.argument_owner == scope.argument_owner
+                            && current.same_application(self, &scope)
+                        {
+                            live = true;
+                        }
                     });
+                    if live {
+                        break;
+                    }
                 }
                 live
             })
             .map(|(_, selected)| selected.clone())
             .collect::<Vec<_>>();
-        let mut applications = arena::Arena::default();
-        applications.insert_many(selected);
-        self.trait_implementation_applications = applications.into();
+        if selected.len() != self.trait_implementation_applications.len() {
+            let mut applications = arena::Arena::default();
+            applications.insert_many(selected);
+            self.trait_implementation_applications = applications.into();
+        }
     }
 
     pub fn specialization_binding(
@@ -484,6 +522,7 @@ impl TypedTrees {
         mut templates_for: impl FnMut(symbols::SymbolHandle) -> LifetimeTemplateCandidates,
         mut retained_contract: impl FnMut(symbols::SymbolHandle) -> bool,
     ) -> symbols::SymbolHandle {
+        let mut first_seen: Option<symbols::SymbolHandle> = None;
         let mut visited = Vec::new();
         if let Some(application) = self.closed_requirement_application(owner) {
             owner = application.template;
@@ -506,10 +545,14 @@ impl TypedTrees {
                     return symbols::SymbolHandle::invalid();
                 }
             };
-            if visited.contains(&owner) {
-                return symbols::SymbolHandle::invalid();
+            if let Some(first) = first_seen {
+                if first == owner || visited.contains(&owner) {
+                    return symbols::SymbolHandle::invalid();
+                }
+                visited.push(owner);
+            } else {
+                first_seen = Some(owner);
             }
-            visited.push(owner);
             owner = template;
         }
         owner
@@ -584,16 +627,20 @@ impl TypedTrees {
         &self,
         expression: crate::source_state::expression::ExpressionHandle,
     ) -> Result<Option<&crate::source_state::constant::ConstDeclaration>, &'static str> {
-        let mut declaration: Option<&crate::source_state::constant::ConstDeclaration> = None;
-        for occurrence in self
+        let occurrences = self
             .expression_table
-            .authored_selection_occurrences(expression)
-        {
+            .authored_selection_occurrences(expression);
+        if occurrences.len() == 0 {
+            return Ok(None);
+        }
+        let expected_span = self.expression_table.source_span(expression);
+        let mut declaration: Option<&crate::source_state::constant::ConstDeclaration> = None;
+        for occurrence in occurrences {
             let selection = self
                 .authored_declaration_selections()
                 .get(occurrence)
                 .ok_or("constant use has a missing declaration selection")?;
-            if selection.source_span() != self.expression_table.source_span(expression) {
+            if selection.source_span() != expected_span {
                 continue;
             }
             let target = selection.target();
