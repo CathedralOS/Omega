@@ -1,4 +1,5 @@
 {
   "role": "program",
+  "host_fixture": "linux_alsa_playback",
   "package_workflow": "staged"
 }

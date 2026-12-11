@@ -4,7 +4,9 @@ use std::process::{Command, ExitCode, Stdio};
 
 use package_compilation::{BuildSourceCaptureObligation, BuildSourceCaptureRequest};
 use semantic_vocabulary::ForeignLocatorCandidate;
-use terminal_runtime::{TerminalNativeServiceDelegation, TerminalRuntimeRequest};
+use terminal_runtime::{
+    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalRuntimeRequest,
+};
 
 fn main() -> ExitCode {
     terminal_runtime::run_native_provider_worker_if_requested();
@@ -24,6 +26,13 @@ fn run() -> Result<bool, String> {
     let project = PathBuf::from(argument("Build project")?);
     let directory = PathBuf::from(argument("observation directory")?);
     let libraries: Vec<_> = std::env::split_paths(&argument("fixture library names")?).collect();
+    let filesystem = match argument("fixture filesystem")?.to_str() {
+        Some("scratch-directory") => TerminalFilesystemDelegation::HostDirectory(
+            std::env::current_dir().map_err(|error| error.to_string())?,
+        ),
+        Some("unprovided") => TerminalFilesystemDelegation::Unprovided,
+        _ => return Err("invalid fixture filesystem".into()),
+    };
     let budget = argument("Psi work budget")?
         .to_str()
         .and_then(|arg| arg.parse::<std::num::NonZeroU64>().ok())
@@ -100,7 +109,7 @@ fn run() -> Result<bool, String> {
     let result = terminal_runtime::retained_image::execute(
         TerminalRuntimeRequest {
             entry: None,
-            filesystem: Default::default(),
+            filesystem,
             native_services: TerminalNativeServiceDelegation::MatchingHost,
             native_provider: Some(native_provider_sponsor::for_adapters(worker, adapters)),
             artifact,

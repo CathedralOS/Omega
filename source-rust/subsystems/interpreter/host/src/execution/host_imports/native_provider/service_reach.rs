@@ -4,15 +4,30 @@
 // parent-closure member belongs to the same declaring package.
 
 use crate::execution::TerminalNativeServiceDelegation;
-use semantic_vocabulary::ServiceId;
+use semantic_vocabulary::{PackageKeyIdentity, ServiceId};
 use terminal_psi::TerminalModule;
+use terminal_semantics::closed_conformances::declaration_package;
 
-const PACKAGE_OWNER: &str = "package:";
-
-fn package_owner(module: &TerminalModule, service: ServiceId) -> Option<&str> {
-    let identity = module.identities.text(module.service(service)?.identity)?;
-    let (owner, _) = identity.split_once("::")?;
-    owner.starts_with(PACKAGE_OWNER).then_some(owner)
+fn package_owner(module: &TerminalModule, service: ServiceId) -> Option<PackageKeyIdentity> {
+    let application = module.service(service)?.identity;
+    // A service application may also retain a semantic-name alias. Only the
+    // canonical declaration carries the portable package coordinate.
+    let mut canonical = module
+        .interfaces
+        .service_schemas
+        .iter()
+        .filter(|schema| schema.application == application)
+        .filter_map(|schema| {
+            let owner = declaration_package(module, schema.declaration).ok()?;
+            Some((schema, owner))
+        });
+    let (Some((schema, owner)), None) = (canonical.next(), canonical.next()) else {
+        return None;
+    };
+    module
+        .service_schema(schema.declaration, application)
+        .ok()?;
+    owner
 }
 
 pub(super) fn identity_path(identity: &str) -> &str {
@@ -86,32 +101,78 @@ pub(super) fn admit_additional_services(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use terminal_psi::{ServiceDeclaration, TerminalIdentityTableBuilder};
+    use application_identity::type_identity::encoding::{CoordinateTag, atom, byte_atom, compound};
+    use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+    use service_surface::{ServiceReceiverApplication, ServiceSurface};
+    use terminal_psi::{ServiceDeclaration, TerminalIdentityTableBuilder, TerminalServiceSchema};
 
     fn service(id: u64) -> ServiceId {
         ServiceId::new(id).unwrap()
     }
 
-    const LOCAL: &str = "package:94865ea4";
-    const STD: &str = "package:322a3e06";
+    const LOCAL: [u8; 32] = [0x22; 32];
+    const FOREIGN: [u8; 32] = [0x33; 32];
 
     fn module() -> TerminalModule {
-        let mut identities = TerminalIdentityTableBuilder::default();
-        let rows = [
-            (1, format!("{LOCAL}::CharacterCase"), vec![]),
-            (2, format!("{LOCAL}::Lettering"), vec![]),
-            (3, format!("{STD}::Console"), vec![]),
-            (4, "toolchain::FilesystemContentRead".to_owned(), vec![]),
-            (5, format!("{LOCAL}::Shouting"), vec![service(3)]),
-            (6, format!("{LOCAL}::Capitals"), vec![service(2)]),
-        ]
-        .map(|(id, text, parents)| ServiceDeclaration {
-            id: service(id),
-            identity: identities.intern(&text),
-            parents,
-        });
         let mut module = TerminalModule::declarations();
-        module.interfaces.services = rows.to_vec();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        for (id, name, package, parents) in [
+            (1, "CharacterCase", Some(LOCAL), vec![]),
+            (2, "Lettering", Some(LOCAL), vec![]),
+            (3, "Console", Some(FOREIGN), vec![]),
+            (4, "FilesystemContentRead", None, vec![]),
+            (5, "Shouting", Some(LOCAL), vec![service(3)]),
+            (6, "Capitals", Some(LOCAL), vec![service(2)]),
+        ] {
+            let owner = match package {
+                Some(digest) => byte_atom(OwnerForm::Package, &digest),
+                None => byte_atom(OwnerForm::ToolchainSource, &[0x44; 32]),
+            };
+            let nominal = compound(NameForm::Nominal, [owner, atom(CoordinateTag::Path, name)]);
+            let application = compound(
+                CoordinateTag::TraitApplication,
+                [
+                    atom(CoordinateTag::Declaration, &nominal),
+                    compound(CoordinateTag::Arguments, []),
+                    compound(CoordinateTag::Lifetimes, []),
+                ],
+            );
+            let mut surface = ServiceSurface::default();
+            surface.trait_name = surface.identities.intern(name);
+            surface.trait_package_identity = package.and_then(PackageKeyIdentity::from_digest);
+            surface
+                .receiver_applications
+                .push(ServiceReceiverApplication {
+                    application: surface.identities.intern(&application),
+                    trait_name: surface.trait_name,
+                    trait_package_identity: surface.trait_package_identity,
+                    argument_identities: vec![],
+                    lifetime_argument_identities: vec![],
+                    requirement_identities: vec![],
+                });
+            let application = identities.intern(&application);
+            module.interfaces.services.push(ServiceDeclaration {
+                id: service(id),
+                identity: application,
+                parents,
+            });
+            module
+                .interfaces
+                .service_schemas
+                .push(TerminalServiceSchema {
+                    declaration: identities.intern(&nominal),
+                    application,
+                    surface: std::sync::Arc::new(surface),
+                });
+        }
+        let mut alias = module.interfaces.service_schemas[1].clone();
+        alias.declaration = identities.intern(
+            &application_identity::type_identity::package_declaration_identity(
+                PackageKeyIdentity::from_digest(LOCAL).unwrap(),
+                "Lettering",
+            ),
+        );
+        module.interfaces.service_schemas.push(alias);
         module.identities = identities.build();
         module
     }
@@ -166,7 +227,6 @@ mod tests {
             let refused = admit(Some(1), &[2, extra], MATCHING).unwrap_err();
             assert!(!refused.contains("Lettering"), "{refused}");
             assert!(refused.contains(shown), "{refused}");
-            assert!(!refused.contains("322a3e06"), "{refused}");
         }
     }
 
