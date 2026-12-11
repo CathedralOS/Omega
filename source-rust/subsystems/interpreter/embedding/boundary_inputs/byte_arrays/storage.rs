@@ -103,20 +103,18 @@ impl StructuralByteArrayStorage {
         &self,
         incoming: &Self,
     ) -> Result<Option<PreparedStructuralByteArrayReplacement>, TerminalInterpretError> {
-        if !self.has_residents() {
+        let Some((index, resident)) = self.packed().and_then(|cells| {
+            cells
+                .cells()
+                .iter()
+                .enumerate()
+                .find(|(_, cell)| matches!(cell, ScalarCell::Resident { .. }))
+        }) else {
             return Ok(None);
-        }
+        };
         if self.structural_type != incoming.structural_type || self.len() != incoming.len() {
             return Err(malformed());
         }
-        let (index, resident) = self
-            .packed()
-            .ok_or(malformed())?
-            .cells()
-            .iter()
-            .enumerate()
-            .find(|(_, cell)| matches!(cell, ScalarCell::Resident { .. }))
-            .ok_or(malformed())?;
         let resident = resident.clone();
         let mut retained = self.clone();
         let account = retained.account.clone();
@@ -158,11 +156,19 @@ impl StructuralByteArrayStorage {
     }
 
     pub(crate) fn copy_snapshot(&self) -> Result<ByteSequenceView, TerminalInterpretError> {
-        Ok(ByteSequenceView::new(ByteSequenceStorage::from_values(
-            self.len(),
-            (0..self.len()).map(|index| self.read(index)),
-            self.account.as_ref(),
-        )?))
+        match &self.backing {
+            StructuralByteArrayBacking::Local(bytes) => Ok(ByteSequenceView::new(
+                ByteSequenceStorage::copy(bytes.bytes(), self.account.as_ref())?,
+            )),
+            StructuralByteArrayBacking::Cells(cells) => {
+                Ok(ByteSequenceView::new(ByteSequenceStorage::from_values(
+                    cells.len(),
+                    (0..cells.len())
+                        .map(|index| scalar_byte(&cells.element(index)?.ok_or(malformed())?)),
+                    self.account.as_ref(),
+                )?))
+            }
+        }
     }
 
     pub(crate) fn relocated(&self, transfer: bool) -> Result<Self, TerminalInterpretError> {

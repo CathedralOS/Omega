@@ -3,6 +3,7 @@ use scalar_fields_and_borrowed_completion.omg as sfbc;
 use byte_views_and_structural_buffers.omg as bvsb;
 use reference_outputs_and_storage_buffers.omg as rosb;
 use case_membership_and_host_atoms.omg as cmha;
+use byte_arrays_and_storage.omg as bas;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -569,4 +570,89 @@ public machine test_case_membership_projections_and_host_atom_overlap()
         overlaps_existing_host_atom: false
     };
     require_true(|cmha|::validate_projected_host_atom_binding(overlapping_atom) == |cmha|::HOST_ATOM_ERR_HOME_OVERLAP);
+}
+
+public machine test_byte_arrays_admission_and_frame_window_bounds()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Byte-array shape length resolution.
+    let bounded_shape: |bas|::ByteArrayShapeSummary = |bas|::ByteArrayShapeSummary {
+        shape_kind: |bas|::BYTE_SHAPE_BOUNDED_VIEW,
+        declared_length: 64u64,
+        element_is_primitive_integer: false,
+        element_is_address: false,
+        element_is_unsigned: false,
+        element_bits: 0u16
+    };
+    let bounded_len: |bas|::ByteArrayLengthResult = |bas|::resolve_byte_array_length(bounded_shape);
+    require_true(bounded_len.status == |bas|::BYTE_ARRAY_OK && bounded_len.byte_length == 64u64);
+
+    let fixed_u8: |bas|::ByteArrayShapeSummary = |bas|::ByteArrayShapeSummary {
+        shape_kind: |bas|::BYTE_SHAPE_FIXED_ARRAY,
+        declared_length: 16u64,
+        element_is_primitive_integer: true,
+        element_is_address: false,
+        element_is_unsigned: true,
+        element_bits: 8u16
+    };
+    let fixed_len: |bas|::ByteArrayLengthResult = |bas|::resolve_byte_array_length(fixed_u8);
+    require_true(fixed_len.status == |bas|::BYTE_ARRAY_OK && fixed_len.byte_length == 16u64);
+
+    let fixed_i8: |bas|::ByteArrayShapeSummary = |bas|::ByteArrayShapeSummary {
+        shape_kind: |bas|::BYTE_SHAPE_FIXED_ARRAY,
+        declared_length: 16u64,
+        element_is_primitive_integer: true,
+        element_is_address: false,
+        element_is_unsigned: false,
+        element_bits: 8u16
+    };
+    require_true(|bas|::resolve_byte_array_length(fixed_i8).status == |bas|::BYTE_ARRAY_ERR_NOT_BYTE_ARRAY);
+
+    // 2. Byte-array binding admission & handback qualification checks.
+    let bind_ok: |bas|::ByteArrayBindSpec = |bas|::ByteArrayBindSpec {
+        path_only_field_or_fixed_index: true,
+        parameter_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |bas|::BYTE_MULTIPLICITY_UNRESTRICTED,
+        parameter_qualifications_empty: true,
+        parameter_projected_qualifications_empty: true,
+        place_is_claimed: false,
+        root_qualifications_empty: true,
+        root_type_matches_parameter: true,
+        declared_length: 8u64,
+        supplied_length: 8u64
+    };
+    require_true(|bas|::validate_byte_array_binding(bind_ok) == |bas|::BYTE_ARRAY_OK);
+
+    let bind_linear: |bas|::ByteArrayBindSpec = |bas|::ByteArrayBindSpec {
+        path_only_field_or_fixed_index: true,
+        parameter_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |bas|::BYTE_MULTIPLICITY_LINEAR,
+        parameter_qualifications_empty: true,
+        parameter_projected_qualifications_empty: true,
+        place_is_claimed: false,
+        root_qualifications_empty: true,
+        root_type_matches_parameter: true,
+        declared_length: 8u64,
+        supplied_length: 8u64
+    };
+    require_true(|bas|::validate_byte_array_binding(bind_linear) == |bas|::BYTE_ARRAY_ERR_INVALID_BINDING);
+
+    require_true(|bas|::validate_byte_view_handback(true, true, false, |bas|::BYTE_ACCESS_SHARED_BORROW) == |bas|::BYTE_ARRAY_OK);
+    require_true(|bas|::validate_byte_view_handback(true, true, false, |bas|::BYTE_ACCESS_MUTABLE_BORROW) == |bas|::BYTE_ARRAY_ERR_HANDBACK_MISMATCH);
+
+    // 3. Replacement classification & nested frame byte-array window projection.
+    require_true(|bas|::classify_byte_array_replacement(false, true, true) == |bas|::BYTE_ARRAY_REPLACEMENT_NOT_NEEDED);
+    require_true(|bas|::classify_byte_array_replacement(true, true, false) == |bas|::BYTE_ARRAY_ERR_REPLACEMENT_MISMATCH);
+    require_true(|bas|::classify_byte_array_replacement(true, true, true) == |bas|::BYTE_ARRAY_OK);
+
+    // Array [3][4][8] -> index [1][2] has offset 1*32 + 2*8 = 48, window [48, 56) within 96.
+    let steps: [|bas|::FrameWindowStep; 2] = [
+        |bas|::FrameWindowStep { element_index: 1u64, child_leaf_count: 32u64 },
+        |bas|::FrameWindowStep { element_index: 2u64, child_leaf_count: 8u64 }
+    ];
+    let window_ok: |bas|::FrameWindowResult = |bas|::compute_frame_byte_array_window(@steps[..], 8u64, 96u64);
+    require_true(window_ok.status == |bas|::BYTE_ARRAY_OK && window_ok.start_offset == 48u64 && window_ok.end_offset == 56u64);
+    require_true(|bas|::compute_frame_byte_array_window(@steps[..], 8u64, 55u64).status == |bas|::BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS);
 }
