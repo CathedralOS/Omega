@@ -270,8 +270,10 @@ pub(crate) use structural::primitive_place::{
     byte_carrier_geometry_matches, primitive_operation_projection_type, primitive_read_field,
     projection_storage_dependencies,
 };
+pub use structural::record_field::StructuralCarrier as RecordFieldCarrier;
+pub use structural::record_field::StructuralCarrier as StructuralWindowProjection;
 pub use structural::record_field::{
-    CasePayloadCarrier, RecordFieldCarrier, SequenceFieldObservation, case_payload_carrier,
+    CasePayloadCarrier, SequenceFieldObservation, StructuralCarrier, case_payload_carrier,
     observed_field_backing_access, observed_field_declaration, projected_field_declaration,
     record_field_carrier, resolved_structural_path, runtime_structural_field,
     sequence_field_allows_observation, static_field_projection,
@@ -293,8 +295,7 @@ pub use structural::structural_effect::{
     same_descriptor_coordinate, structural_effect_leaf_observation,
 };
 pub use structural::structural_window::{
-    StructuralWindowProjection, structural_window_origins, structural_window_projection,
-    structural_window_selects_child,
+    structural_window_origins, structural_window_projection, structural_window_selects_child,
 };
 pub(crate) use structural::zeroed_structural::zeroed_structural_types_and_fields_satisfy;
 pub use structural::zeroed_structural::{

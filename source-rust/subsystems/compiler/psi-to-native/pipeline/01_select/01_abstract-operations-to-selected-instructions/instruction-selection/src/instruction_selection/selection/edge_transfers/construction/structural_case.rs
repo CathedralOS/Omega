@@ -307,7 +307,7 @@ fn snapshot_wide(
     instructions: &mut Vec<selected_instructions::SelectedInstruction>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || super::super::invalid(function);
-    if field_offset % 16 != 0
+    if !field_offset.is_multiple_of(16)
         || field_offset
             .checked_add(16)
             .is_none_or(|end| end > byte_bound)
