@@ -603,19 +603,20 @@ impl fmt::Display for BigInt {
         if self.negative {
             formatter.write_str("-")?;
         }
-        const CHUNK: u64 = 10_000_000_000_000_000_000;
-        let mut chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
-        let mut magnitude = self.magnitude.clone();
-        while !magnitude.is_empty() {
-            let remainder = divide_by_limb_in_place(&mut magnitude, CHUNK);
-            chunks.push(remainder);
+        const DECIMAL_CHUNK_BASE: u64 = 10_000_000_000_000_000_000;
+        let mut decimal_chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
+        let mut remaining_magnitude = self.magnitude.clone();
+        while !remaining_magnitude.is_empty() {
+            let decimal_chunk =
+                divide_by_limb_in_place(&mut remaining_magnitude, DECIMAL_CHUNK_BASE);
+            decimal_chunks.push(decimal_chunk);
         }
-        let mut chunks = chunks.into_iter().rev();
-        if let Some(leading) = chunks.next() {
-            write!(formatter, "{leading}")?;
+        let mut decimal_chunks = decimal_chunks.into_iter().rev();
+        if let Some(leading_chunk) = decimal_chunks.next() {
+            write!(formatter, "{leading_chunk}")?;
         }
-        for chunk in chunks {
-            write!(formatter, "{chunk:019}")?;
+        for decimal_chunk in decimal_chunks {
+            write!(formatter, "{decimal_chunk:019}")?;
         }
         Ok(())
     }
@@ -1328,17 +1329,21 @@ impl Iterator for DecimalChunks<'_> {
         if self.digits.is_empty() {
             return None;
         }
-        let take = self.digits.len() % 19;
-        let take = if take == 0 { 19 } else { take };
-        let (chunk, rest) = self.digits.split_at(take);
-        self.digits = rest;
-        let mut value = 0u64;
-        for &byte in chunk.as_bytes() {
+        let chunk_digit_count = self.digits.len() % 19;
+        let chunk_digit_count = if chunk_digit_count == 0 {
+            19
+        } else {
+            chunk_digit_count
+        };
+        let (chunk_digits, remaining_digits) = self.digits.split_at(chunk_digit_count);
+        self.digits = remaining_digits;
+        let mut chunk_value = 0u64;
+        for &byte in chunk_digits.as_bytes() {
             if !byte.is_ascii_digit() {
                 return Some(None);
             }
-            value = value * 10 + u64::from(byte - b'0');
+            chunk_value = chunk_value * 10 + u64::from(byte - b'0');
         }
-        Some(Some((value, POW10_U64[take])))
+        Some(Some((chunk_value, POW10_U64[chunk_digit_count])))
     }
 }
