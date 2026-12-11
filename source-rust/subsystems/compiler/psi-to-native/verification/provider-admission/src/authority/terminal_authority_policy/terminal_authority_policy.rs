@@ -29,7 +29,7 @@ use std::sync::OnceLock;
 
 use crate::digest_encoder::DomainDigestEncoder;
 use classification::{
-    CLOSED_POLICY_ROW_COUNT, classify_compiler_intrinsic, classify_from_inventory,
+    CLOSED_POLICY_ROW_COUNT, classify_committed_intrinsic, classify_compiler_intrinsic,
     committed_policy_mechanisms,
 };
 use native_intrinsics::{CompilerAccessorScalarOperation, CompilerIntrinsicExecutionIdentity};
@@ -137,7 +137,7 @@ impl TerminalAuthorityPolicy {
                 if let Some(disposition) = classify_parameterized_intrinsic(intrinsic) {
                     Ok(disposition)
                 } else {
-                    classify_from_inventory(committed_policy_mechanisms(), intrinsic)
+                    classify_committed_intrinsic(intrinsic)
                 }
             }
             TerminalMechanismIdentity::NormalizedForeign(_)
@@ -176,7 +176,7 @@ pub enum TerminalAuthorityPolicyBuildError {
 }
 
 pub fn terminal_authority_policy_with_rows(
-    mut explicit_rows: Vec<TerminalAuthorityPolicyRow>,
+    explicit_rows: Vec<TerminalAuthorityPolicyRow>,
 ) -> Result<TerminalAuthorityPolicy, TerminalAuthorityPolicyBuildError> {
     for row in &explicit_rows {
         match row.mechanism {
@@ -253,11 +253,15 @@ pub fn terminal_authority_policy_with_rows(
             },
         }
     }
-    explicit_rows.sort_by_key(|row| terminal_mechanism_identity_bytes(row.mechanism));
-    if let Some(duplicate) = explicit_rows
+    let mut keyed: Vec<(Vec<u8>, TerminalAuthorityPolicyRow)> = explicit_rows
+        .into_iter()
+        .map(|row| (terminal_mechanism_identity_bytes(row.mechanism), row))
+        .collect();
+    keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    if let Some(duplicate) = keyed
         .windows(2)
-        .find(|rows| rows[0].mechanism == rows[1].mechanism)
-        .map(|rows| rows[0].mechanism)
+        .find(|rows| rows[0].1.mechanism == rows[1].1.mechanism)
+        .map(|rows| rows[0].1.mechanism)
     {
         return Err(TerminalAuthorityPolicyBuildError::DuplicateMechanism(
             duplicate,
@@ -265,8 +269,9 @@ pub fn terminal_authority_policy_with_rows(
     }
     let identity = TerminalAuthorityPolicyIdentity::from_parts(
         TERMINAL_AUTHORITY_POLICY_VERSION,
-        complete_policy_commitment(&explicit_rows),
+        complete_policy_commitment_with_keys(&keyed),
     );
+    let explicit_rows = keyed.into_iter().map(|(_, row)| row).collect();
     Ok(TerminalAuthorityPolicy::new(identity, explicit_rows))
 }
 
@@ -295,7 +300,7 @@ pub fn current_terminal_authority_policy() -> TerminalAuthorityPolicy {
         *IDENTITY.get_or_init(|| {
             TerminalAuthorityPolicyIdentity::from_parts(
                 TERMINAL_AUTHORITY_POLICY_VERSION,
-                complete_policy_commitment(&[]),
+                complete_policy_commitment_with_keys(&[]),
             )
         }),
         Vec::new(),
@@ -349,22 +354,53 @@ fn classify_parameterized_intrinsic(
     }
 }
 
-fn encode_parameterized_commitment(hasher: &mut DomainDigestEncoder) {
-    hasher.raw(&(ACCESS_CALLER_RAM_POLICY_V2.len() as u32).to_be_bytes());
-    hasher.raw(ACCESS_CALLER_RAM_POLICY_V2);
-    hasher.raw(&[32, 32, 4, 4, 0, 1, 2, 3]);
-    hasher.raw(&0_u32.to_be_bytes());
+fn append_parameterized_commitment(out: &mut Vec<u8>) {
+    out.extend_from_slice(&(ACCESS_CALLER_RAM_POLICY_V2.len() as u32).to_be_bytes());
+    out.extend_from_slice(ACCESS_CALLER_RAM_POLICY_V2);
+    out.extend_from_slice(&[32, 32, 4, 4, 0, 1, 2, 3]);
+    out.extend_from_slice(&0_u32.to_be_bytes());
     // Numeric families classify exact checked signatures; arbitrary widths do not
     // imply that a target can execute them or supply any object authority.
     for family in [INTEGER_COMPARISON_POLICY_V1, FLOAT_CONVERSION_POLICY_V1] {
-        hasher.raw(&(family.len() as u32).to_be_bytes());
-        hasher.raw(family);
-        hasher.raw(&(numerics::intrinsics::NumericType::ENCODED_SIZE as u32).to_be_bytes());
-        hasher.raw(&0_u32.to_be_bytes());
+        out.extend_from_slice(&(family.len() as u32).to_be_bytes());
+        out.extend_from_slice(family);
+        out.extend_from_slice(
+            &(numerics::intrinsics::NumericType::ENCODED_SIZE as u32).to_be_bytes(),
+        );
+        out.extend_from_slice(&0_u32.to_be_bytes());
     }
 }
 
-fn complete_policy_commitment(explicit_rows: &[TerminalAuthorityPolicyRow]) -> [u8; 32] {
+fn closed_policy_wire_bytes() -> &'static [u8] {
+    static WIRE_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    WIRE_BYTES.get_or_init(|| {
+        let mut out = Vec::new();
+        for &mechanism in committed_policy_mechanisms() {
+            let bytes = terminal_mechanism_identity_bytes(mechanism.into());
+            out.extend_from_slice(
+                &u32::try_from(bytes.len())
+                    .expect("terminal-mechanism identity length fits u32")
+                    .to_be_bytes(),
+            );
+            out.extend_from_slice(&bytes);
+            let disposition = classify_compiler_intrinsic(mechanism);
+            out.extend_from_slice(
+                &u32::try_from(disposition.classes().len())
+                    .expect("terminal-authority class count fits u32")
+                    .to_be_bytes(),
+            );
+            for class in disposition.classes() {
+                out.push(class.canonical_tag());
+            }
+        }
+        append_parameterized_commitment(&mut out);
+        out
+    })
+}
+
+fn complete_policy_commitment_with_keys(
+    explicit_rows: &[(Vec<u8>, TerminalAuthorityPolicyRow)],
+) -> [u8; 32] {
     let mut hasher = DomainDigestEncoder::new(POLICY_COMMITMENT_DOMAIN);
     hasher.raw(&TERMINAL_AUTHORITY_POLICY_VERSION.to_be_bytes());
     hasher.raw(
@@ -373,13 +409,9 @@ fn complete_policy_commitment(explicit_rows: &[TerminalAuthorityPolicyRow]) -> [
             + u32::try_from(explicit_rows.len()).expect("policy row count fits u32"))
         .to_be_bytes(),
     );
-    for &mechanism in committed_policy_mechanisms() {
-        encode_mechanism(&mut hasher, mechanism.into());
-        encode_disposition(&mut hasher, &classify_compiler_intrinsic(mechanism));
-    }
-    encode_parameterized_commitment(&mut hasher);
-    for row in explicit_rows {
-        encode_mechanism(&mut hasher, row.mechanism);
+    hasher.raw(closed_policy_wire_bytes());
+    for (bytes, row) in explicit_rows {
+        encode_mechanism_bytes(&mut hasher, bytes);
         encode_disposition(&mut hasher, &row.disposition);
     }
     hasher.finish()
@@ -399,14 +431,13 @@ fn encode_disposition(
     }
 }
 
-fn encode_mechanism(hasher: &mut DomainDigestEncoder, mechanism: TerminalMechanismIdentity) {
-    let bytes = terminal_mechanism_identity_bytes(mechanism);
+fn encode_mechanism_bytes(hasher: &mut DomainDigestEncoder, bytes: &[u8]) {
     hasher.raw(
         &u32::try_from(bytes.len())
             .expect("terminal-mechanism identity length fits u32")
             .to_be_bytes(),
     );
-    hasher.raw(&bytes);
+    hasher.raw(bytes);
 }
 
 #[test]
@@ -442,6 +473,14 @@ fn worker_operations_have_no_host_authority_of_their_own() {
             .classes(),
         &[TerminalAuthorityClass::ProcessTermination],
     );
+    for &mechanism in committed_policy_mechanisms() {
+        assert!(classification::is_committed_policy_mechanism(mechanism));
+    }
+    assert!(!classification::is_committed_policy_mechanism(
+        CompilerIntrinsicExecutionIdentity::BuiltinFunction(
+            language_core::BuiltinFunction::CodeLayout
+        )
+    ));
 }
 
 #[cfg(test)]

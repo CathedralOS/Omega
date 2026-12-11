@@ -1,0 +1,67 @@
+use policy_catalog.omg as pc;
+
+public trait PolicyCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_intrinsic_classification_and_policy_rows()
+    satisfies PolicyCatalogTests::run
+    crashes? Trap
+{
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_STATIC_INT_INSTALL) == |pc|::CLASS_MACHINE_CONTROL);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_STATIC_INT_HELPER) == |pc|::CLASS_NONE);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_EXIT) == |pc|::CLASS_PROCESS_TERMINATION);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_WRITE) == |pc|::CLASS_PROCESS_OUTPUT);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_READ) == |pc|::CLASS_PROCESS_INPUT);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_INT_MASK) == |pc|::CLASS_INTERRUPT_CONTROL);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_PRIVILEGE_EXIT) == (|pc|::CLASS_MACHINE_CONTROL | |pc|::CLASS_INTERRUPT_CONTROL));
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_ASM_PORT_IO) == |pc|::CLASS_PORT_IO);
+    assert_true(|pc|::classify_compiler_intrinsic_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH) == |pc|::CLASS_NONE);
+
+    // Explicit row validation rules.
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_COMPILER_INTRINSIC, true, false, false, true, 0u64) == |pc|::POLICY_ERR_INTRINSIC_RESERVED);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_NORMALIZED_FOREIGN, false, false, false, true, 0u64) == |pc|::POLICY_ERR_EMPTY_IMPL_CONTRACT);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_NORMALIZED_FOREIGN, true, true, false, true, 0u64) == |pc|::POLICY_ERR_EMPTY_FOREIGN_ARG_CONTRACT);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_NORMALIZED_FOREIGN, true, true, true, true, 0u64) == |pc|::POLICY_ROW_OK);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_SYSCALL, true, true, true, false, 0u64) == |pc|::POLICY_ERR_UNSUPPORTED_SYSCALL_TARGET);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_SYSCALL, true, true, false, true, 0u64) == |pc|::POLICY_ERR_EMPTY_SYSCALL_ARG_CONTRACT);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_SYSCALL, true, true, true, true, 0u64) == |pc|::POLICY_ROW_OK);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_CHECKED_PORT_WRITE, true, false, false, false, |pc|::CLASS_MACHINE_CONTROL) == |pc|::POLICY_ERR_PORT_WRITE_NEEDS_PORT_IO);
+    assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_CHECKED_PORT_WRITE, true, false, false, false, |pc|::CLASS_PORT_IO) == |pc|::POLICY_ROW_OK);
+}
+
+public machine test_host_cohorts_and_builtin_catalog()
+    satisfies PolicyCatalogTests::run
+    crashes? Trap
+{
+    let create_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_CREATE);
+    assert_true(create_f.known && create_f.facets == (|pc|::FACET_CONTENT_WRITE | |pc|::FACET_NAMESPACE_MUTATE | |pc|::FACET_META_MUTATE));
+
+    let open_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_OPEN);
+    assert_true(open_f.known && open_f.facets == |pc|::FACET_ALL);
+
+    let close_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_SYNC_OR_CLOSE);
+    assert_true(close_f.known && close_f.facets == 0u64);
+
+    let unknown_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_UNKNOWN);
+    assert_true(!unknown_f.known);
+
+    assert_true(!|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_TASK_OR_SEGMENT));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_HOSTED_EXIT));
+    assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH));
+}
