@@ -1,0 +1,8 @@
+use projection_and_statement_buckets_test.omg as psbt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_projection_and_statement_buckets" };
+    _ = builder.tests.group::<|psbt|::ProjectionAndStatementBucketsTests::run>();
+}

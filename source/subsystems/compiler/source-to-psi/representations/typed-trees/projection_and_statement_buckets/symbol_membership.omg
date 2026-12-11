@@ -1,0 +1,181 @@
+public data SymbolHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+    valid: bool;
+}
+
+public data SymbolNode [copy] {
+    parent_index: u32;
+    parent_generation: u32;
+    has_parent: bool;
+    generated_from_valid: bool;
+}
+
+public machine encode_generation(
+    generation: u32
+) -> u32 {
+    match generation < 4294967295u32 {
+        true -> generation + 1u32,
+        false -> 0u32
+    }
+}
+
+public machine membership_contains(
+    generations: @[u32],
+    handle: SymbolHandle
+) -> bool {
+    match handle.valid {
+        false -> false,
+        true -> {
+            let slot: u64 = handle.arena_index as u64;
+            match slot < generations.length {
+                false -> false,
+                true -> generations[slot] == encode_generation(handle.generation)
+            }
+        }
+    }
+}
+
+public machine membership_insert(
+    generations: @mutable [u32],
+    count: u64,
+    handle: SymbolHandle
+) -> u64
+    requires count <= generations.length
+    ensures result <= generations.length
+{
+    match handle.valid {
+        false -> count,
+        true -> {
+            let slot: u64 = handle.arena_index as u64;
+            match slot < generations.length {
+                false -> count,
+                true -> {
+                    let encoded: u32 = encode_generation(handle.generation);
+                    let existing: u32 = generations[slot];
+                    match existing == encoded {
+                        true -> count,
+                        false -> {
+                            generations[slot] = encoded;
+                            match existing == 0u32 {
+                                true ->
+                                    match count < generations.length {
+                                        true -> count + 1u64,
+                                        false -> count
+                                    },
+                                false -> count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_slots_loop(
+    generations: @mutable [u32],
+    index: u64
+)
+    requires index <= generations.length
+    terminates by generations.length - index
+{
+    match index < generations.length {
+        false -> {
+        },
+        true -> {
+            generations[index] = 0u32;
+            clear_slots_loop(generations, index + 1u64)
+        }
+    }
+}
+
+public machine membership_clear(
+    generations: @mutable [u32],
+    count: u64
+) -> u64 {
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            clear_slots_loop(generations, 0u64);
+            0u64
+        }
+    }
+}
+
+public machine owner_removed(
+    nodes: @[SymbolNode],
+    removed_generations: @[u32],
+    start: SymbolHandle,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match start.valid {
+        false -> false,
+        true ->
+            match remaining == 0u64 {
+                true -> false,
+                false ->
+                    match membership_contains(removed_generations, start) {
+                        true -> true,
+                        false -> {
+                            let slot: u64 = start.arena_index as u64;
+                            match slot < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let node: SymbolNode = nodes[slot];
+                                    let parent: SymbolHandle = SymbolHandle {
+                                        arena_index: node.parent_index,
+                                        generation: node.parent_generation,
+                                        valid: node.has_parent
+                                    };
+                                    owner_removed(nodes, removed_generations, parent, remaining - 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine is_derived_symbol(
+    nodes: @[SymbolNode],
+    instance_generations: @[u32],
+    start: SymbolHandle,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match start.valid {
+        false -> false,
+        true ->
+            match remaining == 0u64 {
+                true -> false,
+                false ->
+                    match membership_contains(instance_generations, start) {
+                        true -> true,
+                        false -> {
+                            let slot: u64 = start.arena_index as u64;
+                            match slot < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let node: SymbolNode = nodes[slot];
+                                    match node.generated_from_valid {
+                                        true -> true,
+                                        false -> {
+                                            let parent: SymbolHandle = SymbolHandle {
+                                                arena_index: node.parent_index,
+                                                generation: node.parent_generation,
+                                                valid: node.has_parent
+                                            };
+                                            is_derived_symbol(nodes, instance_generations, parent, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
