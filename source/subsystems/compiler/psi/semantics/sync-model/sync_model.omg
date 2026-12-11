@@ -1,0 +1,1190 @@
+// Universal synchronization witness-checking kernel, exact value predicates,
+// and masked-subgraph acyclicity check.
+// Mirrors source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/sync_model/.
+
+public const PRED_EQ: u64 = 0u64;
+public const PRED_NE: u64 = 1u64;
+public const PRED_MASK_EQ: u64 = 2u64;
+public const PRED_MASK_NE: u64 = 3u64;
+public const PRED_UNKNOWN: u64 = 4u64;
+
+public const EFF_STORE_CONST: u64 = 0u64;
+public const EFF_FETCH_OR_CONST: u64 = 1u64;
+public const EFF_FETCH_AND_CONST: u64 = 2u64;
+public const EFF_UNKNOWN: u64 = 3u64;
+
+public const CAUSE_OK: u64 = 0u64;
+public const CAUSE_DEADLOCK: u64 = 1u64;
+public const CAUSE_LOCK_ORDER_CYCLE: u64 = 2u64;
+public const CAUSE_UNPROVED: u64 = 3u64;
+public const CAUSE_CAPACITY_EXHAUSTED: u64 = 4u64;
+public const CAUSE_CIRCULAR_COMPLETION: u64 = 5u64;
+public const CAUSE_UNPROVED_CONTINUATION: u64 = 6u64;
+
+public const STEP_ENABLE_SIGNAL: u64 = 0u64;
+public const STEP_RELEASE_CAPACITY: u64 = 1u64;
+public const STEP_ACQUIRE_CAPACITY: u64 = 2u64;
+public const STEP_WAIT_SIGNAL: u64 = 3u64;
+public const STEP_WAIT_ALTERNATIVE: u64 = 4u64;
+public const STEP_OPAQUE_UNKNOWN: u64 = 5u64;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data ValuePredicateRow [copy] {
+    kind: u64;
+    mask: u64;
+    value: u64;
+}
+
+public data WriteEffectRow [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data MaskedCfgEdgeRow [copy] {
+    from_block: u64;
+    to_block: u64;
+    must_unmask: bool;
+    consumed_wake_edge: bool;
+}
+
+public data SyncFailure [copy] {
+    cause: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data LockOrderEdgeRow [copy] {
+    before_node: u64;
+    after_node: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data WaitObligationRow [copy] {
+    resource_id: u64;
+    exact_path: bool;
+    predicate: ValuePredicateRow;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data MustWriteRow [copy] {
+    resource_id: u64;
+    exact_path: bool;
+    effect: WriteEffectRow;
+}
+
+public data WaitParticipantRow [copy] {
+    wait_start: u64;
+    wait_len: u64;
+    write_start: u64;
+    write_len: u64;
+    may_diverge: bool;
+    may_crash: bool;
+    has_unknown_call: bool;
+}
+
+public data ProtocolStepRow [copy] {
+    kind: u64;
+    target_id: u64;
+    permits: u64;
+    alt_signal_start: u64;
+    alt_signal_len: u64;
+    has_timeout_pool: bool;
+    timeout_pool_id: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data ParticipantProtocolRow [copy] {
+    step_start: u64;
+    step_len: u64;
+}
+
+machine bit_not(
+    x: u64
+) -> u64 {
+    x ^ U64_MAX
+}
+
+machine saturating_add(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= U64_MAX - b {
+        true -> a + b,
+        false -> U64_MAX
+    }
+}
+
+public machine failure_ok(
+) -> SyncFailure {
+    SyncFailure { cause: CAUSE_OK, machine_id: 0u64, operation_id: 0u64 }
+}
+
+// --- ValuePredicate & WriteEffect (predicates.rs) ---
+
+public machine predicate_negate(
+    pred: ValuePredicateRow
+) -> ValuePredicateRow {
+    match pred.kind {
+        0u64 -> ValuePredicateRow { kind: PRED_NE, mask: 0u64, value: pred.value },
+        1u64 -> ValuePredicateRow { kind: PRED_EQ, mask: 0u64, value: pred.value },
+        2u64 -> ValuePredicateRow { kind: PRED_MASK_NE, mask: pred.mask, value: pred.value },
+        3u64 -> ValuePredicateRow { kind: PRED_MASK_EQ, mask: pred.mask, value: pred.value },
+        _ -> ValuePredicateRow { kind: PRED_UNKNOWN, mask: 0u64, value: 0u64 }
+    }
+}
+
+public machine write_effect_implies(
+    eff: WriteEffectRow,
+    pred: ValuePredicateRow
+) -> bool {
+    match eff.kind {
+        0u64 ->
+            match pred.kind {
+                0u64 -> eff.value == pred.value,
+                1u64 -> eff.value != pred.value,
+                2u64 -> (eff.value & pred.mask) == pred.value,
+                3u64 -> (eff.value & pred.mask) != pred.value,
+                _ -> false
+            },
+        1u64 ->
+            match pred.kind {
+                0u64 -> eff.value == U64_MAX && pred.value == U64_MAX,
+                1u64 -> (eff.value & bit_not(pred.value)) != 0u64,
+                2u64 -> (eff.value & pred.mask) == pred.mask && pred.value == pred.mask,
+                3u64 -> ((eff.value & pred.mask) & bit_not(pred.value)) != 0u64,
+                _ -> false
+            },
+        2u64 ->
+            match pred.kind {
+                0u64 -> eff.value == 0u64 && pred.value == 0u64,
+                1u64 -> (pred.value & bit_not(eff.value)) != 0u64,
+                2u64 -> (eff.value & pred.mask) == 0u64 && pred.value == 0u64,
+                3u64 -> ((pred.value & pred.mask) & bit_not(eff.value)) != 0u64,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+public machine write_effect_meet(
+    a: WriteEffectRow,
+    b: WriteEffectRow
+) -> WriteEffectRow {
+    match a.kind == b.kind {
+        false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 },
+        true ->
+            match a.kind {
+                0u64 ->
+                    match a.value == b.value {
+                        true -> a,
+                        false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
+                    },
+                1u64 -> {
+                    let both: u64 = a.value & b.value;
+                    match both != 0u64 {
+                        true -> WriteEffectRow { kind: EFF_FETCH_OR_CONST, value: both },
+                        false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
+                    }
+                },
+                2u64 ->
+                    match a.value == b.value {
+                        true -> a,
+                        false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
+                    },
+                _ -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
+            }
+    }
+}
+
+// --- Universal masked-subgraph acyclicity (masked_cycles.rs) ---
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine clear_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = false;
+            clear_bool_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine find_next_masked_edge(
+    edges: @[MaskedCfgEdgeRow],
+    reachable: @[bool],
+    block_count: u64,
+    from_node: u64,
+    edge_idx: u64
+) -> u64
+    requires edge_idx <= edges.length
+    terminates by edges.length - edge_idx
+{
+    match edge_idx < edges.length {
+        false -> edges.length,
+        true -> {
+            let e: MaskedCfgEdgeRow = edges[edge_idx];
+            let active: bool = e.from_block == from_node && e.from_block < block_count && e.to_block < block_count && e.from_block < reachable.length
+                && e.to_block < reachable.length && !e.must_unmask && !e.consumed_wake_edge && reachable[e.from_block] && reachable[e.to_block];
+            match active {
+                true -> edge_idx,
+                false -> find_next_masked_edge(edges, reachable, block_count, from_node, edge_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine masked_dfs_loop(
+    block_count: u64,
+    reachable: @[bool],
+    edges: @[MaskedCfgEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> bool
+    requires stack_node.length == stack_edge.length && stack_len <= stack_node.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let u: u64 = stack_node[top];
+                    let scan_from: u64 = stack_edge[top];
+                    match scan_from <= edges.length {
+                        false -> false,
+                        true -> {
+                            let next_e: u64 = find_next_masked_edge(edges, reachable, block_count, u, scan_from);
+                            match next_e < edges.length {
+                                false ->
+                                    match u < color.length {
+                                        false -> false,
+                                        true -> {
+                                            color[u] = 2u64;
+                                            masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, top, fuel - 1u64)
+                                        }
+                                    },
+                                true -> {
+                                    stack_edge[top] = next_e + 1u64;
+                                    let v: u64 = edges[next_e].to_block;
+                                    match v < color.length {
+                                        false -> false,
+                                        true -> {
+                                            let cv: u64 = color[v];
+                                            match cv == 1u64 {
+                                                true -> false,
+                                                false ->
+                                                    match cv == 0u64 {
+                                                        false ->
+                                                            masked_dfs_loop(
+                                                                block_count,
+                                                                reachable,
+                                                                edges,
+                                                                color,
+                                                                stack_node,
+                                                                stack_edge,
+                                                                stack_len,
+                                                                fuel - 1u64
+                                                            ),
+                                                        true ->
+                                                            match stack_len < stack_node.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    color[v] = 1u64;
+                                                                    stack_node[stack_len] = v;
+                                                                    stack_edge[stack_len] = 0u64;
+                                                                    masked_dfs_loop(
+                                                                        block_count,
+                                                                        reachable,
+                                                                        edges,
+                                                                        color,
+                                                                        stack_node,
+                                                                        stack_edge,
+                                                                        stack_len + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine masked_roots_loop(
+    block_count: u64,
+    reachable: @[bool],
+    edges: @[MaskedCfgEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    start: u64,
+    fuel: u64
+) -> bool
+    requires start <= block_count && stack_node.length == stack_edge.length
+    terminates by block_count - start
+{
+    match start < block_count {
+        false -> true,
+        true ->
+            match start < reachable.length && start < color.length && stack_node.length > 0u64 {
+                false -> false,
+                true ->
+                    match !reachable[start] || color[start] != 0u64 {
+                        true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64, fuel),
+                        false -> {
+                            color[start] = 1u64;
+                            stack_node[0u64] = start;
+                            stack_edge[0u64] = 0u64;
+                            match masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, 1u64, fuel) {
+                                false -> false,
+                                true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64, fuel)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine masked_subgraph_is_acyclic(
+    block_count: u64,
+    reachable: @[bool],
+    edges: @[MaskedCfgEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    fuel: u64
+) -> bool
+    requires stack_node.length == stack_edge.length
+{
+    match block_count == 0u64 || edges.length == 0u64 {
+        true -> true,
+        false -> {
+            clear_u64_loop(color, 0u64);
+            masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, 0u64, fuel)
+        }
+    }
+}
+
+// --- Lock-order acyclicity over conflict matrix (kernel.rs Check 1) ---
+
+machine nodes_conflict(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    a: u64,
+    b: u64
+) -> bool {
+    match a == b {
+        true -> true,
+        false ->
+            match a < node_count && b < node_count {
+                false -> false,
+                true ->
+                    match node_count <= 256u64 {
+                        false -> false,
+                        true -> {
+                            let idx: u64 = a * node_count + b;
+                            match idx < conflicts_flat.length {
+                                true -> conflicts_flat[idx],
+                                false -> false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine check_self_conflicts_loop(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    edges: @[LockOrderEdgeRow],
+    idx: u64
+) -> SyncFailure
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> failure_ok(),
+        true -> {
+            let e: LockOrderEdgeRow = edges[idx];
+            match nodes_conflict(node_count, conflicts_flat, e.before_node, e.after_node) {
+                true -> SyncFailure {
+                        cause: CAUSE_DEADLOCK,
+                        machine_id: e.machine_id,
+                        operation_id: e.operation_id
+                    },
+                false -> check_self_conflicts_loop(node_count, conflicts_flat, edges, idx + 1u64)
+            }
+        }
+    }
+}
+
+data LockTargetStep [copy] {
+    found: bool;
+    target_node: u64;
+    next_edge: u64;
+    next_alias: u64;
+    machine_id: u64;
+    operation_id: u64;
+}
+
+machine find_lock_target_loop(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    edges: @[LockOrderEdgeRow],
+    from_node: u64,
+    edge_idx: u64,
+    alias_w: u64,
+    fuel: u64
+) -> LockTargetStep
+    terminates by fuel
+{
+    match fuel == 0u64 || edge_idx >= edges.length {
+        true -> LockTargetStep {
+                found: false,
+                target_node: 0u64,
+                next_edge: edges.length,
+                next_alias: 0u64,
+                machine_id: 0u64,
+                operation_id: 0u64
+            },
+        false -> {
+            let e: LockOrderEdgeRow = edges[edge_idx];
+            match e.before_node != from_node || alias_w >= node_count {
+                true -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, edge_idx + 1u64, 0u64, fuel - 1u64),
+                false ->
+                    match nodes_conflict(node_count, conflicts_flat, e.after_node, alias_w) {
+                        true ->
+                            LockTargetStep {
+                                found: true,
+                                target_node: alias_w,
+                                next_edge: edge_idx,
+                                next_alias: alias_w + 1u64,
+                                machine_id: e.machine_id,
+                                operation_id: e.operation_id
+                            },
+                        false -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, edge_idx, alias_w + 1u64, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine lock_dfs_loop(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    edges: @[LockOrderEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    stack_alias: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> SyncFailure
+    requires stack_node.length == stack_edge.length && stack_node.length == stack_alias.length && stack_len <= stack_node.length
+    terminates by fuel
+{
+    match stack_len == 0u64 || fuel == 0u64 {
+        true -> failure_ok(),
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            let u: u64 = stack_node[top];
+            let step: LockTargetStep = find_lock_target_loop(node_count, conflicts_flat, edges, u, stack_edge[top], stack_alias[top], 512u64);
+            match step.found {
+                false ->
+                    match u < color.length {
+                        false -> failure_ok(),
+                        true -> {
+                            color[u] = 2u64;
+                            lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, top, fuel - 1u64)
+                        }
+                    },
+                true -> {
+                    stack_edge[top] = step.next_edge;
+                    stack_alias[top] = step.next_alias;
+                    let v: u64 = step.target_node;
+                    match v < color.length {
+                        false -> failure_ok(),
+                        true -> {
+                            let cv: u64 = color[v];
+                            match cv == 1u64 {
+                                true -> SyncFailure {
+                                        cause: CAUSE_LOCK_ORDER_CYCLE,
+                                        machine_id: step.machine_id,
+                                        operation_id: step.operation_id
+                                    },
+                                false ->
+                                    match cv == 0u64 && stack_len < stack_node.length {
+                                        true -> {
+                                            color[v] = 1u64;
+                                            stack_node[stack_len] = v;
+                                            stack_edge[stack_len] = 0u64;
+                                            stack_alias[stack_len] = 0u64;
+                                            lock_dfs_loop(
+                                                node_count,
+                                                conflicts_flat,
+                                                edges,
+                                                color,
+                                                stack_node,
+                                                stack_edge,
+                                                stack_alias,
+                                                stack_len + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, stack_len, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lock_roots_loop(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    edges: @[LockOrderEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    stack_alias: @mutable [u64],
+    start: u64,
+    fuel: u64
+) -> SyncFailure
+    requires start <= node_count && stack_node.length == stack_edge.length && stack_node.length == stack_alias.length
+    terminates by node_count - start
+{
+    match start < node_count {
+        false -> failure_ok(),
+        true ->
+            match start < color.length && stack_node.length > 0u64 {
+                false -> failure_ok(),
+                true ->
+                    match color[start] != 0u64 {
+                        true -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64, fuel),
+                        false -> {
+                            color[start] = 1u64;
+                            stack_node[0u64] = start;
+                            stack_edge[0u64] = 0u64;
+                            stack_alias[0u64] = 0u64;
+                            let res: SyncFailure = lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 1u64, fuel);
+                            match res.cause != CAUSE_OK {
+                                true -> res,
+                                false -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64, fuel)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine check_lock_order_acyclic(
+    node_count: u64,
+    conflicts_flat: @[bool],
+    edges: @[LockOrderEdgeRow],
+    color: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    stack_alias: @mutable [u64],
+    fuel: u64
+) -> SyncFailure
+    requires stack_node.length == stack_edge.length && stack_node.length == stack_alias.length
+{
+    let self_check: SyncFailure = check_self_conflicts_loop(node_count, conflicts_flat, edges, 0u64);
+    match self_check.cause != CAUSE_OK {
+        true -> self_check,
+        false ->
+            match edges.length < 2u64 {
+                true -> failure_ok(),
+                false -> {
+                    clear_u64_loop(color, 0u64);
+                    lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 0u64, fuel)
+                }
+            }
+    }
+}
+
+// --- Monotone fixed-point wait discharge (kernel.rs Check 2) ---
+
+machine write_discharges_wait(
+    w: MustWriteRow,
+    wait: WaitObligationRow
+) -> bool {
+    wait.exact_path && w.exact_path && wait.resource_id == w.resource_id && write_effect_implies(w.effect, wait.predicate)
+}
+
+machine any_write_discharges_range(
+    writes: @[MustWriteRow],
+    idx: u64,
+    end: u64,
+    wait: WaitObligationRow
+) -> bool
+    requires idx <= end && end <= writes.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> false,
+        true ->
+            match write_discharges_wait(writes[idx], wait) {
+                true -> true,
+                false -> any_write_discharges_range(writes, idx + 1u64, end, wait)
+            }
+    }
+}
+
+machine wait_is_discharged(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @[bool],
+    p_idx: u64,
+    wait: WaitObligationRow
+) -> bool
+    requires p_idx <= participants.length
+    terminates by participants.length - p_idx
+{
+    match p_idx == 0u64 && any_write_discharges_range(initial_writes, 0u64, initial_writes.length, wait) {
+        true -> true,
+        false ->
+            match p_idx < participants.length {
+                false -> false,
+                true ->
+                    match p_idx < unblocked.length && unblocked[p_idx] {
+                        false -> wait_is_discharged(initial_writes, participants, participant_writes, unblocked, p_idx + 1u64, wait),
+                        true -> {
+                            let part: WaitParticipantRow = participants[p_idx];
+                            let hit: bool = match part.write_start <= participant_writes.length && part.write_len <= participant_writes.length - part.write_start {
+                                true -> any_write_discharges_range(participant_writes, part.write_start, part.write_start + part.write_len, wait),
+                                false -> false
+                            };
+                            match hit {
+                                true -> true,
+                                false -> wait_is_discharged(initial_writes, participants, participant_writes, unblocked, p_idx + 1u64, wait)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine all_waits_discharged_loop(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @[bool],
+    w_idx: u64,
+    w_end: u64
+) -> bool
+    requires w_idx <= w_end && w_end <= waits.length
+    terminates by w_end - w_idx
+{
+    match w_idx < w_end {
+        false -> true,
+        true ->
+            match wait_is_discharged(initial_writes, participants, participant_writes, unblocked, 0u64, waits[w_idx]) {
+                false -> false,
+                true -> all_waits_discharged_loop(initial_writes, participants, waits, participant_writes, unblocked, w_idx + 1u64, w_end)
+            }
+    }
+}
+
+machine wait_discharge_pass_loop(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @mutable [bool],
+    idx: u64,
+    progressed: bool
+) -> bool
+    requires idx <= participants.length
+    terminates by participants.length - idx
+{
+    match idx < participants.length {
+        false -> progressed,
+        true ->
+            match idx < unblocked.length {
+                false -> progressed,
+                true -> {
+                    let p: WaitParticipantRow = participants[idx];
+                    match unblocked[idx] || p.may_diverge || p.may_crash || p.has_unknown_call {
+                        true -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, progressed),
+                        false -> {
+                            let ok: bool = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
+                                true ->
+                                    all_waits_discharged_loop(
+                                        initial_writes,
+                                        participants,
+                                        waits,
+                                        participant_writes,
+                                        @unblocked[..],
+                                        p.wait_start,
+                                        p.wait_start + p.wait_len
+                                    ),
+                                false -> false
+                            };
+                            match ok {
+                                true -> {
+                                    unblocked[idx] = true;
+                                    wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, true)
+                                },
+                                false -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, progressed)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine wait_discharge_fixpoint_loop(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @mutable [bool],
+    fuel: u64
+)
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> {
+        },
+        false ->
+            match wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, 0u64, false) {
+                false -> {
+                },
+                true -> wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, fuel - 1u64)
+            }
+    }
+}
+
+machine find_unsatisfied_wait_range(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @[bool],
+    w_idx: u64,
+    w_end: u64
+) -> SyncFailure
+    requires w_idx <= w_end && w_end <= waits.length
+    terminates by w_end - w_idx
+{
+    match w_idx < w_end {
+        false -> failure_ok(),
+        true -> {
+            let w: WaitObligationRow = waits[w_idx];
+            match wait_is_discharged(initial_writes, participants, participant_writes, unblocked, 0u64, w) {
+                false -> SyncFailure {
+                        cause: CAUSE_UNPROVED,
+                        machine_id: w.machine_id,
+                        operation_id: w.operation_id
+                    },
+                true -> find_unsatisfied_wait_range(initial_writes, participants, waits, participant_writes, unblocked, w_idx + 1u64, w_end)
+            }
+        }
+    }
+}
+
+machine verify_all_waits_loop(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @[bool],
+    p_idx: u64
+) -> SyncFailure
+    requires p_idx <= participants.length
+    terminates by participants.length - p_idx
+{
+    match p_idx < participants.length {
+        false -> failure_ok(),
+        true ->
+            match p_idx < unblocked.length && unblocked[p_idx] {
+                true -> verify_all_waits_loop(initial_writes, participants, waits, participant_writes, unblocked, p_idx + 1u64),
+                false -> {
+                    let p: WaitParticipantRow = participants[p_idx];
+                    let fail: SyncFailure = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
+                        true ->
+                            find_unsatisfied_wait_range(
+                                initial_writes,
+                                participants,
+                                waits,
+                                participant_writes,
+                                unblocked,
+                                p.wait_start,
+                                p.wait_start + p.wait_len
+                            ),
+                        false -> failure_ok()
+                    };
+                    match fail.cause != CAUSE_OK {
+                        true -> fail,
+                        false -> verify_all_waits_loop(initial_writes, participants, waits, participant_writes, unblocked, p_idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine check_wait_discharge(
+    initial_writes: @[MustWriteRow],
+    participants: @[WaitParticipantRow],
+    waits: @[WaitObligationRow],
+    participant_writes: @[MustWriteRow],
+    unblocked: @mutable [bool],
+    fuel: u64
+) -> SyncFailure {
+    clear_bool_loop(unblocked, 0u64);
+    wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, fuel);
+    verify_all_waits_loop(initial_writes, participants, waits, participant_writes, @unblocked[..], 0u64)
+}
+
+// --- Protocol composition (kernel.rs Check 4) ---
+
+machine init_signals_loop(
+    initial_signals: @[u64],
+    enabled: @mutable [bool],
+    idx: u64
+)
+    requires idx <= initial_signals.length
+    terminates by initial_signals.length - idx
+{
+    match idx < initial_signals.length {
+        false -> {
+        },
+        true -> {
+            let sig: u64 = initial_signals[idx];
+            match sig < enabled.length {
+                true -> {
+                    enabled[sig] = true;
+                    init_signals_loop(initial_signals, enabled, idx + 1u64)
+                },
+                false -> init_signals_loop(initial_signals, enabled, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx < src.length && idx < dst.length {
+        false -> {
+        },
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_loop(src, dst, idx + 1u64)
+        }
+    }
+}
+
+machine any_alt_signal_enabled(
+    alt_signals: @[u64],
+    enabled: @[bool],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= alt_signals.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> false,
+        true -> {
+            let s: u64 = alt_signals[idx];
+            match s < enabled.length && enabled[s] {
+                true -> true,
+                false -> any_alt_signal_enabled(alt_signals, enabled, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+data AdvanceResult [copy] {
+    next_pc: u64;
+    progressed: bool;
+}
+
+machine advance_participant_loop(
+    steps: @[ProtocolStepRow],
+    alt_signals: @[u64],
+    step_start: u64,
+    step_len: u64,
+    cur_pc: u64,
+    enabled: @mutable [bool],
+    available: @mutable [u64],
+    progressed: bool,
+    fuel: u64
+) -> AdvanceResult
+    terminates by fuel
+{
+    match fuel == 0u64 || cur_pc >= step_len {
+        true -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+        false ->
+            match step_start <= steps.length && cur_pc < steps.length - step_start {
+                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+                true -> {
+                    let st: ProtocolStepRow = steps[step_start + cur_pc];
+                    match st.kind {
+                        0u64 -> {
+                            match st.target_id < enabled.length {
+                                true -> {
+                                    enabled[st.target_id] = true;
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                },
+                                false ->
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                            }
+                        },
+                        1u64 -> {
+                            match st.target_id < available.length {
+                                true -> {
+                                    let cur_av: u64 = available[st.target_id];
+                                    available[st.target_id] = saturating_add(cur_av, st.permits);
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                },
+                                false ->
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                            }
+                        },
+                        2u64 ->
+                            match st.target_id < available.length {
+                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+                                true -> {
+                                    let cur_av: u64 = available[st.target_id];
+                                    match cur_av >= st.permits {
+                                        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+                                        true -> {
+                                            available[st.target_id] = cur_av - st.permits;
+                                            advance_participant_loop(
+                                                steps,
+                                                alt_signals,
+                                                step_start,
+                                                step_len,
+                                                cur_pc + 1u64,
+                                                enabled,
+                                                available,
+                                                true,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        3u64 ->
+                            match st.target_id < enabled.length && enabled[st.target_id] {
+                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64),
+                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
+                            },
+                        4u64 -> {
+                            let sig_ready: bool = match st.alt_signal_start <= alt_signals.length && st.alt_signal_len <= alt_signals.length - st.alt_signal_start {
+                                true -> any_alt_signal_enabled(alt_signals, @enabled[..], st.alt_signal_start, st.alt_signal_start + st.alt_signal_len),
+                                false -> false
+                            };
+                            let timeout_ready: bool = st.has_timeout_pool && st.timeout_pool_id < available.length && available[st.timeout_pool_id] > 0u64;
+                            match sig_ready || timeout_ready {
+                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64),
+                                false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
+                            }
+                        },
+                        _ -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
+                    }
+                }
+            }
+    }
+}
+
+machine protocol_pass_loop(
+    participants: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    alt_signals: @[u64],
+    pc: @mutable [u64],
+    enabled: @mutable [bool],
+    available: @mutable [u64],
+    p_idx: u64,
+    progressed: bool
+) -> bool
+    requires p_idx <= participants.length
+    terminates by participants.length - p_idx
+{
+    match p_idx < participants.length && p_idx < pc.length {
+        false -> progressed,
+        true -> {
+            let part: ParticipantProtocolRow = participants[p_idx];
+            let res: AdvanceResult = advance_participant_loop(steps, alt_signals, part.step_start, part.step_len, pc[p_idx], enabled, available, false, 64u64);
+            pc[p_idx] = res.next_pc;
+            protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed || res.progressed)
+        }
+    }
+}
+
+machine protocol_fixpoint_loop(
+    participants: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    alt_signals: @[u64],
+    pc: @mutable [u64],
+    enabled: @mutable [bool],
+    available: @mutable [u64],
+    fuel: u64
+)
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> {
+        },
+        false ->
+            match protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, 0u64, false) {
+                false -> {
+                },
+                true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, fuel - 1u64)
+            }
+    }
+}
+
+data StuckBuckets [copy] {
+    cap: SyncFailure;
+    circ: SyncFailure;
+    unk: SyncFailure;
+}
+
+machine classify_stuck_step(
+    steps: @[ProtocolStepRow],
+    step_start: u64,
+    cur_pc: u64,
+    acc: StuckBuckets
+) -> StuckBuckets {
+    match step_start <= steps.length && cur_pc < steps.length - step_start {
+        false -> acc,
+        true -> {
+            let st: ProtocolStepRow = steps[step_start + cur_pc];
+            let is_cap: bool = st.kind == STEP_ACQUIRE_CAPACITY || (st.kind == STEP_WAIT_ALTERNATIVE && st.has_timeout_pool);
+            let is_circ: bool = st.kind == STEP_WAIT_SIGNAL || (st.kind == STEP_WAIT_ALTERNATIVE && !st.has_timeout_pool);
+            let is_unk: bool = st.kind == STEP_OPAQUE_UNKNOWN;
+            let next_cap: SyncFailure = match is_cap && acc.cap.cause == CAUSE_OK {
+                true -> SyncFailure {
+                        cause: CAUSE_CAPACITY_EXHAUSTED,
+                        machine_id: st.machine_id,
+                        operation_id: st.operation_id
+                    },
+                false -> acc.cap
+            };
+            let next_circ: SyncFailure = match is_circ && acc.circ.cause == CAUSE_OK {
+                true -> SyncFailure {
+                        cause: CAUSE_CIRCULAR_COMPLETION,
+                        machine_id: st.machine_id,
+                        operation_id: st.operation_id
+                    },
+                false -> acc.circ
+            };
+            let next_unk: SyncFailure = match is_unk && acc.unk.cause == CAUSE_OK {
+                true -> SyncFailure {
+                        cause: CAUSE_UNPROVED_CONTINUATION,
+                        machine_id: st.machine_id,
+                        operation_id: st.operation_id
+                    },
+                false -> acc.unk
+            };
+            StuckBuckets { cap: next_cap, circ: next_circ, unk: next_unk }
+        }
+    }
+}
+
+machine classify_stuck_loop(
+    participants: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    pc: @[u64],
+    p_idx: u64,
+    acc: StuckBuckets
+) -> StuckBuckets
+    requires p_idx <= participants.length
+    terminates by participants.length - p_idx
+{
+    match p_idx < participants.length && p_idx < pc.length {
+        false -> acc,
+        true -> {
+            let part: ParticipantProtocolRow = participants[p_idx];
+            let cur_pc: u64 = pc[p_idx];
+            let next_acc: StuckBuckets = match cur_pc < part.step_len {
+                false -> acc,
+                true -> classify_stuck_step(steps, part.step_start, cur_pc, acc)
+            };
+            classify_stuck_loop(participants, steps, pc, p_idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine check_protocol_composition(
+    initial_signals: @[u64],
+    pool_caps: @[u64],
+    participants: @[ParticipantProtocolRow],
+    steps: @[ProtocolStepRow],
+    alt_signals: @[u64],
+    pc: @mutable [u64],
+    enabled: @mutable [bool],
+    available: @mutable [u64],
+    fuel: u64
+) -> SyncFailure {
+    clear_u64_loop(pc, 0u64);
+    clear_bool_loop(enabled, 0u64);
+    clear_u64_loop(available, 0u64);
+    init_signals_loop(initial_signals, enabled, 0u64);
+    copy_u64_loop(pool_caps, available, 0u64);
+    protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, fuel);
+    let stuck: StuckBuckets = classify_stuck_loop(participants, steps, @pc[..], 0u64, StuckBuckets { cap: failure_ok(), circ: failure_ok(), unk: failure_ok() });
+    match stuck.cap.cause != CAUSE_OK {
+        true -> stuck.cap,
+        false ->
+            match stuck.circ.cause != CAUSE_OK {
+                true -> stuck.circ,
+                false -> stuck.unk
+            }
+    }
+}
