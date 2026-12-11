@@ -1,0 +1,3 @@
+const WrongWidth: f32 = 1.0f64;
+
+machine main() { let observed: f32 = WrongWidth; }

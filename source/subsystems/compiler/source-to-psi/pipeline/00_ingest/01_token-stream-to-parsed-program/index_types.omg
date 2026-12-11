@@ -1440,7 +1440,8 @@ public machine scan_const(
         let v_l: u64 = ts.tokens[val_i].len;
         let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, v_s, v_l);
         let suf_ok: bool = |icor|::const_suffix_ok(src, t_s, t_l, parsed.suf_kind);
-        transition |icor|::tok_kind(ts, val_i) == |lex|::TOK_INT && |icor|::tok_kind(ts, val_i + 1) == |lex|::TOK_SEMI {
+        let floating: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32") || |icor|::span_eq_lit(src, t_s, t_l, "f64");
+        transition !floating && |icor|::tok_kind(ts, val_i) == |lex|::TOK_INT && |icor|::tok_kind(ts, val_i + 1) == |lex|::TOK_SEMI {
             true ->
                 match parsed.ok && suf_ok {
                     true -> push_c(val_i + 2, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.val, prog),
@@ -1486,6 +1487,153 @@ public machine scan_const(
         }
     }
     machine finish_cexpr(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        start_i: u64,
+        semi_i: u64,
+        flags: u8,
+        n_s: u64,
+        n_l: u64,
+        t_s: u64,
+        t_l: u64,
+        prog: @mutable |pops|::ProgramArena
+    ) -> u64
+        requires semi_i > start_i, semi_i < |lex|::TOK_LAST
+        terminates?
+    {
+        let f32_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32");
+        let f64_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f64");
+        transition f32_type || f64_type {
+            true -> float_tokens(src, ts, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, prog),
+            _ -> finish_expression(src, ts, start_i, semi_i, flags, n_s, n_l, t_s, t_l, prog)
+        }
+    }
+
+    machine float_tokens(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first: u64,
+        end: u64,
+        semi_i: u64,
+        flags: u8,
+        n_s: u64,
+        n_l: u64,
+        t_s: u64,
+        t_l: u64,
+        f64_type: bool,
+        prog: @mutable |pops|::ProgramArena
+    ) -> u64
+        requires first < end, end <= semi_i, semi_i < |lex|::TOK_LAST
+        terminates?
+    {
+        let diagnostic: u8 = match f64_type {
+            true -> |ptab|::CHK_CONST_F64_INITIALIZER,
+            _ -> |ptab|::CHK_CONST_F32_INITIALIZER
+        };
+        let last: u64 = end - 1;
+        let next: u64 = first + 1;
+        let k: u16 = |icor|::tok_kind(ts, last);
+        let signed: bool = last > first && last - first == 1 && |icor|::tok_kind(ts, first) == |lex|::TOK_MINUS;
+        transition {
+            next < last && last <= semi_i && |icor|::tok_kind(ts, first) == |lex|::TOK_LPAREN && k == |lex|::TOK_RPAREN ->
+                float_tokens(src, ts, next, last, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, prog),
+            (last == first || signed) && (k == |lex|::TOK_FLOAT || k == |lex|::TOK_INT) -> {
+                let number: |lex|::Token = ts.tokens[last];
+                let parsed: |lex|::ParsedFloat = parse_number(src, number, k, f64_type);
+                // An anonymous integer zero has no sign before landing. A decimal float does.
+                let sign: u64 = match {
+                    !signed || (k == |lex|::TOK_INT && parsed.bits == 0) -> 0,
+                    f64_type -> 0x8000000000000000u64,
+                    _ -> 0x80000000u64
+                };
+                match parsed.ok && ((parsed.is_f64 != 0) == f64_type) {
+                    true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.bits ^ sign, prog),
+                    _ -> |icor|::fail_zero_kind(prog, diagnostic, number.start)
+                }
+            },
+            first == last && k == |lex|::TOK_IDENT -> {
+                let name: |lex|::Token = ts.tokens[first];
+                let id: u64 = previous_scalar(src, prog, name, prog.decl_count);
+                match id > 0 && id < |arena|::MAX_DECLS {
+                    true -> {
+                        let prior: |ptab|::Decl = prog.decls[id];
+                        match prior.alias_type_len == 0 && |icor|::spans_eq(src, prior.ret_type_start, prior.ret_type_len, t_s, t_l) {
+                            true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, prior.const_val, prog),
+                            _ -> |icor|::fail_zero_kind(prog, diagnostic, name.start)
+                        }
+                    },
+                    _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, name.start)
+                }
+            },
+            _ -> |icor|::fail_zero_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, |icor|::tok_start(ts, first))
+        }
+        machine previous_scalar(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            name: |lex|::Token,
+            at: u64
+        ) -> u64
+            terminates?
+        {
+            transition at > 0 && at < |arena|::MAX_DECLS {
+                true -> {
+                    let d: |ptab|::Decl = prog.decls[at];
+                    match d.kind == |arena|::DECL_CONST && (d.file_id == 0 || d.file_id == prog.file_count) && |icor|::spans_eq(
+                            src,
+                            d.name_start,
+                            d.name_len,
+                            name.start,
+                            name.len
+                        ) {
+                        true -> at,
+                        _ -> previous_scalar(src, prog, name, at - 1)
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+    machine parse_number(
+        src: @[u8],
+        token: |lex|::Token,
+        k: u16,
+        f64_type: bool
+    ) -> |lex|::ParsedFloat
+        terminates?
+    {
+        let decimal: |lex|::ParsedFloat = |lex|::parse_float_span(src, token.start, token.len, f64_type);
+        transition !decimal.ok && k == |lex|::TOK_INT {
+            true -> {
+                let integer: |lex|::ParsedInt = |lex|::parse_int_span(src, token.start, token.len);
+                match integer.ok && integer.suf_kind == |lex|::INT_SUF_NONE {
+                    true -> {
+                        // Binary, octal and hex tokens use the same rounded landing as decimal.
+                        mutable digits: [u8; 20];
+                        write_magnitude(integer.val, @mutable digits, 20, f64_type)
+                    },
+                    _ -> decimal
+                }
+            },
+            _ -> decimal
+        }
+        machine write_magnitude(
+            value: u64,
+            digits: @mutable [u8; 20],
+            end: u64,
+            f64_type: bool
+        ) -> |lex|::ParsedFloat
+            requires end > 0, end <= 20
+            terminates?
+        {
+            let at: u64 = end - 1;
+            digits[at] = 48u8 + (value % 10) as u8;
+            transition value >= 10 && at > 0 {
+                true -> write_magnitude(value / 10, digits, at, f64_type),
+                _ -> |lex|::parse_float_span(@digits[..], at, 20 - at, f64_type)
+            }
+        }
+    }
+    machine finish_expression(
         src: @[u8],
         ts: @|lex|::TokenStream,
         start_i: u64,

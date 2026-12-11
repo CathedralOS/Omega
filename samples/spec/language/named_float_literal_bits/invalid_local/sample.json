@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "initializer is incompatible with floating-point type `f32`"
+  ]
+}

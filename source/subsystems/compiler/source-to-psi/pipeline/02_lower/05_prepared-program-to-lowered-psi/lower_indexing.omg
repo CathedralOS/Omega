@@ -2974,19 +2974,7 @@ machine lower_contract_plain_leaf(
         requires cid < |arena|::MAX_DECLS
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[cid];
-        let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-            true -> (d.byte_size as u16),
-            _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
-        };
-        let vid: u64 = match cty != |psi|::TY_NONE && (exp_ty == |psi|::TY_NONE || cty == exp_ty) {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, cty, 0, 0, d.const_val, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: cty, next_tok: next_i },
-            _ -> |lcor|::err_expr_d(ir, 112, pos)
-        }
+        |lcor|::emit_declared_constant(src, prog.decls[cid], exp_ty, next_i, pos, 112, ir)
     }
 }
 

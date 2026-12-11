@@ -3270,37 +3270,7 @@ public machine lower_qualified_atom(
         requires cid < |arena|::MAX_DECLS
         terminates?
     {
-        let d: |ptab|::Decl = prog.decls[cid];
-        let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-            true -> (d.byte_size as u16),
-            _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
-        };
-        let cur_ic: u64 = ir.inst_count;
-        transition cty != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
-            true -> write_qc(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
-            _ -> |lcor|::err_expr_d(ir, 165, pos)
-        }
-    }
-
-    machine write_qc(
-        next_i: u64,
-        pos: u64,
-        next_inst_id: u64,
-        cv: u64,
-        ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
-        let iid: u64 = match vid > 0 {
-            true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
-            _ -> 0
-        };
-        transition iid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
-            _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
-        }
+        |lcor|::emit_declared_constant(src, prog.decls[cid], expected_ty, next_i, pos, 165, ir)
     }
 }
 
