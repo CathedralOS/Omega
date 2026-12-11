@@ -1,0 +1,132 @@
+use declaration_index.omg as index;
+
+public trait DeclarationIndexTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_roster_and_unique_field_resolution()
+    satisfies DeclarationIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let roster: |index|::HandleSpan = |index|::HandleSpan { start: 10u64, count: 4u64, generation: 2u64 };
+    require_true(|index|::roster_offset(roster, 3u64, |index|::Handle { index: 12u64, generation: 2u64 }) == 2u64);
+    require_true(|index|::roster_offset(roster, 3u64, |index|::Handle { index: 13u64, generation: 2u64 }) == |index|::NO_OFFSET);
+    require_true(|index|::roster_offset(roster, 4u64, |index|::Handle { index: 12u64, generation: 1u64 }) == |index|::NO_OFFSET);
+
+    // Duplicate handle at the exact same coordinate still resolves uniquely.
+    let dup_positions: [|index|::FieldPosition; 2] = [
+        |index|::FieldPosition {
+            data_offset: 3u64,
+            member_offset: 1u64,
+            payload_offset: |index|::DIRECT_FIELD_PAYLOAD
+        },
+        |index|::FieldPosition {
+            data_offset: 3u64,
+            member_offset: 1u64,
+            payload_offset: |index|::DIRECT_FIELD_PAYLOAD
+        }
+    ];
+    let dup_records: [|index|::FieldRecord; 2] = [
+        |index|::FieldRecord { symbol: 7u64, identity: 100u64, relevance: 1u64 },
+        |index|::FieldRecord { symbol: 7u64, identity: 100u64, relevance: 1u64 }
+    ];
+    let r_dup: |index|::UniqueFieldResolution = |index|::unique_declared_field_from_positions(@dup_positions[..], @dup_records[..], false);
+    require_true(r_dup.found && r_dup.canonical_index == 0u64);
+
+    // Distinct coordinates fail for ordinary fields, succeed for compatible trait state requirements,
+    // and select the lexicographically minimum coordinate as canonical.
+    let multi_positions: [|index|::FieldPosition; 2] = [
+        |index|::FieldPosition {
+            data_offset: 5u64,
+            member_offset: 2u64,
+            payload_offset: |index|::DIRECT_FIELD_PAYLOAD
+        },
+        |index|::FieldPosition {
+            data_offset: 2u64,
+            member_offset: 0u64,
+            payload_offset: |index|::DIRECT_FIELD_PAYLOAD
+        }
+    ];
+    let compat_records: [|index|::FieldRecord; 2] = [
+        |index|::FieldRecord { symbol: 9u64, identity: 42u64, relevance: 1u64 },
+        |index|::FieldRecord { symbol: 9u64, identity: 42u64, relevance: 1u64 }
+    ];
+    let r_ord: |index|::UniqueFieldResolution = |index|::unique_declared_field_from_positions(@multi_positions[..], @compat_records[..], false);
+    require_true(!r_ord.found);
+
+    let r_req: |index|::UniqueFieldResolution = |index|::unique_declared_field_from_positions(@multi_positions[..], @compat_records[..], true);
+    require_true(r_req.found && r_req.canonical_index == 1u64);
+
+    let mismatch_records: [|index|::FieldRecord; 2] = [
+        |index|::FieldRecord { symbol: 9u64, identity: 42u64, relevance: 1u64 },
+        |index|::FieldRecord { symbol: 9u64, identity: 42u64, relevance: 2u64 }
+    ];
+    let r_bad: |index|::UniqueFieldResolution = |index|::unique_declared_field_from_positions(@multi_positions[..], @mismatch_records[..], true);
+    require_true(!r_bad.found);
+}
+
+machine test_machine_and_enclosing_lookups()
+    satisfies DeclarationIndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let state_machines: [u64; 3] = [4u64, 1u64, 7u64];
+    require_true(|index|::machine_by_own_or_state_offset(0u64, @state_machines[..]) == 0u64);
+    require_true(|index|::machine_by_own_or_state_offset(3u64, @state_machines[..]) == 1u64);
+    require_true(|index|::machine_by_own_or_state_offset(|index|::NO_OFFSET, @state_machines[..]) == 1u64);
+
+    let m_offs: [u64; 3] = [2u64, 5u64, 2u64];
+    let s_offs: [u64; 3] = [0u64, 1u64, 0u64];
+    let e_ok: |index|::EntryMachineResolution = |index|::unique_machine_by_entry_state_offset(@m_offs[..], @s_offs[..]);
+    require_true(e_ok.found && e_ok.machine_offset == 2u64);
+
+    let s_dup: [u64; 3] = [0u64, 0u64, 0u64];
+    let e_ambig: |index|::EntryMachineResolution = |index|::unique_machine_by_entry_state_offset(@m_offs[..], @s_dup[..]);
+    require_true(!e_ambig.found);
+
+    // Nested machines: 4 -> 3 (machine) -> 2 (machine) -> 1 (non-machine).
+    let parent_of: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
+    let is_machine: [bool; 5] = [false, false, true, true, true];
+    mutable out_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let walk: |index|::EnclosingWalkResult = |index|::collect_enclosing_machines(4u64, @parent_of[..], @is_machine[..], @mutable out_buf[..]);
+    require_true(walk.count == 2u64 && !walk.truncated && out_buf[0u64] == 3u64 && out_buf[1u64] == 2u64);
+
+    // Cycle detection: 2 -> 1 -> 2.
+    let cyclic_parent: [u64; 3] = [0u64, 2u64, 1u64];
+    let cyclic_machine: [bool; 3] = [false, true, true];
+    mutable cycle_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let cycle_walk: |index|::EnclosingWalkResult = |index|::collect_enclosing_machines(2u64, @cyclic_parent[..], @cyclic_machine[..], @mutable cycle_buf[..]);
+    require_true(cycle_walk.count == 1u64 && !cycle_walk.truncated && cycle_buf[0u64] == 1u64);
+
+    // Best const evaluation offset and best trait signature pair.
+    let const_roster: |index|::HandleSpan = |index|::HandleSpan { start: 5u64, count: 5u64, generation: 1u64 };
+    let candidates: [|index|::Handle; 3] = [
+        |index|::Handle { index: 8u64, generation: 1u64 },
+        |index|::Handle { index: 6u64, generation: 1u64 },
+        |index|::Handle { index: 5u64, generation: 2u64 }
+    ];
+    require_true(|index|::best_const_evaluation_offset(const_roster, 5u64, @candidates[..]) == 1u64);
+
+    let t_offs: [u64; 3] = [2u64, 1u64, 1u64];
+    let sig_offs: [u64; 3] = [0u64, 3u64, 1u64];
+    let best_sig: |index|::PairPosition = |index|::best_trait_signature_position(@t_offs[..], @sig_offs[..]);
+    require_true(best_sig.found && best_sig.first == 1u64 && best_sig.second == 1u64);
+}
