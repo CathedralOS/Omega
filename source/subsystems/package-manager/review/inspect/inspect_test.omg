@@ -1,0 +1,193 @@
+use rendering.omg as ren;
+use source_request.omg as sreq;
+use package_change.omg as pchk;
+
+public data ReviewInspectTestBufs {
+    out_buf: [u8; 2048];
+}
+
+public trait ReviewInspectTests {
+    machine run(
+        bufs: @mutable ReviewInspectTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ReviewInspectTestFn = machine(bufs: @mutable ReviewInspectTestBufs) crashes? Trap terminates?;
+
+public machine with_review_inspect_bufs<const Test: ReviewInspectTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReviewInspectTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_git_lineage_positional_and_labelled_rendering_and_context(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `rendering.rs::tests::git_lineage_keeps_each_callers_field_labels`.
+    let pool_exact: [u8; 29] = "gitexample.comteam/kernel.git";
+    mutable zero_d: [u8; 32];
+    let lineage: |ren|::SourceLineageView = |ren|::SourceLineageView {
+        kind: |ren|::LINEAGE_GIT,
+        git_transport: |ren|::GIT_TRANSPORT_SSH,
+        has_a: true,
+        a: |ren|::TextSpan { start: 0u64, len: 3u64 },
+        b: |ren|::TextSpan { start: 3u64, len: 11u64 },
+        has_port: true,
+        port: 2222u16,
+        c: |ren|::TextSpan { start: 14u64, len: 15u64 },
+        digest: zero_d
+    };
+
+    mutable w_pos: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::render_source_lineage(@mutable w_pos, @mutable bufs.out_buf[..], @pool_exact[..], @lineage, |ren|::GIT_FIELDS_POSITIONAL) == |ren|::RENDER_OK);
+    let exp_pos_exact: [u8; 63] = "git ssh Some(\"git\") \"example.com\" Some(2222) \"team/kernel.git\"\n";
+    assert_true(w_pos.len == 63u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..63u64], @exp_pos_exact[..]));
+
+    mutable w_lbl: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::render_source_lineage(@mutable w_lbl, @mutable bufs.out_buf[..], @pool_exact[..], @lineage, |ren|::GIT_FIELDS_LABELLED) == |ren|::RENDER_OK);
+    let exp_lbl: [u8; 83] = "git ssh user Some(\"git\") host \"example.com\" port Some(2222) path \"team/kernel.git\"\n";
+    assert_true(w_lbl.len == 83u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..83u64], @exp_lbl[..]));
+
+    // Checked context line with and without execution host.
+    let pfx: [u8; 6] = "review";
+    let tgt: [u8; 12] = "linux_x86_64";
+    let exe: [u8; 11] = "macos_arm64";
+    mutable w_ctx: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|ren|::render_checked_context(@mutable w_ctx, @mutable bufs.out_buf[..], @pfx[..], |ren|::PURPOSE_PRODUCT, @tgt[..], false, @exe[..]) == |ren|::RENDER_OK);
+    let exp_ctx: [u8; 61] = "review occurrence product target linux_x86_64 execution none\n";
+    assert_true(w_ctx.len == 61u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..61u64], @exp_ctx[..]));
+}
+
+public machine test_source_inspection_request_parsing_and_report_rendering(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+    terminates?
+{
+    let a_local: [u8; 5] = "local";
+    let a_git: [u8; 3] = "git";
+    let a_bad: [u8; 3] = "svn";
+    assert_true(|sreq|::parse_source_adapter(@a_local[..]) == |sreq|::ADAPTER_LOCAL);
+    assert_true(|sreq|::parse_source_adapter(@a_git[..]) == |sreq|::ADAPTER_GIT);
+    assert_true(|sreq|::parse_source_adapter(@a_bad[..]) == |sreq|::ADAPTER_UNSUPPORTED);
+
+    // Blank locator rejected.
+    let blank: [u8; 3] = " \t\n";
+    assert_true(|sreq|::parse_package_source_request(|sreq|::ADAPTER_LOCAL, @blank[..], false).status == |sreq|::REQ_ERR_EMPTY_LOCATOR);
+
+    // Relative file:// URL rejected; absolute file:///tmp/pkg accepted and stripped.
+    let bad_url: [u8; 14] = "file://rel/pkg";
+    assert_true(|sreq|::parse_package_source_request(|sreq|::ADAPTER_LOCAL, @bad_url[..], false).status == |sreq|::REQ_ERR_UNSUPPORTED_FILE_URL);
+
+    let ok_url: [u8; 15] = "file:///tmp/pkg";
+    let parsed: |sreq|::ParsedSourceRequest = |sreq|::parse_package_source_request(|sreq|::ADAPTER_LOCAL, @ok_url[..], false);
+    assert_true(parsed.status == |sreq|::REQ_OK && parsed.path_start == 7u64 && parsed.path_len == 8u64);
+
+    // Local source with rev rejected; Git source with rev accepted.
+    assert_true(|sreq|::parse_package_source_request(|sreq|::ADAPTER_LOCAL, @ok_url[..], true).status == |sreq|::REQ_ERR_LOCAL_CANNOT_USE_REV);
+    let git_url: [u8; 28] = "https://github.com/org/p.git";
+    assert_true(|sreq|::parse_package_source_request(|sreq|::ADAPTER_GIT, @git_url[..], true).status == |sreq|::REQ_OK);
+
+    // Render `PackageSourceInspection::to_text` with optional fields omitted vs present.
+    let rpool: [u8; 21] = "local/tmp/pkgdeadbeef";
+    let report: |sreq|::SourceInspectionReport = |sreq|::SourceInspectionReport {
+        source_kind: |ren|::TextSpan { start: 0u64, len: 5u64 },
+        locator: |ren|::TextSpan { start: 5u64, len: 8u64 },
+        has_transport_profile: false,
+        transport_profile: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        has_requested_rev: false,
+        requested_rev: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        has_resolved_commit: false,
+        resolved_commit: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        has_resolved_tree: false,
+        resolved_tree: |ren|::TextSpan { start: 0u64, len: 0u64 },
+        content_identity: |ren|::TextSpan { start: 13u64, len: 8u64 },
+        file_count: 3u64,
+        byte_count: 420u64
+    };
+    mutable w: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|sreq|::render_source_inspection_report(@mutable w, @mutable bufs.out_buf[..], @rpool[..], @report) == |ren|::RENDER_OK);
+    let exp_rep: [u8; 110] = "package source inspection\nsource kind: local\nlocator: /tmp/pkg\ncontent identity: deadbeef\nfiles: 3\nbytes: 420\n";
+    assert_true(w.len == 110u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..110u64], @exp_rep[..]));
+}
+
+public machine test_package_change_gates_and_restricted_build_grants(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.out_buf[0u64] = 0u8;
+    mutable comp_a: [u8; 32];
+    mutable comp_b: [u8; 32];
+    mutable fp_a: [u8; 32];
+    mutable fp_b: [u8; 32];
+    comp_a[0u64] = 1u8;
+    comp_b[0u64] = 2u8;
+    fp_a[0u64] = 9u8;
+    fp_b[0u64] = 10u8;
+
+    assert_true(|pchk|::check_review_target_match(false, 1u8, 2u8) == |pchk|::CHANGE_OK);
+    assert_true(|pchk|::check_review_target_match(true, 1u8, 2u8) == |pchk|::CHANGE_ERR_TARGET_MISMATCH);
+
+    // Exact precedence: compiler identity -> resolution mismatch -> rejected changes -> custody -> ok.
+    assert_true(|pchk|::validate_propose_lock_target(comp_a, comp_b, fp_b, fp_a, false, false) == |pchk|::CHANGE_ERR_COMPILER_IDENTITY_CHANGED);
+    assert_true(|pchk|::validate_propose_lock_target(comp_a, comp_a, fp_b, fp_a, false, false) == |pchk|::CHANGE_ERR_RESOLUTION_MISMATCH);
+    assert_true(|pchk|::validate_propose_lock_target(comp_a, comp_a, fp_a, fp_a, false, false) == |pchk|::CHANGE_ERR_REJECTED_CHANGES);
+    assert_true(|pchk|::validate_propose_lock_target(comp_a, comp_a, fp_a, fp_a, true, false) == |pchk|::CHANGE_ERR_CUSTODY_FAILED);
+    assert_true(|pchk|::validate_propose_lock_target(comp_a, comp_a, fp_a, fp_a, true, true) == |pchk|::CHANGE_OK);
+
+    // Shared-root OccurrenceBuildGrants: every deployment must accept its normalized request.
+    let acc_exact: [u8; 15] = "env:Aenv:Benv:C";
+    mutable acc_rows: [|ren|::TextSpan; 4];
+    // Deployment 0 accepted [env:A, env:B]; Deployment 1 accepted [env:A, env:C].
+    acc_rows[0u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    acc_rows[1u64] = |ren|::TextSpan { start: 5u64, len: 5u64 };
+    acc_rows[2u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    acc_rows[3u64] = |ren|::TextSpan { start: 10u64, len: 5u64 };
+
+    mutable deps: [|pchk|::DeploymentGrantSlice; 2];
+    deps[0u64] = |pchk|::DeploymentGrantSlice { row_start: 0u64, row_count: 2u64 };
+    deps[1u64] = |pchk|::DeploymentGrantSlice { row_start: 2u64, row_count: 2u64 };
+
+    // Both deployments accept env:A -> admitted.
+    mutable req_ok: [|ren|::TextSpan; 2];
+    req_ok[0u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    req_ok[1u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    assert_true(|pchk|::occurrence_build_grants_admits(false, @deps[..], @acc_exact[..], @acc_rows[..], @acc_exact[..], @req_ok[..]));
+
+    // Deployment 1 did NOT accept env:B -> refused unless phase_admits is true.
+    mutable req_miss: [|ren|::TextSpan; 2];
+    req_miss[0u64] = |ren|::TextSpan { start: 5u64, len: 5u64 };
+    req_miss[1u64] = |ren|::TextSpan { start: 5u64, len: 5u64 };
+    assert_true(!|pchk|::occurrence_build_grants_admits(false, @deps[..], @acc_exact[..], @acc_rows[..], @acc_exact[..], @req_miss[..]));
+    assert_true(|pchk|::occurrence_build_grants_admits(true, @deps[..], @acc_exact[..], @acc_rows[..], @acc_exact[..], @req_miss[..]));
+}

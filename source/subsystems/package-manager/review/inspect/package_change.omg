@@ -1,0 +1,221 @@
+// Package-change lock-target proposal gates and shared-root restricted-build grant admission.
+// Mirrors `source-rust/subsystems/package-manager/review/package_change/package_change.rs`
+// and `source-rust/subsystems/package-manager/review/restricted_build_grants.rs` 1:1.
+
+use rendering.omg as ren;
+
+public const CHANGE_OK: u8 = 0u8;
+public const CHANGE_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const CHANGE_ERR_COMPILER_IDENTITY_CHANGED: u8 = 2u8;
+public const CHANGE_ERR_RESOLUTION_MISMATCH: u8 = 3u8;
+public const CHANGE_ERR_REJECTED_CHANGES: u8 = 4u8;
+public const CHANGE_ERR_CUSTODY_FAILED: u8 = 5u8;
+
+public data DeploymentGrantSlice [copy] {
+    // Range `[row_start .. row_start + row_count]` into sorted accepted restricted-build rows.
+    row_start: u64;
+    row_count: u64;
+}
+
+public machine digest32_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool
+    requires a.length == 32u64 && b.length == 32u64
+{
+    |ren|::bytes_eq(a, b)
+}
+
+// Mirrors `package_change.rs::verify_compiler_identity`.
+public machine verify_compiler_identity(
+    expected: [u8; 32],
+    current: [u8; 32]
+) -> u8 {
+    match digest32_eq(@expected[..], @current[..]) {
+        true -> CHANGE_OK,
+        _ -> CHANGE_ERR_COMPILER_IDENTITY_CHANGED
+    }
+}
+
+// Mirrors `review_package_change_reusing` target-match gate.
+public machine check_review_target_match(
+    has_accepted: bool,
+    accepted_target: u8,
+    requested_target: u8
+) -> u8 {
+    match has_accepted && accepted_target != requested_target {
+        true -> CHANGE_ERR_TARGET_MISMATCH,
+        _ -> CHANGE_OK
+    }
+}
+
+// Mirrors `PackageChangeReview::propose_lock_target` pre-assembly validation sequence:
+// 1. compiler identity unchanged
+// 2. resolution comparison fingerprint matches review change-set fingerprint
+// 3. all required changes accepted
+// 4. post-compilation transitive source custody verified
+public machine validate_propose_lock_target(
+    expected_compiler: [u8; 32],
+    current_compiler: [u8; 32],
+    resolution_comparison: [u8; 32],
+    changes_fingerprint: [u8; 32],
+    all_required_accepted: bool,
+    custody_verified: bool
+) -> u8 {
+    match verify_compiler_identity(expected_compiler, current_compiler) != CHANGE_OK {
+        true -> CHANGE_ERR_COMPILER_IDENTITY_CHANGED,
+        _ ->
+            match !digest32_eq(@resolution_comparison[..], @changes_fingerprint[..]) {
+                true -> CHANGE_ERR_RESOLUTION_MISMATCH,
+                _ ->
+                    match !all_required_accepted {
+                        true -> CHANGE_ERR_REJECTED_CHANGES,
+                        _ ->
+                            match !custody_verified {
+                                true -> CHANGE_ERR_CUSTODY_FAILED,
+                                _ -> CHANGE_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> i8 {
+    let min_len: u64 = match a.length <= b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    scan(a, b, min_len, 0u64)
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> i8
+        requires n <= a.length && n <= b.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, n, i + 1u64)
+                        }
+                },
+            _ ->
+                match a.length < b.length {
+                    true -> -1i8,
+                    _ ->
+                        match a.length > b.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine sorted_rows_contain(
+    pool: @[u8],
+    rows: @[|ren|::TextSpan],
+    target: @[u8],
+    lo: u64,
+    span: u64
+) -> bool
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> false,
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    match mid < rows.length {
+                        false -> false,
+                        true -> {
+                            let sp: |ren|::TextSpan = rows[mid];
+                            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+                                false -> false,
+                                true -> {
+                                    let c: i8 = cmp_bytes(@pool[sp.start..sp.start + sp.len], target);
+                                    match c == 0i8 {
+                                        true -> true,
+                                        _ ->
+                                            match c < 0i8 {
+                                                true ->
+                                                    match rem >= 1u64 {
+                                                        false -> false,
+                                                        true -> sorted_rows_contain(pool, rows, target, mid + 1u64, rem - 1u64)
+                                                    },
+                                                _ -> sorted_rows_contain(pool, rows, target, lo, half)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccurrenceBuildGrants::admits`:
+// If a phase grant already admits the request, returns true immediately.
+// Otherwise every participating deployment must contain its projected request meaning
+// in its sorted accepted restricted-build rows, and at least one deployment must participate.
+public machine occurrence_build_grants_admits(
+    phase_admits: bool,
+    deployments: @[DeploymentGrantSlice],
+    accepted_pool: @[u8],
+    accepted_rows: @[|ren|::TextSpan],
+    request_pool: @[u8],
+    projected_requests: @[|ren|::TextSpan]
+) -> bool {
+    match phase_admits {
+        true -> true,
+        _ ->
+            match deployments.length == 0u64 || deployments.length != projected_requests.length {
+                true -> false,
+                _ -> check_all(deployments, accepted_pool, accepted_rows, request_pool, projected_requests, 0u64)
+            }
+    }
+
+    machine check_all(
+        deps: @[DeploymentGrantSlice],
+        acc_pool: @[u8],
+        acc_rows: @[|ren|::TextSpan],
+        req_pool: @[u8],
+        reqs: @[|ren|::TextSpan],
+        i: u64
+    ) -> bool
+        requires deps.length == reqs.length && i <= deps.length
+        terminates by deps.length - i
+    {
+        transition i < deps.length {
+            true -> {
+                let d: DeploymentGrantSlice = deps[i];
+                let req: |ren|::TextSpan = reqs[i];
+                match d.row_start <= acc_rows.length && d.row_count <= acc_rows.length - d.row_start && req.start <= req_pool.length && req.len <= req_pool.length - req.start {
+                    false -> false,
+                    _ ->
+                        match sorted_rows_contain(acc_pool, acc_rows, @req_pool[req.start..req.start + req.len], d.row_start, d.row_count) {
+                            true -> check_all(deps, acc_pool, acc_rows, req_pool, reqs, i + 1u64),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
