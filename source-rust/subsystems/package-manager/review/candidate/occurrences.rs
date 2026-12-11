@@ -82,7 +82,8 @@ struct ReviewPackage<'pass> {
     scope: PackageCompilationScope<'pass>,
     resolution: &'pass ImmutableSourceResolution,
     position: usize,
-    purposes: Vec<(DependencyPurpose, target::TargetProfile)>,
+    purposes: [Option<(DependencyPurpose, target::TargetProfile)>; 2],
+    purpose_count: u8,
 }
 
 impl<'pass> PackageReviewPass<'pass> {
@@ -128,7 +129,8 @@ impl<'pass> PackageReviewPass<'pass> {
                 return Err(missing());
             }
             let requested = coverage.purposes();
-            let mut purposes = Vec::with_capacity(requested.len());
+            let mut purposes = [None; 2];
+            let mut purpose_count = 0u8;
             for &purpose in requested {
                 let checked_target = if purpose.is_product() {
                     target_closure.target_profile()
@@ -138,13 +140,15 @@ impl<'pass> PackageReviewPass<'pass> {
                         reason: "build dependencies require an admitted build execution profile",
                     }))?
                 };
-                purposes.push((purpose, checked_target));
+                purposes[usize::from(purpose_count)] = Some((purpose, checked_target));
+                purpose_count += 1;
             }
             packages.push(ReviewPackage {
                 scope: PackageCompilationScope::new(closure, custody.key()),
                 resolution: custody.resolution(),
                 position,
                 purposes,
+                purpose_count,
             });
         }
         Ok(Self {
@@ -159,9 +163,9 @@ impl<'pass> PackageReviewPass<'pass> {
 
     fn occurrences(&self) -> impl Iterator<Item = PackageReviewOccurrence<'_>> {
         self.packages.iter().flat_map(|package| {
-            package
-                .purposes
+            package.purposes[..usize::from(package.purpose_count)]
                 .iter()
+                .flatten()
                 .map(move |&(purpose, checked_target)| {
                     let key = package.scope.root();
                     PackageReviewOccurrence {
@@ -201,10 +205,7 @@ impl<'pass> PackageReviewPass<'pass> {
                 return Err(error.with_source_completion_accounting(round.accounting));
             }
         }
-        let accounting = round.accounting.clone();
-        round
-            .finish_reviews()
-            .map_err(|error| error.with_source_completion_accounting(accounting))
+        round.finish_reviews()
     }
 
     fn begin_round<'round>(
@@ -591,7 +592,7 @@ impl<'pass> PackageReviewRound<'pass> {
         mut self,
     ) -> Result<RetainedPackageReviews, CompileResolvedPackageReviewsError> {
         let root = self.closure.graph().root();
-        let root_review_index = self
+        let Some(root_review_index) = self
             .closure
             .graph()
             .package_position(root)
@@ -601,13 +602,14 @@ impl<'pass> PackageReviewRound<'pass> {
                     &review.key == root && review.build_handoff.purpose().is_product()
                 })
             })
-            .ok_or_else(|| {
-                CompileResolvedPackageReviewsError::new(
-                    crate::review::CompileResolvedPackageReviewCause::IdentityMismatch {
-                        package: root.clone(),
-                    },
-                )
-            })?;
+        else {
+            return Err(CompileResolvedPackageReviewsError::new(
+                crate::review::CompileResolvedPackageReviewCause::IdentityMismatch {
+                    package: root.clone(),
+                },
+            )
+            .with_source_completion_accounting(self.accounting));
+        };
         let root_services = self.reviews[root_review_index].policy.service_audits();
         let needs_audit_update = self
             .reviews
@@ -619,29 +621,34 @@ impl<'pass> PackageReviewRound<'pass> {
             for (occurrence, review) in self.occurrences.iter_mut().zip(&mut self.reviews) {
                 let length = if review.policy.service_audits() != services {
                     review.policy.apply_service_audit_policy(&services);
-                    let encoded =
-                        super::review_set::encode_policy(&review.policy).map_err(|error| {
-                            CompileResolvedPackageReviewsError::new(
+                    let encoded = match super::review_set::encode_policy(&review.policy) {
+                        Ok(encoded) => encoded,
+                        Err(error) => {
+                            return Err(CompileResolvedPackageReviewsError::new(
                                 crate::review::CompileResolvedPackageReviewCause::Encoding {
                                     package: review.key.clone(),
                                     error,
                                 },
                             )
-                        })?;
+                            .with_source_completion_accounting(self.accounting));
+                        }
+                    };
                     review.policy_rows = encoded.rows;
                     review.policy_commitment = encoded.commitment;
                     encoded.byte_len
                 } else {
                     occurrence.policy_canonical_bytes
                 };
-                total = reserve(total, length).ok_or_else(|| {
-                    CompileResolvedPackageReviewsError::new(
+                let Some(next_total) = reserve(total, length) else {
+                    return Err(CompileResolvedPackageReviewsError::new(
                         crate::review::CompileResolvedPackageReviewCause::RetainedPolicyCanonicalBudget {
                             package: review.key.clone(),
                             maximum_bytes: MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
                         },
                     )
-                })?;
+                    .with_source_completion_accounting(self.accounting));
+                };
+                total = next_total;
                 occurrence.policy_canonical_bytes = length;
             }
             self.retained_policy_canonical_total = total;

@@ -1,0 +1,8 @@
+use candidate_errors_and_timings_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_candidate_errors_and_timings" };
+    _ = builder.tests.group::<|tests|::CandidateErrorsAndTimingsTests::run>();
+}

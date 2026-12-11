@@ -1,0 +1,137 @@
+use candidate_errors_and_timings.omg as cet;
+
+public trait CandidateErrorsAndTimingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_candidate_error_and_pass_policies()
+    satisfies CandidateErrorsAndTimingsTests::run
+    crashes? Trap
+{
+    match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::Diagnostics, false) {
+        |cet|::CompileReviewCauseKind::Compilation -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::SourceCompletion, false) {
+        |cet|::CompileReviewCauseKind::Compilation -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::BuildConsentRequired, true) {
+        |cet|::CompileReviewCauseKind::BuildConsentRequired -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cet|::classify_compilation_failure_cause(|cet|::CompileFailureKind::BuildConsentRequired, false) {
+        |cet|::CompileReviewCauseKind::Encoding -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|cet|::cause_extracts_initial_accounting(|cet|::CompileReviewCauseKind::Compilation));
+    assert_true(!|cet|::cause_extracts_initial_accounting(|cet|::CompileReviewCauseKind::Projection));
+    assert_true(!|cet|::cause_extracts_initial_accounting(|cet|::CompileReviewCauseKind::BuildConsentRequired));
+
+    assert_true(!|cet|::has_non_empty_accounting(0u64));
+    assert_true(|cet|::has_non_empty_accounting(3u64));
+
+    let short_name: |cet|::NameDisplaySpan = |cet|::package_name_display_span(42u64);
+    assert_true(short_name.shown_bytes == 42u64 && short_name.omitted_bytes == 0u64);
+    let exact_name: |cet|::NameDisplaySpan = |cet|::package_name_display_span(256u64);
+    assert_true(exact_name.shown_bytes == 256u64 && exact_name.omitted_bytes == 0u64);
+    let long_name: |cet|::NameDisplaySpan = |cet|::package_name_display_span(300u64);
+    assert_true(long_name.shown_bytes == 256u64 && long_name.omitted_bytes == 44u64);
+
+    match |cet|::select_candidate_pass_plan(0u64) {
+        |cet|::CandidatePassPlan::ReturnDiscoveryDirectly -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cet|::select_candidate_pass_plan(2u64) {
+        |cet|::CandidatePassPlan::RunBoundPass -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|cet|::retain_source_reviews_for_pass(true));
+    assert_true(!|cet|::retain_source_reviews_for_pass(false));
+}
+
+public machine test_timings_nesting_and_source_error_policies()
+    satisfies CandidateErrorsAndTimingsTests::run
+    crashes? Trap
+{
+    assert_true(!|cet|::timings_enabled(false, false));
+    assert_true(|cet|::timings_enabled(true, false));
+    assert_true(|cet|::timings_enabled(false, true));
+
+    mutable state: |cet|::TimingNestingState = |cet|::TimingNestingState { requested: false, active_depth: 0u64 };
+    let noop_guard: |cet|::RequestedGuard = |cet|::timing_begin_requested(@mutable state, false);
+    assert_true(!noop_guard.active && !state.requested);
+
+    let outer_guard: |cet|::RequestedGuard = |cet|::timing_begin_requested(@mutable state, true);
+    assert_true(outer_guard.active && !outer_guard.previous_requested && state.requested);
+
+    let inner_guard: |cet|::RequestedGuard = |cet|::timing_begin_requested(@mutable state, true);
+    assert_true(inner_guard.active && inner_guard.previous_requested && state.requested);
+
+    |cet|::timing_end_requested(@mutable state, inner_guard);
+    assert_true(state.requested);
+    |cet|::timing_end_requested(@mutable state, outer_guard);
+    assert_true(!state.requested);
+
+    assert_true(|cet|::timing_enter_stage(@mutable state) == 1u64);
+    assert_true(|cet|::timing_enter_stage(@mutable state) == 2u64);
+    let inner_exit: |cet|::TimingExitDecision = |cet|::timing_exit_stage(@mutable state);
+    assert_true(inner_exit.remaining_depth == 1u64 && !inner_exit.emit_run_micros);
+    let outer_exit: |cet|::TimingExitDecision = |cet|::timing_exit_stage(@mutable state);
+    assert_true(outer_exit.remaining_depth == 0u64 && outer_exit.emit_run_micros);
+
+    match |cet|::classify_submodule_edge(true) {
+        |cet|::GitSubmoduleEdgeKind::PinnedCommit -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cet|::classify_submodule_edge(false) {
+        |cet|::GitSubmoduleEdgeKind::ManifestOnly -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|cet|::is_resource_limit_category(|cet|::SourceResolveErrorCategory::LimitCeiling));
+    assert_true(!|cet|::is_resource_limit_category(|cet|::SourceResolveErrorCategory::Storage));
+    assert_true(|cet|::is_git_category(|cet|::SourceResolveErrorCategory::GitExecution));
+    assert_true(|cet|::is_git_category(|cet|::SourceResolveErrorCategory::GitObjectOrTree));
+    assert_true(!|cet|::is_git_category(|cet|::SourceResolveErrorCategory::SnapshotCustody));
+}

@@ -87,15 +87,17 @@ fn review_candidate(
             )
         })?
     };
-    let accounting = preliminary.source_completion_accounting();
     let discovered = candidate_semantic_binding_inputs(
         &preliminary.reviews,
         target_closure.source_closure().graph().root(),
     )
-    .map_err(|error| error.with_source_completion_accounting(accounting.clone()))?;
+    .map_err(|error| {
+        error.with_source_completion_accounting(preliminary.source_completion_accounting())
+    })?;
     if discovered.is_empty() {
         return Ok(preliminary);
     }
+    let accounting = preliminary.source_completion_accounting();
     let _pass = timings::subject_stage(|| {
         format!(
             "review_pass bound root={} discovered_bindings={}",

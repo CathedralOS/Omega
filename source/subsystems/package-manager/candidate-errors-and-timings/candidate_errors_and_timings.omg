@@ -1,0 +1,225 @@
+// 1:1 port of `source-rust/subsystems/package-manager/review/candidate/{error.rs, candidate.rs}`,
+// `review/timings.rs`, and `source-acquisition/error.rs` policies:
+// - Candidate review failure classification, accounting extraction, and 256-byte package-name display bounds
+// - Two-pass discovery vs bound review orchestration decisions
+// - Scoped timing enablement, nested stage depth tracking, and `run_micros` emission rules
+// - Closed `SourceResolveError` category & submodule edge classification
+
+public const MAXIMUM_PACKAGE_NAME_BYTES: u64 = 256u64;
+
+public data CompileReviewCauseKind [copy] {
+    case UnsupportedBuildActivation;
+    case BuildStagingCreate;
+    case BuildStagingSponsor;
+    case BuildStagingCleanup;
+    case SourceCustody;
+    case SourceSelectionCustody;
+    case SemanticBindingConsumerAbsent;
+    case SemanticBindingContextMismatch;
+    case DuplicateConsumerSemanticBindingRole;
+    case AmbiguousCandidateSemanticBinding;
+    case InvalidCandidateSemanticBinding;
+    case CompilationInputs;
+    case Compilation;
+    case BuildConsentRequired;
+    case Projection;
+    case Encoding;
+    case SourceConsumptionMissing;
+    case SourceConsumptionDrift;
+    case IdentityMismatch;
+    case InvalidProductionRootRole;
+    case RetainedPolicyCanonicalBudget;
+    case ComponentDescriptionNotRetained;
+}
+
+public data CompileFailureKind [copy] {
+    case Diagnostics;
+    case SourceCompletion;
+    case BuildConsentRequired;
+}
+
+public data NameDisplaySpan [copy] {
+    shown_bytes: u64;
+    omitted_bytes: u64;
+}
+
+public data CandidatePassPlan [copy] {
+    case ReturnDiscoveryDirectly;
+    case RunBoundPass;
+}
+
+public data TimingNestingState [copy] {
+    requested: bool;
+    active_depth: u64;
+}
+
+public data RequestedGuard [copy] {
+    active: bool;
+    previous_requested: bool;
+}
+
+public data TimingExitDecision [copy] {
+    remaining_depth: u64;
+    emit_run_micros: bool;
+}
+
+public data SourceResolveErrorCategory [copy] {
+    case Storage;
+    case LocalIoOrTree;
+    case LimitCeiling;
+    case SymlinkPolicy;
+    case GitExecution;
+    case GitObjectOrTree;
+    case SnapshotCustody;
+}
+
+public data GitSubmoduleEdgeKind [copy] {
+    case PinnedCommit;
+    case ManifestOnly;
+}
+
+public machine classify_compilation_failure_cause(
+    failure: CompileFailureKind,
+    consent_projection_ok: bool
+) -> CompileReviewCauseKind {
+    match failure {
+        CompileFailureKind::Diagnostics -> CompileReviewCauseKind::Compilation,
+        CompileFailureKind::SourceCompletion -> CompileReviewCauseKind::Compilation,
+        CompileFailureKind::BuildConsentRequired ->
+            match consent_projection_ok {
+                true -> CompileReviewCauseKind::BuildConsentRequired,
+                false -> CompileReviewCauseKind::Encoding
+            }
+    }
+}
+
+public machine cause_extracts_initial_accounting(
+    cause: CompileReviewCauseKind
+) -> bool {
+    match cause {
+        CompileReviewCauseKind::Compilation -> true,
+        _ -> false
+    }
+}
+
+public machine has_non_empty_accounting(
+    receipt_count: u64
+) -> bool {
+    receipt_count > 0u64
+}
+
+public machine package_name_display_span(
+    name_byte_len: u64
+) -> NameDisplaySpan {
+    match name_byte_len <= MAXIMUM_PACKAGE_NAME_BYTES {
+        true -> NameDisplaySpan { shown_bytes: name_byte_len, omitted_bytes: 0u64 },
+        false -> NameDisplaySpan {
+                shown_bytes: MAXIMUM_PACKAGE_NAME_BYTES,
+                omitted_bytes: name_byte_len - MAXIMUM_PACKAGE_NAME_BYTES
+            }
+    }
+}
+
+public machine select_candidate_pass_plan(
+    discovered_binding_count: u64
+) -> CandidatePassPlan {
+    match discovered_binding_count == 0u64 {
+        true -> CandidatePassPlan::ReturnDiscoveryDirectly,
+        false -> CandidatePassPlan::RunBoundPass
+    }
+}
+
+public machine retain_source_reviews_for_pass(
+    is_discovery_pass: bool
+) -> bool {
+    is_discovery_pass
+}
+
+public machine timings_enabled(
+    requested_flag: bool,
+    env_var_present: bool
+) -> bool {
+    requested_flag || env_var_present
+}
+
+public machine timing_begin_requested(
+    state: @mutable TimingNestingState,
+    requested: bool
+) -> RequestedGuard {
+    match requested {
+        false -> RequestedGuard { active: false, previous_requested: state.requested },
+        true -> {
+            let previous: bool = state.requested;
+            state.requested = true;
+            RequestedGuard { active: true, previous_requested: previous }
+        }
+    }
+}
+
+public machine timing_end_requested(
+    state: @mutable TimingNestingState,
+    guard: RequestedGuard
+) {
+    match guard.active {
+        true -> {
+            state.requested = guard.previous_requested;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine timing_enter_stage(
+    state: @mutable TimingNestingState
+) -> u64 {
+    let cur: u64 = state.active_depth;
+    let next: u64 = match cur < 18446744073709551615u64 {
+        true -> cur + 1u64,
+        false -> cur
+    };
+    state.active_depth = next;
+    next
+}
+
+public machine timing_exit_stage(
+    state: @mutable TimingNestingState
+) -> TimingExitDecision {
+    let cur: u64 = state.active_depth;
+    let remaining: u64 = match cur > 0u64 {
+        true -> cur - 1u64,
+        false -> 0u64
+    };
+    state.active_depth = remaining;
+    TimingExitDecision {
+        remaining_depth: remaining,
+        emit_run_micros: remaining == 0u64
+    }
+}
+
+public machine classify_submodule_edge(
+    has_pinned_commit: bool
+) -> GitSubmoduleEdgeKind {
+    match has_pinned_commit {
+        true -> GitSubmoduleEdgeKind::PinnedCommit,
+        false -> GitSubmoduleEdgeKind::ManifestOnly
+    }
+}
+
+public machine is_resource_limit_category(
+    category: SourceResolveErrorCategory
+) -> bool {
+    match category {
+        SourceResolveErrorCategory::LimitCeiling -> true,
+        _ -> false
+    }
+}
+
+public machine is_git_category(
+    category: SourceResolveErrorCategory
+) -> bool {
+    match category {
+        SourceResolveErrorCategory::GitExecution -> true,
+        SourceResolveErrorCategory::GitObjectOrTree -> true,
+        _ -> false
+    }
+}

@@ -15,13 +15,13 @@ use crate::lock::PackageCheckedContext;
 use crate::resolution::graph::DependencyRequestPath;
 use crate::resolution::source::PackageSourceSelectionEvidenceError;
 use crate::review::restricted_build_grants::UngrantedRestrictedBuildRequest;
-use project_build::build_evaluation_result::CompileFailure;
+use build_consent::filesystem_authority::FilesystemSponsorError;
+use build_consent::source_acquisition::SourceResolveError;
 use build_providers::acceptance::AcceptedSemanticBindingRole;
 use diagnostics::Diagnostic;
-use build_consent::filesystem_authority::FilesystemSponsorError;
 use package_compilation::{BuildDeclarationKind, PackageCompilationInputError};
+use project_build::build_evaluation_result::CompileFailure;
 use review_evidence::encoding::PackageReviewEncodingError;
-use build_consent::source_acquisition::SourceResolveError;
 use source_completion_accounting::SourceCompletionAccounting;
 use std::fmt;
 use std::io;
@@ -219,7 +219,7 @@ fn render_package_diagnostics(
     render: &diagnostics::WriteDiagnosticList<'_>,
 ) -> fmt::Result {
     let name = package.name().as_str();
-    let shown_name = name.len().min(MAXIMUM_PACKAGE_NAME_BYTES);
+    let shown_name = name.floor_char_boundary(MAXIMUM_PACKAGE_NAME_BYTES);
     write!(
         formatter,
         "{phase} failed for package `{0}",
