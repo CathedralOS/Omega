@@ -1,0 +1,200 @@
+/*
+    Pure-Omega port of typed-trees `expressions/values/expression/queries.rs`:
+    - Build-selection input association validation (phase & preparation-input rules)
+    - zero-copy fast paths for `attach_authored_selection_occurrences` and
+      `replace_authored_selection_occurrence`
+    - `authored_length_receiver` and single-member name-path predicates.
+*/
+
+public const PHASE_PREPARATION: u8 = 0u8;
+public const PHASE_COMMIT: u8 = 1u8;
+
+public const BSEL_OK_NONE: u8 = 0u8;
+public const BSEL_OK_SOME: u8 = 1u8;
+public const BSEL_ERR_STALE_EXPR: u8 = 2u8;
+public const BSEL_ERR_NON_CALL_HAS_INPUTS: u8 = 3u8;
+public const BSEL_ERR_ORDINARY_CALL_HAS_INPUTS: u8 = 4u8;
+public const BSEL_ERR_MISSING_INPUTS: u8 = 5u8;
+public const BSEL_ERR_REQUEST_MISMATCH: u8 = 6u8;
+public const BSEL_ERR_PHASE_MISMATCH: u8 = 7u8;
+public const BSEL_ERR_INVALID_INPUTS: u8 = 8u8;
+
+public const MEMBER_SEL_OTHER: u8 = 0u8;
+public const MEMBER_SEL_UNRESOLVED: u8 = 1u8;
+public const MEMBER_SEL_LENGTH: u8 = 2u8;
+
+public data BuildSelectionProbe [copy] {
+    expr_is_valid: bool;
+    expr_is_call: bool;
+    call_has_selection: bool;
+    call_selection_id: u64;
+    has_attached_inputs: bool;
+    inputs_request_id: u64;
+    request_is_valid: bool;
+    operation_prepares: bool;
+    inputs_phase: u8;
+    lexical_owner_valid: bool;
+    inputs_count: u64;
+}
+
+/*
+    Mirrors `ExpressionTable::build_selection_inputs` validation rules.
+*/
+public machine validate_build_selection_inputs(
+    probe: BuildSelectionProbe
+) -> u8 {
+    match probe.expr_is_valid {
+        false -> BSEL_ERR_STALE_EXPR,
+        true ->
+            match probe.expr_is_call {
+                false ->
+                    match probe.has_attached_inputs {
+                        true -> BSEL_ERR_NON_CALL_HAS_INPUTS,
+                        false -> BSEL_OK_NONE
+                    },
+                true ->
+                    match probe.call_has_selection {
+                        false ->
+                            match probe.has_attached_inputs {
+                                true -> BSEL_ERR_ORDINARY_CALL_HAS_INPUTS,
+                                false -> BSEL_OK_NONE
+                            },
+                        true ->
+                            match probe.has_attached_inputs {
+                                false -> BSEL_ERR_MISSING_INPUTS,
+                                true ->
+                                    match probe.request_is_valid && probe.call_selection_id == probe.inputs_request_id {
+                                        false -> BSEL_ERR_REQUEST_MISMATCH,
+                                        true -> {
+                                            let is_prep: bool = probe.inputs_phase == PHASE_PREPARATION;
+                                            match probe.operation_prepares == is_prep {
+                                                false -> BSEL_ERR_PHASE_MISMATCH,
+                                                true ->
+                                                    match !probe.lexical_owner_valid || (is_prep && probe.inputs_count > 0u64) {
+                                                        true -> BSEL_ERR_INVALID_INPUTS,
+                                                        false -> BSEL_OK_SOME
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine slice_contains_u64_loop(
+    items: @[u64],
+    len: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= items.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match items[idx] == needle {
+                true -> true,
+                false -> slice_contains_u64_loop(items, len, needle, idx + 1u64)
+            }
+    }
+}
+
+public data OccurrenceEditResult [copy] {
+    changed: bool;
+    new_len: u64;
+}
+
+machine attach_occurrences_loop(
+    buf: @mutable [u64],
+    incoming: @[u64],
+    in_idx: u64,
+    cur_len: u64,
+    changed: bool
+) -> OccurrenceEditResult
+    requires in_idx <= incoming.length && cur_len <= buf.length
+    terminates by incoming.length - in_idx
+{
+    match in_idx < incoming.length {
+        false -> OccurrenceEditResult { changed: changed, new_len: cur_len },
+        true -> {
+            let occ: u64 = incoming[in_idx];
+            match slice_contains_u64_loop(@buf[..], cur_len, occ, 0u64) {
+                true -> attach_occurrences_loop(buf, incoming, in_idx + 1u64, cur_len, changed),
+                false ->
+                    match cur_len < buf.length {
+                        false -> OccurrenceEditResult { changed: changed, new_len: cur_len },
+                        true -> {
+                            buf[cur_len] = occ;
+                            attach_occurrences_loop(buf, incoming, in_idx + 1u64, cur_len + 1u64, true)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors optimized `attach_authored_selection_occurrences`:
+    returns `changed = false` when incoming is empty or all items are already present.
+*/
+public machine attach_selection_occurrences(
+    buf: @mutable [u64],
+    cur_len: u64,
+    incoming: @[u64]
+) -> OccurrenceEditResult {
+    match incoming.length == 0u64 || cur_len > buf.length {
+        true -> OccurrenceEditResult { changed: false, new_len: cur_len },
+        false -> attach_occurrences_loop(buf, incoming, 0u64, cur_len, false)
+    }
+}
+
+machine replace_occurrences_loop(
+    buf: @mutable [u64],
+    len: u64,
+    shared: u64,
+    own: u64,
+    idx: u64,
+    changed: bool
+) -> bool
+    requires idx <= len && len <= buf.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> changed,
+        true ->
+            match buf[idx] == shared {
+                true -> {
+                    buf[idx] = own;
+                    replace_occurrences_loop(buf, len, shared, own, idx + 1u64, true)
+                },
+                false -> replace_occurrences_loop(buf, len, shared, own, idx + 1u64, changed)
+            }
+    }
+}
+
+/*
+    Mirrors optimized `replace_authored_selection_occurrence`:
+    immediate no-op when `shared == own` or `shared` is absent.
+*/
+public machine replace_selection_occurrence(
+    buf: @mutable [u64],
+    len: u64,
+    shared: u64,
+    own: u64
+) -> bool {
+    match shared == own || len > buf.length {
+        true -> false,
+        false -> replace_occurrences_loop(buf, len, shared, own, 0u64, false)
+    }
+}
+
+public machine is_authored_length_member(
+    has_case_variant: bool,
+    selection_kind: u8,
+    spelling_is_length: bool
+) -> bool {
+    !has_case_variant && (selection_kind == MEMBER_SEL_LENGTH || (selection_kind == MEMBER_SEL_UNRESOLVED && spelling_is_length))
+}
