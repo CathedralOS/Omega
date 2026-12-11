@@ -78,18 +78,7 @@ pub fn plan_file_edits(
         }
     }
 
-    let mut line_lookup = LineLookup::new(
-        source,
-        candidates.len() > 1
-            || matches!(
-                candidates.first().map(|candidate| &candidate.target),
-                Some(RewriteTarget::CallMarker {
-                    strip_suspend: true,
-                    strip_block: true,
-                    ..
-                })
-            ),
-    );
+    let mut line_lookup = LineLookup::new(source);
     let mut edits = Vec::with_capacity(candidates.len());
     let mut marker_spans = Vec::new();
     for candidate in candidates {
@@ -257,40 +246,50 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
 struct LineLookup<'a> {
     source: &'a str,
     starts: Option<Vec<usize>>,
-    use_table: bool,
+    cursor_offset: usize,
+    cursor_line: usize,
+    cursor_line_start: usize,
 }
 
 impl<'a> LineLookup<'a> {
-    fn new(source: &'a str, use_table: bool) -> Self {
+    fn new(source: &'a str) -> Self {
         Self {
             source,
             starts: None,
-            use_table,
+            cursor_offset: 0,
+            cursor_line: 1,
+            cursor_line_start: 0,
         }
     }
 
     fn line_and_column(&mut self, byte_offset: usize) -> (usize, usize) {
-        if !self.use_table {
-            return line_and_column_at(self.source, byte_offset);
+        let clamped_offset = byte_offset.min(self.source.len());
+        if let Some(line_starts) = self.starts.as_deref() {
+            return source_line_and_column_from_starts(
+                line_starts,
+                self.source.len(),
+                clamped_offset,
+            );
+        }
+        if clamped_offset >= self.cursor_offset {
+            let slice = &self.source.as_bytes()[self.cursor_offset..clamped_offset];
+            for (delta, &byte_value) in slice.iter().enumerate() {
+                if byte_value == b'\n' {
+                    self.cursor_line += 1;
+                    self.cursor_line_start = self.cursor_offset + delta + 1;
+                }
+            }
+            self.cursor_offset = clamped_offset;
+            return (
+                self.cursor_line,
+                1 + (clamped_offset - self.cursor_line_start),
+            );
         }
         let line_starts = self
             .starts
             .get_or_insert_with(|| compute_line_starts(self.source));
-        source_line_and_column_from_starts(line_starts, self.source.len(), byte_offset)
+        source_line_and_column_from_starts(line_starts, self.source.len(), clamped_offset)
     }
-}
-
-fn line_and_column_at(source: &str, byte_offset: usize) -> (usize, usize) {
-    let clamped_offset = byte_offset.min(source.len());
-    let mut line_number = 1usize;
-    let mut line_start = 0usize;
-    for (byte_index, &byte_value) in source.as_bytes()[..clamped_offset].iter().enumerate() {
-        if byte_value == b'\n' {
-            line_number += 1;
-            line_start = byte_index + 1;
-        }
-    }
-    (line_number, 1 + (clamped_offset - line_start))
 }
 
 fn compute_line_starts(source: &str) -> Vec<usize> {

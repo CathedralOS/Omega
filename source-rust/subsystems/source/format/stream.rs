@@ -1,6 +1,5 @@
 //! Lossless code-token stream with anchored comments and blank-line metadata.
 
-use source_syntax::Span;
 use source_syntax::tokens::{CommentKind, TokenKind, TokenStream};
 
 pub(crate) const FLAG_TOUCHES_PREVIOUS_TOKEN: u8 = 1 << 0;
@@ -18,7 +17,6 @@ pub(crate) struct Comment<'a> {
 pub(crate) struct CodeToken<'a> {
     pub kind: TokenKind,
     pub text: &'a str,
-    pub span: Span,
     /// Bitflags: `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
     pub flags: u8,
     /// Slice range in `FormatterTokenStream::comments` for standalone comments on lines before this token.
@@ -201,7 +199,6 @@ impl<'a> FormatterTokenStream<'a> {
                     code_tokens.push(CodeToken {
                         kind: code_token_kind,
                         text: token_text,
-                        span: source_token.span,
                         flags: code_token_flags,
                         leading_comment_start_index: first_pending_leading_comment_index,
                         leading_comment_count: pending_leading_comment_count,

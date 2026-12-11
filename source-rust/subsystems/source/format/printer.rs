@@ -1205,8 +1205,7 @@ impl<'a> Printer<'a> {
             self.measure_inline_byte_width(open_brace_index + 1, close_brace_index);
         let has_assembly_comments =
             self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
-        let has_original_assembly_blank_line = self.tokens[open_brace_index].span.end
-            < self.tokens[close_brace_index].span.start
+        let has_original_assembly_blank_line = open_brace_index < close_brace_index
             && self.tokens[open_brace_index + 1..=close_brace_index]
                 .iter()
                 .any(CodeToken::blank_line_before);
