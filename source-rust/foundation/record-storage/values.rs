@@ -533,17 +533,11 @@ tuple!(A:0,B:1,C:2,D:3,E:4,F:5,G:6,H:7);
 impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if output.is_renumbering()
-            && self.len() > 1
-            && let Some(ordered_key_indexes) = canonical_key_order(self.keys(), output)?
-        {
-            let entries: Vec<(&K, &V)> = self.iter().collect();
-            for entry_index in ordered_key_indexes {
-                let (key, value) = entries[entry_index];
+        if output.is_renumbering() && self.len() > 1 {
+            return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
                 key.write(output)?;
-                value.write(output)?;
-            }
-            return Ok(());
+                value.write(output)
+            });
         }
         for (key, value) in self {
             key.write(output)?;
@@ -568,15 +562,12 @@ impl<K: Record + Ord, V: Record> Record for BTreeMap<K, V> {
 impl<T: Record + Ord> Record for BTreeSet<T> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if output.is_renumbering()
-            && self.len() > 1
-            && let Some(ordered_value_indexes) = canonical_key_order(self.iter(), output)?
-        {
-            let values: Vec<&T> = self.iter().collect();
-            for value_index in ordered_value_indexes {
-                values[value_index].write(output)?;
-            }
-            return Ok(());
+        if output.is_renumbering() && self.len() > 1 {
+            return write_in_canonical_key_order(
+                self.iter().map(|value| (value, ())),
+                output,
+                |value, (), output| value.write(output),
+            );
         }
         for value in self {
             value.write(output)?;
@@ -599,58 +590,54 @@ impl<T: Record + Ord> Record for BTreeSet<T> {
     A hashed collection iterates in an order chosen per instance, so writing it
     in that order gave equal values different bytes, and a key over a record's
     bytes never matched again. We encode each key with the writer's current
-    renumbering and sort by those bytes. Distinct key encodings give a stable
-    order across hash seeds. The reader inserts each entry and rejects duplicates.
-    Returns `Ok(None)` when keys are already in non-decreasing encoded byte order.
+    renumbering in a single collection pass and sort by those encoded key spans
+    only when out of order. Distinct key encodings give a stable order across
+    hash seeds. The reader inserts each entry and rejects duplicates.
 */
-fn canonical_key_order<'value, K: Record + 'value>(
-    keys: impl Iterator<Item = &'value K>,
-    output: &RecordWriter,
-) -> Result<Option<Vec<usize>>, RecordError> {
-    let (minimum_key_count, _) = keys.size_hint();
-    let mut encoded_keys = Vec::with_capacity(minimum_key_count.saturating_mul(8));
-    let mut encoded_key_ranges: Vec<(usize, usize)> = Vec::with_capacity(minimum_key_count);
+fn write_in_canonical_key_order<'value, K: Record + 'value, Entry>(
+    entries: impl Iterator<Item = (&'value K, Entry)>,
+    output: &mut RecordWriter,
+    mut write_entry: impl FnMut(&'value K, Entry, &mut RecordWriter) -> Result<(), RecordError>,
+) -> Result<(), RecordError> {
+    let (minimum_entry_count, _) = entries.size_hint();
+    let mut encoded_keys = Vec::with_capacity(minimum_entry_count.saturating_mul(8));
+    let mut keyed_entries: Vec<(&'value K, Entry, usize, usize)> =
+        Vec::with_capacity(minimum_entry_count);
     let mut key_writer = output.scratch();
     let mut already_sorted = true;
-    for key in keys {
+    for (key, entry) in entries {
         key_writer.reset_scratch_record();
         key.write(&mut key_writer)?;
         let encoded_key_start = encoded_keys.len();
         let encoded_key_bytes = key_writer.encoded_record_bytes();
         if already_sorted
-            && let Some(&(previous_start, previous_end)) = encoded_key_ranges.last()
+            && let Some(&(_, _, previous_start, previous_end)) = keyed_entries.last()
             && &encoded_keys[previous_start..previous_end] > encoded_key_bytes
         {
             already_sorted = false;
         }
         encoded_keys.extend_from_slice(encoded_key_bytes);
-        encoded_key_ranges.push((encoded_key_start, encoded_keys.len()));
+        keyed_entries.push((key, entry, encoded_key_start, encoded_keys.len()));
     }
-    if already_sorted {
-        return Ok(None);
+    if !already_sorted {
+        keyed_entries.sort_unstable_by(|left, right| {
+            encoded_keys[left.2..left.3].cmp(&encoded_keys[right.2..right.3])
+        });
     }
-    let mut ordered_key_indexes: Vec<usize> = (0..encoded_key_ranges.len()).collect();
-    ordered_key_indexes.sort_unstable_by(|left_key_index, right_key_index| {
-        let (left_start, left_end) = encoded_key_ranges[*left_key_index];
-        let (right_start, right_end) = encoded_key_ranges[*right_key_index];
-        encoded_keys[left_start..left_end].cmp(&encoded_keys[right_start..right_end])
-    });
-    Ok(Some(ordered_key_indexes))
+    for (key, entry, _, _) in keyed_entries {
+        write_entry(key, entry, output)?;
+    }
+    Ok(())
 }
 
 impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for HashMap<K, V, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if self.len() > 1
-            && let Some(ordered_key_indexes) = canonical_key_order(self.keys(), output)?
-        {
-            let entries: Vec<(&K, &V)> = self.iter().collect();
-            for entry_index in ordered_key_indexes {
-                let (key, value) = entries[entry_index];
+        if self.len() > 1 {
+            return write_in_canonical_key_order(self.iter(), output, |key, value, output| {
                 key.write(output)?;
-                value.write(output)?;
-            }
-            return Ok(());
+                value.write(output)
+            });
         }
         for (key, value) in self {
             key.write(output)?;
@@ -675,14 +662,12 @@ impl<K: Record + Hash + Eq, V: Record, S: BuildHasher + Default> Record for Hash
 impl<T: Record + Hash + Eq, S: BuildHasher + Default> Record for HashSet<T, S> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(self.len())?;
-        if self.len() > 1
-            && let Some(ordered_value_indexes) = canonical_key_order(self.iter(), output)?
-        {
-            let values: Vec<&T> = self.iter().collect();
-            for value_index in ordered_value_indexes {
-                values[value_index].write(output)?;
-            }
-            return Ok(());
+        if self.len() > 1 {
+            return write_in_canonical_key_order(
+                self.iter().map(|value| (value, ())),
+                output,
+                |value, (), output| value.write(output),
+            );
         }
         for value in self {
             value.write(output)?;

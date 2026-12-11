@@ -31,6 +31,11 @@ public data KeyByteSpan [copy] {
     end: u64;
 }
 
+public data KeyedEntry [copy] {
+    payload_id: u64;
+    key_span: KeyByteSpan;
+}
+
 public data ReadSliceLenRes [copy] {
     status: |lim|::RecordStatus;
     count: u64;
@@ -580,6 +585,98 @@ machine check_distinct_loop(
                                 false -> check_distinct_loop(blob, spans, order, last_index, entry_index + 1u64)
                             }
                     }
+            }
+        }
+    }
+}
+
+// Mirrors `values.rs::write_in_canonical_key_order`: sorts keyed entries in place
+// by their encoded key byte spans only when not already in non-decreasing order.
+public machine sort_keyed_entries_in_place(
+    blob: @[u8],
+    entries: @mutable [KeyedEntry],
+    count: u64
+) -> bool {
+    match count <= entries.length {
+        false -> false,
+        true ->
+            match count <= 1u64 || entries_already_sorted(blob, entries, count, 1u64) {
+                true -> true,
+                false -> {
+                    sort_entries(blob, entries, count, 1u64);
+                    true
+                }
+            }
+    }
+
+    machine entries_already_sorted(
+        blob: @[u8],
+        entries: @[KeyedEntry],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= count && count <= entries.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match idx > 0u64 {
+                    false -> entries_already_sorted(blob, entries, count, idx + 1u64),
+                    true ->
+                        match compare_key_spans(blob, entries[idx - 1u64].key_span, entries[idx].key_span) > 0i8 {
+                            true -> false,
+                            false -> entries_already_sorted(blob, entries, count, idx + 1u64)
+                        }
+                }
+        }
+    }
+
+    machine insert_entry(
+        blob: @[u8],
+        entries: @mutable [KeyedEntry],
+        item: KeyedEntry,
+        pos: u64
+    )
+        requires pos < entries.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {
+                entries[0u64] = item;
+            },
+            true -> {
+                let prev_pos: u64 = pos - 1u64;
+                let prev: KeyedEntry = entries[prev_pos];
+                match compare_key_spans(blob, item.key_span, prev.key_span) < 0i8 {
+                    true -> {
+                        entries[pos] = prev;
+                        insert_entry(blob, entries, item, prev_pos)
+                    },
+                    false -> {
+                        entries[pos] = item;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_entries(
+        blob: @[u8],
+        entries: @mutable [KeyedEntry],
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count && count <= entries.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> {
+                let item: KeyedEntry = entries[idx];
+                insert_entry(blob, entries, item, idx);
+                sort_entries(blob, entries, count, idx + 1u64)
+            },
+            false -> {
             }
         }
     }
