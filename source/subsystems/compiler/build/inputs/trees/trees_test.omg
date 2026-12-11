@@ -6,6 +6,7 @@ use staged_output_tree.omg as sot;
 use captured_source.omg as cs;
 use namespace_and_memory_tree.omg as nmt;
 use source_snapshot_rows.omg as ssr;
+use required_outputs_roster.omg as ror;
 
 public trait BuildInputTreesTests {
     machine run()
@@ -519,4 +520,51 @@ public machine test_flat_source_snapshot_rows()
     require_true(e_path.status == |ssr|::CANON_ERR_PATH_BYTES);
     let e_content: |ssr|::AppendRowResult = |ssr|::append_capture_row(@mutable sorted_rows[..], 4u64, 5u64, 17u64, 64u64, 35u64, 39u64, r_z);
     require_true(e_content.status == |ssr|::CANON_ERR_CONTENT_BYTES);
+}
+
+public machine test_required_outputs_roster()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    // Pool: "dir"(0..3) + "dir-a"(3..8) + "dir.b"(8..13) + "dir/a.bin"(13..22) + "dir/z.bin"(22..31) + "dir0"(31..35) + "../bad"(35..41)
+    let pool: [u8; 41] = "dirdir-adir.bdir/a.bindir/z.bindir0../bad";
+    let p_dir: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
+    let p_dir_a: |nmt|::PathSpan = |nmt|::PathSpan { start: 3u64, len: 5u64 };
+    let p_dir_b: |nmt|::PathSpan = |nmt|::PathSpan { start: 8u64, len: 5u64 };
+    let p_child_a: |nmt|::PathSpan = |nmt|::PathSpan { start: 13u64, len: 9u64 };
+    let p_child_z: |nmt|::PathSpan = |nmt|::PathSpan { start: 22u64, len: 9u64 };
+    let p_dir0: |nmt|::PathSpan = |nmt|::PathSpan { start: 31u64, len: 4u64 };
+    let p_bad: |nmt|::PathSpan = |nmt|::PathSpan { start: 35u64, len: 6u64 };
+
+    mutable stack: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // 1. Positive twin: disjoint siblings around '-' (45), '.' (46), '/' (47), '0' (48) canonicalize cleanly.
+    mutable ok_roster: [|nmt|::PathSpan; 5] = [p_child_z, p_dir_a, p_dir0, p_child_a, p_dir_b];
+    let ok_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable ok_roster[..], 5u64, 16u64, @mutable stack[..]);
+    require_true(ok_res.status == |ror|::ROSTER_OK);
+    require_true(ok_roster[0u64].start == 3u64 && ok_roster[1u64].start == 8u64 && ok_roster[2u64].start == 13u64 && ok_roster[3u64].start == 22u64
+        && ok_roster[4u64].start == 31u64);
+
+    // Binary-search settlement check (positive & negative twins).
+    let completed_full: [|nmt|::PathSpan; 5] = [p_dir_a, p_dir_b, p_child_a, p_child_z, p_dir0];
+    require_true(|ror|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_full[..], 5u64));
+    let completed_missing: [|nmt|::PathSpan; 4] = [p_dir_a, p_dir_b, p_child_a, p_dir0];
+    require_true(!|ror|::all_required_outputs_produced(@pool[..], @ok_roster[..], 5u64, @completed_missing[..], 4u64));
+
+    // 2. Negative twin: ancestor "dir" collides with "dir/a.bin" even across intervening "dir-a" and "dir.b"!
+    mutable col_roster: [|nmt|::PathSpan; 4] = [p_child_a, p_dir_a, p_dir_b, p_dir];
+    let col_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable col_roster[..], 4u64, 16u64, @mutable stack[..]);
+    require_true(col_res.status == |ror|::ROSTER_ERR_COLLISION && col_res.collision_left == 0u64 && col_res.collision_right == 3u64);
+
+    // 3. Negative twin: exact duplicate rejected.
+    mutable dup_roster: [|nmt|::PathSpan; 3] = [p_dir0, p_dir_a, p_dir0];
+    let dup_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable dup_roster[..], 3u64, 16u64, @mutable stack[..]);
+    require_true(dup_res.status == |ror|::ROSTER_ERR_COLLISION);
+
+    // 4. Negative twins: non-canonical path and entry-limit overflow rejected.
+    mutable bad_roster: [|nmt|::PathSpan; 2] = [p_dir_a, p_bad];
+    let bad_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable bad_roster[..], 2u64, 16u64, @mutable stack[..]);
+    require_true(bad_res.status == |ror|::ROSTER_ERR_INVALID_PATH);
+    let lim_res: |ror|::RosterCanonicalizeResult = |ror|::canonicalize_required_outputs(@pool[..], @mutable ok_roster[..], 5u64, 4u64, @mutable stack[..]);
+    require_true(lim_res.status == |ror|::ROSTER_ERR_LIMIT);
 }
