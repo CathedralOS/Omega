@@ -4080,6 +4080,176 @@ reaches SecretSink {
 }
 
 #[test]
+fn access_view_field_accessors_work_under_run_live_but_respect_policy() {
+    // Positive: a caller holding a `Run::Live` alongside a separate `Extent in
+    // Granted` can open an `External` `AccessView` via `view_extent_mut` and
+    // invoke a helper that reads a read-only register and writes read-write and
+    // write-only (`ExternalRead::None`) registers.
+    let positive = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public domain<T> T::WorkPlacement;
+public data WorkState { count: u64; }
+
+public data DeviceRegs {
+    ident: u32;
+    liveness: u32;
+    irq_ack: u32;
+}
+public data DeviceRegsStorage = |layout|::LayoutStorage<DeviceRegs, DeviceRegsLayout>;
+public DeviceRegsLayout satisfies |layout|::FixedLayout<DeviceRegs> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 12, size_is_dynamic: false, align: 4 }
+    }
+}
+public domain DeviceRegs::Mmio access DeviceRegsAccess;
+public data DeviceRegsView = DeviceRegsStorage in Mmio;
+public DeviceRegsAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::ident),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::liveness),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: true, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(DeviceRegs::irq_ack),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::None, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+public data DeviceMmioMemory {}
+public DeviceMmioProfile satisfies |layout|::ResourceProfileSupply<DeviceMmioMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none {
+        let services: [u64; 32];
+        mutable transfers: [|layout|::TransferRule; 16];
+        transfers[0] = |layout|::TransferRule { width_bits: 32, alignment_bytes: 4 };
+        mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::HostileShared,
+            stable: |layout|::StableCapability::None,
+            external: |layout|::ExternalCapability::Access {
+                read: |layout|::ExternalReadBehavior::Repeatable,
+                write: true,
+                transfers: |layout|::TransferRules { entries: transfers, rule_count: 1 }
+            },
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 }
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+machine touch_device(ext: @mutable |extent|::Extent in |extent|::Extent::Granted) -> u32
+reaches |layout|::ResourceProfileSupply<DeviceMmioMemory> {
+    transition |access|::view_extent_mut::<DeviceRegsView, DeviceMmioMemory>(ext) {
+        |layout|::AccessOutcome::Ready { view } -> clear_and_read(view),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> 0u32
+    }
+    machine clear_and_read(regs: @mutable DeviceRegsView) -> u32
+    reaches none {
+        let id: u32 = regs.ident;
+        regs.irq_ack = 1u32;
+        regs.liveness = id;
+        regs.liveness
+    }
+}
+
+public machine launch(
+    work_storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+    mmio_ext: @mutable |extent|::Extent in |extent|::Extent::Granted
+) -> u32
+reaches |layout|::ResourceProfileSupply<DeviceMmioMemory> {
+    mutable work_run: |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState> =
+        |run|::Run::initialize_zeroed::<WorkState in WorkPlacement, WorkState>(move work_storage);
+    let _slice: @mutable [WorkState] = |run|::Run::as_mut_slice(@mutable work_run);
+    let v: u32 = touch_device(mmio_ext);
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain(move work_run);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+    v
+}
+"#;
+    judge_activation_with_layouts(positive, &["launch"])
+        .expect("External AccessView read/write accessors must work when reachable from Run::Live");
+
+    // Negative twin 1: writing a read-only External register in the same helper
+    // must still be refused.
+    let negative_readonly = positive.replace("regs.irq_ack = 1u32;", "regs.ident = 1u32;");
+    let refused_ro = judge_activation_with_layouts(&negative_readonly, &["launch"])
+        .expect_err("writing a read-only External register must be refused");
+    assert!(
+        refused_ro.iter().any(|error| error
+            .message
+            .contains("not writable under its access policy")),
+        "{refused_ro:?}"
+    );
+
+    // Negative twin 2: writing through a generated AccessView accessor onto a
+    // writer-restricted RAM struct must still be refused by operation_permissions.
+    let negative_guarded = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data GuardedRegs { word: u32; }
+public data GuardedRegsStorage = |layout|::LayoutStorage<GuardedRegs, GuardedRegsLayout>;
+public GuardedRegsLayout satisfies |layout|::FixedLayout<GuardedRegs> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 4, size_is_dynamic: false, align: 4 }
+    }
+}
+public domain GuardedRegs::Locked access GuardedRegsAccess;
+public data GuardedRegsView = GuardedRegsStorage in Locked;
+public GuardedRegsAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(@mutable plan, schema, []);
+        |access|::observe(@mutable plan, |reflect|::field(GuardedRegs::word),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine write_locked(view: @mutable GuardedRegsView) reaches none {
+    view.word = 7u32;
+}
+
+public machine main() reaches none {
+    mutable r: GuardedRegs = GuardedRegs { word: 1u32 };
+    let v: @mutable GuardedRegsView = |access|::view_mut::<GuardedRegs, GuardedRegsView>(@mutable r);
+    write_locked(v);
+}
+"#;
+    let refused_guarded = judge_activation_with_layouts(negative_guarded, &["main"])
+        .expect_err("writing a writer-restricted AccessView must still be refused");
+    assert!(
+        refused_guarded.iter().any(|error| {
+            error.message.contains("not allowed to write this value")
+                || error
+                    .message
+                    .contains("access policy forbids writing of field")
+        }),
+        "{refused_guarded:?}"
+    );
+}
+
+#[test]
 fn signature_only_and_unreferenced_supply_domains_stay_unevaluated_while_uses_are_checked() {
     let source = r#"use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
