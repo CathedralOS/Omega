@@ -94,29 +94,37 @@ impl AccessFields {
                 Some(identity) => CanonicalFieldIdentity::Numbered(identity),
                 None => CanonicalFieldIdentity::Positional(field_name),
             };
-            match canonical_fields.binary_search_by_key(&identity, |(key, _)| *key) {
-                Ok(slot) => {
-                    let prior = canonical_fields[slot].1;
-                    if prior != field_name {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "layout field identity names both `{prior}` and `{field_name}`"
-                        )));
-                    }
+            canonical_fields.push((identity, field_name));
+            presentation_identities.push((field_name, identity));
+        }
+        canonical_fields.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut unique_len = 0usize;
+        for idx in 0..canonical_fields.len() {
+            let (identity, field_name) = canonical_fields[idx];
+            if unique_len > 0 && canonical_fields[unique_len - 1].0 == identity {
+                let prior = canonical_fields[unique_len - 1].1;
+                if prior != field_name {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "layout field identity names both `{prior}` and `{field_name}`"
+                    )));
                 }
-                Err(slot) => canonical_fields.insert(slot, (identity, field_name)),
+            } else {
+                canonical_fields[unique_len] = (identity, field_name);
+                unique_len += 1;
             }
-            match presentation_identities.binary_search_by_key(&field_name, |(name, _)| *name) {
-                Ok(slot) => {
-                    let prior = presentation_identities[slot].1;
-                    if prior != identity {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "layout field `{field_name}` identifies both {} and {}",
-                            canonical_field_identity_label(&prior),
-                            canonical_field_identity_label(&identity),
-                        )));
-                    }
-                }
-                Err(slot) => presentation_identities.insert(slot, (field_name, identity)),
+        }
+        canonical_fields.truncate(unique_len);
+
+        presentation_identities.sort_by(|left, right| left.0.cmp(right.0));
+        for pair in presentation_identities.windows(2) {
+            let (prior_name, prior_id) = pair[0];
+            let (next_name, next_id) = pair[1];
+            if prior_name == next_name && prior_id != next_id {
+                return Err(AccessPlanDiagnostic(format!(
+                    "layout field `{next_name}` identifies both {} and {}",
+                    canonical_field_identity_label(&prior_id),
+                    canonical_field_identity_label(&next_id),
+                )));
             }
         }
         let entries = canonical_fields

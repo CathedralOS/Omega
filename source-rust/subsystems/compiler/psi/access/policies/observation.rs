@@ -126,12 +126,12 @@ impl PartialOrd for ObservationDemand {
 impl Record for ObservationDemand {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         let (tag, flags) = self.stored_permissions();
-        u32::from(tag).write(output)?;
+        output.write_var_u32(u32::from(tag))?;
         flags.write(output)
     }
 
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        let tag = u8::try_from(u32::read(input)?)
+        let tag = u8::try_from(input.read_var_u32()?)
             .map_err(|_| input.error("unknown field observation family"))?;
         Self::from_stored_permissions(tag, AccessPermissions::read(input)?)
             .ok_or_else(|| input.error("operations do not belong to the field observation family"))

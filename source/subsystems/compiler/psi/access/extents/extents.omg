@@ -1,0 +1,537 @@
+// Extent coordinates, rights, content interpretation commitments, and loan
+// polarity carried by programs.
+// Mirrors `source-rust/subsystems/compiler/psi/access/extents/src/lib.rs` 1:1.
+
+use {omega_record_storage}/limits.omg as lim;
+use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/writer.omg as rw;
+
+// Normalized extent identity domain tags (all 35 `normalized_extent_identity!` types).
+public const EXT_ID_ADDRESS_SPACE: u8 = 1u8;
+public const EXT_ID_PROVENANCE: u8 = 2u8;
+public const EXT_ID_MAPPING_ERA: u8 = 3u8;
+public const EXT_ID_LINEAGE: u8 = 4u8;
+public const EXT_ID_ISSUANCE: u8 = 5u8;
+public const EXT_ID_BACKING: u8 = 6u8;
+public const EXT_ID_PROVIDER: u8 = 7u8;
+public const EXT_ID_LIVE_ISSUANCE_PREMISE: u8 = 8u8;
+public const EXT_ID_CUSTODY_ROOT: u8 = 9u8;
+public const EXT_ID_ALIAS_CLASS: u8 = 10u8;
+public const EXT_ID_PROVIDER_CORRESPONDENCE: u8 = 11u8;
+public const EXT_ID_TRUST_PROVENANCE: u8 = 12u8;
+public const EXT_ID_PROVIDER_PLAN: u8 = 13u8;
+public const EXT_ID_PROVIDER_INVOCATION: u8 = 14u8;
+public const EXT_ID_ESTABLISHMENT_ROUTE: u8 = 15u8;
+public const EXT_ID_CAPACITY: u8 = 16u8;
+public const EXT_ID_QUALIFICATION: u8 = 17u8;
+public const EXT_ID_CONTENT_INTERPRETATION: u8 = 18u8;
+public const EXT_ID_CONTENT_VALIDITY_RECEIPT: u8 = 19u8;
+public const EXT_ID_CONTENT_CUSTODY_RECEIPT: u8 = 20u8;
+public const EXT_ID_RESIDENT_CLAIM: u8 = 21u8;
+public const EXT_ID_RIGHT: u8 = 22u8;
+public const EXT_ID_ACTIVATION_CLAIM_SITE: u8 = 23u8;
+public const EXT_ID_EXTERNAL_BORROWER: u8 = 24u8;
+public const EXT_ID_EXTERNAL_LOAN: u8 = 25u8;
+public const EXT_ID_EXTERNAL_COMPLETION_FACT: u8 = 26u8;
+public const EXT_ID_EXTERNAL_REACH_RECEIPT: u8 = 27u8;
+public const EXT_ID_ORDERING_EVENT: u8 = 28u8;
+public const EXT_ID_DEVICE_INSTANCE: u8 = 29u8;
+public const EXT_ID_RUNTIME_SCOPE: u8 = 30u8;
+public const EXT_ID_MAPPING_GRANT: u8 = 31u8;
+public const EXT_ID_MAPPING: u8 = 32u8;
+public const EXT_ID_TRANSLATION_ACTIVATION_FACT: u8 = 33u8;
+public const EXT_ID_TRANSLATION_COMPLETION_FACT: u8 = 34u8;
+public const EXT_ID_PEER_WRITE_REVOCATION_FACT: u8 = 35u8;
+
+public const EXT_ID_TAG_COUNT: u8 = 35u8;
+
+// LoanPolarity tags (`lib.rs::LoanPolarity`).
+public const LOAN_POLARITY_SHARED: u8 = 0u8;
+public const LOAN_POLARITY_EXCLUSIVE: u8 = 1u8;
+
+// Extent validation & codec error codes.
+public const EXT_OK: u8 = 0u8;
+public const EXT_ERR_ZERO_IDENTITY: u8 = 1u8;
+public const EXT_ERR_UNKNOWN_TAG: u8 = 2u8;
+public const EXT_ERR_DUPLICATE_RIGHT: u8 = 3u8;
+public const EXT_ERR_CAPACITY: u8 = 4u8;
+public const EXT_ERR_RECORD: u8 = 5u8;
+
+public const EXTENT_RIGHTS_MAX: u64 = 64u64;
+
+public data NormalizedExtentIdentity [copy] {
+    tag: u8;
+    identity: u64;
+}
+
+public data ExtentIdentityResult [copy] {
+    err: u8;
+    value: NormalizedExtentIdentity;
+}
+
+public data ExtentContentInterpretation [copy] {
+    compatibility_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+public data ExtentInterpretationResult [copy] {
+    err: u8;
+    value: ExtentContentInterpretation;
+}
+
+public data ExtentRights [copy] {
+    count: u64;
+    rights: [u64; 64];
+}
+
+public machine extent_identity_tag_valid(
+    tag: u8
+) -> bool {
+    tag >= 1u8 && tag <= EXT_ID_TAG_COUNT
+}
+
+// Mirrors `normalized_extent_identity!::from_normalized_identity`: refuses 0.
+public machine extent_identity_new(
+    tag: u8,
+    identity: u64
+) -> ExtentIdentityResult {
+    let zero_val: NormalizedExtentIdentity = NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
+    match extent_identity_tag_valid(tag) {
+        true ->
+            match identity == 0u64 {
+                true -> ExtentIdentityResult { err: EXT_ERR_ZERO_IDENTITY, value: zero_val },
+                _ -> ExtentIdentityResult {
+                        err: EXT_OK,
+                        value: NormalizedExtentIdentity { tag: tag, identity: identity }
+                    }
+            },
+        _ -> ExtentIdentityResult { err: EXT_ERR_UNKNOWN_TAG, value: zero_val }
+    }
+}
+
+public machine extent_identity_write(
+    id: NormalizedExtentIdentity,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> u8
+    terminates?
+{
+    match extent_identity_tag_valid(id.tag) && id.identity != 0u64 {
+        true -> {
+            let st: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, id.identity);
+            match st.code == |lim|::REC_OK {
+                true -> EXT_OK,
+                _ -> EXT_ERR_RECORD
+            }
+        },
+        _ -> EXT_ERR_ZERO_IDENTITY
+    }
+}
+
+public machine extent_identity_read(
+    tag: u8,
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8]
+) -> ExtentIdentityResult
+    terminates?
+{
+    let zero_val: NormalizedExtentIdentity = NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
+    match extent_identity_tag_valid(tag) {
+        true -> {
+            let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+            match rd.status.code == |lim|::REC_OK {
+                true -> extent_identity_new(tag, rd.value),
+                _ -> ExtentIdentityResult { err: EXT_ERR_RECORD, value: zero_val }
+            }
+        },
+        _ -> ExtentIdentityResult { err: EXT_ERR_UNKNOWN_TAG, value: zero_val }
+    }
+}
+
+machine zero_commitment(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+// Mirrors `ExtentContentInterpretation::from_sha256_commitment`.
+public machine extent_interpretation_new(
+    compatibility_fingerprint: u64,
+    commitment: [u8; 32]
+) -> ExtentInterpretationResult {
+    match compatibility_fingerprint == 0u64 {
+        true ->
+            ExtentInterpretationResult {
+                err: EXT_ERR_ZERO_IDENTITY,
+                value: ExtentContentInterpretation {
+                    compatibility_fingerprint: 0u64,
+                    commitment: zero_commitment()
+                }
+            },
+        _ ->
+            ExtentInterpretationResult {
+                err: EXT_OK,
+                value: ExtentContentInterpretation {
+                    compatibility_fingerprint: compatibility_fingerprint,
+                    commitment: commitment
+                }
+            }
+    }
+}
+
+public machine extent_interpretation_write(
+    interp: @ExtentContentInterpretation,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> u8
+    terminates?
+{
+    match interp.compatibility_fingerprint != 0u64 {
+        true -> {
+            let s0: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, interp.compatibility_fingerprint);
+            match s0.code == |lim|::REC_OK {
+                true -> {
+                    let s1: |lim|::RecordStatus = |rw|::rw_extend(w, out, @interp.commitment[..]);
+                    match s1.code == |lim|::REC_OK {
+                        true -> EXT_OK,
+                        _ -> EXT_ERR_RECORD
+                    }
+                },
+                _ -> EXT_ERR_RECORD
+            }
+        },
+        _ -> EXT_ERR_ZERO_IDENTITY
+    }
+}
+
+public machine extent_interpretation_read(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8]
+) -> ExtentInterpretationResult
+    terminates?
+{
+    let zero_val: ExtentContentInterpretation = ExtentContentInterpretation {
+        compatibility_fingerprint: 0u64,
+        commitment: zero_commitment()
+    };
+    let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+    match rd.status.code == |lim|::REC_OK {
+        true ->
+            match rd.value == 0u64 {
+                true -> ExtentInterpretationResult { err: EXT_ERR_ZERO_IDENTITY, value: zero_val },
+                _ -> {
+                    mutable comm: [u8; 32] = zero_commitment();
+                    let ok: bool = read_bytes32(r, bytes, @mutable comm, 0u64);
+                    match ok {
+                        true ->
+                            ExtentInterpretationResult {
+                                err: EXT_OK,
+                                value: ExtentContentInterpretation { compatibility_fingerprint: rd.value, commitment: comm }
+                            },
+                        _ -> ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+                    }
+                }
+            },
+        _ -> ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+    }
+
+    machine read_bytes32(
+        reader: @mutable |rr|::RecordReader,
+        src: @[u8],
+        dst: @mutable [u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                let b: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, src);
+                match b.status.code == |lim|::REC_OK {
+                    true -> {
+                        dst[i] = b.value;
+                        read_bytes32(reader, src, dst, i + 1u64)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ExtentRights (`NormalizedIdentitySet<ExtentRightId>`)
+// ---------------------------------------------------------------------------
+
+public machine extent_rights_init(
+    set: @mutable ExtentRights
+) {
+    set.count = 0u64;
+}
+
+// Inserts a non-zero right id maintaining strictly sorted order; returns
+// `EXT_OK` (deduplicating), `EXT_ERR_ZERO_IDENTITY`, or `EXT_ERR_CAPACITY`.
+public machine extent_rights_insert(
+    set: @mutable ExtentRights,
+    right_id: u64
+) -> u8 {
+    match right_id == 0u64 {
+        true -> EXT_ERR_ZERO_IDENTITY,
+        _ ->
+            match set.count <= EXTENT_RIGHTS_MAX {
+                true -> {
+                    let n: u64 = set.count;
+                    let pos: u64 = find_pos(@set.rights[0u64..n], right_id, 0u64, n);
+                    match pos < n && set.rights[pos] == right_id {
+                        true -> EXT_OK,
+                        _ ->
+                            match n < EXTENT_RIGHTS_MAX && pos <= n {
+                                true -> {
+                                    shift_up(set, n, pos);
+                                    set.rights[pos] = right_id;
+                                    set.count = n + 1u64;
+                                    EXT_OK
+                                },
+                                _ -> EXT_ERR_CAPACITY
+                            }
+                    }
+                },
+                _ -> EXT_ERR_CAPACITY
+            }
+    }
+
+    machine find_pos(
+        rs: @[u64],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= rs.length && span <= rs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rs.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                match rs[mid] < target {
+                                    true -> find_pos(rs, target, mid + 1u64, rem - 1u64),
+                                    _ -> find_pos(rs, target, lo, half)
+                                }
+                            },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine shift_up(
+        s: @mutable ExtentRights,
+        i: u64,
+        stop: u64
+    )
+        requires stop <= i && i < 64u64
+        terminates by i - stop
+    {
+        transition i > stop {
+            true -> {
+                s.rights[i] = s.rights[i - 1u64];
+                shift_up(s, i - 1u64, stop)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine extent_rights_contains(
+    set: @ExtentRights,
+    right_id: u64
+) -> bool {
+    match set.count <= EXTENT_RIGHTS_MAX {
+        true -> bsearch(@set.rights[0u64..set.count], right_id, 0u64, set.count),
+        _ -> false
+    }
+
+    machine bsearch(
+        rs: @[u64],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= rs.length && span <= rs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rs.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                let v: u64 = rs[mid];
+                                match v == target {
+                                    true -> true,
+                                    _ ->
+                                        match v < target {
+                                            true -> bsearch(rs, target, mid + 1u64, rem - 1u64),
+                                            _ -> bsearch(rs, target, lo, half)
+                                        }
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `BoundaryReach::contains_all` / `NormalizedIdentitySet::contains_all`
+// with early length-short-circuit.
+public machine extent_rights_contains_all(
+    supplied: @ExtentRights,
+    required: @ExtentRights
+) -> bool {
+    match supplied.count <= EXTENT_RIGHTS_MAX && required.count <= EXTENT_RIGHTS_MAX && required.count <= supplied.count {
+        true -> walk(supplied, required, 0u64, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        sup: @ExtentRights,
+        req: @ExtentRights,
+        si: u64,
+        ri: u64
+    ) -> bool
+        requires sup.count <= 64u64 && req.count <= 64u64 && si <= sup.count && ri <= req.count
+        terminates by 128u64 - si - ri
+    {
+        transition ri < req.count {
+            true ->
+                match sup.count - si < req.count - ri {
+                    true -> false,
+                    _ ->
+                        match si < sup.count {
+                            true -> {
+                                let sv: u64 = sup.rights[si];
+                                let rv: u64 = req.rights[ri];
+                                match sv < rv {
+                                    true -> walk(sup, req, si + 1u64, ri),
+                                    _ ->
+                                        match sv == rv {
+                                            true -> walk(sup, req, si + 1u64, ri + 1u64),
+                                            _ -> false
+                                        }
+                                }
+                            },
+                            _ -> false
+                        }
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine extent_rights_intersect(
+    a: @ExtentRights,
+    b: @ExtentRights,
+    out: @mutable ExtentRights
+) -> bool {
+    out.count = 0u64;
+    match a.count <= EXTENT_RIGHTS_MAX && b.count <= EXTENT_RIGHTS_MAX {
+        true -> {
+            let written: u64 = walk(a, b, 0u64, 0u64, out, 0u64);
+            out.count = written;
+            true
+        },
+        _ -> false
+    }
+
+    machine walk(
+        x: @ExtentRights,
+        y: @ExtentRights,
+        xi: u64,
+        yi: u64,
+        dst: @mutable ExtentRights,
+        out_len: u64
+    ) -> u64
+        requires x.count <= 64u64 && y.count <= 64u64 && xi <= x.count && yi <= y.count && out_len <= 64u64
+        terminates by 128u64 - xi - yi
+    {
+        transition xi < x.count && yi < y.count {
+            true -> {
+                let xv: u64 = x.rights[xi];
+                let yv: u64 = y.rights[yi];
+                match xv < yv {
+                    true -> walk(x, y, xi + 1u64, yi, dst, out_len),
+                    _ ->
+                        match xv > yv {
+                            true -> walk(x, y, xi, yi + 1u64, dst, out_len),
+                            _ ->
+                                match out_len < 64u64 {
+                                    true -> {
+                                        dst.rights[out_len] = xv;
+                                        walk(x, y, xi + 1u64, yi + 1u64, dst, out_len + 1u64)
+                                    },
+                                    _ -> walk(x, y, xi + 1u64, yi + 1u64, dst, out_len)
+                                }
+                        }
+                }
+            },
+            _ -> out_len
+        }
+    }
+}
+
+public machine loan_polarity_is_exclusive(
+    polarity: u8
+) -> bool {
+    polarity == LOAN_POLARITY_EXCLUSIVE
+}
