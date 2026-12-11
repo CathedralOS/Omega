@@ -145,7 +145,6 @@ public machine format_text_slices(
     ) -> FormatResult {
         match meta.token_count > 0 {
             true -> {
-                |sc|::compute_pipe_aliases(tokens, meta.token_count);
                 |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
                 |sc|::compute_generic_brackets(src, tokens, @delim_match[..], meta.token_count, generic_close);
             },

@@ -10,132 +10,107 @@
 //!    - redundant default `as <stem>` import aliases removed from
 //!      `use .../<stem>.omg as <stem>;` (or `use <stem>.omg as <stem>;`).
 
-use source_syntax::tokens::{KeywordKind, PunctuationKind, Token, TokenKind, TokenStream};
+use source_syntax::tokens::{KeywordKind, PunctuationKind, Token, TokenKind};
+
+use super::stream::{CodeToken, FormatterTokenStream};
 
 pub(crate) fn verify_tokens_and_comments_preserved(
-    original_source: &str,
-    original_tokens: &TokenStream<'_>,
+    original: &FormatterTokenStream<'_>,
     formatted_source: &str,
 ) -> Result<(), String> {
     let reparsed_source = source_syntax::parse_text(formatted_source).map_err(|error| {
         format!("internal formatter error: formatted output failed to re-parse: {error:?}")
     })?;
 
-    // 1. Verify exact comment preservation in order without intermediate Vecs.
-    let mut original_comment_iter = original_tokens
-        .iter()
-        .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
-        .map(|comment_token| {
-            (
-                comment_token.kind,
-                &original_source[comment_token.span.start..comment_token.span.end],
-            )
-        });
-    let mut formatted_comment_iter = reparsed_source
-        .tokens
-        .iter()
-        .filter(|comment_token| matches!(comment_token.kind, TokenKind::Comment(_)))
-        .map(|comment_token| {
-            (
-                comment_token.kind,
-                &formatted_source[comment_token.span.start..comment_token.span.end],
-            )
-        });
-    let mut original_comments_consumed = 0usize;
-    let mut formatted_comments_consumed = 0usize;
-    loop {
-        match (original_comment_iter.next(), formatted_comment_iter.next()) {
-            (Some(original_comment), Some(formatted_comment)) => {
-                original_comments_consumed += 1;
-                formatted_comments_consumed += 1;
-                if original_comment != formatted_comment {
-                    let original_comment_total =
-                        original_comments_consumed + original_comment_iter.count();
-                    let formatted_comment_total =
-                        formatted_comments_consumed + formatted_comment_iter.count();
+    // Single pass over the reparsed stream verifies both comments and code tokens
+    // directly against the pre-split `FormatterTokenStream` slices (zero scans over
+    // the original raw token stream and zero intermediate Vecs).
+    let original_comments = &original.comments;
+    let original_code = &original.code_tokens;
+    let formatted_stream: &[Token] = &reparsed_source.tokens;
+
+    let mut comment_index = 0usize;
+    let mut code_index = 0usize;
+    let mut formatted_code_ordinal = 0usize;
+
+    for (formatted_idx, formatted_token) in formatted_stream.iter().enumerate() {
+        match formatted_token.kind {
+            TokenKind::Whitespace => {}
+            TokenKind::Comment(comment_kind) => {
+                let formatted_text =
+                    &formatted_source[formatted_token.span.start..formatted_token.span.end];
+                let matches_original = original_comments
+                    .get(comment_index)
+                    .is_some_and(|orig| orig.kind == comment_kind && orig.text == formatted_text);
+                if !matches_original {
+                    let formatted_comment_total = comment_index
+                        + 1
+                        + formatted_stream[formatted_idx + 1..]
+                            .iter()
+                            .filter(|token| matches!(token.kind, TokenKind::Comment(_)))
+                            .count();
                     return Err(format!(
-                        "internal formatter error: comment mismatch (original {original_comment_total}, formatted {formatted_comment_total})"
+                        "internal formatter error: comment mismatch (original {}, formatted {formatted_comment_total})",
+                        original_comments.len()
                     ));
                 }
+                comment_index += 1;
             }
-            (None, None) => break,
-            (original_comment, formatted_comment) => {
-                let original_comment_total = original_comments_consumed
-                    + usize::from(original_comment.is_some())
-                    + original_comment_iter.count();
-                let formatted_comment_total = formatted_comments_consumed
-                    + usize::from(formatted_comment.is_some())
-                    + formatted_comment_iter.count();
-                return Err(format!(
-                    "internal formatter error: comment mismatch (original {original_comment_total}, formatted {formatted_comment_total})"
-                ));
+            formatted_kind => {
+                let formatted_text =
+                    &formatted_source[formatted_token.span.start..formatted_token.span.end];
+                loop {
+                    let Some(original_token) = original_code.get(code_index) else {
+                        let formatted_code_total = formatted_code_ordinal
+                            + 1
+                            + formatted_stream[formatted_idx + 1..]
+                                .iter()
+                                .filter(|token| is_code_token_kind(token.kind))
+                                .count();
+                        return Err(format!(
+                            "internal formatter error: token count mismatch (consumed {code_index}/{} original, {formatted_code_ordinal}/{formatted_code_total} formatted)",
+                            original_code.len()
+                        ));
+                    };
+                    if original_token.kind == formatted_kind
+                        && original_token.text == formatted_text
+                    {
+                        code_index += 1;
+                        formatted_code_ordinal += 1;
+                        break;
+                    } else if is_trailing_comma(original_code, code_index) {
+                        // Permitted removal of a trailing comma under TrailingComma::Never.
+                        code_index += 1;
+                    } else if let Some(after_alias) =
+                        index_after_redundant_import_alias(original_code, code_index)
+                    {
+                        // Permitted removal of a redundant default `as <stem>` import alias
+                        // under RedundantImportAlias::Strip.
+                        code_index = after_alias;
+                    } else {
+                        return Err(format!(
+                            "internal formatter error: token stream diverged at original token {code_index} (`{}`) vs formatted token {formatted_code_ordinal} (`{formatted_text}`)",
+                            original_token.text
+                        ));
+                    }
+                }
             }
         }
     }
 
-    // 2. Verify code token preservation without allocating token Vecs, allowing only:
-    //    - stripped trailing commas immediately before `)`, `]`, or `}`, and
-    //    - stripped redundant default `as <stem>` import aliases inside `use ...;`.
-    let original_stream: &[Token] = original_tokens;
-    let formatted_stream: &[Token] = &reparsed_source.tokens;
-    let mut next_original_code_token_index = next_code_token_index(original_stream, 0);
-    let mut next_formatted_code_token_index = next_code_token_index(formatted_stream, 0);
-    let mut original_code_token_ordinal = 0usize;
-    let mut formatted_code_token_ordinal = 0usize;
-
-    while let (Some(original_token_index), Some(formatted_token_index)) = (
-        next_original_code_token_index,
-        next_formatted_code_token_index,
-    ) {
-        let original_token = &original_stream[original_token_index];
-        let formatted_token = &formatted_stream[formatted_token_index];
-        let original_token_text =
-            &original_source[original_token.span.start..original_token.span.end];
-        let formatted_token_text =
-            &formatted_source[formatted_token.span.start..formatted_token.span.end];
-        if original_token.kind == formatted_token.kind
-            && original_token_text == formatted_token_text
-        {
-            next_original_code_token_index =
-                next_code_token_index(original_stream, original_token_index + 1);
-            next_formatted_code_token_index =
-                next_code_token_index(formatted_stream, formatted_token_index + 1);
-            original_code_token_ordinal += 1;
-            formatted_code_token_ordinal += 1;
-        } else if is_trailing_comma(original_stream, original_token_index) {
-            // Permitted removal of a trailing comma under TrailingComma::Never.
-            next_original_code_token_index =
-                next_code_token_index(original_stream, original_token_index + 1);
-            original_code_token_ordinal += 1;
-        } else if let Some(next_code_token_after_alias) = index_after_redundant_import_alias(
-            original_source,
-            original_stream,
-            original_token_index,
-        ) {
-            // Permitted removal of a redundant default `as <stem>` import alias
-            // under RedundantImportAlias::Strip.
-            next_original_code_token_index = next_code_token_after_alias;
-            original_code_token_ordinal += 2;
-        } else {
-            return Err(format!(
-                "internal formatter error: token stream diverged at original token {original_code_token_ordinal} (`{original_token_text}`) vs formatted token {formatted_code_token_ordinal} (`{formatted_token_text}`)"
-            ));
-        }
-    }
-    while let Some(original_token_index) = next_original_code_token_index
-        && is_trailing_comma(original_stream, original_token_index)
-    {
-        next_original_code_token_index =
-            next_code_token_index(original_stream, original_token_index + 1);
-        original_code_token_ordinal += 1;
-    }
-    if next_original_code_token_index.is_some() || next_formatted_code_token_index.is_some() {
-        let original_code_total = original_code_token_ordinal
-            + count_remaining_code_tokens(original_stream, next_original_code_token_index);
-        let formatted_code_total = formatted_code_token_ordinal
-            + count_remaining_code_tokens(formatted_stream, next_formatted_code_token_index);
+    if comment_index != original_comments.len() {
         return Err(format!(
-            "internal formatter error: token count mismatch (consumed {original_code_token_ordinal}/{original_code_total} original, {formatted_code_token_ordinal}/{formatted_code_total} formatted)"
+            "internal formatter error: comment mismatch (original {}, formatted {comment_index})",
+            original_comments.len()
+        ));
+    }
+    while code_index < original_code.len() && is_trailing_comma(original_code, code_index) {
+        code_index += 1;
+    }
+    if code_index != original_code.len() {
+        return Err(format!(
+            "internal formatter error: token count mismatch (consumed {code_index}/{} original, {formatted_code_ordinal}/{formatted_code_ordinal} formatted)",
+            original_code.len()
         ));
     }
     Ok(())
@@ -147,97 +122,45 @@ fn is_code_token_kind(kind: TokenKind) -> bool {
 }
 
 #[inline]
-fn next_code_token_index(tokens: &[Token], mut candidate_token_index: usize) -> Option<usize> {
-    while candidate_token_index < tokens.len() {
-        if is_code_token_kind(tokens[candidate_token_index].kind) {
-            return Some(candidate_token_index);
-        }
-        candidate_token_index += 1;
-    }
-    None
-}
-
-#[inline]
-fn previous_code_token_index(tokens: &[Token], mut before_token_index: usize) -> Option<usize> {
-    while before_token_index > 0 {
-        before_token_index -= 1;
-        if is_code_token_kind(tokens[before_token_index].kind) {
-            return Some(before_token_index);
-        }
-    }
-    None
-}
-
-fn count_remaining_code_tokens(
-    tokens: &[Token],
-    mut next_code_token_index_to_count: Option<usize>,
-) -> usize {
-    let mut remaining_code_token_count = 0usize;
-    while let Some(token_index) = next_code_token_index_to_count {
-        remaining_code_token_count += 1;
-        next_code_token_index_to_count = next_code_token_index(tokens, token_index + 1);
-    }
-    remaining_code_token_count
-}
-
-#[inline]
-fn is_trailing_comma(tokens: &[Token], comma_index: usize) -> bool {
-    if tokens[comma_index].kind != TokenKind::Punctuation(PunctuationKind::Comma) {
-        return false;
-    }
-    next_code_token_index(tokens, comma_index + 1).is_some_and(|following_token_index| {
-        matches!(
-            tokens[following_token_index].kind,
-            TokenKind::Punctuation(
-                PunctuationKind::RightParen
-                    | PunctuationKind::RightBracket
-                    | PunctuationKind::RightBrace
+fn is_trailing_comma(tokens: &[CodeToken<'_>], comma_index: usize) -> bool {
+    tokens[comma_index].kind == TokenKind::Punctuation(PunctuationKind::Comma)
+        && tokens.get(comma_index + 1).is_some_and(|next| {
+            matches!(
+                next.kind,
+                TokenKind::Punctuation(
+                    PunctuationKind::RightParen
+                        | PunctuationKind::RightBracket
+                        | PunctuationKind::RightBrace
+                )
             )
-        )
-    })
+        })
 }
 
 /// If `as_keyword_index` starts a redundant default `as <stem>` inside `use .../<stem>.omg as <stem>;`,
 /// returns the next code token index after `<stem>` (i.e., the `;` token).
 fn index_after_redundant_import_alias(
-    source: &str,
-    tokens: &[Token],
+    tokens: &[CodeToken<'_>],
     as_keyword_index: usize,
-) -> Option<Option<usize>> {
-    if tokens[as_keyword_index].kind != TokenKind::Keyword(KeywordKind::As) {
+) -> Option<usize> {
+    if as_keyword_index < 4 || as_keyword_index + 2 >= tokens.len() {
         return None;
     }
-    let alias_identifier_index = next_code_token_index(tokens, as_keyword_index + 1)?;
-    if tokens[alias_identifier_index].kind != TokenKind::Identifier {
-        return None;
-    }
-    let alias_text =
-        &source[tokens[alias_identifier_index].span.start..tokens[alias_identifier_index].span.end];
-
-    let import_semicolon_index = next_code_token_index(tokens, alias_identifier_index + 1)?;
-    if tokens[import_semicolon_index].kind != TokenKind::Punctuation(PunctuationKind::Semicolon) {
-        return None;
-    }
-
-    let file_extension_index = previous_code_token_index(tokens, as_keyword_index)?;
-    if tokens[file_extension_index].kind != TokenKind::Identifier
-        || &source[tokens[file_extension_index].span.start..tokens[file_extension_index].span.end]
-            != "omg"
+    if tokens[as_keyword_index].kind != TokenKind::Keyword(KeywordKind::As)
+        || tokens[as_keyword_index + 1].kind != TokenKind::Identifier
+        || tokens[as_keyword_index + 2].kind != TokenKind::Punctuation(PunctuationKind::Semicolon)
     {
         return None;
     }
-    let extension_dot_index = previous_code_token_index(tokens, file_extension_index)?;
-    if tokens[extension_dot_index].kind != TokenKind::Punctuation(PunctuationKind::Dot) {
-        return None;
-    }
-    let filename_stem_index = previous_code_token_index(tokens, extension_dot_index)?;
-    if tokens[filename_stem_index].kind != TokenKind::Identifier
-        || &source[tokens[filename_stem_index].span.start..tokens[filename_stem_index].span.end]
-            != alias_text
+    let alias_text = tokens[as_keyword_index + 1].text;
+    if tokens[as_keyword_index - 1].kind != TokenKind::Identifier
+        || tokens[as_keyword_index - 1].text != "omg"
+        || tokens[as_keyword_index - 2].kind != TokenKind::Punctuation(PunctuationKind::Dot)
+        || tokens[as_keyword_index - 3].kind != TokenKind::Identifier
+        || tokens[as_keyword_index - 3].text != alias_text
     {
         return None;
     }
-    let before_filename_index = previous_code_token_index(tokens, filename_stem_index)?;
+    let before_filename_index = as_keyword_index - 4;
     if !matches!(
         tokens[before_filename_index].kind,
         TokenKind::Keyword(KeywordKind::Use) | TokenKind::Punctuation(PunctuationKind::Slash)
@@ -247,28 +170,62 @@ fn index_after_redundant_import_alias(
 
     // Verify we are inside a `use ...;` import statement rather than an
     // expression cast whose tokens happen to look like `/foo.omg as foo;`.
-    let mut import_prefix_token_index = before_filename_index;
+    let mut import_prefix_index = before_filename_index;
     loop {
-        if tokens[import_prefix_token_index].kind == TokenKind::Keyword(KeywordKind::Use) {
-            let has_statement_boundary =
-                match previous_code_token_index(tokens, import_prefix_token_index) {
-                    None => true,
-                    Some(before_use_keyword_index) => matches!(
-                        tokens[before_use_keyword_index].kind,
+        match tokens[import_prefix_index].kind {
+            TokenKind::Keyword(KeywordKind::Use) => {
+                let has_statement_boundary = import_prefix_index == 0
+                    || matches!(
+                        tokens[import_prefix_index - 1].kind,
                         TokenKind::Punctuation(
                             PunctuationKind::Semicolon
                                 | PunctuationKind::LeftBrace
                                 | PunctuationKind::RightBrace
                         )
-                    ),
-                };
-            return has_statement_boundary.then_some(Some(import_semicolon_index));
+                    );
+                return has_statement_boundary.then_some(as_keyword_index + 2);
+            }
+            TokenKind::Punctuation(PunctuationKind::Semicolon) => return None,
+            _ => {
+                if import_prefix_index == 0 {
+                    return None;
+                }
+                import_prefix_index -= 1;
+            }
         }
-        if tokens[import_prefix_token_index].kind
-            == TokenKind::Punctuation(PunctuationKind::Semicolon)
-        {
-            return None;
-        }
-        import_prefix_token_index = previous_code_token_index(tokens, import_prefix_token_index)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_tokens_and_comments_preserved;
+    use crate::format::stream::FormatterTokenStream;
+
+    fn verify_pair(original: &str, formatted: &str) -> Result<(), String> {
+        let parsed = source_syntax::parse_text(original).expect("original parses");
+        let stream = FormatterTokenStream::from_source_tokens(original, &parsed.tokens);
+        verify_tokens_and_comments_preserved(&stream, formatted)
+    }
+
+    #[test]
+    fn single_pass_verify_handles_trailing_comma_alias_and_rejects_mismatches() {
+        assert!(
+            verify_pair(
+                "use a/foo.omg as foo;\ndata Point { x: u64; }\nmachine f() -> Point { Point { x: 1, } }\n",
+                "use a/foo.omg;\ndata Point {\n    x: u64;\n}\nmachine f() -> Point {\n    Point { x: 1 }\n}\n"
+            )
+            .is_ok()
+        );
+
+        let comment_err = verify_pair(
+            "// keep\nmachine f() -> u64 { 1 }\n",
+            "machine f() -> u64 { 1 }\n",
+        )
+        .unwrap_err();
+        assert!(comment_err.contains("comment mismatch (original 1, formatted 0)"));
+
+        let tok_err =
+            verify_pair("machine f() -> u64 { 1 }\n", "machine f() -> u64 { 2 }\n").unwrap_err();
+        assert!(tok_err.contains("token stream diverged"));
     }
 }
