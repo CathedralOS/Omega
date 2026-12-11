@@ -1,0 +1,270 @@
+// Pure-Omega port of typed-trees Product declaration operand eligibility,
+// sorted candidate name range partitioning, request-author span custody
+// lookup, and Product operand source-equivalence fast paths.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/product_operand.rs`
+
+public const INVALID_SYM: u32 = 0u32;
+
+public const AUTHOR_MISSING: u8 = 0u8;
+public const AUTHOR_UNIQUE: u8 = 1u8;
+public const AUTHOR_AMBIGUOUS: u8 = 2u8;
+
+public data BareOperandPacket [copy] {
+    has_application: bool;
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    path_empty: bool;
+    has_type_reference: bool;
+    symbol: u32;
+    type_reference_live: bool;
+    type_reference_is_named: bool;
+    type_reference_symbol: u32;
+}
+
+public data NameRange [copy] {
+    first: u64;
+    last: u64;
+}
+
+public data AuthorSpanRow [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    machine_symbol: u32;
+}
+
+public data AuthorLookupResult [copy] {
+    status: u8;
+    machine_symbol: u32;
+}
+
+public data OperandSourceEqPacket [copy] {
+    path_equal: bool;
+    rejoined_span_equal: bool;
+    left_has_app: bool;
+    right_has_app: bool;
+    app_ptr_equal: bool;
+    app_direct_equal: bool;
+    app_remapped_equal: bool;
+}
+
+// 1:1 port of `is_declaration_operand` + `retained_source_names_same_declaration`.
+public machine is_bare_declaration_operand(
+    p: BareOperandPacket
+) -> bool
+    reaches none
+{
+    let retained_ok: bool = !p.has_type_reference || (p.symbol != INVALID_SYM && p.type_reference_live && p.type_reference_is_named && p.type_reference_symbol == p.symbol);
+    !p.has_application && !p.has_const_literal && !p.has_evidence_projection && !p.path_empty && retained_ok
+}
+
+// 1:1 port of `ProductDeclarationIndex::resolve_candidates` binary-search
+// partition range `[first, last)` over sorted declaration name IDs.
+public machine find_sorted_name_range(
+    sorted_names: @[u64],
+    target: u64
+) -> NameRange
+    reaches none
+{
+    let first: u64 = lower_bound(sorted_names, target, 0u64, sorted_names.length);
+    match first < sorted_names.length && sorted_names[first] == target {
+        false -> NameRange { first: first, last: first },
+        true -> {
+            let last: u64 = upper_bound(sorted_names, target, first, sorted_names.length - first);
+            NameRange { first: first, last: last }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[u64],
+        needle: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= rows.length
+        requires len <= rows.length - lo
+        ensures result <= rows.length
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                let rem: u64 = len - half;
+                match half < len && half <= rows.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match rows[mid] < needle {
+                            true ->
+                                match rem >= 1u64 {
+                                    false -> lo,
+                                    true -> {
+                                        let right_lo: u64 = mid + 1u64;
+                                        let right_len: u64 = rem - 1u64;
+                                        match right_lo <= rows.length && right_len <= rows.length - right_lo {
+                                            true -> lower_bound(rows, needle, right_lo, right_len),
+                                            false -> lo
+                                        }
+                                    }
+                                },
+                            false -> lower_bound(rows, needle, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine upper_bound(
+        rows: @[u64],
+        needle: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= rows.length
+        requires len <= rows.length - lo
+        ensures result <= rows.length
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                let rem: u64 = len - half;
+                match half < len && half <= rows.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match rows[mid] <= needle {
+                            true ->
+                                match rem >= 1u64 {
+                                    false -> lo,
+                                    true -> {
+                                        let right_lo: u64 = mid + 1u64;
+                                        let right_len: u64 = rem - 1u64;
+                                        match right_lo <= rows.length && right_len <= rows.length - right_lo {
+                                            true -> upper_bound(rows, needle, right_lo, right_len),
+                                            false -> lo
+                                        }
+                                    }
+                                },
+                            false -> upper_bound(rows, needle, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `resolve_request_author`: binary-searches sorted
+// `(source_id, start, end)` spans, returning UNIQUE on exact single hit,
+// AMBIGUOUS when two machines share the span, and MISSING otherwise.
+public machine resolve_unique_request_author(
+    authors: @[AuthorSpanRow],
+    source_id: u64,
+    start: u64,
+    end: u64
+) -> AuthorLookupResult
+    reaches none
+{
+    let first: u64 = lower_bound(authors, source_id, start, end, 0u64, authors.length);
+    match first < authors.length && row_eq(authors[first], source_id, start, end) {
+        false -> AuthorLookupResult { status: AUTHOR_MISSING, machine_symbol: INVALID_SYM },
+        true ->
+            match first + 1u64 < authors.length && row_eq(authors[first + 1u64], source_id, start, end) {
+                true -> AuthorLookupResult { status: AUTHOR_AMBIGUOUS, machine_symbol: INVALID_SYM },
+                false -> AuthorLookupResult {
+                        status: AUTHOR_UNIQUE,
+                        machine_symbol: authors[first].machine_symbol
+                    }
+            }
+    }
+
+    machine row_lt(
+        r: AuthorSpanRow,
+        sid: u64,
+        s: u64,
+        e: u64
+    ) -> bool
+        reaches none
+    {
+        r.source_id < sid || (r.source_id == sid && (r.start < s || (r.start == s && r.end < e)))
+    }
+
+    machine row_eq(
+        r: AuthorSpanRow,
+        sid: u64,
+        s: u64,
+        e: u64
+    ) -> bool
+        reaches none
+    {
+        r.source_id == sid && r.start == s && r.end == e
+    }
+
+    machine lower_bound(
+        rows: @[AuthorSpanRow],
+        sid: u64,
+        s: u64,
+        e: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= rows.length
+        requires len <= rows.length - lo
+        ensures result <= rows.length
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                let rem: u64 = len - half;
+                match half < len && half <= rows.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match row_lt(rows[mid], sid, s, e) {
+                            true ->
+                                match rem >= 1u64 {
+                                    false -> lo,
+                                    true -> {
+                                        let right_lo: u64 = mid + 1u64;
+                                        let right_len: u64 = rem - 1u64;
+                                        match right_lo <= rows.length && right_len <= rows.length - right_lo {
+                                            true -> lower_bound(rows, sid, s, e, right_lo, right_len),
+                                            false -> lo
+                                        }
+                                    }
+                                },
+                            false -> lower_bound(rows, sid, s, e, lo, half)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::same_product_operand_source`.
+public machine same_product_operand_source(
+    p: OperandSourceEqPacket
+) -> bool
+    reaches none
+{
+    match p.path_equal && p.rejoined_span_equal {
+        false -> false,
+        true ->
+            match !p.left_has_app && !p.right_has_app {
+                true -> true,
+                false -> p.left_has_app && p.right_has_app && (p.app_ptr_equal || p.app_direct_equal || p.app_remapped_equal)
+            }
+    }
+}

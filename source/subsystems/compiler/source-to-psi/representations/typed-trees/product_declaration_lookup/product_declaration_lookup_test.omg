@@ -1,0 +1,121 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/product_declaration_lookup/`.
+
+use product_declaration_lookup.omg as pdl;
+
+public trait ProductDeclarationLookupTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_bare_operand_and_sorted_name_ranges()
+    satisfies ProductDeclarationLookupTests::run
+    crashes? Trap
+    terminates?
+{
+    let bare_ok: |pdl|::BareOperandPacket = |pdl|::BareOperandPacket {
+        has_application: false,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        path_empty: false,
+        has_type_reference: true,
+        symbol: 12u32,
+        type_reference_live: true,
+        type_reference_is_named: true,
+        type_reference_symbol: 12u32
+    };
+    let drifted_ref: |pdl|::BareOperandPacket = |pdl|::BareOperandPacket {
+        has_application: false,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        path_empty: false,
+        has_type_reference: true,
+        symbol: 12u32,
+        type_reference_live: true,
+        type_reference_is_named: true,
+        type_reference_symbol: 13u32
+    };
+    require_true(|pdl|::is_bare_declaration_operand(bare_ok));
+    require_true(!|pdl|::is_bare_declaration_operand(drifted_ref));
+
+    let names: [u64; 6] = [10u64, 20u64, 20u64, 20u64, 30u64, 40u64];
+    let hit: |pdl|::NameRange = |pdl|::find_sorted_name_range(@names[..], 20u64);
+    require_true(hit.first == 1u64 && hit.last == 4u64);
+    let miss: |pdl|::NameRange = |pdl|::find_sorted_name_range(@names[..], 25u64);
+    require_true(miss.first == miss.last);
+}
+
+machine test_request_author_custody_and_operand_eq()
+    satisfies ProductDeclarationLookupTests::run
+    crashes? Trap
+    terminates?
+{
+    let authors: [|pdl|::AuthorSpanRow; 4] = [
+        |pdl|::AuthorSpanRow {
+            source_id: 1u64,
+            start: 10u64,
+            end: 20u64,
+            machine_symbol: 100u32
+        },
+        |pdl|::AuthorSpanRow {
+            source_id: 1u64,
+            start: 30u64,
+            end: 40u64,
+            machine_symbol: 101u32
+        },
+        |pdl|::AuthorSpanRow {
+            source_id: 1u64,
+            start: 30u64,
+            end: 40u64,
+            machine_symbol: 102u32
+        },
+        |pdl|::AuthorSpanRow {
+            source_id: 2u64,
+            start: 5u64,
+            end: 15u64,
+            machine_symbol: 200u32
+        }
+    ];
+    let unique: |pdl|::AuthorLookupResult = |pdl|::resolve_unique_request_author(@authors[..], 2u64, 5u64, 15u64);
+    require_true(unique.status == |pdl|::AUTHOR_UNIQUE && unique.machine_symbol == 200u32);
+    let ambig: |pdl|::AuthorLookupResult = |pdl|::resolve_unique_request_author(@authors[..], 1u64, 30u64, 40u64);
+    require_true(ambig.status == |pdl|::AUTHOR_AMBIGUOUS);
+    let missing: |pdl|::AuthorLookupResult = |pdl|::resolve_unique_request_author(@authors[..], 1u64, 99u64, 100u64);
+    require_true(missing.status == |pdl|::AUTHOR_MISSING);
+
+    let direct_eq: |pdl|::OperandSourceEqPacket = |pdl|::OperandSourceEqPacket {
+        path_equal: true,
+        rejoined_span_equal: true,
+        left_has_app: true,
+        right_has_app: true,
+        app_ptr_equal: false,
+        app_direct_equal: true,
+        app_remapped_equal: false
+    };
+    let mismatched_app: |pdl|::OperandSourceEqPacket = |pdl|::OperandSourceEqPacket {
+        path_equal: true,
+        rejoined_span_equal: true,
+        left_has_app: true,
+        right_has_app: false,
+        app_ptr_equal: false,
+        app_direct_equal: false,
+        app_remapped_equal: false
+    };
+    require_true(|pdl|::same_product_operand_source(direct_eq));
+    require_true(!|pdl|::same_product_operand_source(mismatched_app));
+}
