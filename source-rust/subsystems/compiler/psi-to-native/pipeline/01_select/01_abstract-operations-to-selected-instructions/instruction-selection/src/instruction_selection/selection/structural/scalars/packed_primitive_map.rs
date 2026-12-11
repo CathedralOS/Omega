@@ -193,6 +193,10 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
                     P::MulAddBytesU8x32I8x32SaturatingToI16x16
                 }
+                PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. } => {
+                    P::AlignRightBytesU8x32
+                }
+                PackedIntegerBinaryOperation::Permute2x128I16x16 { .. } => P::Permute2x128I16x16,
                 PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
                     P::UnpackLowDwordsInLanesI32x8
                 }
@@ -1111,6 +1115,8 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::MulHighI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
                 | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16
+                | PackedIntegerBinaryOperation::AlignRightBytesU8x32 { .. }
+                | PackedIntegerBinaryOperation::Permute2x128I16x16 { .. }
                 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32

@@ -1,7 +1,7 @@
 use x86_features.omg as xf;
 use aarch64_features.omg as af;
 
-public const PACKED_PRIMITIVE_COUNT: u64 = 291u64;
+public const PACKED_PRIMITIVE_COUNT: u64 = 293u64;
 
 // Key primitive indices matching `PackedIntegerPrimitive::ALL`.
 public const PRIM_WRAPPING_ADD_I16X8: u64 = 0u64;
@@ -328,7 +328,9 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vinserti128_i16x16
     [128u32, 1u32], // vpmulhw_i16x16
     [16u32, 1u32], // vpmaddubsw
-    [128u32, 1u32] // vpmaddubsw_i16x16
+    [128u32, 1u32], // vpmaddubsw_i16x16
+    [128u32, 1u32], // vpalignr_u8x32
+    [128u32, 1u32] // vperm2i128_i16x16
 ];
 
 // TargetBaselineFeatures tags.

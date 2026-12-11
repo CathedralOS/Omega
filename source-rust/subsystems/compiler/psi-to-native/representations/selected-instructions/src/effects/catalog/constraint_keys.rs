@@ -951,6 +951,8 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedMulI16x16Reg
             | MachineSemanticKind::PackedMulHighI16x16Reg
             | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | MachineSemanticKind::PackedAlignRightBytesU8x32Reg
+            | MachineSemanticKind::PackedPermute2x128I16x16Reg
             | MachineSemanticKind::PackedUnpackLowBytesU8x32Reg
             | MachineSemanticKind::PackedUnpackHighBytesU8x32Reg => {
                 return self.rows.packed_add_f32x8_reg;

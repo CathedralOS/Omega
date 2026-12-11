@@ -354,3 +354,17 @@ public machine abs_diff(
     asm { abs_diff_i16x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
+
+// Permute 128-bit lanes across `left` and `right` using an 8-bit immediate control (`Imm < 256`):
+// low half uses `s0 = Imm & 0xF`, high half uses `s1 = (Imm >> 4) & 0xF`:
+// if `(s & 8) != 0` -> zeros; else `0 -> left[0..8]`, `1 -> left[8..16]`, `2 -> right[0..8]`, `3 -> right[8..16]`.
+public machine permute2x128<const Imm: u64>(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16>
+    requires Imm < 256u64
+{
+    mutable values: [i16; 16];
+    asm { vperm2i128_i16x16 values, left.values, right.values, Imm }
+    |simd|::Lanes { values: values }
+}

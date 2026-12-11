@@ -653,6 +653,8 @@ fn encoded_effects(
         | Semantic::PackedAddU32x4Reg
         | Semantic::PackedBitXorU64x2Reg
         | Semantic::PackedAddF32x4Reg
+        | Semantic::PackedAlignRightBytesU8x32Reg
+        | Semantic::PackedPermute2x128I16x16Reg
         | Semantic::PackedAddF32x8Reg
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
@@ -1305,9 +1307,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSllI16x16Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedBlendHalvesI256Reg
         | Semantic::PackedInsertHigh128Of256Reg
-        | Semantic::PackedExtractHigh128Of256Reg => {
-            Size::ExactBytes(6)
-        }
+        | Semantic::PackedExtractHigh128Of256Reg
+        | Semantic::PackedAlignRightBytesU8x32Reg
+        | Semantic::PackedPermute2x128I16x16Reg => Size::ExactBytes(6),
         Semantic::PackedExtractLow128Of256Reg => crate::encoder_resolved(0, Some(5)),
         Semantic::PackedWidenLowInLanesU8x32Reg | Semantic::PackedWidenHighInLanesU8x32Reg => {
             crate::encoder_resolved(9, Some(11))

@@ -46,6 +46,8 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::MulHighI16x16
                 | Bin::MulHighRoundScaleI16x16
                 | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16
+                | Bin::AlignRightBytesU8x32 { .. }
+                | Bin::Permute2x128I16x16 { .. }
                 | Bin::UnpackLowDwordsInLanesI32x8
                 | Bin::UnpackHighDwordsInLanesI32x8
                 | Bin::UnpackLowBytesInLanesU8x32
@@ -583,6 +585,14 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg,
                         MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg,
                     ),
+                    Bin::AlignRightBytesU8x32 { count } => (
+                        SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { count: *count },
+                        MachineSemanticKind::PackedAlignRightBytesU8x32Reg,
+                    ),
+                    Bin::Permute2x128I16x16 { imm } => (
+                        SelectedInstructionKind::PackedPermute2x128I16x16Reg { imm: *imm },
+                        MachineSemanticKind::PackedPermute2x128I16x16Reg,
+                    ),
                     Bin::MulAddWordsI16x16ToI32x8 => (
                         SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg,
                         MachineSemanticKind::PackedMaddI16x16ToI32x8Reg,
@@ -1065,6 +1075,7 @@ pub(super) fn emit_int256(
             | Bin::MulHighI16x16
             | Bin::MulHighRoundScaleI16x16
             | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16
+            | Bin::AlignRightBytesU8x32 { .. }
             | Bin::UnpackLowDwordsInLanesI32x8
             | Bin::UnpackHighDwordsInLanesI32x8
             | Bin::UnpackLowBytesInLanesU8x32
@@ -1106,6 +1117,10 @@ pub(super) fn emit_int256(
                     Bin::MulAddBytesU8x32I8x32SaturatingToI16x16 => (
                         SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg,
                         MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8Reg,
+                    ),
+                    Bin::AlignRightBytesU8x32 { count } => (
+                        SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { count: *count },
+                        MachineSemanticKind::PackedAlignRightBytesU8x16Reg,
                     ),
                     Bin::MulAddWordsI16x16ToI32x8 => (
                         SelectedInstructionKind::PackedMulAddWordsToI32x4Reg,
@@ -1306,6 +1321,35 @@ pub(super) fn emit_int256(
             Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
                     let v = emit_load128(builder, input_ptrs[input_idx], 0)?;
+                    emit_store128(builder, v, dst_off)?;
+                }
+            }
+            Bin::Permute2x128I16x16 { imm } => {
+                let mut zero_vreg = None;
+                for (sel, dst_off) in [(imm & 0x0f, 0u32), ((imm >> 4) & 0x0f, 16u32)] {
+                    let v = if (sel & 8) != 0 {
+                        if let Some(z) = zero_vreg {
+                            z
+                        } else {
+                            let xor_key = keys
+                                .for_semantic(MachineSemanticKind::PackedBitXorU64x2Reg)
+                                .ok_or_else(invalid)?;
+                            let src = emit_load128(builder, input_ptrs[0], 0)?;
+                            let z = push_typed_scratch(builder, xor_key, 2, vec_ty)?;
+                            builder.emit(
+                                SelectedInstructionKind::PackedBitXorU64x2Reg,
+                                xor_key,
+                                &[src, src, z],
+                                provenance(row),
+                            )?;
+                            zero_vreg = Some(z);
+                            z
+                        }
+                    } else {
+                        let input_idx = usize::from((sel >> 1) & 1);
+                        let src_off = if (sel & 1) == 0 { 0u32 } else { 16u32 };
+                        emit_load128(builder, input_ptrs[input_idx], src_off)?
+                    };
                     emit_store128(builder, v, dst_off)?;
                 }
             }

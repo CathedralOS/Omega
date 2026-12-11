@@ -1050,6 +1050,18 @@ pub enum Instruction {
         indices_ymm: u8,
         values_ymm: u8,
     },
+    VpalignrYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+        count: u8,
+    },
+    Vperm2i128Ymm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+        imm: u8,
+    },
     VpminswYmm {
         destination_ymm: u8,
         left_ymm: u8,

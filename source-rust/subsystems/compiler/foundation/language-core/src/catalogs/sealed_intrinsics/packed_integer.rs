@@ -294,6 +294,8 @@ pub enum PackedIntegerPrimitive {
     MulHighI16x16,
     MulAddBytesU8x16I8x16SaturatingToI16x8,
     MulAddBytesU8x32I8x32SaturatingToI16x16,
+    AlignRightBytesU8x32,
+    Permute2x128I16x16,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -316,7 +318,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 291] = [
+    pub const ALL: [Self; 293] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -608,6 +610,8 @@ impl PackedIntegerPrimitive {
         Self::MulHighI16x16,
         Self::MulAddBytesU8x16I8x16SaturatingToI16x8,
         Self::MulAddBytesU8x32I8x32SaturatingToI16x16,
+        Self::AlignRightBytesU8x32,
+        Self::Permute2x128I16x16,
     ];
 
     packed_integer_mnemonics! {
@@ -905,6 +909,8 @@ impl PackedIntegerPrimitive {
             Self::MulHighI16x16 => "vpmulhw_i16x16",
             Self::MulAddBytesU8x16I8x16SaturatingToI16x8 => "vpmaddubsw",
             Self::MulAddBytesU8x32I8x32SaturatingToI16x16 => "vpmaddubsw_i16x16",
+            Self::AlignRightBytesU8x32 => "vpalignr_u8x32",
+            Self::Permute2x128I16x16 => "vperm2i128_i16x16",
     }
 
     pub fn inputs(self) -> usize {
@@ -1084,7 +1090,9 @@ impl PackedIntegerPrimitive {
             | Self::AbsDiffI16x16
             | Self::MulHighI16x16
             | Self::MulAddBytesU8x16I8x16SaturatingToI16x8
-            | Self::MulAddBytesU8x32I8x32SaturatingToI16x16 => 2,
+            | Self::MulAddBytesU8x32I8x32SaturatingToI16x16
+            | Self::AlignRightBytesU8x32
+            | Self::Permute2x128I16x16 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2
@@ -1227,7 +1235,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightI16x16
             | Self::ShiftRightI32x8
             | Self::ShiftRightLogicalI32x8
-            | Self::ShiftLeftI16x16 => 1,
+            | Self::ShiftLeftI16x16
+            | Self::AlignRightBytesU8x32
+            | Self::Permute2x128I16x16 => 1,
             _ => 0,
         }
     }

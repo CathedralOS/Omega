@@ -382,6 +382,14 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             MulHighI16x16 => writer.u8(145),
             MulAddBytesU8x16I8x16SaturatingToI16x8 => writer.u8(146),
             MulAddBytesU8x32I8x32SaturatingToI16x16 => writer.u8(147),
+            AlignRightBytesU8x32 { count } => {
+                writer.u8(148);
+                writer.u8(*count);
+            }
+            Permute2x128I16x16 { imm } => {
+                writer.u8(149);
+                writer.u8(*imm);
+            }
         }
         Ok(())
     }
@@ -554,6 +562,19 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             145 => MulHighI16x16,
             146 => MulAddBytesU8x16I8x16SaturatingToI16x8,
             147 => MulAddBytesU8x32I8x32SaturatingToI16x16,
+            148 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed byte align count exceeds 16-byte lane width",
+                    ));
+                }
+                AlignRightBytesU8x32 { count }
+            }
+            149 => {
+                let imm = reader.u8()?;
+                Permute2x128I16x16 { imm }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

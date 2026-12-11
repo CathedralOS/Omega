@@ -187,7 +187,8 @@ pub fn packed_integer_array_type<'types>(
             | CmpGtI16x16
             | BitAndI16x16
             | BitAndNotI16x16
-            | AbsDiffI16x16,
+            | AbsDiffI16x16
+            | Permute2x128I16x16 { .. },
             _,
         ) => (IntegerSign::Signed, 16, 16),
         (BroadcastPairI16x4ToI16x16, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
@@ -237,10 +238,16 @@ pub fn packed_integer_array_type<'types>(
             | UnpackLowBytesInLanesU8x32
             | UnpackHighBytesInLanesU8x32
             | UnpackLowWordsInLanesU8x32
-            | UnpackHighWordsInLanesU8x32,
+            | UnpackHighWordsInLanesU8x32
+            | AlignRightBytesU8x32 { count: 0..=15 },
             _,
         ) => (IntegerSign::Unsigned, 8, 32),
-        (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _)
+        (
+            ShuffleI16x8 { .. }
+            | AlignRightBytesU8x16 { .. }
+            | AlignRightBytesU8x32 { .. },
+            _,
+        )
         | (_, PackedArrayRole::ThirdInput) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)

@@ -1984,3 +1984,22 @@ public machine vpmaddubsw_i16x16<'left, 'right>(
     right: @'right[i8; 32]
 ) -> [i16; 16]
     reaches none;
+
+// Per-128-bit-lane byte concatenate-and-shift-right across thirty-two u8 lanes (256-bit):
+// for each 16-byte lane base in {0, 16}, out[base + i] = (i + Count < 16) ? low[base + i + Count] : high[base + i + Count - 16].
+public machine vpalignr_u8x32<'high, 'low, const Count: u64>(
+    high: @'high[u8; 32],
+    low: @'low[u8; 32]
+) -> [u8; 32]
+    reaches none
+    requires Count < 16u64;
+
+// Permute 128-bit lanes across two sixteen-i16 vectors using an 8-bit immediate control (`Imm < 256`):
+// low half uses `s0 = Imm & 0xF`, high half uses `s1 = (Imm >> 4) & 0xF`:
+// if `(s & 8) != 0` -> zeros; else `0 -> left[0..8]`, `1 -> left[8..16]`, `2 -> right[0..8]`, `3 -> right[8..16]`.
+public machine vperm2i128_i16x16<'left, 'right, const Imm: u64>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none
+    requires Imm < 256u64;

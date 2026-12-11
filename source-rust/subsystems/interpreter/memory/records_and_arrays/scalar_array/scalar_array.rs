@@ -2914,7 +2914,9 @@ fn packed_binary_lanes(
         | AbsDiffI16x16
         | MulHighI16x16
         | MulAddBytesU8x16I8x16SaturatingToI16x8
-        | MulAddBytesU8x32I8x32SaturatingToI16x16 => {
+        | MulAddBytesU8x32I8x32SaturatingToI16x16
+        | AlignRightBytesU8x32 { .. }
+        | Permute2x128I16x16 { .. } => {
             return Err(malformed());
         }
     })
