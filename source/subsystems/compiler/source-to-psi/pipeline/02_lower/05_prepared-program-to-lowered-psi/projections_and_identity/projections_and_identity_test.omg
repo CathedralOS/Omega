@@ -1,0 +1,159 @@
+use projections.omg as pr;
+use identity.omg as id;
+
+public trait Stage05ProjectionsAndIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_static_read_path_and_region_peel()
+    satisfies Stage05ProjectionsAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_in: [|pr|::ReadProjStep; 0] = [];
+    mutable out: [|pr|::ReadProjStep; 4] = [
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 }
+    ];
+    let r_empty: |pr|::StaticPathResult = |pr|::extract_static_read_path(@empty_in[..], @mutable out[..]);
+    require_ok(r_empty.is_static && r_empty.count == 0u64 && r_empty.used_empty_fast_path);
+
+    let static_in: [|pr|::ReadProjStep; 2] = [
+        |pr|::ReadProjStep { kind: |pr|::PROJ_FIELD, id_or_index: 3u64 },
+        |pr|::ReadProjStep { kind: |pr|::PROJ_REFERENT, id_or_index: 0u64 }
+    ];
+    let r_static: |pr|::StaticPathResult = |pr|::extract_static_read_path(@static_in[..], @mutable out[..]);
+    require_ok(r_static.is_static && r_static.count == 2u64 && !r_static.used_empty_fast_path && out[0u64].id_or_index == 3u64);
+
+    let dyn_in: [|pr|::ReadProjStep; 2] = [
+        |pr|::ReadProjStep { kind: |pr|::PROJ_FIELD, id_or_index: 3u64 },
+        |pr|::ReadProjStep { kind: |pr|::PROJ_DYNAMIC_INDEX, id_or_index: 0u64 }
+    ];
+    require_ok(!|pr|::extract_static_read_path(@dyn_in[..], @mutable out[..]).is_static);
+
+    // Single-lifetime region peeling skips interning; multi-lifetime peels to n-1.
+    let peel1: |pr|::RegionPeelResult = |pr|::peel_outer_region(1u64);
+    require_ok(!peel1.needs_intern && peel1.inner_len == 0u64);
+    let peel3: |pr|::RegionPeelResult = |pr|::peel_outer_region(3u64);
+    require_ok(peel3.needs_intern && peel3.inner_len == 2u64);
+}
+
+public machine test_stored_shared_referent_and_alignment()
+    satisfies Stage05ProjectionsAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let sh_res: |pr|::StoredRefResult = |pr|::check_stored_shared_referent(true, |pr|::ACCESS_SHARED, 77u64);
+    require_ok(sh_res.status == |pr|::STATUS_OK && sh_res.has_referent && sh_res.referent_id == 77u64);
+    require_ok(|pr|::check_stored_shared_referent(true, |pr|::ACCESS_WRITE_ONLY, 77u64).status == |pr|::STATUS_VIOLATION);
+    require_ok(|pr|::check_stored_shared_referent(true, |pr|::ACCESS_MUTABLE, 77u64).status == |pr|::STATUS_UNSERVED);
+    require_ok(|pr|::check_stored_shared_referent(true, |pr|::ACCESS_OWNED, 77u64).status == |pr|::STATUS_FOREIGN);
+    let non_ref: |pr|::StoredRefResult = |pr|::check_stored_shared_referent(false, |pr|::ACCESS_NONE, 0u64);
+    require_ok(non_ref.status == |pr|::STATUS_OK && !non_ref.has_referent);
+
+    mutable path: [|pr|::ReadProjStep; 4] = [
+        |pr|::ReadProjStep { kind: |pr|::PROJ_FIELD, id_or_index: 1u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 },
+        |pr|::ReadProjStep { kind: 0u64, id_or_index: 0u64 }
+    ];
+    let al_ref: |pr|::AlignmentObsResult = |pr|::append_alignment_steps(@mutable path[..], 1u64, true, true, |pr|::ACCESS_SHARED, false);
+    require_ok(al_ref.status == |pr|::STATUS_OK && al_ref.out_len == 3u64 && path[1u64].kind == |pr|::PROJ_REFERENT && path[2u64].kind == |pr|::PROJ_ALIGNMENT);
+
+    let al_view: |pr|::AlignmentObsResult = |pr|::append_alignment_steps(@mutable path[..], 1u64, true, false, |pr|::ACCESS_NONE, true);
+    require_ok(al_view.status == |pr|::STATUS_OK && al_view.out_len == 3u64 && path[1u64].kind == |pr|::PROJ_FIXED_INDEX && path[2u64].kind == |pr|::PROJ_ALIGNMENT);
+
+    require_ok(|pr|::append_alignment_steps(@mutable path[..], 1u64, true, true, |pr|::ACCESS_WRITE_ONLY, false).status == |pr|::STATUS_VIOLATION);
+}
+
+public machine test_identity_inputs_and_copied_req_gating()
+    satisfies Stage05ProjectionsAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Ordinary in-call Identity::<T>(a, b) skips copied_requirement scan!
+    let ordinary: |id|::IdentityInputsCheck = |id|::IdentityInputsCheck {
+        has_receiver_evidence_or_ack: false,
+        has_special_invocation_flags: false,
+        machine_arg_count: 1u64,
+        type_ref_valid: true,
+        type_arg_kind: |id|::TYPE_ARG_NAMED,
+        named_path_non_empty_and_matches: true,
+        generic_path_empty_and_no_sym: false,
+        subject_symbol_valid: true,
+        has_extra_arg_metadata: false,
+        attached_call: true,
+        has_written_type: true,
+        written_within_call_after_head: true,
+        written_target_matches_subject: true,
+        parameter_in_scope: false,
+        supplied_type: false,
+        has_specialized_type: false,
+        copied_requirement: false,
+        realized_requirement: false,
+        value_arg_count: 2u64
+    };
+    let r_ord: |id|::IdentityInputsResult = |id|::validate_identity_inputs(ordinary);
+    require_ok(r_ord.status == |pr|::STATUS_OK && !r_ord.applied && !r_ord.needs_copied_req_scan);
+
+    // Copied requirement with written_type outside call span runs copied scan and succeeds.
+    let copied: |id|::IdentityInputsCheck = |id|::IdentityInputsCheck {
+        has_receiver_evidence_or_ack: false,
+        has_special_invocation_flags: false,
+        machine_arg_count: 1u64,
+        type_ref_valid: true,
+        type_arg_kind: |id|::TYPE_ARG_NAMED,
+        named_path_non_empty_and_matches: true,
+        generic_path_empty_and_no_sym: false,
+        subject_symbol_valid: true,
+        has_extra_arg_metadata: false,
+        attached_call: true,
+        has_written_type: true,
+        written_within_call_after_head: false,
+        written_target_matches_subject: true,
+        parameter_in_scope: false,
+        supplied_type: false,
+        has_specialized_type: false,
+        copied_requirement: true,
+        realized_requirement: false,
+        value_arg_count: 2u64
+    };
+    let r_cop: |id|::IdentityInputsResult = |id|::validate_identity_inputs(copied);
+    require_ok(r_cop.status == |pr|::STATUS_OK && r_cop.needs_copied_req_scan);
+}
+
+public machine test_wrapped_identity_binder_elision()
+    satisfies Stage05ProjectionsAndIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let binders: [u64; 3] = [|id|::BINDER_LEVEL, |id|::BINDER_LEVEL, |id|::BINDER_TYPE];
+    // Eliding both leading level binders selects argument 0 for binder position 2.
+    let r_ok: |id|::WrappedIdentityResult = |id|::resolve_wrapped_identity_arg(@binders[..], 2u64, 1u64, false, true);
+    require_ok(r_ok.status == |pr|::STATUS_OK && r_ok.arg_index == 0u64);
+
+    // Eliding a non-level binder fails with Violation.
+    let non_level: [u64; 2] = [|id|::BINDER_TYPE, |id|::BINDER_TYPE];
+    require_ok(|id|::resolve_wrapped_identity_arg(@non_level[..], 1u64, 1u64, false, true).status == |pr|::STATUS_VIOLATION);
+
+    // Invalid type ref returns Foreign.
+    require_ok(|id|::resolve_wrapped_identity_arg(@binders[..], 2u64, 1u64, false, false).status == |pr|::STATUS_FOREIGN);
+}
