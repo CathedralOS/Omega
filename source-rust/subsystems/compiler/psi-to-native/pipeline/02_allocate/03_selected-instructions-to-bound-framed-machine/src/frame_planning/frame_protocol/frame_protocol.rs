@@ -140,7 +140,17 @@ fn plan_frame_protocol_effects(
     use post_allocation_machine::adapters::AdapterOperation as Op;
     let architecture = environment.target().architecture;
     let model = environment.physical().model();
-    let mut registers = Vec::with_capacity(function.unwind.restores.len());
+    let committed = committed_extent(function)
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .ok_or("frame effect has an invalid committed extent")?;
+    let scratch = R::Aarch64X(address_scratch.unwrap_or(16));
+    let mut effects = Op::Frame {
+        bytes: committed,
+        interval: function.stack_probe.interval_bytes,
+        touches: function.stack_probe.touches,
+        enter: true,
+    }
+    .effects(architecture);
     for restore in &function.unwind.restores {
         let name = model
             .view(restore.view)
@@ -148,40 +158,29 @@ fn plan_frame_protocol_effects(
             .name
             .as_str();
         let register = match architecture {
-            Architecture::X86_64 => {
-                let names = [
-                    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10",
-                    "r11", "r12", "r13", "r14", "r15",
-                ];
-                let values = [
-                    R::X86Rax,
-                    R::X86Rcx,
-                    R::X86Rdx,
-                    R::X86Rbx,
-                    R::X86Rsp,
-                    R::X86Rbp,
-                    R::X86Rsi,
-                    R::X86Rdi,
-                    R::X86R8,
-                    R::X86R9,
-                    R::X86R10,
-                    R::X86R11,
-                    R::X86R12,
-                    R::X86R13,
-                    R::X86R14,
-                    R::X86R15,
-                ];
-                names
-                    .iter()
-                    .position(|candidate| *candidate == name)
-                    .map(|index| values[index])
-                    .or_else(|| {
-                        name.strip_prefix("xmm")
-                            .and_then(|number| number.parse::<u8>().ok())
-                            .filter(|number| *number < 16)
-                            .map(R::X86Xmm)
-                    })
-            }
+            Architecture::X86_64 => match name {
+                "rax" => Some(R::X86Rax),
+                "rcx" => Some(R::X86Rcx),
+                "rdx" => Some(R::X86Rdx),
+                "rbx" => Some(R::X86Rbx),
+                "rsp" => Some(R::X86Rsp),
+                "rbp" => Some(R::X86Rbp),
+                "rsi" => Some(R::X86Rsi),
+                "rdi" => Some(R::X86Rdi),
+                "r8" => Some(R::X86R8),
+                "r9" => Some(R::X86R9),
+                "r10" => Some(R::X86R10),
+                "r11" => Some(R::X86R11),
+                "r12" => Some(R::X86R12),
+                "r13" => Some(R::X86R13),
+                "r14" => Some(R::X86R14),
+                "r15" => Some(R::X86R15),
+                _ => name
+                    .strip_prefix("xmm")
+                    .and_then(|number| number.parse::<u8>().ok())
+                    .filter(|number| *number < 16)
+                    .map(R::X86Xmm),
+            },
             Architecture::Aarch64 => name
                 .strip_prefix('x')
                 .and_then(|number| number.parse::<u8>().ok())
@@ -196,27 +195,14 @@ fn plan_frame_protocol_effects(
             Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
         .ok_or("frame effect has an unsupported preserved register")?;
-        registers.push(register);
-    }
-    let committed = committed_extent(function)
-        .and_then(|bytes| u32::try_from(bytes).ok())
-        .ok_or("frame effect has an invalid committed extent")?;
-    let scratch = R::Aarch64X(address_scratch.unwrap_or(16));
-    let mut effects = Op::Frame {
-        bytes: committed,
-        interval: function.stack_probe.interval_bytes,
-        touches: function.stack_probe.touches,
-        enter: true,
-    }
-    .effects(architecture);
-    for (restore, register) in function.unwind.restores.iter().zip(registers) {
         let size = u8::try_from(restore.size_bytes).map_err(|_| "frame effect size exceeds u8")?;
+        let offset = u32::try_from(restore.frame_offset_bytes)
+            .map_err(|_| "frame effect offset exceeds u32")?;
         for load in [false, true] {
             effects = effects.compose(
                 &Op::FrameMemory {
                     register,
-                    offset: u32::try_from(restore.frame_offset_bytes)
-                        .map_err(|_| "frame effect offset exceeds u32")?,
+                    offset,
                     size,
                     load,
                     scratch,

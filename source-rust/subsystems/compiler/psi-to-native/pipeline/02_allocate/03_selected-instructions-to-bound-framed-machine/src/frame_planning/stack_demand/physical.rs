@@ -74,8 +74,12 @@ pub fn plan_physical_stack_program_for_entry(
             .ok_or("physical call stack overflows")?;
         // Call records sorted by instruction (stably, so the first record for
         // an instruction stays first) replace a scan of every record per call.
-        let mut calls_by_instruction = function.calls.iter().collect::<Vec<_>>();
-        calls_by_instruction.sort_by_key(|call| call.instruction);
+        // Skip allocating and sorting when the input slice is already ordered.
+        let sorted_calls = (!function.calls.is_sorted_by_key(|call| call.instruction)).then(|| {
+            let mut sorted = function.calls.iter().collect::<Vec<_>>();
+            sorted.sort_by_key(|call| call.instruction);
+            sorted
+        });
         let mut calls = Vec::new();
         for instruction in function.instructions_and_terminators() {
             let Some(selected_target) = instruction.kind.call_target() else {
@@ -90,51 +94,65 @@ pub fn plan_physical_stack_program_for_entry(
                 } else {
                     caller_live_bytes
                 };
-            let first =
-                calls_by_instruction.partition_point(|call| call.instruction < instruction.id);
-            let call = calls_by_instruction
-                .get(first)
-                .copied()
-                .filter(|call| call.instruction == instruction.id)
-                .ok_or("physical call has no retained call contract")?;
-            let targets = match (&call.call.target, selected_target) {
-                (NativeCallTarget::Machine(target), SelectedCallTarget::Machine(selected))
-                    if *target == selected =>
-                {
-                    vec![*target]
-                }
-                (
-                    NativeCallTarget::Callable { callee, contract },
-                    SelectedCallTarget::Callable { contract: selected },
-                ) if *contract == selected => {
-                    let site = call_site(call.owner)?;
-                    let Some(invocation) = invocations.site(function.machine, site) else {
-                        if invocations
-                            .reached_machines
-                            .binary_search(&function.machine)
-                            .is_ok()
-                        {
-                            return Err("callable stack demand lost its reached occurrence");
-                        }
-                        // This function is unreachable from the measured entry.
-                        // A different entry requires a separately resolved graph.
-                        continue;
-                    };
-                    if invocation.invocation.target
-                        != CallableInvocationTarget::Value(*callee, *contract)
+            let call = if let Some(sorted) = sorted_calls.as_deref() {
+                let first = sorted.partition_point(|call| call.instruction < instruction.id);
+                sorted
+                    .get(first)
+                    .copied()
+                    .filter(|call| call.instruction == instruction.id)
+            } else {
+                let first = function
+                    .calls
+                    .partition_point(|call| call.instruction < instruction.id);
+                function
+                    .calls
+                    .get(first)
+                    .filter(|call| call.instruction == instruction.id)
+            }
+            .ok_or("physical call has no retained call contract")?;
+            let single_target;
+            let targets: &[semantic_vocabulary::MachineId] =
+                match (&call.call.target, selected_target) {
+                    (NativeCallTarget::Machine(target), SelectedCallTarget::Machine(selected))
+                        if *target == selected =>
                     {
-                        return Err("callable stack demand changed its evaluated code or contract");
+                        single_target = [*target];
+                        &single_target
                     }
-                    if !invocation.targets_are_resolved() {
-                        return Err(
-                            "callable stack demand has unresolved code and no physical ceiling",
-                        );
+                    (
+                        NativeCallTarget::Callable { callee, contract },
+                        SelectedCallTarget::Callable { contract: selected },
+                    ) if *contract == selected => {
+                        let site = call_site(call.owner)?;
+                        let Some(invocation) = invocations.site(function.machine, site) else {
+                            if invocations
+                                .reached_machines
+                                .binary_search(&function.machine)
+                                .is_ok()
+                            {
+                                return Err("callable stack demand lost its reached occurrence");
+                            }
+                            // This function is unreachable from the measured entry.
+                            // A different entry requires a separately resolved graph.
+                            continue;
+                        };
+                        if invocation.invocation.target
+                            != CallableInvocationTarget::Value(*callee, *contract)
+                        {
+                            return Err(
+                                "callable stack demand changed its evaluated code or contract",
+                            );
+                        }
+                        if !invocation.targets_are_resolved() {
+                            return Err(
+                                "callable stack demand has unresolved code and no physical ceiling",
+                            );
+                        }
+                        invocation.selected_machines.as_slice()
                     }
-                    invocation.selected_machines.clone()
-                }
-                _ => return Err("physical call changed its retained target"),
-            };
-            for target in targets {
+                    _ => return Err("physical call changed its retained target"),
+                };
+            for &target in targets {
                 if program.function(target).is_none() {
                     return Err("physical stack call target has no retained function");
                 }
@@ -151,7 +169,7 @@ pub fn plan_physical_stack_program_for_entry(
         } else {
             SelectedInstructionRoster::new(function.blocks.iter())
         };
-        let mut foreign_calls = Vec::new();
+        let mut foreign_calls = Vec::with_capacity(function.normalized_foreign_calls.len());
         for call in &function.normalized_foreign_calls {
             if !roster.contains(call.instruction) {
                 return Err("physical foreign call has no retained instruction");
