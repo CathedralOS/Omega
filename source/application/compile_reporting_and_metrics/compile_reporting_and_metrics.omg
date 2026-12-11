@@ -1,0 +1,388 @@
+public data OptionalU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data ProcPageFaults [copy] {
+    found: bool;
+    minor_faults: u64;
+    major_faults: u64;
+}
+
+public data RateDisplayTier [copy] {
+    case MillionsNoDecimal;
+    case MillionsOneDecimal;
+    case ThousandsNoDecimal;
+    case ThousandsOneDecimal;
+    case RawUnits;
+}
+
+public data BoundaryFlowKind [copy] {
+    case InputAndOutput;
+    case InputOnly;
+    case OutputOnly;
+    case Neither;
+}
+
+public data CommittedProductKind [copy] {
+    case NativeExecutable;
+    case BuildOutputs;
+    case Psi;
+    case Package;
+    case Check;
+}
+
+public data SavedProgramErrorKind [copy] {
+    case Diagnostics;
+    case Output;
+    case Internal;
+}
+
+public data CompilerOutcomeKind [copy] {
+    case Complete;
+    case Reject;
+    case InternalFailure;
+}
+
+machine is_ascii_ws(
+    byte: u8
+) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+machine skip_ws_loop(
+    bytes: @[u8],
+    idx: u64,
+    limit: u64
+) -> u64
+    requires limit <= bytes.length
+    requires idx <= limit
+    ensures result >= idx
+    ensures result <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> idx,
+        true ->
+            match is_ascii_ws(bytes[idx]) {
+                true -> skip_ws_loop(bytes, idx + 1u64, limit),
+                false -> idx
+            }
+    }
+}
+
+machine skip_non_ws_loop(
+    bytes: @[u8],
+    idx: u64,
+    limit: u64
+) -> u64
+    requires limit <= bytes.length
+    requires idx <= limit
+    ensures result >= idx
+    ensures result <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> idx,
+        true ->
+            match is_ascii_ws(bytes[idx]) {
+                true -> idx,
+                false -> skip_non_ws_loop(bytes, idx + 1u64, limit)
+            }
+    }
+}
+
+machine parse_u64_token_loop(
+    bytes: @[u8],
+    idx: u64,
+    end: u64,
+    acc: u64
+) -> OptionalU64
+    requires end <= bytes.length
+    requires idx <= end
+    terminates by end - idx
+{
+    match idx < end {
+        false -> OptionalU64 { found: true, value: acc },
+        true -> {
+            let b: u8 = bytes[idx];
+            match b >= 48u8 && b <= 57u8 {
+                false -> OptionalU64 { found: false, value: 0u64 },
+                true -> {
+                    let digit: u64 = (b - 48u8) as u64;
+                    match acc > 1844674407370955161u64 {
+                        true -> OptionalU64 { found: false, value: 0u64 },
+                        false -> {
+                            let scaled: u64 = acc * 10u64;
+                            match digit > 18446744073709551615u64 - scaled {
+                                true -> OptionalU64 { found: false, value: 0u64 },
+                                false -> parse_u64_token_loop(bytes, idx + 1u64, end, scaled + digit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_u64_token(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> OptionalU64
+    requires end <= bytes.length
+    requires start <= end
+{
+    match start == end {
+        true -> OptionalU64 { found: false, value: 0u64 },
+        false -> parse_u64_token_loop(bytes, start, end, 0u64)
+    }
+}
+
+machine find_line_end_loop(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    ensures result <= bytes.length
+    ensures result >= idx
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> bytes.length,
+        true ->
+            match bytes[idx] == 10u8 {
+                true -> idx,
+                false -> find_line_end_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+machine line_has_vm_hwm_prefix(
+    bytes: @[u8],
+    start: u64,
+    line_end: u64
+) -> bool
+    requires line_end <= bytes.length
+    requires start <= line_end
+{
+    // "VmHWM:" = [86, 109, 72, 87, 77, 58]
+    match line_end >= 6u64 {
+        false -> false,
+        true ->
+            match start <= line_end - 6u64 {
+                false -> false,
+                true -> {
+                    let i1: u64 = start + 1u64;
+                    let i2: u64 = start + 2u64;
+                    let i3: u64 = start + 3u64;
+                    let i4: u64 = start + 4u64;
+                    let i5: u64 = start + 5u64;
+                    bytes[start] == 86u8 && bytes[i1] == 109u8 && bytes[i2] == 72u8 && bytes[i3] == 87u8 && bytes[i4] == 77u8 && bytes[i5] == 58u8
+                }
+            }
+    }
+}
+
+machine parse_vm_hwm_lines_loop(
+    bytes: @[u8],
+    line_start: u64,
+    remaining: u64
+) -> OptionalU64
+    requires line_start <= bytes.length
+    terminates by remaining
+{
+    match remaining > 0u64 && line_start < bytes.length {
+        false -> OptionalU64 { found: false, value: 0u64 },
+        true -> {
+            let line_end: u64 = find_line_end_loop(bytes, line_start);
+            match line_has_vm_hwm_prefix(bytes, line_start, line_end) && line_end >= 6u64 && line_start <= line_end - 6u64 {
+                true -> {
+                    let after_prefix: u64 = line_start + 6u64;
+                    let val_start: u64 = skip_ws_loop(bytes, after_prefix, line_end);
+                    let val_end: u64 = skip_non_ws_loop(bytes, val_start, line_end);
+                    parse_u64_token(bytes, val_start, val_end)
+                },
+                false ->
+                    match line_end < bytes.length {
+                        true -> parse_vm_hwm_lines_loop(bytes, line_end + 1u64, remaining - 1u64),
+                        false -> OptionalU64 { found: false, value: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine parse_proc_status_vm_hwm_kib(
+    status: @[u8]
+) -> OptionalU64 {
+    parse_vm_hwm_lines_loop(status, 0u64, status.length)
+}
+
+machine find_last_rparen_loop(
+    bytes: @[u8],
+    idx: u64,
+    found: bool,
+    last_pos: u64
+) -> OptionalU64
+    requires idx <= bytes.length
+    requires !found || last_pos < bytes.length
+    ensures !result.found || result.value < bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> OptionalU64 { found: found, value: last_pos },
+        true ->
+            match bytes[idx] == 41u8 {
+                true -> find_last_rparen_loop(bytes, idx + 1u64, true, idx),
+                false -> find_last_rparen_loop(bytes, idx + 1u64, found, last_pos)
+            }
+    }
+}
+
+machine parse_stat_fields_loop(
+    bytes: @[u8],
+    idx: u64,
+    field_index: u64,
+    has_min: bool,
+    min_val: u64
+) -> ProcPageFaults
+    requires idx <= bytes.length
+    requires field_index <= 10u64
+    terminates by 10u64 - field_index
+{
+    let tok_start: u64 = skip_ws_loop(bytes, idx, bytes.length);
+    match tok_start < bytes.length {
+        false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
+        true -> {
+            let tok_end: u64 = skip_non_ws_loop(bytes, tok_start, bytes.length);
+            match tok_end > idx {
+                false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
+                true ->
+                    match field_index == 7u64 {
+                        true -> {
+                            let parsed: OptionalU64 = parse_u64_token(bytes, tok_start, tok_end);
+                            match parsed.found {
+                                false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
+                                true -> parse_stat_fields_loop(bytes, tok_end, 8u64, true, parsed.value)
+                            }
+                        },
+                        false ->
+                            match field_index == 9u64 {
+                                true -> {
+                                    let parsed: OptionalU64 = parse_u64_token(bytes, tok_start, tok_end);
+                                    match has_min && parsed.found {
+                                        true -> ProcPageFaults {
+                                                found: true,
+                                                minor_faults: min_val,
+                                                major_faults: parsed.value
+                                            },
+                                        false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 }
+                                    }
+                                },
+                                false ->
+                                    match field_index < 9u64 {
+                                        true -> parse_stat_fields_loop(bytes, tok_end, field_index + 1u64, has_min, min_val),
+                                        false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine parse_proc_stat_page_faults(
+    stat: @[u8]
+) -> ProcPageFaults {
+    let rparen: OptionalU64 = find_last_rparen_loop(stat, 0u64, false, 0u64);
+    match rparen.found {
+        false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
+        true -> parse_stat_fields_loop(stat, rparen.value + 1u64, 0u64, false, 0u64)
+    }
+}
+
+public machine classify_rate_tier(
+    units_per_second: u64
+) -> RateDisplayTier {
+    match units_per_second >= 100000000u64 {
+        true -> RateDisplayTier::MillionsNoDecimal,
+        false ->
+            match units_per_second >= 1000000u64 {
+                true -> RateDisplayTier::MillionsOneDecimal,
+                false ->
+                    match units_per_second >= 10000u64 {
+                        true -> RateDisplayTier::ThousandsNoDecimal,
+                        false ->
+                            match units_per_second >= 1000u64 {
+                                true -> RateDisplayTier::ThousandsOneDecimal,
+                                false -> RateDisplayTier::RawUnits
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_boundary_flow(
+    has_input: bool,
+    has_output: bool
+) -> BoundaryFlowKind {
+    match has_input {
+        true ->
+            match has_output {
+                true -> BoundaryFlowKind::InputAndOutput,
+                false -> BoundaryFlowKind::InputOnly
+            },
+        false ->
+            match has_output {
+                true -> BoundaryFlowKind::OutputOnly,
+                false -> BoundaryFlowKind::Neither
+            }
+    }
+}
+
+public machine should_emit_boundary_rate(
+    has_input: bool,
+    input_units: u64,
+    microseconds: u64
+) -> bool {
+    has_input && input_units > 0u64 && microseconds > 0u64
+}
+
+public machine writes_output_flag_in_summary(
+    kind: CommittedProductKind
+) -> bool {
+    match kind {
+        CommittedProductKind::Psi -> false,
+        _ -> true
+    }
+}
+
+public machine saved_program_error_outcome(
+    kind: SavedProgramErrorKind
+) -> CompilerOutcomeKind {
+    match kind {
+        SavedProgramErrorKind::Diagnostics -> CompilerOutcomeKind::Reject,
+        SavedProgramErrorKind::Output -> CompilerOutcomeKind::Reject,
+        SavedProgramErrorKind::Internal -> CompilerOutcomeKind::InternalFailure
+    }
+}
+
+public machine should_split_target_subdirectories(
+    profile_count: u64
+) -> bool {
+    profile_count > 1u64
+}
+
+public machine artifact_bytes_within_limit(
+    metadata_len: u64,
+    read_len: u64,
+    has_limit: bool,
+    limit: u64
+) -> bool {
+    match has_limit {
+        false -> true,
+        true -> metadata_len <= limit && read_len <= limit
+    }
+}

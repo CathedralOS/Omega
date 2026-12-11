@@ -1,0 +1,178 @@
+use compile_reporting_and_metrics.omg as crm;
+
+public trait CompileReportingAndMetricsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_proc_status_and_stat_parsers()
+    satisfies CompileReportingAndMetricsTests::run
+    crashes? Trap
+{
+    // "Name:\tx\nVmHWM:\t 45678 kB\n" (25 bytes)
+    let status: [u8; 25] = [
+        78u8,
+        97u8,
+        109u8,
+        101u8,
+        58u8,
+        9u8,
+        120u8,
+        10u8,
+        86u8,
+        109u8,
+        72u8,
+        87u8,
+        77u8,
+        58u8,
+        9u8,
+        32u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        32u8,
+        107u8,
+        66u8,
+        10u8
+    ];
+    let hwm: |crm|::OptionalU64 = |crm|::parse_proc_status_vm_hwm_kib(@status[..]);
+    assert_true(hwm.found && hwm.value == 45678u64);
+
+    let missing: [u8; 8] = [78u8, 97u8, 109u8, 101u8, 58u8, 9u8, 120u8, 10u8];
+    assert_true(!|crm|::parse_proc_status_vm_hwm_kib(@missing[..]).found);
+
+    // "42 (a (b)) R 1 42 42 0 -1 0 1234 0 56 0" (39 bytes)
+    let stat: [u8; 39] = [
+        52u8,
+        50u8,
+        32u8,
+        40u8,
+        97u8,
+        32u8,
+        40u8,
+        98u8,
+        41u8,
+        41u8,
+        32u8,
+        82u8,
+        32u8,
+        49u8,
+        32u8,
+        52u8,
+        50u8,
+        32u8,
+        52u8,
+        50u8,
+        32u8,
+        48u8,
+        32u8,
+        45u8,
+        49u8,
+        32u8,
+        48u8,
+        32u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        32u8,
+        48u8,
+        32u8,
+        53u8,
+        54u8,
+        32u8,
+        48u8
+    ];
+    let faults: |crm|::ProcPageFaults = |crm|::parse_proc_stat_page_faults(@stat[..]);
+    assert_true(faults.found && faults.minor_faults == 1234u64 && faults.major_faults == 56u64);
+
+    let bad_stat: [u8; 5] = [101u8, 114u8, 114u8, 111u8, 114u8];
+    assert_true(!|crm|::parse_proc_stat_page_faults(@bad_stat[..]).found);
+}
+
+public machine test_rate_tiers_flows_and_saved_program_policy()
+    satisfies CompileReportingAndMetricsTests::run
+    crashes? Trap
+{
+    match |crm|::classify_rate_tier(250000000u64) {
+        |crm|::RateDisplayTier::MillionsNoDecimal -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |crm|::classify_rate_tier(5000000u64) {
+        |crm|::RateDisplayTier::MillionsOneDecimal -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |crm|::classify_rate_tier(25000u64) {
+        |crm|::RateDisplayTier::ThousandsNoDecimal -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |crm|::classify_rate_tier(2500u64) {
+        |crm|::RateDisplayTier::ThousandsOneDecimal -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |crm|::classify_rate_tier(500u64) {
+        |crm|::RateDisplayTier::RawUnits -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |crm|::classify_boundary_flow(true, true) {
+        |crm|::BoundaryFlowKind::InputAndOutput -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |crm|::classify_boundary_flow(false, true) {
+        |crm|::BoundaryFlowKind::OutputOnly -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|crm|::should_emit_boundary_rate(true, 100u64, 50u64));
+    assert_true(!|crm|::should_emit_boundary_rate(true, 100u64, 0u64));
+    assert_true(!|crm|::writes_output_flag_in_summary(|crm|::CommittedProductKind::Psi));
+    assert_true(|crm|::writes_output_flag_in_summary(|crm|::CommittedProductKind::NativeExecutable));
+    assert_true(|crm|::should_split_target_subdirectories(2u64));
+    assert_true(!|crm|::should_split_target_subdirectories(1u64));
+    assert_true(|crm|::artifact_bytes_within_limit(500u64, 500u64, true, 1024u64));
+    assert_true(!|crm|::artifact_bytes_within_limit(500u64, 1025u64, true, 1024u64));
+    match |crm|::saved_program_error_outcome(|crm|::SavedProgramErrorKind::Internal) {
+        |crm|::CompilerOutcomeKind::InternalFailure -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
