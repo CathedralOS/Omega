@@ -740,20 +740,25 @@ impl TypedTrees {
                 extract_closed_scalar_value(self, *expr, carrier)
             }
             TypeReferenceNode::Named { symbol, name } => {
-                if let Some(value) = self
-                    .type_reference_table
-                    .anonymous_numeric_literal_value(argument)
-                    && let FiniteFamilyCarrier::Integer(landed) = carrier
-                {
-                    let big = bignum::BigInt::from_u64(value as u64);
-                    return fits_landed_integer(&big, landed)
-                        .then_some(FiniteFamilyValue::Integer(big));
-                }
-                if name.as_str() == "true" && carrier == FiniteFamilyCarrier::Boolean {
-                    return Some(FiniteFamilyValue::Boolean(true));
-                }
-                if name.as_str() == "false" && carrier == FiniteFamilyCarrier::Boolean {
-                    return Some(FiniteFamilyValue::Boolean(false));
+                match carrier {
+                    FiniteFamilyCarrier::Integer(landed) => {
+                        if let Some(value) = self
+                            .type_reference_table
+                            .anonymous_numeric_literal_value(argument)
+                        {
+                            let big = bignum::BigInt::from_u64(value as u64);
+                            return fits_landed_integer(&big, landed)
+                                .then_some(FiniteFamilyValue::Integer(big));
+                        }
+                    }
+                    FiniteFamilyCarrier::Boolean => {
+                        if name.as_str() == "true" {
+                            return Some(FiniteFamilyValue::Boolean(true));
+                        }
+                        if name.as_str() == "false" {
+                            return Some(FiniteFamilyValue::Boolean(false));
+                        }
+                    }
                 }
                 self.extract_const_symbol_family_value(*symbol, carrier)
             }
@@ -789,7 +794,11 @@ fn extract_disjunct_tuple(
 ) -> Option<FiniteFamilyRow> {
     parts.clear();
     collect_binary_parts(program, disjunct, BinaryOperator::And, parts);
+    if parts.len() < parameters.len() {
+        return None;
+    }
     let mut values: Vec<Option<FiniteFamilyValue>> = vec![None; parameters.len()];
+    let mut filled = 0usize;
     for &part in parts.iter() {
         let ExpressionNode::Binary(binary) = program.expression_table.expression(part) else {
             return None;
@@ -811,7 +820,11 @@ fn extract_disjunct_tuple(
             }
         } else {
             values[index] = Some(value);
+            filled += 1;
         }
+    }
+    if filled != parameters.len() {
+        return None;
     }
     let complete = values.into_iter().collect::<Option<Vec<_>>>()?;
     Some(FiniteFamilyRow { values: complete })
@@ -827,11 +840,20 @@ fn parameter_index(
     }
     match program.expression_table.expression(expression) {
         ExpressionNode::Name(path) => {
+            if path.symbol.is_valid()
+                && let Some(index) = parameters
+                    .iter()
+                    .position(|param| param.symbol == path.symbol)
+            {
+                return Some(index);
+            }
             let single_name = program.expression_table.name_path_members(path.members);
-            parameters.iter().position(|param| {
-                (path.symbol.is_valid() && param.symbol == path.symbol)
-                    || (single_name.len() == 1 && param.name == single_name[0])
-            })
+            if single_name.len() != 1 {
+                return None;
+            }
+            parameters
+                .iter()
+                .position(|param| param.name == single_name[0])
         }
         _ => None,
     }

@@ -1,0 +1,178 @@
+use finite_family_roster.omg as ffr;
+use signature_realization_shape.omg as srs;
+
+public trait FiniteFamilyAndSignatureShapesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_finite_family_tuple_extraction_and_row_lookup()
+    satisfies FiniteFamilyAndSignatureShapesTests::run
+    crashes? Trap
+{
+    let params: [|ffr|::FamilyParamSpec; 2] = [
+        |ffr|::FamilyParamSpec {
+            symbol: 10u64,
+            name_id: 100u64,
+            is_const: true,
+            carrier_kind: |ffr|::CARRIER_INT
+        },
+        |ffr|::FamilyParamSpec {
+            symbol: 20u64,
+            name_id: 200u64,
+            is_const: true,
+            carrier_kind: |ffr|::CARRIER_BOOL
+        }
+    ];
+    let empty_slot: |ffr|::TupleSlot = |ffr|::TupleSlot { filled: false, value_bits: 0u64 };
+    mutable slots: [|ffr|::TupleSlot; 2] = [empty_slot, empty_slot];
+
+    // Fewer parts than parameters short-circuits immediately.
+    let one_part: [|ffr|::EqualityPart; 1] = [|ffr|::EqualityPart { param_symbol: 10u64, param_name_id: 100u64, value_carrier: |ffr|::CARRIER_INT, value_bits: 16u64 }];
+    let r_short: |ffr|::TupleExtractResult = |ffr|::extract_disjunct_tuple(@params[..], 2u64, @one_part[..], 1u64, @mutable slots[..]);
+    require_true(r_short.status == |ffr|::TUPLE_ERR_TOO_FEW_PARTS);
+
+    // Out-of-order + duplicate consistent binding succeeds.
+    let good_parts: [|ffr|::EqualityPart; 3] = [
+        |ffr|::EqualityPart {
+            param_symbol: 0u64,
+            param_name_id: 200u64,
+            value_carrier: |ffr|::CARRIER_BOOL,
+            value_bits: 1u64
+        },
+        |ffr|::EqualityPart {
+            param_symbol: 10u64,
+            param_name_id: 0u64,
+            value_carrier: |ffr|::CARRIER_INT,
+            value_bits: 32u64
+        },
+        |ffr|::EqualityPart {
+            param_symbol: 10u64,
+            param_name_id: 100u64,
+            value_carrier: |ffr|::CARRIER_INT,
+            value_bits: 32u64
+        }
+    ];
+    let r_ok: |ffr|::TupleExtractResult = |ffr|::extract_disjunct_tuple(@params[..], 2u64, @good_parts[..], 3u64, @mutable slots[..]);
+    require_true(r_ok.status == |ffr|::TUPLE_OK && r_ok.filled_count == 2u64 && slots[0u64].value_bits == 32u64 && slots[1u64].value_bits == 1u64);
+
+    // Conflicting duplicate binding is rejected.
+    let conflict_parts: [|ffr|::EqualityPart; 2] = [
+        |ffr|::EqualityPart {
+            param_symbol: 10u64,
+            param_name_id: 100u64,
+            value_carrier: |ffr|::CARRIER_INT,
+            value_bits: 16u64
+        },
+        |ffr|::EqualityPart {
+            param_symbol: 10u64,
+            param_name_id: 100u64,
+            value_carrier: |ffr|::CARRIER_INT,
+            value_bits: 32u64
+        }
+    ];
+    let r_conflict: |ffr|::TupleExtractResult = |ffr|::extract_disjunct_tuple(@params[..], 2u64, @conflict_parts[..], 2u64, @mutable slots[..]);
+    require_true(r_conflict.status == |ffr|::TUPLE_ERR_CONFLICTING_VALUE);
+
+    require_true(|ffr|::finite_family_is_all_const(@params[..], 2u64));
+
+    let rows: [u64; 4] = [16u64, 0u64, 32u64, 1u64];
+    let q1: [u64; 2] = [32u64, 1u64];
+    let q_miss: [u64; 2] = [64u64, 1u64];
+    require_true(|ffr|::finite_family_row_index(@rows[..], 2u64, 2u64, @q1[..]) == 1u64);
+    require_true(|ffr|::finite_family_row_index(@rows[..], 2u64, 2u64, @q_miss[..]) == 2u64);
+}
+
+public machine test_signature_realization_fast_gates_and_generic_binders()
+    satisfies FiniteFamilyAndSignatureShapesTests::run
+    crashes? Trap
+{
+    let statics_ok: [|srs|::StaticParamShape; 1] = [|srs|::StaticParamShape { kind: |srs|::STATIC_KIND_CONST, bounds_id: 5u64, demands_stronger_than_required: false, carrier_type_id: 42u64 }];
+    let statics_stronger: [|srs|::StaticParamShape; 1] = [|srs|::StaticParamShape { kind: |srs|::STATIC_KIND_TYPE, bounds_id: 0u64, demands_stronger_than_required: true, carrier_type_id: 0u64 }];
+    let statics_req_type: [|srs|::StaticParamShape; 1] = [|srs|::StaticParamShape { kind: |srs|::STATIC_KIND_TYPE, bounds_id: 0u64, demands_stronger_than_required: false, carrier_type_id: 0u64 }];
+    let params_a: [|srs|::RuntimeParamShape; 1] = [|srs|::RuntimeParamShape { is_const: false, is_mutable: true, normalized_type_id: 77u64 }];
+    let params_b: [|srs|::RuntimeParamShape; 1] = [|srs|::RuntimeParamShape { is_const: false, is_mutable: false, normalized_type_id: 77u64 }];
+
+    // Mode mismatch rejects BEFORE building generic binders.
+    let r_mode: |srs|::RealizationResult = |srs|::check_realizes_signature(
+        @statics_ok[..],
+        1u64,
+        @statics_ok[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        @params_b[..],
+        1u64,
+        true,
+        99u64,
+        true,
+        99u64
+    );
+    require_true(r_mode.status == |srs|::SHAPE_ERR_PARAM_MODE && !r_mode.built_binders);
+
+    // Stronger type property demand rejects BEFORE building generic binders.
+    let r_strong: |srs|::RealizationResult = |srs|::check_realizes_signature(
+        @statics_stronger[..],
+        1u64,
+        @statics_req_type[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        true,
+        99u64,
+        true,
+        99u64
+    );
+    require_true(r_strong.status == |srs|::SHAPE_ERR_STATIC_COMPAT && !r_strong.built_binders);
+
+    // Non-generic realization matches without building binders.
+    let r_nongeneric: |srs|::RealizationResult = |srs|::check_realizes_signature(
+        @statics_ok[..],
+        0u64,
+        @statics_ok[..],
+        0u64,
+        @params_a[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        true,
+        99u64,
+        true,
+        99u64
+    );
+    require_true(r_nongeneric.status == |srs|::SHAPE_MATCH && !r_nongeneric.built_binders);
+
+    // Generic compatible realization succeeds.
+    let r_generic: |srs|::RealizationResult = |srs|::check_realizes_signature(
+        @statics_ok[..],
+        1u64,
+        @statics_ok[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        @params_a[..],
+        1u64,
+        true,
+        99u64,
+        true,
+        99u64
+    );
+    require_true(r_generic.status == |srs|::SHAPE_MATCH && r_generic.built_binders);
+}

@@ -31,36 +31,41 @@ pub(crate) fn realizes_signature(
     let Some(state) = program.machine_states(machine).first() else {
         return false;
     };
+    if state.return_type.is_valid() != result.is_valid() {
+        return false;
+    }
+    let actual_parameters = program.state_parameters(state);
+    if actual_parameters.len() != required_parameters.len()
+        || !actual_parameters
+            .iter()
+            .zip(required_parameters)
+            .all(|(actual, required)| {
+                actual.is_const == required.is_const && actual.is_mutable == required.is_mutable
+            })
+    {
+        return false;
+    }
     let Some((machine_binders, required_binders)) =
         realization_static_binders(program, machine, required_statics)
     else {
         return false;
     };
-    let actual_parameters = program.state_parameters(state);
-    actual_parameters.len() == required_parameters.len()
-        && actual_parameters
-            .iter()
-            .zip(required_parameters)
-            .all(|(actual, required)| {
-                actual.is_const == required.is_const
-                    && actual.is_mutable == required.is_mutable
-                    && program.type_identity(
-                        crate::source_state::type_identity::TypeIdentityRequest {
-                            binders: &machine_binders,
-                            ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
-                                actual.type_reference,
-                            )
-                        },
-                    ) == program.type_identity(
-                        crate::source_state::type_identity::TypeIdentityRequest {
-                            binders: &required_binders,
-                            ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
-                                required.type_reference,
-                            )
-                        },
-                    )
+    actual_parameters
+        .iter()
+        .zip(required_parameters)
+        .all(|(actual, required)| {
+            program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
+                binders: &machine_binders,
+                ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                    actual.type_reference,
+                )
+            }) == program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
+                binders: &required_binders,
+                ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                    required.type_reference,
+                )
             })
-        && state.return_type.is_valid() == result.is_valid()
+        })
         && (!result.is_valid()
             || program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
                 binders: &machine_binders,
@@ -83,16 +88,10 @@ fn realization_static_binders(
     if machine_parameters.len() != required_parameters.len() {
         return None;
     }
-    let machine_binders = machine_parameters
-        .iter()
-        .enumerate()
-        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
-        .collect::<Vec<_>>();
-    let required_binders = required_parameters
-        .iter()
-        .enumerate()
-        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
-        .collect::<Vec<_>>();
+    if machine_parameters.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    let mut needs_carrier_check = false;
     for (machine_parameter, required_parameter) in
         machine_parameters.iter().zip(required_parameters)
     {
@@ -105,37 +104,68 @@ fn realization_static_binders(
                 machine_parameter,
             ) => {}
             (
-                crate::source_state::data::TypeParameterKind::Const {
-                    type_reference: machine_carrier,
-                },
-                crate::source_state::data::TypeParameterKind::Const {
-                    type_reference: required_carrier,
-                },
+                crate::source_state::data::TypeParameterKind::Const { .. },
+                crate::source_state::data::TypeParameterKind::Const { .. },
             )
             | (
-                crate::source_state::data::TypeParameterKind::Value {
-                    type_reference: machine_carrier,
-                },
-                crate::source_state::data::TypeParameterKind::Value {
-                    type_reference: required_carrier,
-                },
-            ) if machine_parameter.bounds == required_parameter.bounds
-                && program.type_identity(
+                crate::source_state::data::TypeParameterKind::Value { .. },
+                crate::source_state::data::TypeParameterKind::Value { .. },
+            ) if machine_parameter.bounds == required_parameter.bounds => {
+                needs_carrier_check = true;
+            }
+            _ => return None,
+        }
+    }
+    let machine_binders = machine_parameters
+        .iter()
+        .enumerate()
+        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
+        .collect::<Vec<_>>();
+    let required_binders = required_parameters
+        .iter()
+        .enumerate()
+        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
+        .collect::<Vec<_>>();
+    if needs_carrier_check {
+        for (machine_parameter, required_parameter) in
+            machine_parameters.iter().zip(required_parameters)
+        {
+            match (&machine_parameter.kind, &required_parameter.kind) {
+                (
+                    crate::source_state::data::TypeParameterKind::Const {
+                        type_reference: machine_carrier,
+                    },
+                    crate::source_state::data::TypeParameterKind::Const {
+                        type_reference: required_carrier,
+                    },
+                )
+                | (
+                    crate::source_state::data::TypeParameterKind::Value {
+                        type_reference: machine_carrier,
+                    },
+                    crate::source_state::data::TypeParameterKind::Value {
+                        type_reference: required_carrier,
+                    },
+                ) if program.type_identity(
                     crate::source_state::type_identity::TypeIdentityRequest {
                         binders: &machine_binders,
                         ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
                             *machine_carrier,
                         )
                     },
-                ) == program.type_identity(
+                ) != program.type_identity(
                     crate::source_state::type_identity::TypeIdentityRequest {
                         binders: &required_binders,
                         ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
                             *required_carrier,
                         )
                     },
-                ) => {}
-            _ => return None,
+                ) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
         }
     }
     Some((machine_binders, required_binders))

@@ -1,0 +1,287 @@
+// Finite generic value-family tuple extraction (with part-count early exit,
+// conflict detection, completeness check) and roster row lookup.
+
+public const TUPLE_OK: u64 = 0u64;
+public const TUPLE_ERR_TOO_FEW_PARTS: u64 = 1u64;
+public const TUPLE_ERR_UNKNOWN_PARAM: u64 = 2u64;
+public const TUPLE_ERR_CARRIER_MISMATCH: u64 = 3u64;
+public const TUPLE_ERR_CONFLICTING_VALUE: u64 = 4u64;
+public const TUPLE_ERR_INCOMPLETE: u64 = 5u64;
+
+public const CARRIER_INT: u64 = 1u64;
+public const CARRIER_BOOL: u64 = 2u64;
+
+public data FamilyParamSpec [copy] {
+    symbol: u64;
+    name_id: u64;
+    is_const: bool;
+    carrier_kind: u64;
+}
+
+public data EqualityPart [copy] {
+    param_symbol: u64;
+    param_name_id: u64;
+    value_carrier: u64;
+    value_bits: u64;
+}
+
+public data TupleSlot [copy] {
+    filled: bool;
+    value_bits: u64;
+}
+
+public data TupleExtractResult [copy] {
+    status: u64;
+    filled_count: u64;
+}
+
+machine find_param_by_symbol_loop(
+    params: @[FamilyParamSpec],
+    count: u64,
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires count <= params.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match params[idx].symbol == symbol {
+                true -> idx,
+                false -> find_param_by_symbol_loop(params, count, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine find_param_by_name_loop(
+    params: @[FamilyParamSpec],
+    count: u64,
+    name_id: u64,
+    idx: u64
+) -> u64
+    requires count <= params.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> count,
+        false ->
+            match params[idx].name_id == name_id {
+                true -> idx,
+                false -> find_param_by_name_loop(params, count, name_id, idx + 1u64)
+            }
+    }
+}
+
+// Resolves parameter by symbol first, only falling back to single-name lookup on miss.
+public machine find_family_parameter(
+    params: @[FamilyParamSpec],
+    count: u64,
+    symbol: u64,
+    name_id: u64
+) -> u64
+    requires count <= params.length
+{
+    match symbol != 0u64 {
+        true -> {
+            let hit: u64 = find_param_by_symbol_loop(params, count, symbol, 0u64);
+            match hit < count {
+                true -> hit,
+                false ->
+                    match name_id != 0u64 {
+                        true -> find_param_by_name_loop(params, count, name_id, 0u64),
+                        false -> count
+                    }
+            }
+        },
+        false ->
+            match name_id != 0u64 {
+                true -> find_param_by_name_loop(params, count, name_id, 0u64),
+                false -> count
+            }
+    }
+}
+
+machine clear_slots_loop(
+    slots: @mutable [TupleSlot],
+    count: u64,
+    idx: u64
+)
+    requires count <= slots.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            slots[idx] = TupleSlot { filled: false, value_bits: 0u64 };
+            clear_slots_loop(slots, count, idx + 1u64)
+        }
+    }
+}
+
+machine extract_parts_loop(
+    params: @[FamilyParamSpec],
+    param_count: u64,
+    parts: @[EqualityPart],
+    part_count: u64,
+    slots: @mutable [TupleSlot],
+    idx: u64,
+    filled: u64
+) -> TupleExtractResult
+    requires param_count <= params.length
+    requires param_count <= slots.length
+    requires part_count <= parts.length
+    requires idx <= part_count
+    requires filled <= param_count
+    terminates by part_count - idx
+{
+    match idx == part_count {
+        true ->
+            match filled == param_count {
+                true -> TupleExtractResult { status: TUPLE_OK, filled_count: filled },
+                false -> TupleExtractResult { status: TUPLE_ERR_INCOMPLETE, filled_count: filled }
+            },
+        false -> {
+            let part: EqualityPart = parts[idx];
+            let p_idx: u64 = find_family_parameter(params, param_count, part.param_symbol, part.param_name_id);
+            match p_idx < param_count && p_idx < slots.length {
+                false -> TupleExtractResult { status: TUPLE_ERR_UNKNOWN_PARAM, filled_count: filled },
+                true ->
+                    match params[p_idx].carrier_kind == part.value_carrier {
+                        false -> TupleExtractResult { status: TUPLE_ERR_CARRIER_MISMATCH, filled_count: filled },
+                        true -> {
+                            let existing: TupleSlot = slots[p_idx];
+                            match existing.filled {
+                                true ->
+                                    match existing.value_bits == part.value_bits {
+                                        true -> extract_parts_loop(params, param_count, parts, part_count, slots, idx + 1u64, filled),
+                                        false -> TupleExtractResult { status: TUPLE_ERR_CONFLICTING_VALUE, filled_count: filled }
+                                    },
+                                false -> {
+                                    slots[p_idx] = TupleSlot { filled: true, value_bits: part.value_bits };
+                                    let next_filled: u64 = match filled < param_count {
+                                        true -> filled + 1u64,
+                                        false -> filled
+                                    };
+                                    extract_parts_loop(params, param_count, parts, part_count, slots, idx + 1u64, next_filled)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine extract_disjunct_tuple(
+    params: @[FamilyParamSpec],
+    param_count: u64,
+    parts: @[EqualityPart],
+    part_count: u64,
+    slots: @mutable [TupleSlot]
+) -> TupleExtractResult
+    requires param_count <= params.length
+    requires param_count <= slots.length
+    requires part_count <= parts.length
+{
+    match part_count < param_count {
+        true -> TupleExtractResult { status: TUPLE_ERR_TOO_FEW_PARTS, filled_count: 0u64 },
+        false -> {
+            clear_slots_loop(slots, param_count, 0u64);
+            extract_parts_loop(params, param_count, parts, part_count, slots, 0u64, 0u64)
+        }
+    }
+}
+
+machine all_const_loop(
+    params: @[FamilyParamSpec],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= params.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match params[idx].is_const {
+                true -> all_const_loop(params, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine finite_family_is_all_const(
+    params: @[FamilyParamSpec],
+    count: u64
+) -> bool
+    requires count <= params.length
+{
+    all_const_loop(params, count, 0u64)
+}
+
+machine tuple_slice_eq_loop(
+    rows: @[u64],
+    row_start: u64,
+    query: @[u64],
+    arity: u64,
+    idx: u64
+) -> bool
+    requires row_start <= rows.length
+    requires arity <= rows.length - row_start
+    requires arity <= query.length
+    requires idx <= arity
+    terminates by arity - idx
+{
+    match idx == arity {
+        true -> true,
+        false ->
+            match rows[row_start + idx] == query[idx] {
+                true -> tuple_slice_eq_loop(rows, row_start, query, arity, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine find_row_loop(
+    rows: @[u64],
+    row_count: u64,
+    arity: u64,
+    query: @[u64],
+    row_idx: u64,
+    row_start: u64
+) -> u64
+    requires arity <= query.length
+    requires row_idx <= row_count
+    requires row_start <= rows.length
+    terminates by row_count - row_idx
+{
+    match row_idx == row_count {
+        true -> row_count,
+        false ->
+            match arity <= rows.length - row_start {
+                false -> row_count,
+                true ->
+                    match tuple_slice_eq_loop(rows, row_start, query, arity, 0u64) {
+                        true -> row_idx,
+                        false -> find_row_loop(rows, row_count, arity, query, row_idx + 1u64, row_start + arity)
+                    }
+            }
+    }
+}
+
+public machine finite_family_row_index(
+    rows: @[u64],
+    row_count: u64,
+    arity: u64,
+    query: @[u64]
+) -> u64
+    requires arity <= query.length
+{
+    find_row_loop(rows, row_count, arity, query, 0u64, 0u64)
+}
