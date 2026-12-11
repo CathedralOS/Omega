@@ -1,0 +1,357 @@
+use {omega}/language/core/math/nat.omg;
+
+// Stage 00 callback storage geometry (contiguous & non-expanding repeated
+// bit-interval overlap, record bounds, and private slot collision checks) and
+// terminal calling signature invariants (ported from
+// `calling_policy_plans/callback_layouts.rs` and `terminal_signature.rs`).
+
+// Occupied bit-region kinds matching `OccupiedBits`.
+public const OCCUPIED_CONTIGUOUS: u64 = 0u64;
+public const OCCUPIED_REPEATED: u64 = 1u64;
+
+// Callback slot validation outcomes matching `callback_layouts.rs`.
+public const CALLBACK_LAYOUT_ACCEPTED: u64 = 0u64;
+public const CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP: u64 = 1u64;
+public const CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD: u64 = 2u64;
+public const CALLBACK_LAYOUT_SLOT_OVERLAPS_FIELD: u64 = 3u64;
+public const CALLBACK_LAYOUT_SLOT_OVERLAPS_PRIOR_SLOT: u64 = 4u64;
+public const CALLBACK_LAYOUT_SLOT_IDENTITY_COLLISION: u64 = 5u64;
+
+// Terminal calling signature validation outcomes matching `terminal_signature.rs`.
+public const SIGNATURE_ACCEPTED: u64 = 0u64;
+public const SIGNATURE_TELESCOPE_MISMATCH: u64 = 1u64;
+public const SIGNATURE_DUPLICATE_NATIVE_PARAMETER: u64 = 2u64;
+public const SIGNATURE_EXTERNAL_RESULT_MISMATCH: u64 = 3u64;
+public const SIGNATURE_MISSING_OWNER: u64 = 4u64;
+
+public data OccupiedBitRegion [copy] {
+    region_kind: u64;
+    start_bit: u64;
+    end_or_element_bits: u64;
+    element_count: u64;
+    stride_bits: u64;
+}
+
+public data RepeatedFieldSpec [copy] {
+    byte_offset: u64;
+    element_size_bytes: u64;
+    element_count: u64;
+    element_stride_bytes: u64;
+}
+
+public data CallbackSlotSpec [copy] {
+    start_bit: u64;
+    end_bit: u64;
+    slot_identifier: u64;
+    requirement_identifier: u64;
+    requirement_text_hash: u64;
+}
+
+public data NativeFormalIdentity [copy] {
+    parameter_identifier: u64;
+    native_ordinal: u64;
+}
+
+// O(1) half-open bit-interval overlap check for both contiguous and repeated
+// storage without expanding `element_count` (1:1 port of `OccupiedBits::overlaps`).
+public machine occupied_bit_region_overlaps(
+    region: OccupiedBitRegion,
+    query_start_bit: u64,
+    query_end_bit: u64
+) -> bool {
+    transition region.region_kind == OCCUPIED_CONTIGUOUS {
+        true -> {
+            region.start_bit < query_end_bit && query_start_bit < region.end_or_element_bits
+        },
+        false -> {
+            let element_bits: u64 = region.end_or_element_bits;
+            transition element_bits == 0u64 || region.element_count == 0u64 || region.stride_bits == 0u64 || query_end_bit <= region.start_bit {
+                true -> {
+                    false
+                },
+                false -> {
+                    let distance_bits: u64 = (query_end_bit - 1u64) - region.start_bit;
+                    let candidate_index: u64 = distance_bits / region.stride_bits;
+                    let max_index: u64 = region.element_count - 1u64;
+                    let last_index: u64 = match candidate_index < max_index {
+                        true -> candidate_index,
+                        false -> max_index
+                    };
+                    // Exact overflow-free equivalence for `start_bit + last_index * stride_bits + element_bits > query_start_bit`:
+                    // since `stride_bits > 0`, `last_index * stride_bits > need_offset` iff `last_index > need_offset / stride_bits`.
+                    transition query_start_bit <= region.start_bit {
+                        true -> {
+                            true
+                        },
+                        false -> {
+                            let need_from_start: u64 = query_start_bit - region.start_bit;
+                            transition element_bits > need_from_start {
+                                true -> {
+                                    true
+                                },
+                                false -> {
+                                    let need_offset: u64 = need_from_start - element_bits;
+                                    last_index > need_offset / region.stride_bits
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_repeated_field_bounds(
+    spec: RepeatedFieldSpec,
+    record_size_bytes: u64
+) -> u64 {
+    transition spec.element_count == 0u64 || spec.element_size_bytes == 0u64 {
+        true -> {
+            CALLBACK_LAYOUT_ACCEPTED
+        },
+        false -> {
+            transition spec.element_stride_bytes < spec.element_size_bytes {
+                true -> {
+                    CALLBACK_LAYOUT_REPEATED_STRIDE_OVERLAP
+                },
+                false -> {
+                    transition spec.byte_offset > record_size_bytes || spec.element_size_bytes > record_size_bytes - spec.byte_offset {
+                        true -> {
+                            CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD
+                        },
+                        false -> {
+                            let remaining_bytes: u64 = (record_size_bytes - spec.byte_offset) - spec.element_size_bytes;
+                            let step_count: u64 = spec.element_count - 1u64;
+                            transition step_count > remaining_bytes / spec.element_stride_bytes {
+                                true -> {
+                                    CALLBACK_LAYOUT_FIELD_EXCEEDS_RECORD
+                                },
+                                false -> {
+                                    CALLBACK_LAYOUT_ACCEPTED
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slot_overlaps_occupied_loop(
+    occupied_regions: [OccupiedBitRegion; 8],
+    occupied_count: u64,
+    query_start_bit: u64,
+    query_end_bit: u64,
+    region_index: u64
+) -> bool
+    requires occupied_count <= 8u64
+    requires region_index <= occupied_count
+    terminates by (occupied_count - region_index) -> |nat|::Nat::Descending
+{
+    transition region_index >= occupied_count {
+        true -> {
+            false
+        },
+        false -> {
+            transition occupied_bit_region_overlaps(occupied_regions[region_index], query_start_bit, query_end_bit) {
+                true -> {
+                    true
+                },
+                false -> {
+                    slot_overlaps_occupied_loop(occupied_regions, occupied_count, query_start_bit, query_end_bit, region_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine check_slot_against_prior_loop(
+    slots: [CallbackSlotSpec; 8],
+    candidate: CallbackSlotSpec,
+    prior_limit: u64,
+    prior_slot_index: u64
+) -> u64
+    requires prior_limit <= 8u64
+    requires prior_slot_index <= prior_limit
+    terminates by (prior_limit - prior_slot_index) -> |nat|::Nat::Descending
+{
+    transition prior_slot_index >= prior_limit {
+        true -> {
+            CALLBACK_LAYOUT_ACCEPTED
+        },
+        false -> {
+            let prior: CallbackSlotSpec = slots[prior_slot_index];
+            transition prior.start_bit < candidate.end_bit && candidate.start_bit < prior.end_bit {
+                true -> {
+                    CALLBACK_LAYOUT_SLOT_OVERLAPS_PRIOR_SLOT
+                },
+                false -> {
+                    let identity_collides: bool = prior.slot_identifier == candidate.slot_identifier || (prior.requirement_identifier == candidate.requirement_identifier
+                        && prior.requirement_text_hash != candidate.requirement_text_hash);
+                    transition identity_collides {
+                        true -> {
+                            CALLBACK_LAYOUT_SLOT_IDENTITY_COLLISION
+                        },
+                        false -> {
+                            check_slot_against_prior_loop(slots, candidate, prior_limit, prior_slot_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_callback_slots_loop(
+    occupied_regions: [OccupiedBitRegion; 8],
+    occupied_count: u64,
+    slots: [CallbackSlotSpec; 8],
+    slot_count: u64,
+    slot_index: u64
+) -> u64
+    requires occupied_count <= 8u64
+    requires slot_count <= 8u64
+    requires slot_index <= slot_count
+    terminates by (slot_count - slot_index) -> |nat|::Nat::Descending
+{
+    transition slot_index >= slot_count {
+        true -> {
+            CALLBACK_LAYOUT_ACCEPTED
+        },
+        false -> {
+            let candidate: CallbackSlotSpec = slots[slot_index];
+            transition slot_overlaps_occupied_loop(occupied_regions, occupied_count, candidate.start_bit, candidate.end_bit, 0u64) {
+                true -> {
+                    CALLBACK_LAYOUT_SLOT_OVERLAPS_FIELD
+                },
+                false -> {
+                    let prior_status: u64 = check_slot_against_prior_loop(slots, candidate, slot_index, 0u64);
+                    transition prior_status != CALLBACK_LAYOUT_ACCEPTED {
+                        true -> {
+                            prior_status
+                        },
+                        false -> {
+                            validate_callback_slots_loop(occupied_regions, occupied_count, slots, slot_count, slot_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_callback_storage_slots(
+    occupied_regions: [OccupiedBitRegion; 8],
+    occupied_count: u64,
+    slots: [CallbackSlotSpec; 8],
+    slot_count: u64
+) -> u64
+    requires occupied_count <= 8u64
+    requires slot_count <= 8u64
+{
+    validate_callback_slots_loop(occupied_regions, occupied_count, slots, slot_count, 0u64)
+}
+
+machine has_duplicate_native_parameter_from(
+    formals: [NativeFormalIdentity; 8],
+    formal_count: u64,
+    outer_index: u64,
+    inner_index: u64
+) -> bool
+    requires formal_count <= 8u64
+    requires outer_index < formal_count
+    requires inner_index <= formal_count
+    terminates by (formal_count - inner_index) -> |nat|::Nat::Descending
+{
+    transition inner_index >= formal_count {
+        true -> {
+            false
+        },
+        false -> {
+            let outer_formal: NativeFormalIdentity = formals[outer_index];
+            let inner_formal: NativeFormalIdentity = formals[inner_index];
+            transition outer_formal.parameter_identifier == inner_formal.parameter_identifier || outer_formal.native_ordinal == inner_formal.native_ordinal {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_duplicate_native_parameter_from(formals, formal_count, outer_index, inner_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_duplicate_native_parameter(
+    formals: [NativeFormalIdentity; 8],
+    formal_count: u64,
+    outer_index: u64
+) -> bool
+    requires formal_count <= 8u64
+    requires outer_index <= formal_count
+    terminates by (formal_count - outer_index) -> |nat|::Nat::Descending
+{
+    transition outer_index + 1u64 >= formal_count {
+        true -> {
+            false
+        },
+        false -> {
+            transition has_duplicate_native_parameter_from(formals, formal_count, outer_index, outer_index + 1u64) {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_duplicate_native_parameter(formals, formal_count, outer_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_terminal_calling_signature(
+    storage_parameter_count: u64,
+    telescope_parameter_count: u64,
+    formals: [NativeFormalIdentity; 8],
+    formal_count: u64,
+    is_external_completion: bool,
+    has_logical_structural_result: bool,
+    logical_result_type_identifier: u64,
+    storage_result_type_identifier: u64,
+    requires_selecting_owner: bool,
+    selecting_owner_identifier: u64
+) -> u64
+    requires formal_count <= 8u64
+{
+    transition storage_parameter_count != telescope_parameter_count {
+        true -> {
+            SIGNATURE_TELESCOPE_MISMATCH
+        },
+        false -> {
+            transition has_duplicate_native_parameter(formals, formal_count, 0u64) {
+                true -> {
+                    SIGNATURE_DUPLICATE_NATIVE_PARAMETER
+                },
+                false -> {
+                    let external_mismatch: bool = is_external_completion && (!has_logical_structural_result || logical_result_type_identifier != storage_result_type_identifier);
+                    transition external_mismatch {
+                        true -> {
+                            SIGNATURE_EXTERNAL_RESULT_MISMATCH
+                        },
+                        false -> {
+                            transition requires_selecting_owner && selecting_owner_identifier == 0u64 {
+                                true -> {
+                                    SIGNATURE_MISSING_OWNER
+                                },
+                                false -> {
+                                    SIGNATURE_ACCEPTED
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
