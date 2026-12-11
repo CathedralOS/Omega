@@ -80,6 +80,7 @@ pub fn plan_file_edits(
 
     let line_starts = compute_line_starts(source);
     let mut edits = Vec::with_capacity(candidates.len());
+    let mut marker_spans = Vec::new();
     for candidate in candidates {
         match &candidate.target {
             RewriteTarget::CallMarker {
@@ -87,14 +88,15 @@ pub fn plan_file_edits(
                 strip_suspend,
                 strip_block,
             } => {
-                let spans = resolve_call_marker_spans(
+                resolve_call_marker_spans(
                     source,
                     &code_tokens,
                     *call_span,
                     *strip_suspend,
                     *strip_block,
+                    &mut marker_spans,
                 )?;
-                for deletion_span in spans {
+                for &deletion_span in &marker_spans {
                     let (line, column) = source_line_and_column_from_starts(
                         &line_starts,
                         source.len(),
@@ -186,7 +188,12 @@ pub fn plan_file_edits(
     // Deduplicate identical byte edits (e.g. if multiple analysis views reported
     // the exact same span) and reject any partial overlap.
     if edits.len() > 1 {
-        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        let already_sorted = edits.windows(2).all(|pair| {
+            (pair[0].span.start, pair[0].span.end) <= (pair[1].span.start, pair[1].span.end)
+        });
+        if !already_sorted {
+            edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        }
         edits.dedup_by(|left_edit, right_edit| {
             left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
         });
@@ -298,19 +305,20 @@ fn is_header_clause_start(tok: CodeTok<'_>) -> bool {
 }
 
 /// Resolve `suspends`/`suspends?` and/or `blocks`/`blocks?` prefix tokens
-/// attached immediately before (or at the start of) `call_span`.
+/// attached immediately before (or at the start of) `call_span` into `deletions`.
 fn resolve_call_marker_spans(
     source: &str,
     tokens: &[CodeTok<'_>],
     call_span: Span,
     strip_suspend: bool,
     strip_block: bool,
-) -> Result<Vec<Span>, String> {
+    deletions: &mut Vec<Span>,
+) -> Result<(), String> {
     // In Omega, the call expression's span may start AT the acknowledgement
     // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
     // tokens inside the start of `call_span` and tokens immediately preceding it.
     let call_start_token_index = tokens.partition_point(|token| token.span.start < call_span.start);
-    let mut deletions = Vec::with_capacity(2);
+    deletions.clear();
     let mut found_any_marker = false;
 
     // 1. Scan forward from `call_start_token_index` for leading acknowledgement prefixes inside `call_span`.
@@ -382,7 +390,7 @@ fn resolve_call_marker_spans(
             call_span.start, call_span.end
         ));
     }
-    Ok(deletions)
+    Ok(())
 }
 
 /// Delete a prefix marker token (`suspends? `, `blocks `) and any horizontal

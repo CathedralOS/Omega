@@ -335,3 +335,122 @@ fn transaction_rejects_control_char_paths_and_corrupted_manifest_entries() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plans_multiple_call_markers_sorted_and_unsorted_and_commits_multi_file_batch() {
+    let source = "\
+machine caller() -> u64 {
+    let a: u64 = suspends? blocks? first();
+    let b: u64 = blocks? second();
+    a + b
+}
+";
+    let first_start = source.find("first()").unwrap();
+    let second_start = source.find("second()").unwrap();
+    // Pass candidates out of source order + one duplicate to exercise both
+    // reused marker_spans buffer and sort/dedup paths.
+    let edits = plan_file_edits(
+        source,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start: second_start,
+                        end: second_start + 8,
+                    },
+                    strip_suspend: false,
+                    strip_block: true,
+                },
+                description: "strip second".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start: first_start,
+                        end: first_start + 7,
+                    },
+                    strip_suspend: true,
+                    strip_block: true,
+                },
+                description: "strip first".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start: second_start,
+                        end: second_start + 8,
+                    },
+                    strip_suspend: false,
+                    strip_block: true,
+                },
+                description: "strip second".to_owned(),
+            },
+        ],
+    )
+    .expect("plan multiple call markers");
+    assert_eq!(edits.len(), 3);
+    let updated = apply_edits(source, &edits).expect("apply");
+    assert_eq!(
+        updated,
+        "\
+machine caller() -> u64 {
+    let a: u64 = first();
+    let b: u64 = second();
+    a + b
+}
+"
+    );
+
+    // Multi-file transactional commit + multi-file rollback journal restore.
+    let dir = temp_dir("txn_multi");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file_a = dir.join("a.omg");
+    let file_b = dir.join("b.omg");
+    std::fs::write(&file_a, "machine a() terminates? { }\n").unwrap();
+    std::fs::write(&file_b, "machine b() blocks? { }\n").unwrap();
+    commit_file_edits(
+        &dir,
+        &[
+            FileRewriteCommit {
+                path: file_a.clone(),
+                original_bytes: b"machine a() terminates? { }\n".to_vec(),
+                updated_text: "machine a() { }\n".to_owned(),
+            },
+            FileRewriteCommit {
+                path: file_b.clone(),
+                original_bytes: b"machine b() blocks? { }\n".to_vec(),
+                updated_text: "machine b() { }\n".to_owned(),
+            },
+        ],
+    )
+    .expect("multi-file commit");
+    assert_eq!(
+        std::fs::read_to_string(&file_a).unwrap(),
+        "machine a() { }\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file_b).unwrap(),
+        "machine b() { }\n"
+    );
+
+    let journal = dir.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::write(journal.join("backup_000000.orig"), b"orig a\n").unwrap();
+    std::fs::write(journal.join("backup_000001.orig"), b"orig b\n").unwrap();
+    std::fs::write(
+        journal.join("manifest.txt"),
+        format!(
+            "backup_000000.orig\t{}\nbackup_000001.orig\t{}\n",
+            file_a.display(),
+            file_b.display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(rollback_recovery_journal(&dir).unwrap(), 2);
+    assert_eq!(std::fs::read_to_string(&file_a).unwrap(), "orig a\n");
+    assert_eq!(std::fs::read_to_string(&file_b).unwrap(), "orig b\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
