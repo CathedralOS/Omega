@@ -1,0 +1,689 @@
+// Native Stage 03 fixed-occurrence materialization analysis:
+// tied-operand fixed-component closure, instruction-local occurrence detection,
+// width-aware copy carrier admission, ActivationOwner checks, and O(B+S) CSR
+// block-grouped boundary settlement validation/remapping.
+//
+// 1:1 Omega port of:
+// - source-rust/.../03_selected-instructions-to-bound-framed-machine/src/allocation/rewrites/fixed_occurrences.rs
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public const SCALAR_INT: u8 = 0u8;
+public const SCALAR_BOOL: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+public const SCALAR_CALLABLE: u8 = 3u8;
+
+public const COPY_NONE: u8 = 0u8;
+public const COPY_I64: u8 = 1u8;
+public const COPY_FLOAT64: u8 = 2u8;
+public const COPY_PACKED128: u8 = 3u8;
+public const COPY_PACKED256: u8 = 4u8;
+
+public const OK: u8 = 0u8;
+public const ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const ERR_UNSUPPORTED_CARRIER: u8 = 2u8;
+public const ERR_CONSTRAINT_MISMATCH: u8 = 3u8;
+
+public const NO_INDEX: u64 = 18446744073709551615u64;
+
+public data OperandSpec [copy] {
+    operand_slot: u64;
+    vreg: u64;
+    access: u8;
+    class_id: u64;
+    has_fixed_view: bool;
+    fixed_view_id: u64;
+    has_tied_to: bool;
+    tied_to_slot: u64;
+    early_clobber: bool;
+}
+
+public data OccurrenceRef [copy] {
+    block_index: u64;
+    inst_position: u64;
+    is_transport: bool;
+    access: u8;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+    early_clobber: bool;
+    is_constrained: bool;
+    destructive_prefix: u64;
+}
+
+public data CopyClassConfig [copy] {
+    i64_class: u64;
+    has_float64: bool;
+    float64_class: u64;
+    has_packed128: bool;
+    packed128_class: u64;
+    has_packed256: bool;
+    packed256_class: u64;
+}
+
+public data CopySelection [copy] {
+    status: u8;
+    copy_kind: u8;
+}
+
+public data BlockBounds [copy] {
+    block_id: u64;
+    inst_len: u64;
+}
+
+public data SettlementEntry [copy] {
+    block_id: u64;
+    inst_index: u64;
+}
+
+public data CsrBuildResult [copy] {
+    ok: bool;
+    total_grouped: u64;
+}
+
+machine find_operand_slot_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    pos: u64,
+    target_slot: u64
+) -> u64
+    requires start <= end
+    requires end <= operands.length
+    requires pos >= start && pos <= end
+    ensures result == NO_INDEX || (result >= start && result < end)
+    terminates?
+{
+    match pos < end {
+        false -> NO_INDEX,
+        true ->
+            match operands[pos].operand_slot == target_slot {
+                true -> pos,
+                false -> find_operand_slot_step(operands, start, end, pos + 1u64, target_slot)
+            }
+    }
+}
+
+data ComponentInitFlags [copy] {
+    has_fixed: bool;
+    has_tied: bool;
+}
+
+machine init_fixed_component_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    pos: u64,
+    selected_out: @mutable [bool],
+    has_fixed: bool,
+    has_tied: bool
+) -> ComponentInitFlags
+    requires start <= end
+    requires end <= operands.length
+    requires end <= selected_out.length
+    requires pos >= start && pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> ComponentInitFlags { has_fixed: has_fixed, has_tied: has_tied },
+        true -> {
+            let op: OperandSpec = operands[pos];
+            selected_out[pos] = op.has_fixed_view;
+            init_fixed_component_step(operands, start, end, pos + 1u64, selected_out, has_fixed || op.has_fixed_view, has_tied || op.has_tied_to)
+        }
+    }
+}
+
+machine validate_ties_only_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    pos: u64
+) -> u8
+    requires start <= end
+    requires end <= operands.length
+    requires pos >= start && pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> OK,
+        true -> {
+            let op: OperandSpec = operands[pos];
+            match op.has_tied_to {
+                false -> validate_ties_only_step(operands, start, end, pos + 1u64),
+                true ->
+                    match find_operand_slot_step(operands, start, end, start, op.tied_to_slot) == NO_INDEX {
+                        true -> ERR_CONSTRAINT_MISMATCH,
+                        false -> validate_ties_only_step(operands, start, end, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+data ClosurePassResult [copy] {
+    status: u8;
+    changed: bool;
+}
+
+machine tie_closure_pass_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    pos: u64,
+    selected: @mutable [bool],
+    changed: bool
+) -> ClosurePassResult
+    requires start <= end
+    requires end <= operands.length
+    requires end <= selected.length
+    requires pos >= start && pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> ClosurePassResult { status: OK, changed: changed },
+        true -> {
+            let op: OperandSpec = operands[pos];
+            match op.has_tied_to {
+                false -> tie_closure_pass_step(operands, start, end, pos + 1u64, selected, changed),
+                true -> {
+                    let other: u64 = find_operand_slot_step(operands, start, end, start, op.tied_to_slot);
+                    match other == NO_INDEX {
+                        true -> ClosurePassResult { status: ERR_CONSTRAINT_MISMATCH, changed: false },
+                        false ->
+                            match selected[pos] != selected[other] {
+                                true -> {
+                                    selected[pos] = true;
+                                    selected[other] = true;
+                                    tie_closure_pass_step(operands, start, end, pos + 1u64, selected, true)
+                                },
+                                false -> tie_closure_pass_step(operands, start, end, pos + 1u64, selected, changed)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine tie_closure_loop_step(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    selected: @mutable [bool],
+    fuel: u64
+) -> u8
+    requires start <= end
+    requires end <= operands.length
+    requires end <= selected.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> OK,
+        false -> {
+            let pass: ClosurePassResult = tie_closure_pass_step(operands, start, end, start, selected, false);
+            match pass.status != OK {
+                true -> pass.status,
+                false ->
+                    match pass.changed {
+                        true -> tie_closure_loop_step(operands, start, end, selected, fuel - 1u64),
+                        false -> OK
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `fixed_occurrences.rs::append_fixed_component`.
+public machine compute_fixed_component(
+    operands: @[OperandSpec],
+    start: u64,
+    end: u64,
+    selected_out: @mutable [bool]
+) -> u8
+    requires start <= end
+    requires end <= operands.length
+    requires end <= selected_out.length
+    terminates?
+{
+    let flags: ComponentInitFlags = init_fixed_component_step(operands, start, end, start, selected_out, false, false);
+    match !flags.has_tied {
+        true -> OK,
+        false ->
+            match !flags.has_fixed {
+                true -> validate_ties_only_step(operands, start, end, start),
+                false -> tie_closure_loop_step(operands, start, end, selected_out, end - start)
+            }
+    }
+}
+
+data ConstrainedScan [copy] {
+    count: u64;
+    occ_idx: u64;
+}
+
+machine scan_constrained_step(
+    refs: @[OccurrenceRef],
+    ref_count: u64,
+    pos: u64,
+    found_count: u64,
+    occ_idx: u64
+) -> ConstrainedScan
+    requires ref_count <= refs.length
+    requires pos <= ref_count
+    requires found_count <= pos
+    requires found_count == 0u64 || occ_idx < ref_count
+    ensures result.count == 0u64 || result.occ_idx < ref_count
+    terminates?
+{
+    match pos < ref_count {
+        false -> ConstrainedScan { count: found_count, occ_idx: occ_idx },
+        true ->
+            match refs[pos].is_constrained {
+                true -> {
+                    let next_occ: u64 = match found_count == 0u64 {
+                        true -> pos,
+                        false -> occ_idx
+                    };
+                    scan_constrained_step(refs, ref_count, pos + 1u64, found_count + 1u64, next_occ)
+                },
+                false -> scan_constrained_step(refs, ref_count, pos + 1u64, found_count, occ_idx)
+            }
+    }
+}
+
+machine all_same_block_step(
+    refs: @[OccurrenceRef],
+    ref_count: u64,
+    pos: u64,
+    block_index: u64
+) -> bool
+    requires ref_count <= refs.length
+    requires pos <= ref_count
+    terminates?
+{
+    match pos < ref_count {
+        false -> true,
+        true ->
+            match refs[pos].block_index == block_index {
+                true -> all_same_block_step(refs, ref_count, pos + 1u64, block_index),
+                false -> false
+            }
+    }
+}
+
+machine all_refs_compatible_step(
+    refs: @[OccurrenceRef],
+    ref_count: u64,
+    pos: u64,
+    occ: OccurrenceRef
+) -> bool
+    requires ref_count <= refs.length
+    requires pos <= ref_count
+    terminates?
+{
+    match pos < ref_count {
+        false -> true,
+        true -> {
+            let r: OccurrenceRef = refs[pos];
+            let ok: bool = r.is_constrained || r.is_transport || (occ.access == ACCESS_USE && r.access == ACCESS_DEF && r.inst_position < occ.inst_position
+                && !r.has_fixed_view && !r.has_tied_to && !r.early_clobber);
+            match ok {
+                true -> all_refs_compatible_step(refs, ref_count, pos + 1u64, occ),
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 port of `local_occurrence_registers` instruction-local classification
+// (`fixed_occurrences.rs` lines 674-717).
+public machine is_instruction_local_occurrence(
+    escapes: bool,
+    refs: @[OccurrenceRef],
+    ref_count: u64
+) -> bool
+    requires ref_count <= refs.length
+    terminates?
+{
+    match escapes || ref_count == 0u64 || ref_count > 3u64 {
+        true -> false,
+        false -> {
+            let scanned: ConstrainedScan = scan_constrained_step(refs, ref_count, 0u64, 0u64, 0u64);
+            match scanned.count == 1u64 {
+                false -> false,
+                true -> {
+                    let occ: OccurrenceRef = refs[scanned.occ_idx];
+                    match all_same_block_step(refs, ref_count, 0u64, occ.block_index) {
+                        false -> false,
+                        true -> {
+                            let first: OccurrenceRef = refs[0u64];
+                            let last: OccurrenceRef = refs[ref_count - 1u64];
+                            let first_destructive: u64 = match first.is_transport {
+                                true -> 0u64,
+                                false -> 1u64
+                            };
+                            let span_ok: bool = match first.inst_position < last.inst_position {
+                                false -> true,
+                                true ->
+                                    match last.destructive_prefix >= first.destructive_prefix && last.destructive_prefix - first.destructive_prefix >= first_destructive {
+                                        false -> false,
+                                        true -> {
+                                            let between: u64 = last.destructive_prefix - first.destructive_prefix - first_destructive;
+                                            let occ_inside: u64 = match occ.inst_position > first.inst_position && occ.inst_position < last.inst_position
+                                                    && !occ.is_transport {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            };
+                                            between == occ_inside
+                                        }
+                                    }
+                            };
+                            match span_ok {
+                                false -> false,
+                                true -> all_refs_compatible_step(refs, ref_count, 0u64, occ) && (ref_count > 1u64 || occ.access == ACCESS_DEF)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `select_copy_row` + `admit_copy_kind`.
+public machine select_and_admit_copy(
+    cfg: CopyClassConfig,
+    reg_class: u64,
+    scalar_kind: u8,
+    has_known_bits: bool,
+    bits: u64
+) -> CopySelection {
+    let chosen: u8 = match reg_class == cfg.i64_class {
+        true -> COPY_I64,
+        false ->
+            match scalar_kind == SCALAR_FLOAT && cfg.has_float64 && reg_class == cfg.float64_class {
+                true -> COPY_FLOAT64,
+                false ->
+                    match scalar_kind == SCALAR_INT && has_known_bits && bits == 128u64 && cfg.has_packed128 && reg_class == cfg.packed128_class {
+                        true -> COPY_PACKED128,
+                        false ->
+                            match scalar_kind == SCALAR_INT && has_known_bits && bits == 256u64 && cfg.has_packed256 && reg_class == cfg.packed256_class {
+                                true -> COPY_PACKED256,
+                                false -> COPY_NONE
+                            }
+                    }
+            }
+    };
+    match chosen == COPY_NONE {
+        true -> CopySelection { status: OK, copy_kind: COPY_NONE },
+        false -> {
+            let payload_ok: bool = match chosen == COPY_I64 || chosen == COPY_FLOAT64 {
+                true ->
+                    match scalar_kind == SCALAR_INT {
+                        true -> has_known_bits && bits >= 1u64 && bits <= 64u64,
+                        false -> true
+                    },
+                false ->
+                    match chosen == COPY_PACKED128 {
+                        true -> scalar_kind == SCALAR_INT && has_known_bits && bits == 128u64,
+                        false -> scalar_kind == SCALAR_INT && has_known_bits && bits == 256u64
+                    }
+            };
+            match payload_ok {
+                true -> CopySelection { status: OK, copy_kind: chosen },
+                false -> CopySelection { status: ERR_UNSUPPORTED_CARRIER, copy_kind: COPY_NONE }
+            }
+        }
+    }
+}
+
+// 1:1 port of `materialize` ActivationOwner check (`fixed_occurrences.rs` lines 448-460).
+public machine check_activation_owner_operand(
+    has_entry_fixed_view: bool,
+    entry_fixed_view_id: u64,
+    op: OperandSpec
+) -> u8 {
+    match has_entry_fixed_view && op.has_fixed_view && op.fixed_view_id == entry_fixed_view_id && op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber {
+        true -> OK,
+        false -> ERR_CONSTRAINT_MISMATCH
+    }
+}
+
+// O(1) direct block_id resolution with linear fallback (1:1 with `block_index_by_id`).
+machine find_block_linear_step(
+    blocks: @[BlockBounds],
+    pos: u64,
+    block_id: u64
+) -> u64
+    requires pos <=
+    blocks.length
+    ensures result == NO_INDEX || result <
+    blocks.length
+    terminates?
+{
+    match pos < blocks.length {
+        false -> NO_INDEX,
+        true ->
+            match blocks[pos].block_id == block_id {
+                true -> pos,
+                false -> find_block_linear_step(blocks, pos + 1u64, block_id)
+            }
+    }
+}
+
+public machine block_index_by_id(
+    blocks: @[BlockBounds],
+    block_id: u64
+) -> u64
+    ensures result == NO_INDEX || result <
+    blocks.length
+    terminates?
+{
+    match block_id < blocks.length {
+        true ->
+            match blocks[block_id].block_id == block_id {
+                true -> block_id,
+                false -> find_block_linear_step(blocks, 0u64, block_id)
+            },
+        false -> find_block_linear_step(blocks, 0u64, block_id)
+    }
+}
+
+machine zero_u64_step(
+    buf: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= buf.length
+    requires pos <= count
+    terminates?
+{
+    match pos < count {
+        false -> pos,
+        true -> {
+            buf[pos] = 0u64;
+            zero_u64_step(buf, count, pos + 1u64)
+        }
+    }
+}
+
+machine count_block_settlements_step(
+    blocks: @[BlockBounds],
+    settlements: @[SettlementEntry],
+    pos: u64,
+    counts: @mutable [u64]
+) -> u64
+    requires pos <= settlements.length
+    requires
+    blocks.length <= counts.length
+    terminates?
+{
+    match pos < settlements.length {
+        false -> pos,
+        true -> {
+            let b_idx: u64 = block_index_by_id(blocks, settlements[pos].block_id);
+            match b_idx != NO_INDEX && counts[b_idx] < 4611686018427387903u64 {
+                true -> {
+                    counts[b_idx] = counts[b_idx] + 1u64;
+                    count_block_settlements_step(blocks, settlements, pos + 1u64, counts)
+                },
+                false -> count_block_settlements_step(blocks, settlements, pos + 1u64, counts)
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets_step(
+    counts: @[u64],
+    block_count: u64,
+    pos: u64,
+    cursor: u64,
+    offsets: @mutable [u64],
+    next_pos: @mutable [u64]
+) -> u64
+    requires block_count <= counts.length
+    requires block_count < offsets.length
+    requires block_count <= next_pos.length
+    requires pos <= block_count
+    requires cursor <= 4611686018427387903u64
+    terminates?
+{
+    match pos < block_count {
+        false -> {
+            offsets[block_count] = cursor;
+            cursor
+        },
+        true -> {
+            offsets[pos] = cursor;
+            next_pos[pos] = cursor;
+            let c: u64 = counts[pos];
+            let next_cursor: u64 = match c <= 4611686018427387903u64 - cursor {
+                true -> cursor + c,
+                false -> cursor
+            };
+            prefix_sum_offsets_step(counts, block_count, pos + 1u64, next_cursor, offsets, next_pos)
+        }
+    }
+}
+
+machine scatter_block_settlements_step(
+    blocks: @[BlockBounds],
+    settlements: @[SettlementEntry],
+    pos: u64,
+    next_pos: @mutable [u64],
+    indices_out: @mutable [u64]
+) -> u64
+    requires pos <= settlements.length
+    requires
+    blocks.length <= next_pos.length
+    terminates?
+{
+    match pos < settlements.length {
+        false -> pos,
+        true -> {
+            let b_idx: u64 = block_index_by_id(blocks, settlements[pos].block_id);
+            match b_idx != NO_INDEX {
+                false -> scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out),
+                true -> {
+                    let slot: u64 = next_pos[b_idx];
+                    match slot < indices_out.length {
+                        true -> {
+                            indices_out[slot] = pos;
+                            next_pos[b_idx] = slot + 1u64;
+                            scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out)
+                        },
+                        false -> scatter_block_settlements_step(blocks, settlements, pos + 1u64, next_pos, indices_out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(B + S) two-pass CSR grouping of boundary settlements by block index.
+public machine build_block_settlements_csr(
+    blocks: @[BlockBounds],
+    settlements: @[SettlementEntry],
+    counts_scratch: @mutable [u64],
+    next_pos_scratch: @mutable [u64],
+    offsets_out: @mutable [u64],
+    indices_out: @mutable [u64]
+) -> CsrBuildResult
+    requires
+    blocks.length <= counts_scratch.length
+    requires
+    blocks.length <= next_pos_scratch.length
+    requires
+    blocks.length < offsets_out.length
+    terminates?
+{
+    let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
+    let _c: u64 = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
+    let total: u64 = prefix_sum_offsets_step(@counts_scratch[..], blocks.length, 0u64, 0u64, offsets_out, next_pos_scratch);
+    match total <= indices_out.length {
+        false -> CsrBuildResult { ok: false, total_grouped: total },
+        true -> {
+            let _s: u64 = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
+            CsrBuildResult { ok: true, total_grouped: total }
+        }
+    }
+}
+
+// Remaps one block's grouped settlements through `positions`, rejecting out-of-range indices.
+machine remap_block_settlements_step(
+    settlement_indices: @[u64],
+    start: u64,
+    end: u64,
+    pos: u64,
+    positions: @[u64],
+    settlements: @mutable [SettlementEntry]
+) -> u8
+    requires start <= end
+    requires end <= settlement_indices.length
+    requires pos >= start && pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> OK,
+        true -> {
+            let s_idx: u64 = settlement_indices[pos];
+            match s_idx < settlements.length {
+                false -> ERR_SOURCE_MISMATCH,
+                true -> {
+                    let cur: SettlementEntry = settlements[s_idx];
+                    match cur.inst_index < positions.length {
+                        false -> ERR_SOURCE_MISMATCH,
+                        true -> {
+                            settlements[s_idx] = SettlementEntry {
+                                block_id: cur.block_id,
+                                inst_index: positions[cur.inst_index]
+                            };
+                            remap_block_settlements_step(settlement_indices, start, end, pos + 1u64, positions, settlements)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remap_block_settlements(
+    offsets: @[u64],
+    indices: @[u64],
+    block_index: u64,
+    positions: @[u64],
+    settlements: @mutable [SettlementEntry]
+) -> u8
+    requires block_index < offsets.length
+    requires block_index + 1u64 < offsets.length
+    terminates?
+{
+    let start: u64 = offsets[block_index];
+    let end: u64 = offsets[block_index + 1u64];
+    match start <= end && end <= indices.length {
+        false -> ERR_SOURCE_MISMATCH,
+        true -> remap_block_settlements_step(indices, start, end, start, positions, settlements)
+    }
+}

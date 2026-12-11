@@ -1,0 +1,10 @@
+// Build plan for Native Stage 03 fixed-occurrence materialization analysis and CSR settlement remapping.
+
+use fixed_occurrences_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native03_fixed_occurrences" };
+    _ = builder.tests.group::<|test_mod|::FixedOccurrencesTests::run>();
+}
