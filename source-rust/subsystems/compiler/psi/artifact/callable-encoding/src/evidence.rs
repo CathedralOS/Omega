@@ -15,7 +15,7 @@ wire_record! {
         position: U32,
         term: Id,
         output_field: Optional<Text>,
-        argument_subjects: List<Subject>,
+        argument_subjects: List<Subject, 5>,
     }
 }
 
