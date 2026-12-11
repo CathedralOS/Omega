@@ -95,10 +95,11 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                     terminal_semantics::evaluation_scope::evaluation_declaration(scope, root)?;
                 invocation.require_hermetic(scope, &facts.name, None)?;
             }
+            let dependencies_lookup = super::conditions::LookupSlice::new(&invocation.dependencies);
             let applies = |subject| -> Result<bool, String> {
                 Ok(match subject {
                     ScalarConditionSubject::Declaration(owner) => {
-                        invocation.dependencies.contains(&owner)
+                        dependencies_lookup.contains(&owner)
                     }
                     ScalarConditionSubject::Application(owner) if owner == application => true,
                     ScalarConditionSubject::Application(owner) => {
@@ -106,7 +107,7 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
                             Some(terminal_psi::ScalarApplication::Evaluate { .. }) => {
                                 let owner = scope.callable_declaration(TargetMachineCallable::Machine(observations.entry(owner)?))
                         .ok_or("scalar prerequisite owner has no checked entry declaration")?;
-                                invocation.dependencies.contains(&owner)
+                                dependencies_lookup.contains(&owner)
                             }
                             Some(terminal_psi::ScalarApplication::LayoutObservation { .. }) => {
                                 false
@@ -177,15 +178,42 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
     }
 
     pub fn applications(&self) -> Result<Vec<ScalarApplicationId>, String> {
+        const DENSE_LIMIT: usize = 65_536;
         let mut applications = Vec::new();
+        let mut dense_seen: Vec<bool> = Vec::new();
+        let mut sparse_seen: Vec<ScalarApplicationId> = Vec::new();
         for &row in &self.rows {
             self.visit(row, |observation| {
                 if !self.local(observation)
                     && let ScalarRangeObservation::Application(application)
                     | ScalarRangeObservation::EntryResult { application, .. } = observation
-                    && !applications.contains(application)
                 {
-                    applications.push(*application);
+                    let inserted = if applications.len() < 16
+                        && dense_seen.is_empty()
+                        && sparse_seen.is_empty()
+                    {
+                        !applications.contains(application)
+                    } else {
+                        if dense_seen.is_empty() && sparse_seen.is_empty() {
+                            for &existing in &applications {
+                                super::conditions::mark_seen_application(
+                                    existing,
+                                    DENSE_LIMIT,
+                                    &mut dense_seen,
+                                    &mut sparse_seen,
+                                );
+                            }
+                        }
+                        super::conditions::mark_seen_application(
+                            *application,
+                            DENSE_LIMIT,
+                            &mut dense_seen,
+                            &mut sparse_seen,
+                        )
+                    };
+                    if inserted {
+                        applications.push(*application);
+                    }
                 }
                 Ok(())
             })?;
