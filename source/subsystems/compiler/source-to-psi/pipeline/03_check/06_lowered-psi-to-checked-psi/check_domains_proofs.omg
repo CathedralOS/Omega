@@ -52,17 +52,23 @@ public machine check_strip_domain_inst(
             (src_mask & rem_m) != rem_m -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |fir|::has_orphaned_child(prog, survive, rem_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
             |fir|::mask_has_cleanup_domain(prog, rem_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CLEANUP_FAIL, idx, ins.src_tok),
-            _ -> copy_facts(dst, a0, cs)
+            _ -> copy_facts(dst, a0, |fir|::strip_domains(prog, raw_ty), |fir|::strip_domains(prog, ins.type_id), cs)
         }
     }
     machine copy_facts(
         dst: u64,
         a0: u64,
+        src_base: u16,
+        dst_base: u16,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS
         terminates?
     {
+        cs.val_flt_flags[dst] = match src_base == dst_base && |fir|::is_float_type(src_base) {
+            true -> cs.val_flt_flags[a0],
+            _ -> 0
+        };
         cs.val_lo[dst] = cs.val_lo[a0];
         cs.val_hi[dst] = cs.val_hi[a0];
         cs.val_lo_neg[dst] = cs.val_lo_neg[a0];
@@ -633,7 +639,10 @@ public machine check_make_slice_inst(
         let p: |fir|::Place = ir.places[arr_pid];
         let carrier: u16 = |fir|::strip_domains(prog, p.type_id);
         let want_mut: bool = ir.places[hdr_pid].mutable_flag == 1;
-        let orig: u8 = ir.places[hdr_pid].lifetime_origin;
+        let orig: u8 = match ir.places[hdr_pid].lifetime_origin > 0 {
+            true -> ir.places[hdr_pid].lifetime_origin,
+            _ -> p.lifetime_origin
+        };
         let access: u8 = match want_mut {
             true -> |fir|::ACCESS_MUT as u8,
             _ -> |fir|::ACCESS_SHARED as u8
@@ -2908,12 +2917,64 @@ machine propagate_stripped_assumption(
 )
     terminates?
 {
-    let def: u64 = |fir|::defining_inst(ir, cv, before);
-    match def > 0 && def < |fir|::MAX_INSTS {
-        true -> propagate_comparison(ir, ir.insts[def], def, cs),
-        _ -> {
+    mutable pending: [u64; 16];
+    pending[0] = |fir|::defining_inst(ir, cv, before);
+    walk_conjunction(ir, @mutable pending, 1, 0, cs)
+    machine walk_conjunction(
+        ir: @|fir|::FlatIR,
+        pending: @mutable [u64; 16],
+        count: u64,
+        steps: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        transition count > 0 && count <= 16 && steps < 32 && cs.blk_dead == 0 {
+            true -> visit(ir, pending, count - 1, steps, cs),
+            _ -> {
+            }
         }
-    };
+    }
+    machine visit(
+        ir: @|fir|::FlatIR,
+        pending: @mutable [u64; 16],
+        top: u64,
+        steps: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires top < 16, steps < 32
+        terminates?
+    {
+        let def: u64 = pending[top];
+        transition def > 0 && def < |fir|::MAX_INSTS {
+            true -> visit_inst(ir, pending, top, steps, def, ir.insts[def], cs),
+            _ -> walk_conjunction(ir, pending, top, steps + 1, cs)
+        }
+    }
+    machine visit_inst(
+        ir: @|fir|::FlatIR,
+        pending: @mutable [u64; 16],
+        top: u64,
+        steps: u64,
+        def: u64,
+        ins: |fir|::Inst,
+        cs: @mutable |cst|::CheckState
+    )
+        requires top < 16, steps < 32
+        terminates?
+    {
+        transition {
+            ins.op == |fir|::OP_LOG_AND && top < 15 -> {
+                pending[top] = |fir|::defining_inst(ir, ins.arg0, def);
+                pending[top + 1] = |fir|::defining_inst(ir, ins.arg1, def);
+                walk_conjunction(ir, pending, top + 2, steps + 1, cs)
+            },
+            _ -> {
+                propagate_comparison(ir, ins, def, cs);
+                walk_conjunction(ir, pending, top, steps + 1, cs)
+            }
+        }
+    }
     machine propagate_comparison(
         ir: @|fir|::FlatIR,
         cmp: |fir|::Inst,
@@ -3401,8 +3462,86 @@ public machine check_assert_inst(
         ) -> bool
             terminates?
         {
-            arm > 0 && arm < |fir|::MAX_VALS && ir.vals[arm].type_id == |fir|::TY_BOOL && cs.val_known[arm] == 1 && cs.val_lo_neg[arm] == 0 && cs.val_hi_neg[arm] == 0
-                && cs.val_lo[arm] == 0 && cs.val_hi[arm] == 0
+            transition arm > 0 && arm < |fir|::MAX_VALS && ir.vals[arm].type_id == |fir|::TY_BOOL && cs.val_known[arm] == 1 {
+                true -> false_boolean(ir, cs, arm),
+                _ -> false
+            }
+        }
+        machine false_boolean(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            arm: u64
+        ) -> bool
+            requires arm < |fir|::MAX_VALS
+            terminates?
+        {
+            let def: u64 = |fir|::defining_inst(ir, arm, |fir|::MAX_INSTS);
+            transition {
+                cs.val_lo_neg[arm] == 0 && cs.val_hi_neg[arm] == 0 && cs.val_lo[arm] == 0 && cs.val_hi[arm] == 0 -> true,
+                def > 0 && def < |fir|::MAX_INSTS -> false_order(ir, cs, ir.insts[def], def),
+                _ -> false
+            }
+        }
+        machine false_order(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            cmp: |fir|::Inst,
+            before: u64
+        ) -> bool
+            terminates?
+        {
+            let lo: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg0, before, true);
+            let hi: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg1, before, false);
+            lo.ok && hi.ok && ((cmp.op == |fir|::OP_CMP_LE && |cint|::sm_lt(hi.val, lo.val)) || (cmp.op == |fir|::OP_CMP_LT && |cint|::sm_le(hi.val, lo.val)))
+        }
+        // A later branch can narrow the slot behind a repeat read of an
+        // immutable parameter. That also narrows the earlier read.
+        machine integer_endpoint(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            value: u64,
+            before: u64,
+            low: bool
+        ) -> |cint|::SmOpt
+            terminates?
+        {
+            let def: u64 = |fir|::defining_inst(ir, value, before);
+            transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && |fir|::int_bit_width(ir.vals[value].type_id) > 1 {
+                true -> read_endpoint(ir, cs, value, def, low),
+                _ -> |cint|::SmOpt { .. }
+            }
+        }
+        machine read_endpoint(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            value: u64,
+            def: u64,
+            low: bool
+        ) -> |cint|::SmOpt
+            requires value < |fir|::MAX_VALS
+            terminates?
+        {
+            let pid: u64 = match def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_READ {
+                true -> ir.insts[def].arg0,
+                _ -> 0
+            };
+            let slot: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM && ir.places[pid].mutable_flag == 0
+                    && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[value].type_id {
+                true -> |cint|::place_slot(ir, pid),
+                _ -> 0
+            };
+            let fallback: |cint|::SmInt = match low {
+                true -> |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
+                _ -> |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
+            };
+            let endpoint: |cint|::SmInt = match {
+                slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && low ->
+                    |cint|::sm_max(fallback, |cint|::sm_make(cs.place_lo_neg[slot], cs.place_lo[slot])),
+                slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && !low ->
+                    |cint|::sm_min(fallback, |cint|::sm_make(cs.place_hi_neg[slot], cs.place_hi[slot])),
+                _ -> fallback
+            };
+            |cint|::SmOpt { ok: true, val: endpoint }
         }
         machine assume_implies_0(
             ir: @|fir|::FlatIR,
@@ -4931,6 +5070,8 @@ public machine check_runtime_erased_flow(
         let p_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0;
         let ty_er: bool = |fir|::is_erased_type(prog, ir.places[pid].type_id);
         transition {
+            ir.places[pid].kind == |fir|::PLACE_LOCAL && unresolved_boundary_store(prog, ir, ir.places[pid].type_id, ins.arg0, idx) ->
+                |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             !p_er && ty_er -> |cint|::reject(cs, |cst|::CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
             !p_er && is_val_er(cs, ins.arg0) -> |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, ins.src_tok),
             _ -> true
@@ -5005,6 +5146,95 @@ public machine check_runtime_erased_flow(
         transition !p_er && is_val_er(cs, av) {
             true -> |cint|::reject(cs, |cst|::CHK_ERASED_FLOW_TO_RUNTIME, idx, pos),
             _ -> walk_ca(prog, ir, fp, fa, cnt, k + 1, idx, pos, cs)
+        }
+    }
+}
+
+// The domain table currently allocates a distinct bit for constant arguments,
+// while type arguments still share their template bit. A boundary result's
+// template bit cannot establish the destination's exact qualification.
+machine unresolved_boundary_store(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    ty: u16,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let mask: u64 = |fir|::type_domain_mask(prog, ty);
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition mask != 0 && def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_CALL {
+        true -> check_boundary_return(prog, ir, mask, def),
+        _ -> false
+    }
+    machine check_boundary_return(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        mask: u64,
+        def: u64
+    ) -> bool
+        requires def < |fir|::MAX_INSTS
+        terminates?
+    {
+        let contract: u64 = ir.inst_contract[def];
+        transition contract > 0 && contract < |arena|::MAX_DECLS && contract != ir.insts[def].arg0 {
+            true -> unresolved_domain_bits(prog, mask, |arena|::DOM_FIRST_USER_BIT as u64),
+            _ -> false
+        }
+    }
+    machine unresolved_domain_bits(
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition bit < 64 && bit <= prog.domain_count {
+            true -> check_domain_bit(prog, mask, bit),
+            _ -> false
+        }
+    }
+    machine check_domain_bit(
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        bit: u64
+    ) -> bool
+        requires bit < 64
+        terminates?
+    {
+        let did: u64 = prog.domains[bit].decl_id;
+        transition {
+            (mask & |arena|::bit_u64(bit as u8)) != 0 && did > 0 && did < |arena|::MAX_DECLS && has_type_index(prog, prog.decls[did].first_gparam, prog.decls[did].gparam_count, 0) ->
+                true,
+            _ -> unresolved_domain_bits(prog, mask, bit + 1)
+        }
+    }
+    machine has_type_index(
+        prog: @|pops|::ProgramArena,
+        start: u64,
+        count: u64,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition start < |arena|::MAX_GPARAMS && i < count && i < |arena|::MAX_GPARAMS && i < |arena|::MAX_GPARAMS - start {
+            true -> check_type_index(prog, start, count, i),
+            _ -> false
+        }
+    }
+    machine check_type_index(
+        prog: @|pops|::ProgramArena,
+        start: u64,
+        count: u64,
+        i: u64
+    ) -> bool
+        requires start < |arena|::MAX_GPARAMS, i < |arena|::MAX_GPARAMS, i < |arena|::MAX_GPARAMS - start
+        terminates?
+    {
+        transition prog.gparams[start + i].kind == |arena|::GPARAM_TYPE {
+            true -> true,
+            _ -> has_type_index(prog, start, count, i + 1)
         }
     }
 }
