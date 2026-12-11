@@ -13,14 +13,18 @@ impl Field<Option<numerics::intrinsics::NumericIntrinsic>> for ExternalNumeric {
         writer: &mut Writer,
         value: &Option<numerics::intrinsics::NumericIntrinsic>,
     ) -> Result<(), CodecError> {
-        writer.boolean(value.is_some());
-        if let Some(meaning) = value {
-            let bytes =
-                meaning
-                    .canonical_encoding()
-                    .ok_or(CodecError::MalformedStructuralFoundation(
-                        "invalid external provider numeric meaning",
-                    ))?;
+        // Validate canonical encoding before writing the presence flag so
+        // invalid external numeric meanings fail without partial wire writes.
+        let encoded = match value {
+            None => None,
+            Some(meaning) => Some(meaning.canonical_encoding().ok_or(
+                CodecError::MalformedStructuralFoundation(
+                    "invalid external provider numeric meaning",
+                ),
+            )?),
+        };
+        writer.boolean(encoded.is_some());
+        if let Some(bytes) = encoded {
             writer.bytes(&bytes);
         }
         Ok(())
