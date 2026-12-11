@@ -1,0 +1,299 @@
+// 1:1 Omega port of `storage/synchronization/private_cells/{operands.rs, effects/sequence.rs}`:
+// - `operands::resolve_operand` (fast empty-choices path, scalar match, pending-provider guard)
+// - `operands::evaluate` (read-only short-circuit on needed, ok/deadlock/unproved branch folding)
+// - `operands::update_word` (known direct fast-path vs replay fallback to Stored::Unknown)
+// - `sequence::effects_in_body` (2 * limit path exploration budget with hoisted constructor facts)
+// - `sequence::operand` & `remap` (Literal / EntryInput / Observation handling)
+// - `sequence::effects_on_path` (single-consume owned guard cleanup & return scalar classification)
+
+public const STORED_UNKNOWN: u8 = 0u8;
+public const STORED_SCALAR: u8 = 1u8;
+public const STORED_ALTERNATIVES: u8 = 2u8;
+
+public const OUTCOME_OK: u8 = 0u8;
+public const OUTCOME_DEADLOCK: u8 = 1u8;
+public const OUTCOME_UNPROVED: u8 = 2u8;
+
+public const EVAL_FORK: u8 = 0u8;
+public const EVAL_OK: u8 = 1u8;
+public const EVAL_DEADLOCK: u8 = 2u8;
+public const EVAL_UNPROVED: u8 = 3u8;
+
+public const UPDATE_FAST_PATH: u8 = 0u8;
+public const UPDATE_REPLAY_OK: u8 = 1u8;
+public const UPDATE_FALLBACK_UNKNOWN: u8 = 2u8;
+
+public const FACT_LITERAL: u8 = 0u8;
+public const FACT_ENTRY_INPUT: u8 = 1u8;
+public const FACT_OBSERVATION: u8 = 2u8;
+public const FACT_BOUNDED_UNSIGNED: u8 = 3u8;
+
+public const RET_NONE: u8 = 0u8;
+public const RET_OPERAND: u8 = 1u8;
+public const RET_OBSERVATION: u8 = 2u8;
+
+public data ChoiceBinding [copy] {
+    value_id: u32;
+    scalar_type: u8;
+    value_bits: u64;
+}
+
+public data StoredBindingSpec [copy] {
+    present: bool;
+    kind: u8;
+    scalar_type: u8;
+    value_bits: u64;
+    pending_provider: bool;
+}
+
+public data ResolveOperandResult [copy] {
+    found: bool;
+    value_bits: u64;
+    needed_set: bool;
+    needed_id: u32;
+    needed_type: u8;
+}
+
+machine find_choice_loop(
+    choices: @[ChoiceBinding],
+    actual_id: u32,
+    idx: u64
+) -> u64
+    requires idx <= choices.length
+    ensures result <= choices.length
+    terminates by choices.length - idx
+{
+    match idx < choices.length {
+        false -> choices.length,
+        true -> {
+            match choices[idx].value_id == actual_id {
+                true -> idx,
+                false -> find_choice_loop(choices, actual_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `operands::resolve_operand`.
+public machine resolve_operand(
+    choices: @[ChoiceBinding],
+    stored: StoredBindingSpec,
+    needed_already_set: bool,
+    actual_id: u32,
+    scalar_type: u8
+) -> ResolveOperandResult {
+    match choices.length > 0u64 {
+        true -> {
+            let slot: u64 = find_choice_loop(choices, actual_id, 0u64);
+            match slot < choices.length {
+                true -> {
+                    let c: ChoiceBinding = choices[slot];
+                    match c.scalar_type == scalar_type {
+                        true -> ResolveOperandResult {
+                                found: true,
+                                value_bits: c.value_bits,
+                                needed_set: false,
+                                needed_id: 0u32,
+                                needed_type: 0u8
+                            },
+                        false -> ResolveOperandResult {
+                                found: false,
+                                value_bits: 0u64,
+                                needed_set: false,
+                                needed_id: 0u32,
+                                needed_type: 0u8
+                            }
+                    }
+                },
+                false -> resolve_operand_from_stored(stored, needed_already_set, actual_id, scalar_type)
+            }
+        },
+        false -> resolve_operand_from_stored(stored, needed_already_set, actual_id, scalar_type)
+    }
+}
+
+machine resolve_operand_from_stored(
+    stored: StoredBindingSpec,
+    needed_already_set: bool,
+    actual_id: u32,
+    scalar_type: u8
+) -> ResolveOperandResult {
+    match stored.present {
+        false -> ResolveOperandResult {
+                found: false,
+                value_bits: 0u64,
+                needed_set: false,
+                needed_id: 0u32,
+                needed_type: 0u8
+            },
+        true -> {
+            match stored.kind == STORED_SCALAR && stored.scalar_type == scalar_type {
+                true -> ResolveOperandResult {
+                        found: true,
+                        value_bits: stored.value_bits,
+                        needed_set: false,
+                        needed_id: 0u32,
+                        needed_type: 0u8
+                    },
+                false -> {
+                    let record_needed: bool = !needed_already_set && stored.kind == STORED_ALTERNATIVES && !stored.pending_provider;
+                    ResolveOperandResult {
+                        found: false,
+                        value_bits: 0u64,
+                        needed_set: record_needed,
+                        needed_id: match record_needed {
+                            true -> actual_id,
+                            false -> 0u32
+                        },
+                        needed_type: match record_needed {
+                            true -> scalar_type,
+                            false -> 0u8
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data EvalFoldState [copy] {
+    has_returned: bool;
+    blocked: bool;
+    action: u8;
+}
+
+// 1:1 port of one branch-step decision in `operands::evaluate`.
+public machine fold_operand_branch_step(
+    read_only: bool,
+    has_needed: bool,
+    branch_outcome: u8,
+    has_returned: bool,
+    blocked: bool
+) -> EvalFoldState {
+    match has_needed && (!read_only || branch_outcome != OUTCOME_OK) {
+        true -> EvalFoldState {
+                has_returned: has_returned,
+                blocked: blocked,
+                action: EVAL_FORK
+            },
+        false -> {
+            match branch_outcome {
+                0u8 -> {
+                    match blocked {
+                        true -> EvalFoldState { has_returned: true, blocked: true, action: EVAL_UNPROVED },
+                        false -> EvalFoldState { has_returned: true, blocked: false, action: EVAL_OK }
+                    }
+                },
+                1u8 -> {
+                    match has_returned {
+                        true -> EvalFoldState { has_returned: true, blocked: true, action: EVAL_UNPROVED },
+                        false -> EvalFoldState { has_returned: false, blocked: true, action: EVAL_DEADLOCK }
+                    }
+                },
+                _ -> EvalFoldState {
+                        has_returned: has_returned,
+                        blocked: blocked,
+                        action: EVAL_UNPROVED
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `operands::update_word` mode selection.
+public machine classify_update_word_mode(
+    direct_bound_ok: bool,
+    replay_ok: bool
+) -> u8 {
+    match direct_bound_ok {
+        true -> UPDATE_FAST_PATH,
+        false -> {
+            match replay_ok {
+                true -> UPDATE_REPLAY_OK,
+                false -> UPDATE_FALLBACK_UNKNOWN
+            }
+        }
+    }
+}
+
+// 1:1 port of `sequence::effects_in_body` exploration budget calculation.
+public machine sequence_exploration_limit(
+    program_size: u64,
+    block_count: u64
+) -> u64 {
+    let plus_one: u64 = match program_size < 18446744073709551615u64 {
+        true -> program_size + 1u64,
+        false -> program_size
+    };
+    let base: u64 = match plus_one >= block_count {
+        true -> plus_one,
+        false -> block_count
+    };
+    match base <= 9223372036854775807u64 {
+        true -> base * 2u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+public data GuardSlot [copy] {
+    active: bool;
+    cleanup_machine: u32;
+    write_count: u64;
+}
+
+public data GuardCleanupResult [copy] {
+    ok: bool;
+    emitted_writes: u64;
+}
+
+// 1:1 port of owned-guard consumption in `sequence::effects_on_path`.
+// Consumes the guard slot once when `cleanup_machine` matches; double-consume or mismatch fails.
+public machine consume_owned_guard_cleanup(
+    guards: @mutable [GuardSlot],
+    guard_index: u64,
+    invoked_cleanup_machine: u32
+) -> GuardCleanupResult {
+    match guard_index < guards.length {
+        false -> GuardCleanupResult { ok: false, emitted_writes: 0u64 },
+        true -> {
+            let slot: GuardSlot = guards[guard_index];
+            match slot.active && slot.cleanup_machine == invoked_cleanup_machine {
+                false -> GuardCleanupResult { ok: false, emitted_writes: 0u64 },
+                true -> {
+                    guards[guard_index] = GuardSlot { active: false, cleanup_machine: 0u32, write_count: 0u64 };
+                    GuardCleanupResult { ok: true, emitted_writes: slot.write_count }
+                }
+            }
+        }
+    }
+}
+
+public data ReturnScalarResult [copy] {
+    kind: u8;
+    ordinal: u64;
+}
+
+// 1:1 port of `Terminator::Return` scalar classification in `sequence::effects_on_path`.
+public machine classify_sequence_return_scalar(
+    fact_kind: u8,
+    pending_provider: bool,
+    occurrence: u64,
+    formal_found: bool
+) -> ReturnScalarResult {
+    match fact_kind {
+        2u8 -> {
+            match pending_provider {
+                false -> ReturnScalarResult { kind: RET_OBSERVATION, ordinal: occurrence },
+                true -> ReturnScalarResult { kind: RET_NONE, ordinal: 0u64 }
+            }
+        },
+        0u8 -> ReturnScalarResult { kind: RET_OPERAND, ordinal: 0u64 },
+        1u8 -> {
+            match formal_found {
+                true -> ReturnScalarResult { kind: RET_OPERAND, ordinal: 0u64 },
+                false -> ReturnScalarResult { kind: RET_NONE, ordinal: 0u64 }
+            }
+        },
+        _ -> ReturnScalarResult { kind: RET_NONE, ordinal: 0u64 }
+    }
+}

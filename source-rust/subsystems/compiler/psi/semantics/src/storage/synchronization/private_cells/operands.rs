@@ -25,7 +25,9 @@ fn resolve_operand(
     actual: ValueId,
     scalar_type: ScalarType,
 ) -> Option<ScalarFact> {
-    if let Some((_, value)) = choices.iter().find(|(id, _)| *id == actual) {
+    if !choices.is_empty()
+        && let Some((_, value)) = choices.iter().find(|(id, _)| *id == actual)
+    {
         return (value.ty() == scalar_type).then_some(*value);
     }
     let stored = bindings.values.get(&actual)?;
@@ -93,11 +95,12 @@ fn evaluate<T>(
     join: impl Fn(&mut T, T, &mut Arrivals<'_>),
 ) -> Result<(Storage, T), ProgressFailure> {
     let mut pending = Vec::new();
-    let mut current = (memory.clone(), Vec::<(ValueId, ScalarFact)>::new());
+    let mut current: (Option<Storage>, Vec<(ValueId, ScalarFact)>) = (None, Vec::new());
     let mut returned: Option<(Storage, T)> = None;
     let mut blocked = false;
     loop {
-        let (before, choices) = current;
+        let (owned_before, choices) = current;
+        let before = owned_before.as_ref().unwrap_or(memory);
         let mut branch = before.clone();
         let needed = Cell::new(None);
         let resolve = |id, ty| resolve_operand(bindings, &choices, &needed, id, ty);
@@ -115,7 +118,7 @@ fn evaluate<T>(
                     }
                     let mut actuals = choices.clone();
                     actuals.push((id, value));
-                    pending.push((selected, actuals));
+                    pending.push((Some(selected), actuals));
                 })
                 .ok_or(ProgressFailure::Unproved)?;
             if pending.len() == count {

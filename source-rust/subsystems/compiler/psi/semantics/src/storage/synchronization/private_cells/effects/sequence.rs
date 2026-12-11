@@ -25,6 +25,7 @@ pub(super) fn effects_in_body(
 ) -> Option<NormalEffects> {
     let mut results = NormalEffects::none();
     let mut pending = vec![Vec::<Decision>::new()];
+    let mut constructors = Facts::<MachineId, Option<OwnedGuardLocks>>::default();
     let limit = program_size.saturating_add(1).max(machine.blocks.len());
     let mut inputs_examined = 0;
     while let Some(known) = pending.pop() {
@@ -38,6 +39,7 @@ pub(super) fn effects_in_body(
             machine,
             boundary,
             completed,
+            &mut constructors,
             program_size,
             &mut |selector| {
                 let answer = known.iter().find_map(|test| test.answer_for(selector));
@@ -72,6 +74,7 @@ fn effects_on_path(
     machine: &terminal_psi::TerminalMachine,
     boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     completed: &Facts<MachineId, Option<NormalEffects>>,
+    constructors: &mut Facts<MachineId, Option<OwnedGuardLocks>>,
     program_size: usize,
     decide: &mut impl FnMut(Selector) -> Option<bool>,
 ) -> Option<NormalEffects> {
@@ -90,7 +93,6 @@ fn effects_on_path(
     let mut effects = NormalEffects::default();
     let mut observations = Some(0usize);
     let mut guards = Vec::new();
-    let mut constructors = Facts::<MachineId, Option<OwnedGuardLocks>>::default();
     loop {
         for op in &frame.block.operations {
             if let Some(call) = op.declared_invocation() {
@@ -156,10 +158,9 @@ fn effects_on_path(
                     effects.append_call(nested, program_size)?;
                     continue;
                 }
-                if constructors.get(&id).is_none() {
-                    constructors.insert(id, guard_locks(module, id, boundary));
-                }
-                let summary = constructors.get(&id)?.as_ref()?;
+                let summary = constructors
+                    .get_or_insert_with(id, || guard_locks(module, id, boundary))
+                    .as_ref()?;
                 let acquisitions = summary
                     .acquisitions
                     .iter()
@@ -225,13 +226,13 @@ fn effects_on_path(
                     }
                     OperationKind::MoveStructuralValue { source }
                     | OperationKind::DecomposeStructuralValue { subject: source }
-                        if roots.iter().any(|(_, root)| {
-                            frame
-                                .bindings
-                                .places
-                                .get(&source.place)
-                                .is_some_and(|home| root.suffix(home).is_some())
-                        }) =>
+                        if frame
+                            .bindings
+                            .places
+                            .get(&source.place)
+                            .is_some_and(|home| {
+                                roots.iter().any(|(_, root)| root.suffix(home).is_some())
+                            }) =>
                     {
                         return None;
                     }
