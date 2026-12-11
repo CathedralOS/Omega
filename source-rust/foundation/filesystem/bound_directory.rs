@@ -43,21 +43,23 @@ impl BoundDirectory {
     }
 
     fn parent<'path>(&self, path: &'path [u8]) -> io::Result<(Dir, &'path str)> {
-        let spelling = std::str::from_utf8(path)
+        let relative_path_text = std::str::from_utf8(path)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "file path is not UTF-8"))?;
-        if !crate::directory_mappings::valid_components(spelling) {
+        if !crate::directory_mappings::valid_components(relative_path_text) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "expected a canonical relative filename",
             ));
         }
-        let mut components = spelling.split('/');
-        let leaf = components.next_back().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut directory = self.dir.try_clone()?;
-        for name in components {
-            directory = directory.open_dir_nofollow(name)?;
+        let mut path_components = relative_path_text.split('/');
+        let leaf_name = path_components
+            .next_back()
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let mut parent_directory = self.dir.try_clone()?;
+        for path_component in path_components {
+            parent_directory = parent_directory.open_dir_nofollow(path_component)?;
         }
-        Ok((directory, leaf))
+        Ok((parent_directory, leaf_name))
     }
 
     #[cfg(unix)]

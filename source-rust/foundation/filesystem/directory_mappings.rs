@@ -116,14 +116,18 @@ impl<B> DirectoryMappings<B> {
         &'a self,
         from: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a DirectoryMapping<B>)> + 'a {
-        let prefix = from.trim_end_matches('/');
-        let start = self.0.partition_point(|(name, _)| name.as_str() < prefix);
-        self.0[start..]
+        let mount_prefix = from.trim_end_matches('/');
+        let first_candidate_index = self
+            .0
+            .partition_point(|(mount_name, _)| mount_name.as_str() < mount_prefix);
+        self.0[first_candidate_index..]
             .iter()
-            .take_while(move |(name, _)| name.starts_with(prefix))
-            .filter_map(move |(name, child)| {
-                let suffix = name.strip_prefix(prefix)?.strip_prefix('/')?;
-                (!suffix.is_empty()).then_some((suffix, child))
+            .take_while(move |(mount_name, _)| mount_name.starts_with(mount_prefix))
+            .filter_map(move |(mount_name, child_mapping)| {
+                let relative_mount_suffix =
+                    mount_name.strip_prefix(mount_prefix)?.strip_prefix('/')?;
+                (!relative_mount_suffix.is_empty())
+                    .then_some((relative_mount_suffix, child_mapping))
             })
     }
 
@@ -149,20 +153,30 @@ impl<B> DirectoryMappings<B> {
     /// An empty suffix selects the root of the issued directory.
     pub fn resolve_entry<'path>(
         &self,
-        path: &'path [u8],
+        guest_path_bytes: &'path [u8],
     ) -> io::Result<(&DirectoryMapping<B>, &'path [u8])> {
-        let path = std::str::from_utf8(path).map_err(|_| io::ErrorKind::InvalidInput)?;
-        let relative = path.strip_prefix('/').ok_or(io::ErrorKind::InvalidInput)?;
-        if !relative.is_empty() && !valid_components(relative) {
+        let guest_path_text =
+            std::str::from_utf8(guest_path_bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let relative_guest_path = guest_path_text
+            .strip_prefix('/')
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        if !relative_guest_path.is_empty() && !valid_components(relative_guest_path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let Some(mapping) = self.get(path) {
+        if let Some(mapping) = self.get(guest_path_text) {
             return Ok((mapping, &[]));
         }
-        for (offset, _) in path.rmatch_indices('/') {
-            let mount = if offset == 0 { "/" } else { &path[..offset] };
-            if let Some(mapping) = self.get(mount) {
-                return Ok((mapping, &path.as_bytes()[offset + 1..]));
+        for (separator_byte_index, _) in guest_path_text.rmatch_indices('/') {
+            let mount_path = if separator_byte_index == 0 {
+                "/"
+            } else {
+                &guest_path_text[..separator_byte_index]
+            };
+            if let Some(mapping) = self.get(mount_path) {
+                return Ok((
+                    mapping,
+                    &guest_path_text.as_bytes()[separator_byte_index + 1..],
+                ));
             }
         }
         Err(io::ErrorKind::PermissionDenied.into())
