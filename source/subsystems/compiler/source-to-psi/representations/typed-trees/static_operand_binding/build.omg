@@ -1,0 +1,8 @@
+use static_operand_binding_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_static_operand_binding" };
+    _ = builder.tests.group::<|tests|::StaticOperandBindingTests::run>();
+}

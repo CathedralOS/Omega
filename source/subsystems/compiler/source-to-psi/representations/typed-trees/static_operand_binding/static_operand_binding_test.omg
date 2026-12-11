@@ -1,0 +1,313 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/static_operand_binding/`.
+
+use static_operand_binding.omg as sob;
+
+public trait StaticOperandBindingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_identity_ordering_and_post_check_planning()
+    satisfies StaticOperandBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    let trait_args: [u64; 4] = [10u64, 20u64, 10u64, 25u64];
+    let id_type: |sob|::IdentityKey = |sob|::IdentityKey {
+        kind: |sob|::IDENTITY_TYPE,
+        primary_id: 7u64,
+        symbol_a: |sob|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+        symbol_b: |sob|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+        trait_args_start: 0u64,
+        trait_args_len: 0u64
+    };
+    let id_decl_a: |sob|::IdentityKey = |sob|::IdentityKey {
+        kind: |sob|::IDENTITY_DECLARATION,
+        primary_id: 0u64,
+        symbol_a: |sob|::SymbolKey { arena_index: 3u32, generation: 1u32 },
+        symbol_b: |sob|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+        trait_args_start: 0u64,
+        trait_args_len: 0u64
+    };
+    let id_decl_b: |sob|::IdentityKey = |sob|::IdentityKey {
+        kind: |sob|::IDENTITY_DECLARATION,
+        primary_id: 0u64,
+        symbol_a: |sob|::SymbolKey { arena_index: 3u32, generation: 2u32 },
+        symbol_b: |sob|::SymbolKey { arena_index: 0u32, generation: 0u32 },
+        trait_args_start: 0u64,
+        trait_args_len: 0u64
+    };
+    let id_bc_1: |sob|::IdentityKey = |sob|::IdentityKey {
+        kind: |sob|::IDENTITY_BOUND_CALLABLE,
+        primary_id: 0u64,
+        symbol_a: |sob|::SymbolKey { arena_index: 5u32, generation: 1u32 },
+        symbol_b: |sob|::SymbolKey { arena_index: 9u32, generation: 1u32 },
+        trait_args_start: 0u64,
+        trait_args_len: 2u64
+    };
+    let id_bc_2: |sob|::IdentityKey = |sob|::IdentityKey {
+        kind: |sob|::IDENTITY_BOUND_CALLABLE,
+        primary_id: 0u64,
+        symbol_a: |sob|::SymbolKey { arena_index: 5u32, generation: 1u32 },
+        symbol_b: |sob|::SymbolKey { arena_index: 9u32, generation: 1u32 },
+        trait_args_start: 2u64,
+        trait_args_len: 2u64
+    };
+
+    let c_rank: u8 = |sob|::identity_cmp(id_type, id_decl_a, @trait_args[..]);
+    let c_decl: u8 = |sob|::identity_cmp(id_decl_a, id_decl_b, @trait_args[..]);
+    let c_bc_lt: u8 = |sob|::identity_cmp(id_bc_1, id_bc_2, @trait_args[..]);
+    let c_bc_eq: u8 = |sob|::identity_cmp(id_bc_1, id_bc_1, @trait_args[..]);
+
+    // Ordinary `<T, const N: u64>` call needs zero operand_type_bindings allocation.
+    let plain_params: [|sob|::TypeParamSummary; 2] = [
+        |sob|::TypeParamSummary {
+            symbol: 10u32,
+            kind: |sob|::PARAM_TYPE,
+            has_static_record_schema: false,
+            required_multiplicity: |sob|::MULT_UNRESTRICTED
+        },
+        |sob|::TypeParamSummary {
+            symbol: 11u32,
+            kind: |sob|::PARAM_CONST,
+            has_static_record_schema: false,
+            required_multiplicity: |sob|::MULT_AFFINE
+        }
+    ];
+    let plain_ops: [|sob|::OperandSummary; 2] = [
+        |sob|::OperandSummary {
+            parameter: 10u32,
+            identity_kind: |sob|::IDENTITY_TYPE,
+            is_open: false
+        },
+        |sob|::OperandSummary {
+            parameter: 11u32,
+            identity_kind: |sob|::IDENTITY_SCALAR,
+            is_open: false
+        }
+    ];
+    let plain_plan: |sob|::BindingPassPlan = |sob|::plan_operand_post_checks(@plain_params[..], @plain_ops[..]);
+
+    // Call with a nominal callback + static record triggers lazy bindings table once, with both counts.
+    let rich_params: [|sob|::TypeParamSummary; 3] = [
+        |sob|::TypeParamSummary {
+            symbol: 20u32,
+            kind: |sob|::PARAM_TYPE,
+            has_static_record_schema: false,
+            required_multiplicity: |sob|::MULT_AFFINE
+        },
+        |sob|::TypeParamSummary {
+            symbol: 21u32,
+            kind: |sob|::PARAM_MACHINE_NOMINAL,
+            has_static_record_schema: false,
+            required_multiplicity: |sob|::MULT_AFFINE
+        },
+        |sob|::TypeParamSummary {
+            symbol: 22u32,
+            kind: |sob|::PARAM_CONST,
+            has_static_record_schema: true,
+            required_multiplicity: |sob|::MULT_AFFINE
+        }
+    ];
+    // Deliberately reorder operands to verify O(1) hint fallback still finds exact parameters.
+    let rich_ops: [|sob|::OperandSummary; 3] = [
+        |sob|::OperandSummary {
+            parameter: 22u32,
+            identity_kind: |sob|::IDENTITY_VALUE,
+            is_open: false
+        },
+        |sob|::OperandSummary {
+            parameter: 21u32,
+            identity_kind: |sob|::IDENTITY_BOUND_CALLABLE,
+            is_open: false
+        },
+        |sob|::OperandSummary {
+            parameter: 20u32,
+            identity_kind: |sob|::IDENTITY_TYPE,
+            is_open: false
+        }
+    ];
+    let rich_plan: |sob|::BindingPassPlan = |sob|::plan_operand_post_checks(@rich_params[..], @rich_ops[..]);
+
+    // Missing parameter symbol fails closed with BIND_DEFECT_MISSING_PARAM.
+    let missing_ops: [|sob|::OperandSummary; 1] = [|sob|::OperandSummary { parameter: 99u32, identity_kind: |sob|::IDENTITY_TYPE, is_open: false }];
+    let missing_plan: |sob|::BindingPassPlan = |sob|::plan_operand_post_checks(@plain_params[..], @missing_ops[..]);
+
+    // Nominal callback with non-declaration identity fails closed with BIND_DEFECT_LOST_DECL.
+    let bad_nom_ops: [|sob|::OperandSummary; 1] = [|sob|::OperandSummary { parameter: 21u32, identity_kind: |sob|::IDENTITY_SCALAR, is_open: false }];
+    let bad_nom_plan: |sob|::BindingPassPlan = |sob|::plan_operand_post_checks(@rich_params[..], @bad_nom_ops[..]);
+
+    // Empty operands fast path.
+    let empty_plan: |sob|::BindingPassPlan = |sob|::plan_operand_post_checks(@plain_params[..], @plain_ops[0..0]);
+
+    require_true(c_rank == |sob|::ORD_LESS && c_decl == |sob|::ORD_LESS && c_bc_lt == |sob|::ORD_LESS && c_bc_eq == |sob|::ORD_EQUAL && plain_plan.status == |sob|::BIND_OK
+        && !plain_plan.needs_bindings_table && plain_plan.nominal_checks == 0u64 && plain_plan.static_record_checks == 0u64 && rich_plan.status == |sob|::BIND_OK
+        && rich_plan.needs_bindings_table && rich_plan.nominal_checks == 1u64 && rich_plan.static_record_checks == 1u64 && missing_plan.status == |sob|::BIND_DEFECT_MISSING_PARAM
+        && bad_nom_plan.status == |sob|::BIND_DEFECT_LOST_DECL && empty_plan.status == |sob|::BIND_OK && !empty_plan.needs_bindings_table);
+}
+
+machine test_bounds_nominal_lifetimes_and_requirement_prep()
+    satisfies StaticOperandBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Multiplicity bounds: Affine admits any; Unrestricted/Linear require exact match.
+    let mult_aff: u8 = |sob|::type_argument_meets_bounds(|sob|::MULT_AFFINE, |sob|::MULT_LINEAR);
+    let mult_copy_ok: u8 = |sob|::type_argument_meets_bounds(|sob|::MULT_UNRESTRICTED, |sob|::MULT_UNRESTRICTED);
+    let mult_copy_bad: u8 = |sob|::type_argument_meets_bounds(|sob|::MULT_UNRESTRICTED, |sob|::MULT_AFFINE);
+
+    // Nominal callback candidate selection: exact 1 succeeds, 0 or 2 rejected, pending const returns unserved.
+    let cands_ok: [|sob|::NominalCandidate; 2] = [
+        |sob|::NominalCandidate {
+            requirement: 5u32,
+            trait_symbol: 1u32,
+            same_application: false,
+            has_pending_const_arg: false
+        },
+        |sob|::NominalCandidate {
+            requirement: 5u32,
+            trait_symbol: 1u32,
+            same_application: true,
+            has_pending_const_arg: false
+        }
+    ];
+    let cands_ambig: [|sob|::NominalCandidate; 2] = [
+        |sob|::NominalCandidate {
+            requirement: 5u32,
+            trait_symbol: 1u32,
+            same_application: true,
+            has_pending_const_arg: false
+        },
+        |sob|::NominalCandidate {
+            requirement: 5u32,
+            trait_symbol: 1u32,
+            same_application: true,
+            has_pending_const_arg: false
+        }
+    ];
+    let cands_pending: [|sob|::NominalCandidate; 1] = [|sob|::NominalCandidate { requirement: 5u32, trait_symbol: 1u32, same_application: false, has_pending_const_arg: true }];
+    let nom_ok: u8 = |sob|::judge_nominal_candidates(5u32, 1u32, @cands_ok[..]);
+    let nom_ambig: u8 = |sob|::judge_nominal_candidates(5u32, 1u32, @cands_ambig[..]);
+    let nom_pending: u8 = |sob|::judge_nominal_candidates(5u32, 1u32, @cands_pending[..]);
+
+    // Lifetime unification: consistent duplicate deduplicates; conflicting actual fails closed.
+    let pairs_ok: [|sob|::LifetimePair; 3] = [
+        |sob|::LifetimePair {
+            req_decl: 40u32,
+            req_slot: 0u32,
+            act_decl: 80u32,
+            act_slot: 1u32,
+            valid_in_supplier: true
+        },
+        |sob|::LifetimePair {
+            req_decl: 99u32,
+            req_slot: 0u32,
+            act_decl: 80u32,
+            act_slot: 2u32,
+            valid_in_supplier: true
+        },
+        |sob|::LifetimePair {
+            req_decl: 40u32,
+            req_slot: 0u32,
+            act_decl: 80u32,
+            act_slot: 1u32,
+            valid_in_supplier: true
+        }
+    ];
+    let pairs_conflict: [|sob|::LifetimePair; 2] = [
+        |sob|::LifetimePair {
+            req_decl: 40u32,
+            req_slot: 0u32,
+            act_decl: 80u32,
+            act_slot: 1u32,
+            valid_in_supplier: true
+        },
+        |sob|::LifetimePair {
+            req_decl: 40u32,
+            req_slot: 0u32,
+            act_decl: 80u32,
+            act_slot: 2u32,
+            valid_in_supplier: true
+        }
+    ];
+    mutable out_req: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable out_act_d: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable out_act_s: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let lt_ok: |sob|::LifetimeInferResult = |sob|::unify_inferred_lifetimes(
+        40u32,
+        @pairs_ok[..],
+        @mutable out_req[..],
+        @mutable out_act_d[..],
+        @mutable out_act_s[..]
+    );
+    let lt_bad: |sob|::LifetimeInferResult = |sob|::unify_inferred_lifetimes(
+        40u32,
+        @pairs_conflict[..],
+        @mutable out_req[..],
+        @mutable out_act_d[..],
+        @mutable out_act_s[..]
+    );
+
+    // Requirement prep gating: positive and negative twins.
+    let req_ok: u8 = |sob|::gate_requirement_preparation(|sob|::RequirementPrepInput {
+        target_symbol: 7u32,
+        registration_operation: 7u32,
+        param_count: 2u64,
+        arg_count: 2u64,
+        lifetime_arg_count: 0u64,
+        keeps_declared_signatures: false,
+        owned_operands_ok: true,
+        has_open_operand: false
+    });
+    let req_skip: u8 = |sob|::gate_requirement_preparation(|sob|::RequirementPrepInput {
+        target_symbol: 7u32,
+        registration_operation: 7u32,
+        param_count: 0u64,
+        arg_count: 0u64,
+        lifetime_arg_count: 0u64,
+        keeps_declared_signatures: true,
+        owned_operands_ok: true,
+        has_open_operand: false
+    });
+    let req_bad_arity: u8 = |sob|::gate_requirement_preparation(|sob|::RequirementPrepInput {
+        target_symbol: 7u32,
+        registration_operation: 7u32,
+        param_count: 2u64,
+        arg_count: 1u64,
+        lifetime_arg_count: 0u64,
+        keeps_declared_signatures: false,
+        owned_operands_ok: true,
+        has_open_operand: false
+    });
+    let req_open: u8 = |sob|::gate_requirement_preparation(|sob|::RequirementPrepInput {
+        target_symbol: 7u32,
+        registration_operation: 7u32,
+        param_count: 1u64,
+        arg_count: 1u64,
+        lifetime_arg_count: 0u64,
+        keeps_declared_signatures: false,
+        owned_operands_ok: true,
+        has_open_operand: true
+    });
+
+    require_true(mult_aff == |sob|::BIND_OK && mult_copy_ok == |sob|::BIND_OK && mult_copy_bad == |sob|::BIND_REJECTED_MULTIPLICITY && nom_ok == |sob|::BIND_OK
+        && nom_ambig == |sob|::BIND_REJECTED_NOMINAL_COUNT && nom_pending == |sob|::BIND_UNSERVED_CONST_PENDING && lt_ok.status == |sob|::BIND_OK
+        && lt_ok.count == 1u64 && lt_bad.status == |sob|::BIND_REJECTED_LIFETIME_CONFLICT && req_ok == |sob|::BIND_OK && req_skip == |sob|::BIND_SKIPPED_OPEN_OR_UNCHANGED
+        && req_bad_arity == |sob|::BIND_UNSERVED_PARAM_ARITY && req_open == |sob|::BIND_SKIPPED_OPEN_OR_UNCHANGED);
+}

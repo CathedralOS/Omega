@@ -1,0 +1,528 @@
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/static_operand_binding/`
+// (`static_operand_binding.rs`, `nominal_callback.rs`, `requirement.rs`).
+// Covers `Identity` ranking & total ordering, O(1) indexed parameter lookup with fallback,
+// lazy shared `operand_type_bindings` demand analysis, multiplicity bound validation,
+// nominal callback selection, lifetime inference conflict detection, and requirement prep gating.
+// `Identity` variant ranks matching `Identity::rank` in `static_operand_binding.rs`.
+public const IDENTITY_TYPE: u8 = 0u8;
+public const IDENTITY_DECLARATION: u8 = 1u8;
+public const IDENTITY_BOUND_CALLABLE: u8 = 2u8;
+public const IDENTITY_SCALAR: u8 = 3u8;
+public const IDENTITY_VALUE: u8 = 4u8;
+public const IDENTITY_RUNTIME_VALUE: u8 = 5u8;
+
+// Ordering results matching `std::cmp::Ordering`.
+public const ORD_LESS: u8 = 0u8;
+public const ORD_EQUAL: u8 = 1u8;
+public const ORD_GREATER: u8 = 2u8;
+
+// Multiplicity bounds matching `language_core::Multiplicity`.
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+// Parameter binder kinds matching `TypeParameterKind`.
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST: u8 = 1u8;
+public const PARAM_VALUE: u8 = 2u8;
+public const PARAM_IMPLEMENTATION: u8 = 3u8;
+public const PARAM_MACHINE_NOMINAL: u8 = 4u8;
+public const PARAM_MACHINE_STRUCTURAL: u8 = 5u8;
+
+// Static operand validation outcomes matching `Stop` / `Served`.
+public const BIND_OK: u8 = 0u8;
+public const BIND_DEFECT_MISSING_PARAM: u8 = 1u8;
+public const BIND_DEFECT_LOST_DECL: u8 = 2u8;
+public const BIND_REJECTED_MULTIPLICITY: u8 = 3u8;
+public const BIND_REJECTED_NOMINAL_EXPLICIT: u8 = 4u8;
+public const BIND_REJECTED_NOMINAL_FORWARDED: u8 = 5u8;
+public const BIND_REJECTED_NOMINAL_COUNT: u8 = 6u8;
+public const BIND_UNSERVED_CONST_PENDING: u8 = 7u8;
+public const BIND_UNSERVED_LIFETIME_ARGS: u8 = 8u8;
+public const BIND_UNSERVED_PARAM_ARITY: u8 = 9u8;
+public const BIND_UNSERVED_WRONG_OP: u8 = 10u8;
+public const BIND_SKIPPED_OPEN_OR_UNCHANGED: u8 = 11u8;
+public const BIND_REJECTED_LIFETIME_CONFLICT: u8 = 12u8;
+
+// Compact `SymbolHandle` key matching `(arena_index, generation)` in `Ord for Identity`.
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+// Flat representation of `Identity` with slice span into external `trait_arguments` table.
+public data IdentityKey [copy] {
+    kind: u8;
+    primary_id: u64;
+    symbol_a: SymbolKey;
+    symbol_b: SymbolKey;
+    trait_args_start: u64;
+    trait_args_len: u64;
+}
+
+public data TypeParamSummary [copy] {
+    symbol: u32;
+    kind: u8;
+    has_static_record_schema: bool;
+    required_multiplicity: u8;
+}
+
+public data OperandSummary [copy] {
+    parameter: u32;
+    identity_kind: u8;
+    is_open: bool;
+}
+
+public data BindingPassPlan [copy] {
+    status: u8;
+    needs_bindings_table: bool;
+    nominal_checks: u64;
+    static_record_checks: u64;
+}
+
+public data NominalCandidate [copy] {
+    requirement: u32;
+    trait_symbol: u32;
+    same_application: bool;
+    has_pending_const_arg: bool;
+}
+
+public data LifetimePair [copy] {
+    req_decl: u32;
+    req_slot: u32;
+    act_decl: u32;
+    act_slot: u32;
+    valid_in_supplier: bool;
+}
+
+public data LifetimeInferResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data RequirementPrepInput [copy] {
+    target_symbol: u32;
+    registration_operation: u32;
+    param_count: u64;
+    arg_count: u64;
+    lifetime_arg_count: u64;
+    keeps_declared_signatures: bool;
+    owned_operands_ok: bool;
+    has_open_operand: bool;
+}
+
+public machine cmp_u32(
+    a: u32,
+    b: u32
+) -> u8
+    reaches none
+{
+    match a < b {
+        true -> ORD_LESS,
+        false ->
+            match a > b {
+                true -> ORD_GREATER,
+                false -> ORD_EQUAL
+            }
+    }
+}
+
+public machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u8
+    reaches none
+{
+    match a < b {
+        true -> ORD_LESS,
+        false ->
+            match a > b {
+                true -> ORD_GREATER,
+                false -> ORD_EQUAL
+            }
+    }
+}
+
+public machine cmp_symbol_key(
+    a: SymbolKey,
+    b: SymbolKey
+) -> u8
+    reaches none
+{
+    let c0: u8 = cmp_u32(a.arena_index, b.arena_index);
+    match c0 == ORD_EQUAL {
+        true -> cmp_u32(a.generation, b.generation),
+        false -> c0
+    }
+}
+
+// 1:1 port of `Ord for Identity` in `static_operand_binding.rs`.
+public machine identity_cmp(
+    left: IdentityKey,
+    right: IdentityKey,
+    trait_args: @[u64]
+) -> u8
+    reaches none
+{
+    match left.kind != right.kind {
+        true ->
+            match left.kind < right.kind {
+                true -> ORD_LESS,
+                false -> ORD_GREATER
+            },
+        false ->
+            match left.kind == IDENTITY_DECLARATION {
+                true -> cmp_symbol_key(left.symbol_a, right.symbol_a),
+                false ->
+                    match left.kind == IDENTITY_BOUND_CALLABLE {
+                        true -> {
+                            let c_m: u8 = cmp_symbol_key(left.symbol_a, right.symbol_a);
+                            match c_m != ORD_EQUAL {
+                                true -> c_m,
+                                false -> {
+                                    let c_r: u8 = cmp_symbol_key(left.symbol_b, right.symbol_b);
+                                    match c_r != ORD_EQUAL {
+                                        true -> c_r,
+                                        false -> {
+                                            let limit: u64 = match left.trait_args_len <= right.trait_args_len {
+                                                true -> left.trait_args_len,
+                                                false -> right.trait_args_len
+                                            };
+                                            cmp_u64_spans(
+                                                trait_args,
+                                                left.trait_args_start,
+                                                left.trait_args_len,
+                                                right.trait_args_start,
+                                                right.trait_args_len,
+                                                limit,
+                                                0u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> cmp_u64(left.primary_id, right.primary_id)
+                    }
+            }
+    }
+
+    machine cmp_u64_spans(
+        pool: @[u64],
+        l_start: u64,
+        l_len: u64,
+        r_start: u64,
+        r_len: u64,
+        limit: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= limit
+        reaches none
+        terminates by limit - idx
+    {
+        match idx < limit {
+            false -> cmp_u64(l_len, r_len),
+            true -> {
+                match l_start <= pool.length && idx < pool.length - l_start && r_start <= pool.length && idx < pool.length - r_start {
+                    false -> cmp_u64(l_len, r_len),
+                    true -> {
+                        let c: u8 = cmp_u64(pool[l_start + idx], pool[r_start + idx]);
+                        match c != ORD_EQUAL {
+                            true -> c,
+                            false -> cmp_u64_spans(pool, l_start, l_len, r_start, r_len, limit, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Operand::find_operand_parameter`: O(1) index fast path with linear fallback.
+// Returns `parameters.length` when the parameter symbol is missing (fail-closed defect).
+public machine find_operand_parameter(
+    parameters: @[TypeParamSummary],
+    hint_index: u64,
+    parameter: u32
+) -> u64
+    reaches none
+{
+    match hint_index < parameters.length {
+        true -> {
+            match parameters[hint_index].symbol == parameter {
+                true -> hint_index,
+                false -> scan(parameters, parameter, 0u64)
+            }
+        },
+        false -> scan(parameters, parameter, 0u64)
+    }
+
+    machine scan(
+        params: @[TypeParamSummary],
+        target: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= params.length
+        reaches none
+        terminates by params.length - idx
+    {
+        match idx < params.length {
+            false -> params.length,
+            true ->
+                match params[idx].symbol == target {
+                    true -> idx,
+                    false -> scan(params, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of our unified lazy-bindings dispatch across `require_nominal_callbacks_with_lifetimes`
+// and `require_static_records_with_bindings`. Computes `needs_bindings_table = true` only when at
+// least one operand is a nominal callback or a const static-record binder, while preserving the
+// fail-closed missing-parameter and lost-declaration checks on every operand.
+public machine plan_operand_post_checks(
+    parameters: @[TypeParamSummary],
+    operands: @[OperandSummary]
+) -> BindingPassPlan
+    reaches none
+{
+    match operands.length == 0u64 {
+        true -> BindingPassPlan {
+                status: BIND_OK,
+                needs_bindings_table: false,
+                nominal_checks: 0u64,
+                static_record_checks: 0u64
+            },
+        false -> walk(parameters, operands, 0u64, false, 0u64, 0u64)
+    }
+
+    machine walk(
+        params: @[TypeParamSummary],
+        ops: @[OperandSummary],
+        idx: u64,
+        needs_bindings: bool,
+        nom_count: u64,
+        rec_count: u64
+    ) -> BindingPassPlan
+        requires idx <= ops.length, nom_count <= idx, rec_count <= idx
+        reaches none
+        terminates by ops.length - idx
+    {
+        match idx < ops.length {
+            false -> BindingPassPlan {
+                    status: BIND_OK,
+                    needs_bindings_table: needs_bindings,
+                    nominal_checks: nom_count,
+                    static_record_checks: rec_count
+                },
+            true -> {
+                let op: OperandSummary = ops[idx];
+                let p_idx: u64 = find_operand_parameter(params, idx, op.parameter);
+                match p_idx < params.length {
+                    false ->
+                        BindingPassPlan {
+                            status: BIND_DEFECT_MISSING_PARAM,
+                            needs_bindings_table: needs_bindings,
+                            nominal_checks: nom_count,
+                            static_record_checks: rec_count
+                        },
+                    true -> {
+                        let p: TypeParamSummary = params[p_idx];
+                        match p.kind == PARAM_MACHINE_NOMINAL {
+                            true -> {
+                                match op.identity_kind == IDENTITY_DECLARATION || op.identity_kind == IDENTITY_BOUND_CALLABLE {
+                                    false ->
+                                        BindingPassPlan {
+                                            status: BIND_DEFECT_LOST_DECL,
+                                            needs_bindings_table: true,
+                                            nominal_checks: nom_count,
+                                            static_record_checks: rec_count
+                                        },
+                                    true -> walk(params, ops, idx + 1u64, true, nom_count + 1u64, rec_count)
+                                }
+                            },
+                            false -> {
+                                match p.kind == PARAM_CONST && p.has_static_record_schema {
+                                    true -> walk(params, ops, idx + 1u64, true, nom_count, rec_count + 1u64),
+                                    false -> walk(params, ops, idx + 1u64, needs_bindings, nom_count, rec_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `type_argument_meets_bounds` in `static_operand_binding.rs`.
+public machine type_argument_meets_bounds(
+    required_multiplicity: u8,
+    actual_multiplicity: u8
+) -> u8
+    reaches none
+{
+    match required_multiplicity == MULT_AFFINE || actual_multiplicity == required_multiplicity {
+        true -> BIND_OK,
+        false -> BIND_REJECTED_MULTIPLICITY
+    }
+}
+
+// 1:1 port of `require_nominal_selection` exact-1 matching over owned + direct conformances.
+public machine judge_nominal_candidates(
+    required_requirement: u32,
+    required_trait: u32,
+    candidates: @[NominalCandidate]
+) -> u8
+    reaches none
+{
+    scan(required_requirement, required_trait, candidates, 0u64, 0u64)
+
+    machine scan(
+        req: u32,
+        req_trait: u32,
+        cands: @[NominalCandidate],
+        idx: u64,
+        exact_matches: u64
+    ) -> u8
+        requires idx <= cands.length, exact_matches <= idx
+        reaches none
+        terminates by cands.length - idx
+    {
+        match idx < cands.length {
+            false ->
+                match exact_matches == 1u64 {
+                    true -> BIND_OK,
+                    false -> BIND_REJECTED_NOMINAL_COUNT
+                },
+            true -> {
+                let c: NominalCandidate = cands[idx];
+                match c.requirement == req && c.trait_symbol == req_trait {
+                    false -> scan(req, req_trait, cands, idx + 1u64, exact_matches),
+                    true ->
+                        match c.same_application {
+                            true -> scan(req, req_trait, cands, idx + 1u64, exact_matches + 1u64),
+                            false ->
+                                match c.has_pending_const_arg {
+                                    true -> BIND_UNSERVED_CONST_PENDING,
+                                    false -> scan(req, req_trait, cands, idx + 1u64, exact_matches)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `infer_owner_lifetime_bindings` deduplication and conflict detection.
+public machine unify_inferred_lifetimes(
+    owner_declaration: u32,
+    pairs: @[LifetimePair],
+    out_req_slots: @mutable [u32],
+    out_act_decls: @mutable [u32],
+    out_act_slots: @mutable [u32]
+) -> LifetimeInferResult
+    reaches none
+{
+    step(owner_declaration, pairs, out_req_slots, out_act_decls, out_act_slots, 0u64, 0u64)
+
+    machine find_recorded(
+        req_slots: @mutable [u32],
+        target_slot: u32,
+        len: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= len, len <= req_slots.length
+        reaches none
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> len,
+            true ->
+                match req_slots[idx] == target_slot {
+                    true -> idx,
+                    false -> find_recorded(req_slots, target_slot, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine step(
+        owner_decl: u32,
+        src: @[LifetimePair],
+        req_slots: @mutable [u32],
+        act_decls: @mutable [u32],
+        act_slots: @mutable [u32],
+        idx: u64,
+        count: u64
+    ) -> LifetimeInferResult
+        requires idx <= src.length, count <= req_slots.length, count <= act_decls.length, count <= act_slots.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> LifetimeInferResult { status: BIND_OK, count: count },
+            true -> {
+                let p: LifetimePair = src[idx];
+                match p.req_decl != owner_decl {
+                    true -> step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count),
+                    false -> {
+                        match p.valid_in_supplier {
+                            false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 },
+                            true -> {
+                                let existing: u64 = find_recorded(req_slots, p.req_slot, count, 0u64);
+                                match existing < count {
+                                    true -> {
+                                        match act_decls[existing] == p.act_decl && act_slots[existing] == p.act_slot {
+                                            true -> step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count),
+                                            false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 }
+                                        }
+                                    },
+                                    false -> {
+                                        match count < req_slots.length && count < act_decls.length && count < act_slots.length {
+                                            false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 },
+                                            true -> {
+                                                req_slots[count] = p.req_slot;
+                                                act_decls[count] = p.act_decl;
+                                                act_slots[count] = p.act_slot;
+                                                step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `prepare_requirement_in_scope` pre-instantiation gating in `requirement.rs`.
+public machine gate_requirement_preparation(
+    input: RequirementPrepInput
+) -> u8
+    reaches none
+{
+    match input.param_count == 0u64 && input.keeps_declared_signatures {
+        true -> BIND_SKIPPED_OPEN_OR_UNCHANGED,
+        false ->
+            match input.lifetime_arg_count > 0u64 {
+                true -> BIND_UNSERVED_LIFETIME_ARGS,
+                false ->
+                    match input.param_count != input.arg_count {
+                        true -> BIND_UNSERVED_PARAM_ARITY,
+                        false ->
+                            match input.registration_operation != input.target_symbol {
+                                true -> BIND_UNSERVED_WRONG_OP,
+                                false ->
+                                    match !input.owned_operands_ok || input.has_open_operand {
+                                        true -> BIND_SKIPPED_OPEN_OR_UNCHANGED,
+                                        false -> BIND_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}

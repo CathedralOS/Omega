@@ -104,8 +104,9 @@ pub fn prepare_requirement_in_scope(
         operands.push(Operand::read(program, parameter, argument, lexical_owner)?);
     }
     if !parameters.is_empty() {
+        // `require_nominal_callbacks` checks both nominal callbacks and static records
+        // while sharing a single lazy `operand_type_bindings` table.
         Operand::require_nominal_callbacks(program, &parameters, &operands, lexical_owner)?;
-        Operand::require_static_records(program, &parameters, &operands, lexical_owner)?;
     }
     bind(program, application, &operands)?;
     let table = &mut program.expression_table;
