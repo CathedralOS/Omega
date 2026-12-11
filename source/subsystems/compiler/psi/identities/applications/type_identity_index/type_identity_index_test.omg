@@ -1,0 +1,72 @@
+use type_identity_index.omg as tii;
+
+public trait TypeIdentityIndexTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_array_length_and_index_expressions()
+    satisfies TypeIdentityIndexTests::run
+    crashes? Trap
+{
+    // Array length forms
+    require_true(|tii|::parse_array_length("literal(16)").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_array_length("const-parameter(N)").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_array_length("const-call(compute)").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_array_length("const-expression(add(domain(wrapping),type(u64),type(u64),const-name(N),integer(1)))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_array_length("invalid-array-expression").status == |tii|::ERR_UNADMITTED_INVALID);
+    require_true(|tii|::parse_array_length("const-parameter()").status == |tii|::ERR_MALFORMED);
+
+    // Domain-annotated arithmetic enforces matching carriers for add, permits differing carriers for shifts.
+    require_true(|tii|::parse_index_expression("add(domain(exact),type(u32),type(u32),integer(1),integer(2))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("add(domain(exact),type(u32),type(u64),integer(1),integer(2))").status == |tii|::ERR_MALFORMED);
+    require_true(|tii|::parse_index_expression("shift-left(domain(wrapping),type(u64),type(u8),const-name(x),integer(3))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("and(domain(wrapping),type(u64),type(u64),boolean(true),boolean(false))").status == |tii|::ERR_MALFORMED);
+
+    // Byte string atoms, unary/binary, member, struct-literal, atomic, saved-subject.
+    require_true(|tii|::parse_index_expression("string(2:6869)").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("string(2:686)").status == |tii|::ERR_MALFORMED);
+    require_true(|tii|::parse_index_expression("member(const-name(s),member(len),case(Some))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("struct-literal(type(Pair),case(Init),field(name(a),integer(1)),field(name(b),boolean(true)))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("atomic(const-name(p),integer(1),ordering(acq-rel),result-custody(owned))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("saved-subject(depth(0),integer(7))").status == |tii|::ERR_OK);
+    require_true(|tii|::parse_index_expression("call(target(fold),static-arguments(unit,named(name(u64))),integer(0))").status == |tii|::ERR_OK);
+
+    // Refusals: static-application disallowed as bare expression; unadmitted forms return ERR_UNADMITTED_INVALID.
+    require_true(|tii|::parse_index_expression("static-application(const-name(f))").status == |tii|::ERR_MALFORMED);
+    require_true(|tii|::parse_index_expression("unsupported-const-substitution").status == |tii|::ERR_UNADMITTED_INVALID);
+    require_true(|tii|::parse_index_expression("unbound-match-subject").status == |tii|::ERR_UNADMITTED_INVALID);
+}
+
+public machine test_match_patterns_and_static_applications()
+    satisfies TypeIdentityIndexTests::run
+    crashes? Trap
+{
+    // Match with multiple subjects, destructure, guarded, components, wildcard, and proof selectors.
+    let m: @[u8] = "match(subjects(const-name(a),const-name(b)),arm(components(destructure(const-name(Pair),fields(field(name(x),bind),field(name(y),equal(integer(1)))),rest(closed),no-guard,proof-selectors(proof-selector(field(x),binding(b0)))),guarded(wildcard,boolean(true))),integer(10)),arm(wildcard,integer(0)))";
+    require_true(|tii|::parse_index_expression(m).status == |tii|::ERR_OK);
+
+    // Static application parses head expression, lifetimes, and nested static arguments and counts ordinals.
+    let sa: |tii|::ParseResult = |tii|::parse_static_argument("static-application(const-name(fn_ref),lifetime(r0),named(name(u64)),integer(4))");
+    require_true(sa.status == |tii|::ERR_OK);
+    require_true(sa.static_arg_count == 4u32);
+
+    // Region forms in static_argument without callable_regions fail with ERR_UNADMITTED_SCOPE.
+    require_true(|tii|::parse_static_argument("elided-region").status == |tii|::ERR_UNADMITTED_SCOPE);
+    require_true(|tii|::parse_static_argument("unresolved-region").status == |tii|::ERR_UNADMITTED_SCOPE);
+}

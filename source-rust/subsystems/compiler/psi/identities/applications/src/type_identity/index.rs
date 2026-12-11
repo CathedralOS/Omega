@@ -105,16 +105,8 @@ pub(super) fn expression(
                 grammar::type_identity(reader, visitor)?;
                 while reader.next(b',') {
                     reader.expect(b',')?;
-                    if reader.peek::<Label>() == Some(Label::StaticArguments) {
-                        reader.expect_tag(Label::StaticArguments)?;
-                        compound(reader, visitor, |reader, visitor| {
-                            static_argument(reader, visitor)?;
-                            while reader.next(b',') {
-                                reader.expect(b',')?;
-                                static_argument(reader, visitor)?;
-                            }
-                            Ok(())
-                        })?;
+                    if reader.expect_tag(Label::StaticArguments).is_ok() {
+                        static_arguments_group(reader, visitor)?;
                     } else {
                         expression(reader, visitor)?;
                     }
@@ -128,16 +120,8 @@ pub(super) fn expression(
             grammar::name_atom(reader, Label::Target, visitor)?;
             while reader.next(b',') {
                 reader.expect(b',')?;
-                if reader.peek::<Label>() == Some(Label::StaticArguments) {
-                    reader.expect_tag(Label::StaticArguments)?;
-                    compound(reader, visitor, |reader, visitor| {
-                        static_argument(reader, visitor)?;
-                        while reader.next(b',') {
-                            reader.expect(b',')?;
-                            static_argument(reader, visitor)?;
-                        }
-                        Ok(())
-                    })?;
+                if reader.expect_tag(Label::StaticArguments).is_ok() {
+                    static_arguments_group(reader, visitor)?;
                 } else {
                     expression(reader, visitor)?;
                 }
@@ -221,8 +205,7 @@ pub(super) fn expression(
             reader.opaque(Label::ResultCustody, visitor)
         }),
         IndexForm::Match => compound(reader, visitor, |reader, visitor| {
-            if reader.peek::<Label>() == Some(Label::Subjects) {
-                reader.expect_tag(Label::Subjects)?;
+            if reader.expect_tag(Label::Subjects).is_ok() {
                 compound(reader, visitor, |reader, visitor| {
                     expression(reader, visitor)?;
                     reader.expect(b',')?;
@@ -262,51 +245,57 @@ pub(super) fn expression(
     }
 }
 
+fn static_arguments_group(
+    reader: &mut Reader<'_>,
+    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+) -> Result {
+    compound(reader, visitor, |reader, visitor| {
+        static_argument(reader, visitor)?;
+        while reader.next(b',') {
+            reader.expect(b',')?;
+            static_argument(reader, visitor)?;
+        }
+        Ok(())
+    })
+}
+
 fn pattern(reader: &mut Reader<'_>, visitor: &mut dyn TypeIdentityPackageOwnerVisitor) -> Result {
     match reader.peek::<PatternForm>() {
         None => expression(reader, visitor),
-        Some(PatternForm::Wildcard) => {
-            reader.production::<PatternForm>()?;
-            scoped(visitor, |_| Ok(()))
-        }
-        Some(PatternForm::Components) => {
-            reader.production::<PatternForm>()?;
-            compound(reader, visitor, |reader, visitor| {
-                group(reader, visitor, pattern)
-            })
-        }
-        Some(PatternForm::Guarded) => {
-            reader.production::<PatternForm>()?;
-            compound(reader, visitor, |reader, visitor| {
-                pattern(reader, visitor)?;
-                reader.expect(b',')?;
-                expression(reader, visitor)
-            })
-        }
-        Some(PatternForm::Destructure) => {
-            reader.production::<PatternForm>()?;
-            compound(reader, visitor, |reader, visitor| {
-                expression(reader, visitor)?;
-                reader.expect(b',')?;
-                reader.expect_tag(Label::Fields)?;
-                compound(reader, visitor, |reader, visitor| {
-                    group(reader, visitor, destructured_field)
-                })?;
-                reader.expect(b',')?;
-                reader.opaque(Label::Rest, visitor)?;
-                reader.expect(b',')?;
-                if reader.peek::<Label>() == Some(Label::NoGuard) {
-                    reader.expect_tag(Label::NoGuard)?;
-                    scoped(visitor, |_| Ok(()))?;
-                } else {
+        Some(form) => {
+            reader.expect_tag(form)?;
+            match form {
+                PatternForm::Wildcard => scoped(visitor, |_| Ok(())),
+                PatternForm::Components => compound(reader, visitor, |reader, visitor| {
+                    group(reader, visitor, pattern)
+                }),
+                PatternForm::Guarded => compound(reader, visitor, |reader, visitor| {
+                    pattern(reader, visitor)?;
+                    reader.expect(b',')?;
+                    expression(reader, visitor)
+                }),
+                PatternForm::Destructure => compound(reader, visitor, |reader, visitor| {
                     expression(reader, visitor)?;
-                }
-                reader.expect(b',')?;
-                reader.expect_tag(Label::ProofSelectors)?;
-                compound(reader, visitor, |reader, visitor| {
-                    group(reader, visitor, proof_selector)
-                })
-            })
+                    reader.expect(b',')?;
+                    reader.expect_tag(Label::Fields)?;
+                    compound(reader, visitor, |reader, visitor| {
+                        group(reader, visitor, destructured_field)
+                    })?;
+                    reader.expect(b',')?;
+                    reader.opaque(Label::Rest, visitor)?;
+                    reader.expect(b',')?;
+                    if reader.expect_tag(Label::NoGuard).is_ok() {
+                        scoped(visitor, |_| Ok(()))?;
+                    } else {
+                        expression(reader, visitor)?;
+                    }
+                    reader.expect(b',')?;
+                    reader.expect_tag(Label::ProofSelectors)?;
+                    compound(reader, visitor, |reader, visitor| {
+                        group(reader, visitor, proof_selector)
+                    })
+                }),
+            }
         }
     }
 }
@@ -371,17 +360,14 @@ pub(super) fn static_argument(
         static_argument(&mut inner, visitor)?;
         return inner.finish();
     }
-    if reader.peek::<RegionForm>().is_some() {
-        return if !reader.callable_regions
-            && reader.peek::<RegionForm>() == Some(RegionForm::Region)
-        {
+    if let Some(form) = reader.peek::<RegionForm>() {
+        return if !reader.callable_regions && form == RegionForm::Region {
             grammar::declared_region(reader, visitor, reader.position())
         } else {
             grammar::region(reader, visitor)
         };
     }
-    if reader.peek::<IndexForm>() == Some(IndexForm::StaticApplication) {
-        reader.production::<IndexForm>()?;
+    if reader.expect_tag(IndexForm::StaticApplication).is_ok() {
         visitor.enter_static_application()?;
         let result = compound(reader, visitor, |reader, visitor| {
             let mut ordinal = 0_u32;
