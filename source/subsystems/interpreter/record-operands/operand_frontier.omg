@@ -48,22 +48,30 @@ machine sat_inc_8(
 
 machine lower_bound_op_place(
     rows: [OperandFrontierRow; 8],
-    lo: u64,
     hi: u64,
-    place_id: u64,
-    fuel: u64
+    lo: u64,
+    span: u64,
+    place_id: u64
 ) -> u64
-    requires lo <= hi
     requires hi <= MAX_OP_FRONTIER
-    terminates by fuel
+    requires lo <= hi
+    requires span <= hi - lo
+    terminates by span
 {
-    transition (lo >= hi || fuel == 0u64) {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition (rows[mid].place_id < place_id) {
-                true -> lower_bound_op_place(rows, mid + 1u64, hi, place_id, fuel - 1u64),
-                false -> lower_bound_op_place(rows, lo, mid, place_id, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < hi - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match rows[mid].place_id < place_id {
+                        true -> lower_bound_op_place(rows, hi, mid + 1u64, span_minus_one - half, place_id),
+                        false -> lower_bound_op_place(rows, hi, lo, half, place_id)
+                    }
+                }
             }
         }
     }
@@ -82,7 +90,7 @@ public machine stage_constructor_operand_check(
     overlaps_prior_consumed: bool
 ) -> OperandStageResult {
     let clamped: u64 = min_u64(frontier_len, MAX_OP_FRONTIER);
-    let raw_start: u64 = lower_bound_op_place(frontier, 0u64, clamped, arg_place, MAX_OP_FRONTIER);
+    let raw_start: u64 = lower_bound_op_place(frontier, clamped, 0u64, clamped, arg_place);
     let start: u64 = min_u64(raw_start, MAX_OP_FRONTIER);
     let scan: OperandStageResult = scan_op_affine(frontier, start, clamped, arg_place, 0u64);
     let is_affine: bool = scan.transfers_custody;

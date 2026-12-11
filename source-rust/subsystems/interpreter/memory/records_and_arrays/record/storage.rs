@@ -414,7 +414,7 @@ impl ConstructorStorage {
             &terminal_psi::StructuralArgument,
             Vec<StructuralPathSegment>,
         )],
-        mut frontier: std::collections::BTreeSet<terminal_psi::StructuralAffineDiscard>,
+        mut frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
         consumed: &[terminal_psi::StructuralArgument],
     ) -> Result<(), TerminalInterpretError> {
         self.bind_overlay_subtree(execution, &value)?;

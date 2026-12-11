@@ -1,9 +1,9 @@
 use super::storage::{ConstructorStorage, ConstructorValue};
+use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
     StructuralOperationResult, StructuralPathSegment, StructuralResultClaimBinding,
@@ -144,7 +144,7 @@ impl TerminalExecution<'_> {
         let membership = |region: &StructuralAffineDiscard| {
             storage.case_at_projection(self, &retained, &region.path)
         };
-        let mut frontier = BTreeSet::new();
+        let mut frontier = SortedIdSet::new();
         self.stage_result_affine_frontier(&expected, &mut frontier, &membership)?;
         self.validate_transferred_affine_complement(source, &expected, &frontier, &membership)?;
         let affine_regions = frontier

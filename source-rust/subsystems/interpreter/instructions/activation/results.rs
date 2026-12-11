@@ -205,7 +205,7 @@ impl TerminalExecution<'_> {
 }
 
 struct ActivationCase {
-    frontier: std::collections::BTreeSet<terminal_psi::StructuralAffineDiscard>,
+    frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
     consumed: Vec<StructuralArgument>,
     value: TerminalStructuralValue,
     storage: ConstructorStorage,

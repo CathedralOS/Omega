@@ -22,7 +22,6 @@ pub(crate) mod windows {
     use crate::engine::custody::{project_structural_value, verified_structural_place};
     use crate::engine::execution::{LiveClaim, TerminalExecution};
     use semantic_vocabulary::{ClaimId, PlaceId};
-    use std::collections::BTreeSet;
     use terminal_psi::{
         StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
         StructuralOperationResult, StructuralPathSegment,
@@ -161,7 +160,7 @@ pub(crate) mod windows {
             path: &[StructuralPathSegment],
             hole: &StructuralRuntimePlace,
             result: &StructuralOperationResult,
-            frontier: &mut BTreeSet<StructuralAffineDiscard>,
+            frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
         ) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
             let selected = crate::boundary::values::TerminalStructuralValue {
                 opaque_identity: hole.opaque_identity,
@@ -231,7 +230,7 @@ pub(crate) mod windows {
             path: &[StructuralPathSegment],
             hole: &StructuralRuntimePlace,
             value: &StructuralArgument,
-            frontier: &mut BTreeSet<StructuralAffineDiscard>,
+            frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
         ) -> Result<(), TerminalInterpretError> {
             let destination = self.owned_window_projection(destination, storage, path, hole)?;
             for (identity, claim) in &self.live_claims {
@@ -303,7 +302,7 @@ use crate::storage::reference;
 use crate::storage::runtime_rows::RuntimeRows;
 use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use terminal_psi::TerminalMachine;
 use terminal_psi::{
     BoundaryMachineDeclaration, ClaimTransfer, CompletionReceipt, EntryClaim, StructuralAccess,
@@ -507,7 +506,7 @@ pub(crate) fn commit_cleanup_action(
         StructuralRuntimePlace,
         crate::storage::element_views::ElementView,
     >,
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     live_claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
     retired_homes: &mut Vec<(
         PlaceId,
@@ -585,7 +584,7 @@ pub(crate) fn commit_cleanup_action(
 pub(crate) fn retire_cleanup_home(
     values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
     scalar_arrays: &mut crate::storage::scalar_array::ScalarArrayBindings,
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
     place: PlaceId,
 ) -> Result<(), TerminalInterpretError> {
@@ -629,7 +628,7 @@ pub(crate) fn decompose_owned_subject(
     values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
     references: &BTreeMap<StructuralRuntimePlace, crate::storage::reference::ReferenceReferent>,
     cases: &impl CaseSelections,
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
     subject: &StructuralArgument,
     structural_type: StructuralTypeId,

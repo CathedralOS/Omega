@@ -1,8 +1,8 @@
+use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralMultiplicity, StructuralPathSegment,
     StructuralTypeShape,
@@ -11,7 +11,7 @@ use terminal_psi::{
 impl TerminalExecution<'_> {
     pub(crate) fn restore_store_frontier(
         &self,
-        frontier: &mut BTreeSet<StructuralAffineDiscard>,
+        frontier: &mut SortedIdSet<StructuralAffineDiscard>,
         destination: PlaceId,
         path: &[StructuralPathSegment],
         hole: &StructuralRuntimePlace,

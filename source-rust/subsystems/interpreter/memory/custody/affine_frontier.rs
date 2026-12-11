@@ -7,7 +7,7 @@ pub(crate) fn bind_affine_frontier(
         '_,
         StructuralTypeDeclaration,
     >,
-) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+) -> Result<crate::SortedIdSet<StructuralAffineDiscard>, TerminalInterpretError> {
     bind_affine_frontier_types(parameters, structural_types, |place| {
         values.get(&place).map(|value| value.structural_type)
     })
@@ -20,8 +20,8 @@ pub(crate) fn bind_affine_frontier_types(
         StructuralTypeDeclaration,
     >,
     source_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
-) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
-    let mut frontier = BTreeSet::new();
+) -> Result<crate::SortedIdSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    let mut frontier = crate::SortedIdSet::new();
     for parameter in parameters.iter().filter(|parameter| {
         parameter.multiplicity == StructuralMultiplicity::Affine
             && (parameter.access == StructuralAccess::Owned
@@ -51,39 +51,37 @@ pub(crate) fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
     }
 }
 
-/// Removes entries belonging to `place` that match `should_remove` in O(log F + k)
-/// via a place-scoped range scan rather than scanning the entire frontier set.
+/// Removes entries belonging to `place` that match `should_remove` in place
+/// without allocating a temporary collection.
 pub(crate) fn remove_frontier_entries_for_place(
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
     mut should_remove: impl FnMut(&StructuralAffineDiscard) -> bool,
 ) -> usize {
-    let matching: Vec<StructuralAffineDiscard> = frontier
-        .range(frontier_place_start(place)..)
-        .take_while(|entry| entry.place == place)
-        .filter(|entry| should_remove(entry))
-        .cloned()
-        .collect();
-    let removed_count = matching.len();
-    for entry in matching {
-        frontier.remove(&entry);
+    if frontier.is_empty() {
+        return 0;
     }
-    removed_count
+    let before = frontier.len();
+    frontier.retain(|entry| entry.place != place || !should_remove(entry));
+    before - frontier.len()
 }
 
 pub(crate) fn remove_affine_root(
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
-    let Some(root) = frontier
-        .range(frontier_place_start(place)..)
-        .next()
-        .filter(|entry| entry.place == place && entry.path.is_empty())
-        .cloned()
-    else {
-        return false;
-    };
-    frontier.remove(&root)
+    let pos = frontier
+        .as_slice()
+        .partition_point(|entry| entry.place < place);
+    if frontier
+        .as_slice()
+        .get(pos)
+        .is_some_and(|entry| entry.place == place && entry.path.is_empty())
+    {
+        frontier.remove_at(pos);
+        return true;
+    }
+    false
 }
 
 pub(crate) fn whole_value_frontier<'a>(
@@ -96,8 +94,8 @@ pub(crate) fn whole_value_frontier<'a>(
     multiplicity: StructuralMultiplicity,
     claim_paths: impl IntoIterator<Item = &'a [StructuralPathSegment]>,
     case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
-) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
-    let mut frontier = BTreeSet::new();
+) -> Result<crate::SortedIdSet<StructuralAffineDiscard>, TerminalInterpretError> {
+    let mut frontier = crate::SortedIdSet::new();
     if multiplicity == StructuralMultiplicity::Affine {
         frontier.insert(StructuralAffineDiscard {
             place,
@@ -119,7 +117,7 @@ pub(crate) fn exclude_linear_regions<'a>(
         '_,
         StructuralTypeDeclaration,
     >,
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     claims: impl IntoIterator<Item = (PlaceId, &'a [StructuralPathSegment])>,
     case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<semantic_vocabulary::StructuralCaseId>,
 ) -> Result<(), TerminalInterpretError> {
@@ -178,7 +176,7 @@ pub(crate) fn exclude_linear_regions<'a>(
 /// a field of an existing aggregate.
 pub(crate) fn exclude_uninitialized_fields(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     owner: &StructuralAffineDiscard,
     constructor: (
         Option<semantic_vocabulary::StructuralCaseId>,
@@ -252,7 +250,7 @@ pub(crate) trait AffineFrontier {
     ) -> Result<(), TerminalInterpretError>;
 }
 
-impl AffineFrontier for BTreeSet<StructuralAffineDiscard> {
+impl AffineFrontier for crate::SortedIdSet<StructuralAffineDiscard> {
     fn entries(&self) -> impl Iterator<Item = &StructuralAffineDiscard> {
         self.iter()
     }
@@ -408,7 +406,7 @@ pub(crate) fn validate_complete_affine_frontier<'claims>(
     claims: impl Iterator<Item = &'claims LiveClaim>,
     subject: &StructuralArgument,
     structural_type: StructuralTypeId,
-) -> Result<BTreeSet<StructuralAffineDiscard>, TerminalInterpretError> {
+) -> Result<crate::SortedIdSet<StructuralAffineDiscard>, TerminalInterpretError> {
     let invalid = || TerminalInterpretError::AffineFrontierMismatch;
     let root = values.require_home(subject.place)?;
     if resolve_structural_path_type(types, root.structural_type, &subject.path)? != structural_type
@@ -445,7 +443,7 @@ pub(crate) fn validate_complete_affine_frontier<'claims>(
         entry.path = path;
         entry
     })
-    .collect::<BTreeSet<_>>();
+    .collect::<crate::SortedIdSet<_>>();
     let actual = frontier.entries().filter(|entry| {
         entry.place == subject.place
             && terminal_semantics::structural_paths_may_overlap(&entry.path, &subject.path)

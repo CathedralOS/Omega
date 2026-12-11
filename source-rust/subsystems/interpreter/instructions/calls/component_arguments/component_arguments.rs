@@ -1,5 +1,5 @@
+use crate::SortedIdSet;
 use crate::engine::custody::validate_boundary_requirements;
-use std::collections::BTreeSet;
 
 use semantic_vocabulary::{BlockId, ClaimId, MachineId, PlaceId};
 use terminal_psi::{
@@ -17,7 +17,7 @@ use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBind
 
 pub(crate) struct PreparedComponentArguments {
     pub(crate) custody: ComponentInputCustody,
-    pub(crate) remaining_affine: BTreeSet<StructuralAffineDiscard>,
+    pub(crate) remaining_affine: SortedIdSet<StructuralAffineDiscard>,
     pub(crate) remaining_claims: crate::SortedIdMap<ClaimId, crate::engine::execution::LiveClaim>,
     pub(crate) retired_sources: Vec<PlaceId>,
     pub(crate) borrowed_mutations: Vec<StructuralRuntimePlace>,

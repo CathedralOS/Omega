@@ -236,6 +236,78 @@ impl<K: Ord> SortedIdSet<K> {
         self.rows.remove(index);
         true
     }
+
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&K) -> bool) {
+        self.rows.retain(keep);
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, K> {
+        self.rows.iter()
+    }
+
+    pub(crate) fn as_slice(&self) -> &[K] {
+        &self.rows
+    }
+
+    pub(crate) fn remove_at(&mut self, index: usize) -> K {
+        self.rows.remove(index)
+    }
+
+    pub(crate) fn range<R: std::ops::RangeBounds<K>>(&self, bounds: R) -> std::slice::Iter<'_, K> {
+        use std::ops::Bound;
+        let start = match bounds.start_bound() {
+            Bound::Unbounded => 0,
+            Bound::Included(key) => self.rows.partition_point(|row| row < key),
+            Bound::Excluded(key) => self.rows.partition_point(|row| row <= key),
+        };
+        let end = match bounds.end_bound() {
+            Bound::Unbounded => self.rows.len(),
+            Bound::Included(key) => self.rows.partition_point(|row| row <= key),
+            Bound::Excluded(key) => self.rows.partition_point(|row| row < key),
+        };
+        if start >= end {
+            [].iter()
+        } else {
+            self.rows[start..end].iter()
+        }
+    }
+}
+
+impl<K: Ord> Extend<K> for SortedIdSet<K> {
+    fn extend<T: IntoIterator<Item = K>>(&mut self, iter: T) {
+        if self.rows.is_empty() {
+            *self = iter.into_iter().collect();
+            return;
+        }
+        let mut needs_sort = false;
+        let iter = iter.into_iter();
+        self.rows.reserve(iter.size_hint().0);
+        for key in iter {
+            if !needs_sort && self.rows.last().is_some_and(|last| *last >= key) {
+                needs_sort = true;
+            }
+            self.rows.push(key);
+        }
+        if needs_sort {
+            self.rows.sort_unstable();
+            self.rows.dedup();
+        }
+    }
+}
+
+impl<K: Ord, const N: usize> From<[K; N]> for SortedIdSet<K> {
+    fn from(items: [K; N]) -> Self {
+        items.into_iter().collect()
+    }
+}
+
+impl<K> IntoIterator for SortedIdSet<K> {
+    type Item = K;
+    type IntoIter = std::vec::IntoIter<K>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.into_iter()
+    }
 }
 
 impl<K: Ord> FromIterator<K> for SortedIdSet<K> {
@@ -306,5 +378,17 @@ mod tests {
         assert!(set.contains(&3));
         let values: Vec<_> = (&set).into_iter().copied().collect();
         assert_eq!(values, vec![1, 2, 3, 5]);
+        let tail: Vec<_> = set.range(2..).copied().collect();
+        assert_eq!(tail, vec![2, 3, 5]);
+        let mid: Vec<_> = set.range(2..5).copied().collect();
+        assert_eq!(mid, vec![2, 3]);
+        set.extend([4, 2, 0]);
+        assert_eq!(
+            set.iter().copied().collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4, 5]
+        );
+        set.retain(|&value| value % 2 == 0);
+        assert_eq!(set, SortedIdSet::from([4, 0, 2]));
+        assert_eq!(set.into_iter().collect::<Vec<_>>(), vec![0, 2, 4]);
     }
 }
