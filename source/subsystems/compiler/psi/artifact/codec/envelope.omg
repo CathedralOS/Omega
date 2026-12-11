@@ -175,9 +175,7 @@ public machine encode_publication_section(
     has_evidence: bool,
     evidence_bytes: @[u8],
     out: @mutable [u8]
-) -> EnvelopeEncodeResult
-    terminates?
-{
+) -> EnvelopeEncodeResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(out, 0u64, metadata_bytes.length);
     match w0.ok {
         false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
@@ -209,9 +207,7 @@ public machine envelope_encode(
     has_publication: bool,
     publication_bytes: @[u8],
     out: @mutable [u8]
-) -> EnvelopeEncodeResult
-    terminates?
-{
+) -> EnvelopeEncodeResult {
     let magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 82u8, 84u8, 0u8, 0u8];
     let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @magic[..]);
     match w0.ok {
@@ -260,9 +256,7 @@ public machine envelope_encode(
         publication_bytes: @[u8],
         out: @mutable [u8],
         pos: u64
-    ) -> EnvelopeEncodeResult
-        terminates?
-    {
+    ) -> EnvelopeEncodeResult {
         let w_dbg: |cb|::WriteResult = match has_debug {
             true -> {
                 let wt: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
@@ -297,9 +291,7 @@ public machine envelope_encode(
         publication_bytes: @[u8],
         out: @mutable [u8],
         pos: u64
-    ) -> EnvelopeEncodeResult
-        terminates?
-    {
+    ) -> EnvelopeEncodeResult {
         let w0: |cb|::WriteResult = |cb|::write_bytes(out, pos, semantic_bytes);
         match w0.ok {
             false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
@@ -713,9 +705,7 @@ machine hash_domain(
     enc: @mutable |de|::DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |de|::dde_init(enc, domain);
     |de|::dde_bytes(enc, bytes);
     |de|::dde_finish(enc)
@@ -729,9 +719,7 @@ machine compute_artifact_identity(
     installation: [u8; 32],
     has_debug: bool,
     debug: [u8; 32]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable buf: [u8; 134];
     let w0: |cb|::WriteResult = |cb|::write_u16(@mutable buf[..], 0u64, MANIFEST_FORMAT_MARKER);
     let w1: |cb|::WriteResult = |cb|::write_u16(@mutable buf[..], w0.next_pos, semantic.vocabulary_marker);
@@ -767,9 +755,7 @@ public machine manifest_build(
     installation_bytes: @[u8],
     has_debug: bool,
     debug_bytes: @[u8]
-) -> TerminalArtifactManifest
-    terminates?
-{
+) -> TerminalArtifactManifest {
     let inst_dom: [u8; 34] = "psi-terminal-installation-section\0";
     let dbg_dom: [u8; 27] = "psi-terminal-debug-section\0";
     let inst_fp: [u8; 32] = match has_installation {
@@ -798,9 +784,7 @@ public machine manifest_with_publication(
     enc: @mutable |de|::DomainDigestEncoder,
     base_manifest: TerminalArtifactManifest,
     publication_section: @[u8]
-) -> TerminalArtifactManifest
-    terminates?
-{
+) -> TerminalArtifactManifest {
     let pub_dom: [u8; 24] = "psi-publication-section\0";
     let art_dom: [u8; 23] = "psi-published-artifact\0";
     let pub_fp: [u8; 32] = hash_domain(enc, @pub_dom[..], publication_section);
@@ -858,9 +842,7 @@ public machine manifest_validate_with_publication(
     has_publication: bool,
     publication_section: @[u8],
     expected: @TerminalArtifactManifest
-) -> bool
-    terminates?
-{
+) -> bool {
     let base: TerminalArtifactManifest = manifest_build(enc, semantic, optimization, has_installation, installation_bytes, has_debug, debug_bytes);
     let rebuilt: TerminalArtifactManifest = match has_publication {
         true -> manifest_with_publication(enc, base, publication_section),

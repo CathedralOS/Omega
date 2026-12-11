@@ -31,9 +31,7 @@ public machine read(
     limits: |closed|::PsiLoadLimits,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation]
-) -> Inspection
-    terminates?
-{
+) -> Inspection {
     mutable arguments: [u64; 1024];
     read_with_arguments(bytes, limits, parameters, operations, @mutable arguments[..])
 }
@@ -44,9 +42,7 @@ public machine read_with_arguments(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
-) -> Inspection
-    terminates?
-{
+) -> Inspection {
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable declaration_scratch: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
@@ -75,9 +71,7 @@ machine close_scalar(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
-) -> Inspection
-    terminates?
-{
+) -> Inspection {
     mutable types: [u32; 1024];
     mutable scalar_types: [|scalar|::ScalarType; 4096];
     mutable graph: |scope|::ScalarGraph;
@@ -117,21 +111,23 @@ machine bodies(
     arguments: @mutable [u64],
     summary: @mutable ScalarProgram,
     known: @mutable [u64],
-    i: u64,
+    machine_index: u64,
     offset: u64,
     first_parameter: u64,
     first_operation: u64,
     first_argument: u64
 ) -> bool
-    terminates?
+    requires machine_index <= graph.count
+    terminates by graph.count - machine_index
 {
     let pc: u64 = parameters.length;
     let oc: u64 = operations.length;
     transition {
-        i == graph.count -> |scope|::complete_tail(bytes, offset),
-        i >= graph.rows.length || i >= summary.machines.length || i >= known.length || first_parameter > pc || first_operation > oc -> false,
+        machine_index == graph.count -> |scope|::complete_tail(bytes, offset),
+        machine_index >= graph.rows.length || machine_index >= summary.machines.length || machine_index >= known.length || first_parameter > pc || first_operation > oc ->
+            false,
         _ -> {
-            let machine_row: |scope|::GraphMachine = graph.rows[i];
+            let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
             let first: u64 = machine_row.first_call;
             let count: u64 = machine_row.call_count;
             transition {
@@ -152,13 +148,13 @@ machine bodies(
                         !body.ok || body.next_offset <= offset || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
                         _ -> {
-                            summary.machines[i] = MachineSummary {
+                            summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,
                                 body: body,
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
                             };
-                            known[i] = machine_row.decl.
+                            known[machine_index] = machine_row.decl.
                             machine;
                             bodies(
                                 bytes,
@@ -169,7 +165,7 @@ machine bodies(
                                 arguments,
                                 summary,
                                 known,
-                                i + 1,
+                                machine_index + 1,
                                 body.next_offset,
                                 first_parameter + body.parameter_count,
                                 first_operation + body.operation_count,
@@ -193,9 +189,7 @@ machine checked_body(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     first_argument: u64
-) -> |scalar|::ScalarBodyResult
-    terminates?
-{
+) -> |scalar|::ScalarBodyResult {
     mutable types: [u32; 1024];
     mutable body: |scalar|::ScalarBodyResult = |scalar|::read_sites(
         bytes,
@@ -226,9 +220,7 @@ machine attached(
     layout: |records|::RecordLayout,
     metadata: @|publication|::PublishedEntryMetadata,
     known: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     let empty: [u32; 1] = [0u32];
     !layout.sections.has_publication || |publication|::pub_validate_declarations(metadata, @empty[0..0], @empty[0..0], known)
 }
@@ -239,15 +231,16 @@ machine linked(
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
-    i: u64
+    machine_index: u64
 ) -> bool
-    terminates?
+    requires machine_index <= graph.count
+    terminates by graph.count - machine_index
 {
     transition {
-        i == graph.count -> true,
-        i >= summary.machines.length -> false,
+        machine_index == graph.count -> true,
+        machine_index >= summary.machines.length -> false,
         _ -> {
-            let row: MachineSummary = summary.machines[i];
+            let row: MachineSummary = summary.machines[machine_index];
             transition row.first_operation <= ops.length && row.first_parameter <= params.length && check_calls(
                     graph,
                     summary,
@@ -258,7 +251,7 @@ machine linked(
                     row,
                     0
                 ) {
-                true -> linked(graph, summary, params, ops, arguments, i + 1),
+                true -> linked(graph, summary, params, ops, arguments, machine_index + 1),
                 _ -> false
             }
         }
@@ -275,16 +268,18 @@ machine check_calls(
     caller_ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     caller: MachineSummary,
-    i: u64
+    operation_index: u64
 ) -> bool
-    terminates?
+    requires operation_index <= caller.body.operation_count
+    terminates by caller.body.operation_count - operation_index
 {
     transition {
-        i == caller.body.operation_count -> true,
-        i >= caller_ops.length -> false,
-        caller_ops[i].kind != |scalar|::SCALAR_CALL -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, i + 1),
+        operation_index == caller.body.operation_count -> true,
+        operation_index >= caller_ops.length -> false,
+        caller_ops[operation_index].kind != |scalar|::SCALAR_CALL ->
+            check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         _ -> {
-            let op: |scalar|::ScalarOperation = caller_ops[i];
+            let op: |scalar|::ScalarOperation = caller_ops[operation_index];
             let target: u64 = |scope|::machine_index(graph, op.callee);
             let site: |scalar|::DirectCallSite = |scalar|::DirectCallSite {
                 block: caller.body.entry_block,
@@ -303,9 +298,9 @@ machine check_calls(
                             caller_ops,
                             @params[callee.first_parameter..params.length],
                             arguments,
-                            i
+                            operation_index
                         ) {
-                        true -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, i + 1),
+                        true -> check_calls(graph, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
                         _ -> false
                     }
                 }
@@ -325,9 +320,7 @@ data Reachability {
 machine reachable(
     graph: @|scope|::ScalarGraph,
     entry: |prefix|::CallableEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable walk: Reachability;
     transition graph.count <= walk.marks.length {
         false -> false,
@@ -348,45 +341,47 @@ machine reachable(
 machine visit_components(
     graph: @|scope|::ScalarGraph,
     walk: @mutable Reachability,
-    i: u64
+    machine_index: u64
 ) -> bool
-    terminates?
+    requires machine_index <= graph.count
+    terminates by graph.count - machine_index
 {
     transition {
-        i == graph.count -> (walk.finished == graph.count),
-        i >= walk.marks.length -> false,
-        walk.marks[i] == 2 -> visit_components(graph, walk, i + 1),
-        !start_component(graph, walk, i) -> false,
-        _ -> visit_components(graph, walk, i + 1)
+        machine_index == graph.count -> (walk.finished == graph.count),
+        machine_index >= walk.marks.length -> false,
+        walk.marks[machine_index] == 2 -> visit_components(graph, walk, machine_index + 1),
+        !start_component(graph, walk, machine_index) -> false,
+        _ -> visit_components(graph, walk, machine_index + 1)
     }
 }
 machine start_component(
     graph: @|scope|::ScalarGraph,
     walk: @mutable Reachability,
-    i: u64
-) -> bool
-    terminates?
-{
+    machine_index: u64
+) -> bool {
     transition {
-        i >= graph.count || i >= walk.marks.length || walk.marks[i] != 0 -> false,
+        machine_index >= graph.count || machine_index >= walk.marks.length || graph.count > walk.marks.length || walk.marks[machine_index] != 0 -> false,
         _ -> {
-            walk.marks[i] = 1;
-            walk.machines[0] = i;
+            walk.marks[machine_index] = 1;
+            walk.machines[0] = machine_index;
             walk.next_call[0] = 0;
-            walk_graph(graph, walk, 1)
+            // Each of the at most 128 nodes enters the DFS stack once and inspects at most graph.sites.length calls plus one pop.
+            let max_steps: u64 = graph.count * (graph.sites.length + 1);
+            walk_graph(graph, walk, 1, max_steps)
         }
     }
 }
 machine walk_graph(
     graph: @|scope|::ScalarGraph,
     walk: @mutable Reachability,
-    depth: u64
+    depth: u64,
+    remaining_steps: u64
 ) -> bool
-    terminates?
+    terminates by remaining_steps
 {
     transition {
         depth == 0 -> true,
-        depth > walk.machines.length -> false,
+        depth > walk.machines.length || remaining_steps == 0 -> false,
         _ -> {
             let top: u64 = depth - 1;
             let owner: u64 = walk.machines[top];
@@ -399,7 +394,7 @@ machine walk_graph(
                         next == row.call_count && walk.finished < graph.count -> {
                             walk.marks[owner] = 2;
                             walk.finished = walk.finished + 1;
-                            walk_graph(graph, walk, top)
+                            walk_graph(graph, walk, top, remaining_steps - 1)
                         },
                         next >= row.call_count || row.first_call >= graph.sites.length || next >= graph.sites.length - row.first_call || next >= graph.sites.length ->
                             false,
@@ -412,13 +407,13 @@ machine walk_graph(
                             walk.next_call[top] = next + 1;
                             transition {
                                 target >= graph.count || target >= walk.marks.length || walk.marks[target] == 1 -> false,
-                                walk.marks[target] == 2 -> walk_graph(graph, walk, depth),
+                                walk.marks[target] == 2 -> walk_graph(graph, walk, depth, remaining_steps - 1),
                                 depth >= walk.machines.length -> false,
                                 _ -> {
                                     walk.marks[target] = 1;
                                     walk.machines[depth] = target;
                                     walk.next_call[depth] = 0;
-                                    walk_graph(graph, walk, depth + 1)
+                                    walk_graph(graph, walk, depth + 1, remaining_steps - 1)
                                 }
                             }
                         }
@@ -467,18 +462,19 @@ machine matching_parameters(
     scalar_types: @[|scalar|::ScalarType],
     values: @[|scalar|::ScalarValue],
     count: u64,
-    i: u64
+    parameter_index: u64
 ) -> bool
-    terminates?
+    requires parameter_index <= count
+    terminates by count - parameter_index
 {
     transition {
-        i == count -> true,
-        i >= types.length || i >= values.length -> false,
+        parameter_index == count -> true,
+        parameter_index >= types.length || parameter_index >= values.length -> false,
         _ -> {
-            let index: u64 = types[i] as u64;
+            let type_index: u64 = types[parameter_index] as u64;
             transition {
-                index >= scalar_types.length || !|scalar|::same_type(scalar_types[index], values[i].scalar_type) -> false,
-                _ -> matching_parameters(types, scalar_types, values, count, i + 1)
+                type_index >= scalar_types.length || !|scalar|::same_type(scalar_types[type_index], values[parameter_index].scalar_type) -> false,
+                _ -> matching_parameters(types, scalar_types, values, count, parameter_index + 1)
             }
         }
     }

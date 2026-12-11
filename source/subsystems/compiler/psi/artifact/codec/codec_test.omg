@@ -4,7 +4,9 @@ use closed_module.omg as cm;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use inspection_records.omg as records;
+use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
 
@@ -17,11 +19,10 @@ public data CodecTestBufs {
     attached: |er|::AttachedApplicationRoots;
 }
 
-public data CodecTestFn = machine(bufs: @mutable CodecTestBufs) crashes? Trap terminates?;
+public data CodecTestFn = machine(bufs: @mutable CodecTestBufs) crashes? Trap;
 
 public machine with_codec_bufs<const Test: CodecTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CodecTestBufs;
     Test(@mutable bufs);
@@ -31,8 +32,7 @@ public trait CodecTests {
     machine run(
         bufs: @mutable CodecTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -131,7 +131,6 @@ public machine test_envelope_v3_v4_and_limits(
 )
     satisfies CodecTests::run
     crashes? Trap
-    terminates?
 {
     let sem_arr: [u8; 19] = "semantic-payload-01";
     let opt_arr: [u8; 7] = "opt-rec";
@@ -259,7 +258,6 @@ public machine test_manifest_and_closed_module_custody(
 )
     satisfies CodecTests::run
     crashes? Trap
-    terminates?
 {
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 17u8);
     let opt_id: [u8; 32] = sample_digest(42u8);
@@ -330,7 +328,6 @@ public machine test_entry_receipt_and_application_custody(
 )
     satisfies CodecTests::run
     crashes? Trap
-    terminates?
 {
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 7u8);
     let sig_id: [u8; 32] = sample_digest(7u8);
@@ -422,7 +419,6 @@ public machine test_inspection_reads_independent_records(
 )
     satisfies CodecTests::run
     crashes? Trap
-    terminates?
 {
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
@@ -493,4 +489,59 @@ public machine test_inspection_reads_independent_records(
         },
         _ -> require_ok(false)
     }
+}
+
+public machine test_scalar_inspection_refusals(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+{
+    mutable parameters: [|scalar|::ScalarValue; 4];
+    mutable operations: [|scalar|::ScalarOperation; 4];
+    let empty_bytes: [u8; 1] = [0u8];
+    require_ok(
+        match |si|::read(@empty_bytes[0u64..0u64], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+            |si|::Inspection::RecordRefusal { reason } ->
+                match reason {
+                    |records|::InspectionRecords::InvalidEnvelope -> true,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    let semantic: [u8; 21] = "PSITERM\0B\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
+    |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
+    let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fp };
+    mutable opt: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
+    opt.input_semantic = identity;
+    opt.output_semantic = identity;
+    let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
+    require_ok(encoded.len <= 111);
+    let opt_len: u64 = match encoded.len <= 111 {
+        true -> encoded.len,
+        _ -> 0
+    };
+    let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+        @semantic[..],
+        @encoded.bytes[0..opt_len],
+        false,
+        @empty_bytes[0u64..0u64],
+        false,
+        @empty_bytes[0u64..0u64],
+        @mutable bufs.buf_a[..]
+    );
+    require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
+    let artifact_len: u64 = match artifact.written <= 512 {
+        true -> artifact.written,
+        _ -> 0
+    };
+    require_ok(
+        match |si|::read(@bufs.buf_a[0..artifact_len], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+            |si|::Inspection::UnsupportedShape -> true,
+            _ -> false
+        }
+    );
 }
