@@ -1,0 +1,118 @@
+use authored_requests.omg as authored;
+
+public trait CompilerDriverAuthoredRequestsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_authored_owner_resolution_and_application_gating()
+    satisfies CompilerDriverAuthoredRequestsTests::run
+    crashes? Trap
+{
+    // Application gating applies only to provider selection, boundary acceptance, and test group registration.
+    require_true(|authored|::request_has_product_application(|authored|::OPERATION_PROVIDER_SELECTION, true));
+    require_true(|authored|::request_has_product_application(|authored|::OPERATION_BOUNDARY_ACCEPTANCE, true));
+    require_true(|authored|::request_has_product_application(|authored|::OPERATION_TEST_GROUP_REGISTRATION, true));
+    require_true(!|authored|::request_has_product_application(|authored|::OPERATION_PROVIDER_SELECTION, false));
+    require_true(!|authored|::request_has_product_application(|authored|::OPERATION_SERVICE_AUDIT, true));
+
+    let span_a: |authored|::OccurrenceKey = |authored|::OccurrenceKey { source_id: 1u64, span_start: 4u64, span_end: 9u64 };
+    let span_b: |authored|::OccurrenceKey = |authored|::OccurrenceKey { source_id: 1u64, span_start: 20u64, span_end: 30u64 };
+
+    // Sorted occurrences: duplicate occurrences of the same request and owner resolve cleanly,
+    // while another signature on the same span is ignored.
+    let occurrences: [|authored|::OccurrenceRow; 4] = [
+        |authored|::OccurrenceRow {
+            key: span_a,
+            request_signature_id: 99u64,
+            authored_owner_id: 2u64,
+            owner_in_build_scope: true
+        },
+        |authored|::OccurrenceRow {
+            key: span_a,
+            request_signature_id: 42u64,
+            authored_owner_id: 1u64,
+            owner_in_build_scope: true
+        },
+        |authored|::OccurrenceRow {
+            key: span_a,
+            request_signature_id: 42u64,
+            authored_owner_id: 1u64,
+            owner_in_build_scope: true
+        },
+        |authored|::OccurrenceRow {
+            key: span_b,
+            request_signature_id: 77u64,
+            authored_owner_id: 3u64,
+            owner_in_build_scope: false
+        }
+    ];
+
+    let ok_owner: |authored|::AuthorLookupOutcome = |authored|::resolve_authored_owner(@occurrences[..], span_a, 42u64, true);
+    require_true(ok_owner.status == |authored|::AUTHOR_STATUS_OK && ok_owner.owner_id == 1u64);
+
+    // Non-Build-scope owner fails when Build scope is required, succeeds when not required.
+    let non_build_refused: |authored|::AuthorLookupOutcome = |authored|::resolve_authored_owner(@occurrences[..], span_b, 77u64, true);
+    let non_build_allowed: |authored|::AuthorLookupOutcome = |authored|::resolve_authored_owner(@occurrences[..], span_b, 77u64, false);
+    require_true(non_build_refused.status == |authored|::AUTHOR_STATUS_NOT_BUILD_SCOPE);
+    require_true(non_build_allowed.status == |authored|::AUTHOR_STATUS_OK && non_build_allowed.owner_id == 3u64);
+
+    // Missing occurrence fails closed.
+    let missing_span: |authored|::OccurrenceKey = |authored|::OccurrenceKey { source_id: 2u64, span_start: 0u64, span_end: 5u64 };
+    require_true(|authored|::resolve_authored_owner(@occurrences[..], missing_span, 42u64, true).status == |authored|::AUTHOR_STATUS_MISSING);
+
+    // Ambiguous owners for the same request fail closed.
+    let ambiguous_occurrences: [|authored|::OccurrenceRow; 2] = [
+        |authored|::OccurrenceRow {
+            key: span_a,
+            request_signature_id: 42u64,
+            authored_owner_id: 1u64,
+            owner_in_build_scope: true
+        },
+        |authored|::OccurrenceRow {
+            key: span_a,
+            request_signature_id: 42u64,
+            authored_owner_id: 2u64,
+            owner_in_build_scope: true
+        }
+    ];
+    require_true(|authored|::resolve_authored_owner(@ambiguous_occurrences[..], span_a, 42u64, true).status == |authored|::AUTHOR_STATUS_AMBIGUOUS);
+}
+
+public machine test_executed_request_matching()
+    satisfies CompilerDriverAuthoredRequestsTests::run
+    crashes? Trap
+{
+    let span_a: |authored|::OccurrenceKey = |authored|::OccurrenceKey { source_id: 1u64, span_start: 4u64, span_end: 9u64 };
+    let span_b: |authored|::OccurrenceKey = |authored|::OccurrenceKey { source_id: 1u64, span_start: 15u64, span_end: 25u64 };
+
+    let declared_rows: [|authored|::DeclaredRequestRow; 3] = [
+        |authored|::DeclaredRequestRow { key: span_a, request_signature_id: 10u64, author_id: 1u64 },
+        |authored|::DeclaredRequestRow { key: span_a, request_signature_id: 20u64, author_id: 2u64 },
+        |authored|::DeclaredRequestRow { key: span_b, request_signature_id: 30u64, author_id: 3u64 }
+    ];
+
+    let matched: |authored|::ExecutionMatchOutcome = |authored|::match_executed_request(@declared_rows[..], span_a, 20u64, true, true, 2u64);
+    require_true(matched.status == |authored|::EXECUTION_MATCH_OK && matched.matched_row_index == 1u64);
+
+    // Wrong author on the same span fails closed.
+    require_true(|authored|::match_executed_request(@declared_rows[..], span_a, 20u64, true, true, 9u64).status == |authored|::EXECUTION_MATCH_MISSING_OCCURRENCE);
+    require_true(|authored|::match_executed_request(@declared_rows[..], span_a, 20u64, false, true, 2u64).status == |authored|::EXECUTION_MATCH_MISSING_ACTIVATION);
+    require_true(|authored|::match_executed_request(@declared_rows[..], span_a, 20u64, true, false, 2u64).status == |authored|::EXECUTION_MATCH_MISSING_AUTHOR);
+}

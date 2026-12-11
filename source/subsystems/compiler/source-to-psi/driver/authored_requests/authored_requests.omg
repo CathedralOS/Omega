@@ -1,0 +1,318 @@
+/*
+source-to-psi/driver/authored_requests/authored_requests.omg:
+1:1 Omega port of authored Build-request occurrence matching and provider-request
+application gating from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/authored_requests.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_requests.rs`
+*/
+
+public const OPERATION_PROVIDER_SELECTION: u8 = 0u8;
+public const OPERATION_BOUNDARY_ACCEPTANCE: u8 = 1u8;
+public const OPERATION_TEST_GROUP_REGISTRATION: u8 = 2u8;
+public const OPERATION_SERVICE_AUDIT: u8 = 3u8;
+
+public const AUTHOR_STATUS_OK: u8 = 0u8;
+public const AUTHOR_STATUS_MISSING: u8 = 1u8;
+public const AUTHOR_STATUS_AMBIGUOUS: u8 = 2u8;
+public const AUTHOR_STATUS_NOT_BUILD_SCOPE: u8 = 3u8;
+
+public const EXECUTION_MATCH_OK: u8 = 0u8;
+public const EXECUTION_MATCH_MISSING_ACTIVATION: u8 = 1u8;
+public const EXECUTION_MATCH_MISSING_AUTHOR: u8 = 2u8;
+public const EXECUTION_MATCH_MISSING_OCCURRENCE: u8 = 3u8;
+
+public data OccurrenceKey [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data OccurrenceRow [copy] {
+    key: OccurrenceKey;
+    request_signature_id: u64;
+    authored_owner_id: u64;
+    owner_in_build_scope: bool;
+}
+
+public data DeclaredRequestRow [copy] {
+    key: OccurrenceKey;
+    request_signature_id: u64;
+    author_id: u64;
+}
+
+public data AuthorLookupOutcome [copy] {
+    status: u8;
+    owner_id: u64;
+}
+
+public data ExecutionMatchOutcome [copy] {
+    status: u8;
+    matched_row_index: u64;
+}
+
+public machine occurrence_key_equal(
+    left: OccurrenceKey,
+    right: OccurrenceKey
+) -> bool
+    reaches none
+{
+    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+public machine occurrence_key_less(
+    left: OccurrenceKey,
+    right: OccurrenceKey
+) -> bool
+    reaches none
+{
+    match left.source_id != right.source_id {
+        true -> left.source_id < right.source_id,
+        _ ->
+            match left.span_start != right.span_start {
+                true -> left.span_start < right.span_start,
+                _ -> left.span_end < right.span_end
+            }
+    }
+}
+
+public machine request_has_product_application(
+    operation_kind: u8,
+    has_any_application_operand: bool
+) -> bool
+    reaches none
+{
+    let supports_application: bool = operation_kind == OPERATION_PROVIDER_SELECTION || operation_kind == OPERATION_BOUNDARY_ACCEPTANCE || operation_kind == OPERATION_TEST_GROUP_REGISTRATION;
+    supports_application && has_any_application_operand
+}
+
+machine find_occurrence_start(
+    occurrences: @[OccurrenceRow],
+    target_key: OccurrenceKey
+) -> u64
+    reaches none
+    ensures result <= occurrences.length
+{
+    walk(occurrences, 0u64, occurrences.length, target_key, occurrences.length)
+
+    machine walk(
+        occurrences: @[OccurrenceRow],
+        low_index: u64,
+        high_index: u64,
+        target_key: OccurrenceKey,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= occurrences.length
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match occurrence_key_less(occurrences[midpoint].key, target_key) {
+                    true -> walk(occurrences, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
+                    _ -> walk(occurrences, low_index, midpoint, target_key, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Resolve the unique lexical author for one declared request from a sorted
+// occurrence table (1:1 port of `authored_owner` & `formation_authors`).
+public machine resolve_authored_owner(
+    occurrences: @[OccurrenceRow],
+    target_key: OccurrenceKey,
+    request_signature_id: u64,
+    require_build_scope: bool
+) -> AuthorLookupOutcome
+    reaches none
+{
+    let start_index: u64 = find_occurrence_start(occurrences, target_key);
+    scan_matches(occurrences, target_key, request_signature_id, require_build_scope, start_index, false, 0u64, false)
+
+    machine scan_matches(
+        occurrences: @[OccurrenceRow],
+        target_key: OccurrenceKey,
+        request_signature_id: u64,
+        require_build_scope: bool,
+        row_index: u64,
+        has_owner: bool,
+        matched_owner_id: u64,
+        matched_owner_in_build_scope: bool
+    ) -> AuthorLookupOutcome
+        reaches none
+        requires row_index <= occurrences.length
+        terminates by occurrences.length - row_index
+    {
+        transition row_index < occurrences.length {
+            false ->
+                match !has_owner {
+                    true -> AuthorLookupOutcome { status: AUTHOR_STATUS_MISSING, owner_id: 0u64 },
+                    _ ->
+                        match require_build_scope && !matched_owner_in_build_scope {
+                            true -> AuthorLookupOutcome { status: AUTHOR_STATUS_NOT_BUILD_SCOPE, owner_id: 0u64 },
+                            _ -> AuthorLookupOutcome { status: AUTHOR_STATUS_OK, owner_id: matched_owner_id }
+                        }
+                },
+            true -> {
+                let row: OccurrenceRow = occurrences[row_index];
+                match !occurrence_key_equal(row.key, target_key) {
+                    true ->
+                        match !has_owner {
+                            true -> AuthorLookupOutcome { status: AUTHOR_STATUS_MISSING, owner_id: 0u64 },
+                            _ ->
+                                match require_build_scope && !matched_owner_in_build_scope {
+                                    true -> AuthorLookupOutcome { status: AUTHOR_STATUS_NOT_BUILD_SCOPE, owner_id: 0u64 },
+                                    _ -> AuthorLookupOutcome { status: AUTHOR_STATUS_OK, owner_id: matched_owner_id }
+                                }
+                        },
+                    _ ->
+                        match row.request_signature_id != request_signature_id {
+                            true ->
+                                scan_matches(
+                                    occurrences,
+                                    target_key,
+                                    request_signature_id,
+                                    require_build_scope,
+                                    row_index + 1u64,
+                                    has_owner,
+                                    matched_owner_id,
+                                    matched_owner_in_build_scope
+                                ),
+                            _ ->
+                                match !has_owner {
+                                    true ->
+                                        scan_matches(
+                                            occurrences,
+                                            target_key,
+                                            request_signature_id,
+                                            require_build_scope,
+                                            row_index + 1u64,
+                                            true,
+                                            row.authored_owner_id,
+                                            row.owner_in_build_scope
+                                        ),
+                                    _ ->
+                                        match row.authored_owner_id != matched_owner_id {
+                                            true -> AuthorLookupOutcome { status: AUTHOR_STATUS_AMBIGUOUS, owner_id: 0u64 },
+                                            _ ->
+                                                scan_matches(
+                                                    occurrences,
+                                                    target_key,
+                                                    request_signature_id,
+                                                    require_build_scope,
+                                                    row_index + 1u64,
+                                                    true,
+                                                    matched_owner_id,
+                                                    matched_owner_in_build_scope
+                                                )
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine find_declared_start(
+    declared_rows: @[DeclaredRequestRow],
+    target_key: OccurrenceKey
+) -> u64
+    reaches none
+    ensures result <= declared_rows.length
+{
+    walk(declared_rows, 0u64, declared_rows.length, target_key, declared_rows.length)
+
+    machine walk(
+        declared_rows: @[DeclaredRequestRow],
+        low_index: u64,
+        high_index: u64,
+        target_key: OccurrenceKey,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= declared_rows.length
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match occurrence_key_less(declared_rows[midpoint].key, target_key) {
+                    true -> walk(declared_rows, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
+                    _ -> walk(declared_rows, low_index, midpoint, target_key, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Match an executed Build request to its declared occurrence and lexical author
+// (1:1 port of `AuthoredRequests::execution`).
+public machine match_executed_request(
+    declared_rows: @[DeclaredRequestRow],
+    target_key: OccurrenceKey,
+    request_signature_id: u64,
+    activation_valid: bool,
+    author_valid: bool,
+    author_id: u64
+) -> ExecutionMatchOutcome
+    reaches none
+{
+    match !activation_valid {
+        true -> ExecutionMatchOutcome {
+                status: EXECUTION_MATCH_MISSING_ACTIVATION,
+                matched_row_index: 0u64
+            },
+        _ ->
+            match !author_valid {
+                true -> ExecutionMatchOutcome {
+                        status: EXECUTION_MATCH_MISSING_AUTHOR,
+                        matched_row_index: 0u64
+                    },
+                _ -> {
+                    let start_index: u64 = find_declared_start(declared_rows, target_key);
+                    scan_declared(declared_rows, target_key, request_signature_id, author_id, start_index)
+                }
+            }
+    }
+
+    machine scan_declared(
+        declared_rows: @[DeclaredRequestRow],
+        target_key: OccurrenceKey,
+        request_signature_id: u64,
+        author_id: u64,
+        row_index: u64
+    ) -> ExecutionMatchOutcome
+        reaches none
+        requires row_index <= declared_rows.length
+        terminates by declared_rows.length - row_index
+    {
+        transition row_index < declared_rows.length {
+            false -> ExecutionMatchOutcome {
+                    status: EXECUTION_MATCH_MISSING_OCCURRENCE,
+                    matched_row_index: 0u64
+                },
+            true -> {
+                let row: DeclaredRequestRow = declared_rows[row_index];
+                match !occurrence_key_equal(row.key, target_key) {
+                    true -> ExecutionMatchOutcome {
+                            status: EXECUTION_MATCH_MISSING_OCCURRENCE,
+                            matched_row_index: 0u64
+                        },
+                    _ ->
+                        match row.author_id == author_id && row.request_signature_id == request_signature_id {
+                            true -> ExecutionMatchOutcome { status: EXECUTION_MATCH_OK, matched_row_index: row_index },
+                            _ -> scan_declared(declared_rows, target_key, request_signature_id, author_id, row_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
