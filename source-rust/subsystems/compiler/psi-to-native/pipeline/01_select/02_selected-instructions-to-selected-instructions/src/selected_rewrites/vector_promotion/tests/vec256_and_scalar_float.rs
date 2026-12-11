@@ -492,7 +492,10 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
             .collect::<Vec<_>>()
     );
 
-    // Exit block 1 must have: VZeroUpper -> CallUnit -> VZeroUpper (before Return).
+    // Exit block 1 has an internal direct CallUnit (no VZeroUpper needed before
+    // internal Omega-to-Omega calls) followed by VZeroUpper before Return (since
+    // standalone `promote_and_simplify` has no execution roots and treats the
+    // function as potentially foreign-returning).
     let b1_kinds: Vec<_> = func256.blocks[1]
         .instructions
         .iter()
@@ -501,7 +504,6 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
     assert_eq!(
         b1_kinds,
         vec![
-            SelectedInstructionKind::VZeroUpper,
             SelectedInstructionKind::CallUnit { target: callee },
             SelectedInstructionKind::VZeroUpper,
         ]
@@ -513,6 +515,37 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
             assert_eq!(inst.clobbers.len(), 16);
         }
     }
+
+    // 1b. Indirect Callable call in a VECTOR256 function DOES get VZeroUpper before it.
+    let indirect_callee = SelectedCallTarget::Callable {
+        contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+    };
+    let mut func_indirect = func256.clone();
+    func_indirect.blocks[1].instructions = vec![mk(
+        4,
+        SelectedInstructionKind::CallUnit {
+            target: indirect_callee,
+        },
+        call_key,
+        call_row,
+        &[],
+    )];
+    promote_and_simplify(std::slice::from_mut(&mut func_indirect), &env).unwrap();
+    let b1_indirect_kinds: Vec<_> = func_indirect.blocks[1]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        b1_indirect_kinds,
+        vec![
+            SelectedInstructionKind::VZeroUpper,
+            SelectedInstructionKind::CallUnit {
+                target: indirect_callee,
+            },
+            SelectedInstructionKind::VZeroUpper,
+        ]
+    );
 
     // 2. VECTOR128-only function with CallUnit and Return must receive ZERO VZeroUpper instructions.
     let v128 = VirtualRegisterId(1);

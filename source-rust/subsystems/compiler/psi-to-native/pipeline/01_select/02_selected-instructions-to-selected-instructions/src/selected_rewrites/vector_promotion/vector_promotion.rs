@@ -132,15 +132,18 @@ pub(crate) fn promote_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
-    let empty = operation_evidence::value_ranges::ProvedValueRanges::empty();
-    promote_and_simplify_with_ranges(functions, environment, &empty)
+    promote_and_simplify_with_contracts(functions, environment, None)
 }
 
-pub(crate) fn promote_and_simplify_with_ranges(
+pub(crate) fn promote_and_simplify_with_contracts(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
-    proved_value_ranges: &operation_evidence::value_ranges::ProvedValueRanges,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
 ) -> Result<(), StructuralRewriteError> {
+    let empty_ranges = operation_evidence::value_ranges::ProvedValueRanges::empty();
+    let proved_value_ranges = contracts
+        .map(selected_instructions::SelectedProgramContracts::proved_value_ranges)
+        .unwrap_or(&empty_ranges);
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
         StructuralRewriteError::UnsupportedTarget {
@@ -167,10 +170,12 @@ pub(crate) fn promote_and_simplify_with_ranges(
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
-        functions.par_iter_mut().try_for_each(run)
+        functions.par_iter_mut().try_for_each(run)?;
     } else {
-        functions.iter_mut().try_for_each(run)
+        functions.iter_mut().try_for_each(run)?;
     }
+    insert_module_late_vzeroupper(functions, contracts, environment, &keys);
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1336,9 +1341,6 @@ fn promote_function(
     });
     let has_packed_op = function_has_packed_op(function);
     if has_foreign_call && !has_packed_op {
-        if insert_late_vzeroupper(function, environment, keys) {
-            renumber_function(function);
-        }
         return Ok(());
     }
 
@@ -2544,12 +2546,6 @@ fn promote_function(
     if cleanup::fuse_compare_zero_branches(function, environment, keys) {
         renumber_function(function);
     }
-
-    // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
-    // clear upper YMM halves immediately before every call and every Return terminator.
-    if insert_late_vzeroupper(function, environment, keys) {
-        renumber_function(function);
-    }
     Ok(())
 }
 
@@ -2758,19 +2754,57 @@ pub(crate) fn normalize_baseline_addressing(
     Ok(())
 }
 
-fn insert_late_vzeroupper(
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    keys: &SelectedConstraintKeys,
-) -> bool {
-    if environment.physical().model().architecture != target::Architecture::X86_64 {
+fn needs_vzeroupper_before_inst(kind: &SelectedInstructionKind) -> bool {
+    if direct_call_target(kind).is_some() {
+        // Internal direct Omega-to-Omega calls stay in VEX-encoded code.
         return false;
     }
+    is_call_like_inst(kind) || matches!(kind, SelectedInstructionKind::NormalizedForeignCall { .. })
+}
+
+fn direct_call_target(kind: &SelectedInstructionKind) -> Option<semantic_vocabulary::MachineId> {
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match *kind {
+        SelectedInstructionKind::CallUnit { target }
+        | SelectedInstructionKind::CallScalar { target }
+        | SelectedInstructionKind::CallAggregate { target }
+        | SelectedInstructionKind::InvokeNoNormal { target }
+        | SelectedInstructionKind::TailCall { target } => target.machine(),
+        _ => None,
+    }
+}
+
+fn is_indirect_callable_call(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CallUnit {
+            target: selected_instructions::SelectedCallTarget::Callable { .. }
+        } | SelectedInstructionKind::CallScalar {
+            target: selected_instructions::SelectedCallTarget::Callable { .. }
+        } | SelectedInstructionKind::CallAggregate {
+            target: selected_instructions::SelectedCallTarget::Callable { .. }
+        } | SelectedInstructionKind::InvokeNoNormal {
+            target: selected_instructions::SelectedCallTarget::Callable { .. }
+        } | SelectedInstructionKind::TailCall {
+            target: selected_instructions::SelectedCallTarget::Callable { .. }
+        }
+    )
+}
+
+fn insert_module_late_vzeroupper(
+    functions: &mut [SelectedFunction],
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return;
+    }
     let Some(vzeroupper_key) = keys.vzeroupper else {
-        return false;
+        return;
     };
     let Some(vzeroupper_row) = environment.constraint(vzeroupper_key) else {
-        return false;
+        return;
     };
     let Some(vec256_class) = keys
         .packed_copy_256_reg
@@ -2778,16 +2812,157 @@ fn insert_late_vzeroupper(
         .and_then(|row| row.operands.first())
         .map(|op| op.class)
     else {
-        return false;
+        return;
     };
-    if !function
-        .virtual_registers
-        .iter()
-        .any(|vr| vr.class == vec256_class)
-    {
-        return false;
+
+    let n = functions.len();
+    if n == 0 {
+        return;
     }
 
+    // Build sorted (MachineId, func_idx) lookup table.
+    let mut machine_index: Vec<(semantic_vocabulary::MachineId, usize)> = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.machine, i))
+        .collect();
+    machine_index.sort_unstable_by_key(|&(m, _)| m);
+    let lookup_machine = |m: semantic_vocabulary::MachineId| -> Option<usize> {
+        machine_index
+            .binary_search_by_key(&m, |&(id, _)| id)
+            .ok()
+            .map(|pos| machine_index[pos].1)
+    };
+
+    // 1. Compute which functions may leave upper YMM halves dirty (either directly
+    //    via a VECTOR256 vreg or transitively by calling a function that does).
+    let mut may_dirty_ymm = vec![false; n];
+    let mut direct_callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut tail_callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut has_indirect_call = vec![false; n];
+    for (i, func) in functions.iter().enumerate() {
+        may_dirty_ymm[i] = func
+            .virtual_registers
+            .iter()
+            .any(|vr| vr.class == vec256_class);
+        for block in &func.blocks {
+            for inst in &block.instructions {
+                if let Some(m) = direct_call_target(&inst.kind)
+                    && let Some(callee_idx) = lookup_machine(m)
+                {
+                    direct_callees[i].push(callee_idx);
+                } else if is_indirect_callable_call(&inst.kind) {
+                    has_indirect_call[i] = true;
+                }
+            }
+            let term = terminator_instruction(&block.terminator);
+            if let Some(m) = direct_call_target(&term.kind)
+                && let Some(callee_idx) = lookup_machine(m)
+            {
+                direct_callees[i].push(callee_idx);
+                if matches!(term.kind, SelectedInstructionKind::TailCall { .. }) {
+                    tail_callees[i].push(callee_idx);
+                }
+            } else if is_indirect_callable_call(&term.kind) {
+                has_indirect_call[i] = true;
+            }
+        }
+    }
+    let any_dirty_ymm = may_dirty_ymm.iter().any(|&d| d);
+    if !any_dirty_ymm {
+        return;
+    }
+    for i in 0..n {
+        if has_indirect_call[i] {
+            may_dirty_ymm[i] = true;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if !may_dirty_ymm[i] && direct_callees[i].iter().any(|&c| may_dirty_ymm[c]) {
+                may_dirty_ymm[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // 2. Compute which functions can return directly to foreign / non-Omega code
+    //    (program entry, exported shared-library roots, C callbacks, hardware/asm
+    //    entries, and any function tail-called from them). When `contracts` or its
+    //    execution roots are absent (standalone unit tests), assume all functions
+    //    may return to foreign code.
+    let mut returns_to_foreign = vec![false; n];
+    if let Some(contracts) = contracts
+        && let Some(execution) = contracts.execution()
+    {
+        let mut has_internal_caller = vec![false; n];
+        for callees in &direct_callees {
+            for &callee_idx in callees {
+                has_internal_caller[callee_idx] = true;
+            }
+        }
+        let roots = &execution.callable_invocations().roots;
+        for (i, func) in functions.iter().enumerate() {
+            let is_root = roots.binary_search(&func.machine).is_ok()
+                || func.machine == execution.roots().entry
+                || !has_internal_caller[i];
+            let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
+                abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+            });
+            if is_root || is_asm_entry {
+                returns_to_foreign[i] = true;
+            }
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..n {
+                if returns_to_foreign[i] {
+                    for &callee in &tail_callees[i] {
+                        if !returns_to_foreign[callee] {
+                            returns_to_foreign[callee] = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    } else {
+        returns_to_foreign.fill(true);
+    }
+
+    // 3. Emit VZeroUpper only at actual foreign ABI boundaries:
+    //    - Before foreign / indirect / hosted calls in functions that may dirty YMM.
+    //    - Before Return in foreign-returning functions that may dirty YMM.
+    //    Internal Omega-to-Omega direct calls and non-exported returns stay VEX-clean
+    //    with zero VZeroUpper overhead.
+    for (i, function) in functions.iter_mut().enumerate() {
+        if !may_dirty_ymm[i] {
+            continue;
+        }
+        if insert_late_vzeroupper(
+            function,
+            vzeroupper_key,
+            vzeroupper_row,
+            returns_to_foreign[i],
+        ) {
+            renumber_function(function);
+        }
+    }
+}
+
+fn insert_late_vzeroupper(
+    function: &mut SelectedFunction,
+    vzeroupper_key: RegisterConstraintKey,
+    vzeroupper_row: &RegisterInstructionConstraint,
+    emit_before_return: bool,
+) -> bool {
     let mut next_inst_id = function
         .blocks
         .iter()
@@ -2819,12 +2994,7 @@ fn insert_late_vzeroupper(
     for block in &mut function.blocks {
         let mut out = Vec::with_capacity(block.instructions.len() + 2);
         for inst in block.instructions.drain(..) {
-            let needs_before = is_call_like_inst(&inst.kind)
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                );
-            if needs_before
+            if needs_vzeroupper_before_inst(&inst.kind)
                 && out.last().map(|prev: &SelectedInstruction| prev.kind)
                     != Some(SelectedInstructionKind::VZeroUpper)
             {
@@ -2833,7 +3003,8 @@ fn insert_late_vzeroupper(
             }
             out.push(inst);
         }
-        if matches!(block.terminator, SelectedTerminator::Return { .. })
+        if emit_before_return
+            && matches!(block.terminator, SelectedTerminator::Return { .. })
             && out.last().map(|prev| prev.kind) != Some(SelectedInstructionKind::VZeroUpper)
         {
             out.push(make_vzeroupper(&mut next_inst_id));

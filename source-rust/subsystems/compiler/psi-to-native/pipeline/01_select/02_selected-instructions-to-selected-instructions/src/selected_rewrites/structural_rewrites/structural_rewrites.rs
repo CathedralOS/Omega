@@ -97,10 +97,10 @@ impl StructuralRewrite {
                 if !contracts.allows_opportunistic_vector_registers() {
                     return Ok(());
                 }
-                crate::selected_rewrites::vector_promotion::promote_and_simplify_with_ranges(
+                crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
                     functions,
                     environment,
-                    contracts.proved_value_ranges(),
+                    Some(contracts),
                 )
             }
         }
