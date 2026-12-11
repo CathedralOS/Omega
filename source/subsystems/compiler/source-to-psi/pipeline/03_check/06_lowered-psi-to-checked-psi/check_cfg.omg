@@ -2378,6 +2378,8 @@ machine merge_cfg_state(
                     i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> cs.place_ge_val[i],
                     exact_add_lower_bound(ir, cs, d_pge, i_pv) -> (i_pv & 65535) as u16,
                     exact_add_lower_bound(ir, cs, i_pge, d_pv) -> (d_pv & 65535) as u16,
+                    exact_add_lower_bound(ir, cs, d_pge, i_pge) -> cs.place_ge_val[i],
+                    exact_add_lower_bound(ir, cs, i_pge, d_pge) -> cs.cfg.place_ge_val[idx],
                     _ -> 0
                 },
             _ -> 0

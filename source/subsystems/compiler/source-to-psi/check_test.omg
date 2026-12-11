@@ -4482,6 +4482,27 @@ machine check_nested_transition_call_bounds(
     require_true(!compile_and_check_mono(invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_ws_loop_nested_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid: @[u8] = "machine ws_loop(src: @[u8], cursor: u64) -> u64 requires cursor <= src.length ensures result >= cursor && result <= src.length terminates by src.length - cursor { transition { cursor < 1000000000 && cursor + 16 <= src.length -> { let stops: u32 = stops_stub(src, cursor); transition stops != 0u32 { true -> { let offset: u64 = (tz_stub(stops) as u64) & 15; transition offset < 16 && cursor + offset <= src.length { true -> cursor + offset, _ -> cursor } }, _ -> ws_loop(src, cursor + 16) } }, cursor < src.length -> { let byte: u8 = src[cursor]; transition byte == 32 || byte == 10 || byte == 13 || byte == 9 { true -> ws_loop(src, cursor + 1), _ -> cursor } }, _ -> cursor } } machine stops_stub(src: @[u8], cursor: u64) -> u32 requires cursor < 1000000000, cursor + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(compile_and_check_mono(valid, ts, prog, mono, ir, cs) && cs.ok);
+
+    let invalid_lower: @[u8] = "machine ws_loop(src: @[u8], cursor: u64) -> u64 requires cursor <= src.length ensures result > cursor && result <= src.length terminates by src.length - cursor { transition { cursor < 1000000000 && cursor + 16 <= src.length -> { let stops: u32 = stops_stub(src, cursor); transition stops != 0u32 { true -> { let offset: u64 = (tz_stub(stops) as u64) & 15; transition offset < 16 && cursor + offset <= src.length { true -> cursor + offset, _ -> cursor } }, _ -> ws_loop(src, cursor + 16) } }, cursor < src.length -> { let byte: u8 = src[cursor]; transition byte == 32 || byte == 10 || byte == 13 || byte == 9 { true -> ws_loop(src, cursor + 1), _ -> cursor } }, _ -> cursor } } machine stops_stub(src: @[u8], cursor: u64) -> u32 requires cursor < 1000000000, cursor + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(!compile_and_check_mono(invalid_lower, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+
+    let invalid_upper: @[u8] = "machine ws_loop(src: @[u8], cursor: u64) -> u64 requires cursor <= src.length ensures result >= cursor && result < src.length terminates by src.length - cursor { transition { cursor < 1000000000 && cursor + 16 <= src.length -> { let stops: u32 = stops_stub(src, cursor); transition stops != 0u32 { true -> { let offset: u64 = (tz_stub(stops) as u64) & 15; transition offset < 16 && cursor + offset <= src.length { true -> cursor + offset, _ -> cursor } }, _ -> ws_loop(src, cursor + 16) } }, cursor < src.length -> { let byte: u8 = src[cursor]; transition byte == 32 || byte == 10 || byte == 13 || byte == 9 { true -> ws_loop(src, cursor + 1), _ -> cursor } }, _ -> cursor } } machine stops_stub(src: @[u8], cursor: u64) -> u32 requires cursor < 1000000000, cursor + 16 <= src.length { 0u32 } machine tz_stub(mask: u32) -> u32 { mask }";
+    require_true(!compile_and_check_mono(invalid_upper, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_pos_const_add(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
