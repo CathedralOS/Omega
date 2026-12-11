@@ -67,20 +67,28 @@ impl RegisterUnitList {
             }
         }
         if let Some(mut vec) = overflow {
-            vec.sort_unstable();
+            if !vec.is_sorted() {
+                vec.sort_unstable();
+            }
             vec.dedup();
             Self::from_slice(&vec)
         } else {
             let slice = &mut stack[..len];
-            slice.sort_unstable();
-            let mut write = 0usize;
-            for read in 0..len {
-                if write == 0 || slice[read] != slice[write - 1] {
-                    slice[write] = slice[read];
-                    write += 1;
+            if len > 1 {
+                if !slice.is_sorted() {
+                    slice.sort_unstable();
                 }
+                let mut write = 0usize;
+                for read in 0..len {
+                    if write == 0 || slice[read] != slice[write - 1] {
+                        slice[write] = slice[read];
+                        write += 1;
+                    }
+                }
+                Self::from_slice(&slice[..write])
+            } else {
+                Self::from_slice(slice)
             }
-            Self::from_slice(&slice[..write])
         }
     }
 
@@ -209,11 +217,29 @@ impl<const N: usize> From<[RegisterUnitId; N]> for RegisterUnitList {
 
 impl FromIterator<RegisterUnitId> for RegisterUnitList {
     fn from_iter<T: IntoIterator<Item = RegisterUnitId>>(iter: T) -> Self {
-        let mut list = Self::new();
+        let mut inline = [RegisterUnitId(0); 6];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<RegisterUnitId>> = None;
         for unit in iter {
-            list.push(unit);
+            if let Some(vec) = overflow.as_mut() {
+                vec.push(unit);
+            } else if len < inline.len() {
+                inline[len] = unit;
+                len += 1;
+            } else {
+                let mut vec = Vec::with_capacity(12);
+                vec.extend_from_slice(&inline);
+                vec.push(unit);
+                overflow = Some(vec);
+            }
         }
-        list
+        match overflow {
+            Some(vec) => Self::Heap(Box::new(vec.into_boxed_slice())),
+            None => Self::Inline {
+                len: len as u8,
+                units: inline,
+            },
+        }
     }
 }
 
@@ -335,5 +361,59 @@ pub fn sha256_register_units<H: Sha256RegisterDigest + ?Sized>(
     sha256_length(hasher, values.len());
     for value in values {
         hasher.raw(&value.0.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RegisterUnitId, RegisterUnitList};
+
+    #[test]
+    fn from_iter_preserves_inline_and_heap_spill_sequences() {
+        let empty: RegisterUnitList = std::iter::empty().collect();
+        assert_eq!(empty.as_slice(), &[]);
+
+        let inline: RegisterUnitList = (0u16..6).map(RegisterUnitId).collect();
+        assert_eq!(
+            inline.as_slice(),
+            &[
+                RegisterUnitId(0),
+                RegisterUnitId(1),
+                RegisterUnitId(2),
+                RegisterUnitId(3),
+                RegisterUnitId(4),
+                RegisterUnitId(5),
+            ]
+        );
+
+        let spilled: RegisterUnitList = (0u16..18).map(RegisterUnitId).collect();
+        assert_eq!(spilled.len(), 18);
+        assert_eq!(spilled[0], RegisterUnitId(0));
+        assert_eq!(spilled[17], RegisterUnitId(17));
+    }
+
+    #[test]
+    fn from_sorted_dedup_handles_single_sorted_and_overflow_inputs() {
+        assert_eq!(
+            RegisterUnitList::from_sorted_dedup([RegisterUnitId(4)]).as_slice(),
+            &[RegisterUnitId(4)]
+        );
+        assert_eq!(
+            RegisterUnitList::from_sorted_dedup([
+                RegisterUnitId(1),
+                RegisterUnitId(1),
+                RegisterUnitId(3),
+                RegisterUnitId(5),
+                RegisterUnitId(5),
+            ])
+            .as_slice(),
+            &[RegisterUnitId(1), RegisterUnitId(3), RegisterUnitId(5)]
+        );
+        let many = RegisterUnitList::from_sorted_dedup(
+            (0u16..20).rev().chain(0u16..5).map(RegisterUnitId),
+        );
+        assert_eq!(many.len(), 20);
+        assert_eq!(many[0], RegisterUnitId(0));
+        assert_eq!(many[19], RegisterUnitId(19));
     }
 }
