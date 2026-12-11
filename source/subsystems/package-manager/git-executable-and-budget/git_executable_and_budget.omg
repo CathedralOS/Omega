@@ -1,0 +1,234 @@
+// Primary Git executable selection, launchability validation, and per-resolution
+// command/deadline/output budgets, ported 1:1 from:
+//   source-rust/subsystems/package-manager/source-acquisition/git/executable/executable.rs
+//   source-rust/subsystems/package-manager/source-acquisition/git/executable/selection.rs
+//   source-rust/subsystems/package-manager/source-acquisition/git/executable/validation.rs
+
+public const GIT_COMMAND_TIMEOUT_MS: u64 = 120000u64;
+public const GIT_RESOLUTION_TIMEOUT_MS: u64 = 600000u64;
+public const GIT_FIXED_COMMAND_ALLOWANCE: u64 = 64u64;
+public const GIT_CAPTURED_OUTPUT_FIXED_ALLOWANCE: u64 = 67108864u64;
+public const GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT: u64 = 603979776u64;
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_GIT_TIMED_OUT: u64 = 1u64;
+public const ERR_GIT_RESOLUTION_TIMED_OUT: u64 = 2u64;
+public const ERR_GIT_COMMAND_LIMIT: u64 = 3u64;
+public const ERR_GIT_OTHER: u64 = 4u64;
+
+public const EXEC_OK: u64 = 0u64;
+public const EXEC_NOT_ABSOLUTE: u64 = 1u64;
+public const EXEC_INSIDE_EXCLUDED_ROOT: u64 = 2u64;
+public const EXEC_NOT_REGULAR_FILE: u64 = 3u64;
+public const EXEC_NOT_EXECUTABLE: u64 = 4u64;
+public const EXEC_NOT_DIRECT_WINDOWS_EXE: u64 = 5u64;
+
+public data GitCommandDeadline [copy] {
+    timeout_ms: u64;
+    has_resolution_timeout: bool;
+    resolution_timeout_ms: u64;
+}
+
+public data GitExecutorBudget [copy] {
+    timeout_ms: u64;
+    launches: u64;
+    maximum_launches: u64;
+}
+
+public data LaunchOutcome [copy] {
+    err: u64;
+    deadline: GitCommandDeadline;
+    clock_reads: u64;
+}
+
+public data ProjectedError [copy] {
+    err: u64;
+    timeout_ms: u64;
+}
+
+public data ExplicitSelectionOutcome [copy] {
+    err: u64;
+    stat_calls: u64;
+    deduped_canonical_root: bool;
+}
+
+public machine git_command_deadline_new(
+    remaining_ms: u64,
+    resolution_timeout_ms: u64
+) -> GitCommandDeadline {
+    transition (remaining_ms <= GIT_COMMAND_TIMEOUT_MS) {
+        true -> GitCommandDeadline {
+                timeout_ms: remaining_ms,
+                has_resolution_timeout: true,
+                resolution_timeout_ms: resolution_timeout_ms
+            },
+        false -> GitCommandDeadline {
+                timeout_ms: GIT_COMMAND_TIMEOUT_MS,
+                has_resolution_timeout: false,
+                resolution_timeout_ms: 0u64
+            }
+    }
+}
+
+public machine project_deadline_error(
+    deadline: GitCommandDeadline,
+    err: u64,
+    err_timeout_ms: u64
+) -> ProjectedError {
+    transition (err == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
+        true -> ProjectedError {
+                err: ERR_GIT_RESOLUTION_TIMED_OUT,
+                timeout_ms: deadline.resolution_timeout_ms
+            },
+        false -> ProjectedError { err: err, timeout_ms: err_timeout_ms }
+    }
+}
+
+public machine begin_launch(
+    budget: @mutable GitExecutorBudget,
+    elapsed_ms: u64
+) -> LaunchOutcome {
+    let empty_deadline: GitCommandDeadline = GitCommandDeadline {
+        timeout_ms: 0u64,
+        has_resolution_timeout: false,
+        resolution_timeout_ms: 0u64
+    };
+    // Single clock read checks remaining wall-clock budget before checking launch ceiling
+    transition (elapsed_ms >= budget.timeout_ms) {
+        true -> LaunchOutcome {
+                err: ERR_GIT_RESOLUTION_TIMED_OUT,
+                deadline: empty_deadline,
+                clock_reads: 1u64
+            },
+        false -> {
+            let remaining_ms: u64 = budget.timeout_ms - elapsed_ms;
+            let cur_launches: u64 = budget.launches;
+            transition (cur_launches >= budget.maximum_launches) {
+                true -> LaunchOutcome {
+                        err: ERR_GIT_COMMAND_LIMIT,
+                        deadline: empty_deadline,
+                        clock_reads: 1u64
+                    },
+                false -> {
+                    budget.launches = (cur_launches & 1048575u64) + 1u64;
+                    let dl: GitCommandDeadline = git_command_deadline_new(remaining_ms, budget.timeout_ms);
+                    LaunchOutcome { err: ERR_OK, deadline: dl, clock_reads: 1u64 }
+                }
+            }
+        }
+    }
+}
+
+public machine git_resolution_captured_output_ceiling(
+    max_bytes: u64
+) -> u64 {
+    transition (max_bytes > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
+        true -> GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT,
+        false -> {
+            let total: u64 = max_bytes + GIT_CAPTURED_OUTPUT_FIXED_ALLOWANCE;
+            transition (total > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
+                true -> GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT,
+                false -> total
+            }
+        }
+    }
+}
+
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    transition (b >= 65u8 && b <= 90u8) {
+        true -> {
+            b + 32u8
+        },
+        false -> b
+    }
+}
+
+public machine is_direct_windows_git_executable(
+    basename: @[u8; 16],
+    len: u64
+) -> bool {
+    transition (len == 7u64) {
+        false -> false,
+        true -> {
+            // "git.exe" case-insensitive ASCII
+            ascii_lower(basename[0u64]) == 103u8 && ascii_lower(basename[1u64]) == 105u8 && ascii_lower(basename[2u64]) == 116u8 && basename[3u64] == 46u8
+                && ascii_lower(basename[4u64]) == 101u8 && ascii_lower(basename[5u64]) == 120u8 && ascii_lower(basename[6u64]) == 101u8
+        }
+    }
+}
+
+public machine verify_explicit_git_selection(
+    is_absolute: bool,
+    raw_in_excluded: bool,
+    canonical_in_excluded: bool,
+    root_canonical_equals_raw: bool,
+    is_regular_file: bool,
+    is_windows: bool,
+    unix_mode: u64,
+    basename: @[u8; 16],
+    basename_len: u64
+) -> ExplicitSelectionOutcome {
+    transition (!is_absolute) {
+        true -> ExplicitSelectionOutcome {
+                err: EXEC_NOT_ABSOLUTE,
+                stat_calls: 0u64,
+                deduped_canonical_root: root_canonical_equals_raw
+            },
+        false -> {
+            transition (raw_in_excluded || canonical_in_excluded) {
+                true -> ExplicitSelectionOutcome {
+                        err: EXEC_INSIDE_EXCLUDED_ROOT,
+                        stat_calls: 0u64,
+                        deduped_canonical_root: root_canonical_equals_raw
+                    },
+                false -> {
+                    // Single stat call for launchability (no duplicate check in freeze_canonical_primary_git)
+                    transition (!is_regular_file) {
+                        true -> ExplicitSelectionOutcome {
+                                err: EXEC_NOT_REGULAR_FILE,
+                                stat_calls: 1u64,
+                                deduped_canonical_root: root_canonical_equals_raw
+                            },
+                        false -> {
+                            transition (is_windows) {
+                                true -> {
+                                    transition (is_direct_windows_git_executable(basename, basename_len)) {
+                                        true -> ExplicitSelectionOutcome {
+                                                err: EXEC_OK,
+                                                stat_calls: 1u64,
+                                                deduped_canonical_root: root_canonical_equals_raw
+                                            },
+                                        false ->
+                                            ExplicitSelectionOutcome {
+                                                err: EXEC_NOT_DIRECT_WINDOWS_EXE,
+                                                stat_calls: 1u64,
+                                                deduped_canonical_root: root_canonical_equals_raw
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    // 0o111 = 73
+                                    transition ((unix_mode & 73u64) == 0u64) {
+                                        true ->
+                                            ExplicitSelectionOutcome {
+                                                err: EXEC_NOT_EXECUTABLE,
+                                                stat_calls: 1u64,
+                                                deduped_canonical_root: root_canonical_equals_raw
+                                            },
+                                        false -> ExplicitSelectionOutcome {
+                                                err: EXEC_OK,
+                                                stat_calls: 1u64,
+                                                deduped_canonical_root: root_canonical_equals_raw
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
