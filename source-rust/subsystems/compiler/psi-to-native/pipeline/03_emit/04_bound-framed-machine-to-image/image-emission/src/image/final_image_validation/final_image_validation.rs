@@ -418,18 +418,33 @@ fn encoded_final_data_with_image_import_slots<'a>(
     let Some(max_slot) = max_import_slot else {
         return Ok(std::borrow::Cow::Borrowed(base_data));
     };
-    let mut import_referenced = vec![false; max_slot + 1];
+    let mut import_inline = 0u64;
+    let mut import_words = if max_slot >= u64::BITS as usize {
+        vec![0u64; (max_slot >> 6) + 1]
+    } else {
+        Vec::new()
+    };
     let mut referenced_import_count = 0usize;
     for (_, relocation) in relocations.records() {
         let handle = relocation.symbol_handle;
         let slot = handle.arena_index() as usize;
-        if slot <= max_slot
-            && !import_referenced[slot]
-            && symbols.is_valid(handle)
-            && symbols.get(handle).kind == native_object::SymbolKind::Import
-        {
-            import_referenced[slot] = true;
-            referenced_import_count += 1;
+        if slot <= max_slot {
+            let already_seen = if import_words.is_empty() {
+                import_inline & (1u64 << slot) != 0
+            } else {
+                import_words[slot >> 6] & (1u64 << (slot & 63)) != 0
+            };
+            if !already_seen
+                && symbols.is_valid(handle)
+                && symbols.get(handle).kind == native_object::SymbolKind::Import
+            {
+                if import_words.is_empty() {
+                    import_inline |= 1u64 << slot;
+                } else {
+                    import_words[slot >> 6] |= 1u64 << (slot & 63);
+                }
+                referenced_import_count += 1;
+            }
         }
     }
     if referenced_import_count == 0 {

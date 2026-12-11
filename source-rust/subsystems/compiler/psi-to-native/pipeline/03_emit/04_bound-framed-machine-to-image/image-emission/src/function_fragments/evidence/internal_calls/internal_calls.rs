@@ -38,22 +38,118 @@ pub(super) fn publication(
         .map_err(|reason| error(*reason))
 }
 
-fn instruction(
-    fragment: &machine_code::FunctionFragment,
-    id: selected_instructions::SelectedInstructionId,
-) -> Result<&machine_code::FunctionFragmentInstructionSpan, Error> {
-    let mut rows = fragment.instructions().filter(|row| row.instruction == id);
-    let row = rows
-        .next()
-        .ok_or(Error::Mismatch("Unit call has no instruction span"))?;
-    if rows.next().is_some() {
-        return Err(Error::Mismatch("Unit call has duplicate instruction spans"));
-    }
-    Ok(row)
+struct FragmentInstructionIndex<'a> {
+    spans: Vec<&'a machine_code::FunctionFragmentInstructionSpan>,
+    by_id: Vec<(selected_instructions::SelectedInstructionId, usize)>,
 }
 
+impl<'a> FragmentInstructionIndex<'a> {
+    fn new(fragment: &'a machine_code::FunctionFragment) -> Self {
+        let estimated: usize = fragment
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum();
+        let mut spans = Vec::with_capacity(estimated);
+        let mut by_id = Vec::with_capacity(estimated);
+        for (row_index, span) in fragment.instructions().enumerate() {
+            spans.push(span);
+            by_id.push((span.instruction, row_index));
+        }
+        if !by_id.is_sorted_by_key(|(id, _)| *id) {
+            by_id.sort_unstable_by_key(|(id, _)| *id);
+        }
+        Self { spans, by_id }
+    }
+
+    fn lookup(
+        &self,
+        id: selected_instructions::SelectedInstructionId,
+    ) -> Result<(usize, &'a machine_code::FunctionFragmentInstructionSpan), Error> {
+        let position = self.by_id.partition_point(|(entry_id, _)| *entry_id < id);
+        let Some(&(found_id, row_index)) = self.by_id.get(position) else {
+            return Err(Error::Mismatch("Unit call has no instruction span"));
+        };
+        if found_id != id {
+            return Err(Error::Mismatch("Unit call has no instruction span"));
+        }
+        if self
+            .by_id
+            .get(position + 1)
+            .is_some_and(|(next_id, _)| *next_id == id)
+        {
+            return Err(Error::Mismatch("Unit call has duplicate instruction spans"));
+        }
+        Ok((row_index, self.spans[row_index]))
+    }
+}
+
+struct RowStamp {
+    inline_mask: u64,
+    stamps: Vec<u32>,
+    epoch: u32,
+}
+
+impl RowStamp {
+    fn new(row_count: usize) -> Self {
+        if row_count <= u64::BITS as usize {
+            Self {
+                inline_mask: 0,
+                stamps: Vec::new(),
+                epoch: 1,
+            }
+        } else {
+            Self {
+                inline_mask: 0,
+                stamps: vec![0; row_count],
+                epoch: 1,
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.inline_mask = 0;
+        if !self.stamps.is_empty() {
+            self.epoch = self.epoch.wrapping_add(1);
+            if self.epoch == 0 {
+                self.stamps.fill(0);
+                self.epoch = 1;
+            }
+        }
+    }
+
+    fn mark(&mut self, row_index: usize) -> bool {
+        if self.stamps.is_empty() {
+            let bit = 1u64 << row_index;
+            if self.inline_mask & bit != 0 {
+                return false;
+            }
+            self.inline_mask |= bit;
+            return true;
+        }
+        if self.stamps[row_index] == self.epoch {
+            return false;
+        }
+        self.stamps[row_index] = self.epoch;
+        true
+    }
+}
+
+#[cfg(test)]
 fn argument_extent(
     fragment: &machine_code::FunctionFragment,
+    plan: &PhysicalArgumentSpan,
+    call: &machine_code::FunctionFragmentInstructionSpan,
+) -> Result<(usize, usize), Error> {
+    let index = FragmentInstructionIndex::new(fragment);
+    let mut seen_rows = RowStamp::new(index.spans.len());
+    argument_extent_with_index(fragment, &index, &mut seen_rows, plan, call)
+}
+
+fn argument_extent_with_index(
+    fragment: &machine_code::FunctionFragment,
+    index: &FragmentInstructionIndex<'_>,
+    seen_rows: &mut RowStamp,
     plan: &PhysicalArgumentSpan,
     call: &machine_code::FunctionFragmentInstructionSpan,
 ) -> Result<(usize, usize), Error> {
@@ -70,16 +166,17 @@ fn argument_extent(
     let invalid =
         || Error::Mismatch("owned argument copy differs from physical memory obligations");
     let mut spans = Vec::with_capacity(extent.len());
-    let mut seen = Vec::with_capacity(extent.len().max(transfers.len()));
+    seen_rows.clear();
     for id in extent {
-        if seen.contains(id) {
+        let (row_index, span) = index.lookup(*id)?;
+        if !seen_rows.mark(row_index) {
             return Err(invalid());
         }
-        seen.push(*id);
-        let span = instruction(fragment, *id)?;
         spans.push((host(span.offset)?, span.bytes.len()));
     }
-    spans.sort_unstable();
+    if !spans.is_sorted() {
+        spans.sort_unstable();
+    }
     let start = spans.first().ok_or_else(invalid)?.0;
     let mut end = start;
     for (offset, size) in spans {
@@ -89,31 +186,32 @@ fn argument_extent(
         end = offset.checked_add(size).ok_or(Error::Overflow)?;
     }
     // Read/write transports independently delimit the publication interval.
-    seen.clear();
-    let mut first = None;
-    let mut transfer_end = 0;
-    for span in fragment.instructions() {
-        let count = transfers
-            .iter()
-            .filter(|id| **id == span.instruction)
-            .count();
-        if count == 0 {
-            continue;
-        }
-        if count != 1 || seen.contains(&span.instruction) || span.bytes.is_empty() {
+    let mut transfer_rows = Vec::with_capacity(transfers.len());
+    for id in transfers {
+        let (row_index, span) = index.lookup(*id).map_err(|_| invalid())?;
+        if span.bytes.is_empty() {
             return Err(invalid());
         }
-        seen.push(span.instruction);
-        let offset = host(span.offset)?;
+        transfer_rows.push((row_index, host(span.offset)?, span.bytes.len()));
+    }
+    if !transfer_rows.is_sorted_by_key(|(row_index, _, _)| *row_index) {
+        transfer_rows.sort_unstable_by_key(|(row_index, _, _)| *row_index);
+    }
+    let mut previous_row = None;
+    let mut first = None;
+    let mut transfer_end = 0;
+    for (row_index, offset, size) in transfer_rows {
+        if previous_row == Some(row_index) {
+            return Err(invalid());
+        }
+        previous_row = Some(row_index);
         if first.is_some() && offset < transfer_end {
             return Err(invalid());
         }
         first.get_or_insert(offset);
-        transfer_end = offset
-            .checked_add(span.bytes.len())
-            .ok_or(Error::Overflow)?;
+        transfer_end = offset.checked_add(size).ok_or(Error::Overflow)?;
     }
-    if seen.len() != transfers.len() || first != Some(start) || transfer_end != end {
+    if first != Some(start) || transfer_end != end {
         return Err(invalid());
     }
     Ok((start, end.checked_sub(start).ok_or(Error::Overflow)?))
@@ -126,93 +224,94 @@ pub(super) fn place_calls(
 ) -> Result<Vec<InternalUnitCallRecord>, Error> {
     let plan = publication(source, machine)?;
     let fragment = super::structural::fragment(source, machine)?;
-    plan.calls
-        .iter()
-        .map(|plan| {
-            let site = match plan.owner {
-                target_vocabulary::CallSiteOwner::Operation(operation) => {
-                    machine_code::SemanticCodeSite::Operation(operation)
-                }
-                target_vocabulary::CallSiteOwner::InvokeNoNormal(edge)
-                | target_vocabulary::CallSiteOwner::CleanupAction { edge, .. } => {
-                    machine_code::SemanticCodeSite::Edge(edge)
-                }
-                _ => return Err(Error::Mismatch("Unit call has no attributed span")),
-            };
-            let attribution = rows
-                .iter()
-                .find(|row| row.site == site)
-                .ok_or(Error::Mismatch("Unit call has no attributed span"))?;
-            let call = instruction(fragment, plan.instruction)?;
-            if call
-                .internal_machine_fixup
-                .as_ref()
-                .is_none_or(|fixup| fixup.callee != plan.target)
-            {
-                return Err(Error::Mismatch(
-                    "Unit call fixup differs from current target",
-                ));
+    if plan.calls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let index = FragmentInstructionIndex::new(fragment);
+    let mut seen_rows = RowStamp::new(index.spans.len());
+    let mut placed = Vec::with_capacity(plan.calls.len());
+    for plan in &plan.calls {
+        let site = match plan.owner {
+            target_vocabulary::CallSiteOwner::Operation(operation) => {
+                machine_code::SemanticCodeSite::Operation(operation)
             }
-            let code_offset = host(call.offset)?;
-            let scalar_arguments = plan
-                .scalar_arguments
-                .iter()
-                .map(|argument| InternalUnitScalarCallArgumentRecord {
-                    parameter_index: argument.parameter_index,
-                    source: argument.source,
-                    destination: argument.destination.clone(),
-                    code_offset,
-                    byte_count: call.bytes.len(),
-                })
-                .collect();
-            let arguments = plan
-                .arguments
-                .iter()
-                .map(|argument| {
-                    let (code_offset, byte_count) =
-                        argument_extent(fragment, &argument.span, call)?;
-                    let end = code_offset.checked_add(byte_count).ok_or(Error::Overflow)?;
-                    let bytes = fragment
-                        .bytes
-                        .get(code_offset..end)
-                        .ok_or(Error::Mismatch("argument extent exceeds function"))?
-                        .to_vec();
-                    Ok(InternalUnitCallArgumentRecord {
-                        place: argument.place,
-                        access: argument.access,
-                        path: argument.path.clone(),
-                        root_structural_type: argument.root_structural_type,
-                        structural_type: argument.structural_type,
-                        shape: argument.shape,
-                        source_byte_offset: argument.source_byte_offset,
-                        source_location: argument.source_location,
-                        call_stack_bytes: argument.call_stack_bytes,
-                        fixed_array_length: argument.fixed_array_length,
-                        element_stride: argument.element_stride,
-                        source: argument.source.clone(),
-                        destination: argument.destination.clone(),
-                        code_offset,
-                        byte_count,
-                        bytes,
-                    })
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            Ok(InternalUnitCallRecord {
-                source: plan.source.clone(),
-                owner: plan.owner,
-                target: plan.target,
-                result: plan.semantic_result.map(|result| result.scalar_type),
-                semantic_result: plan.semantic_result,
-                structural_result: None,
-                scalar_arguments,
-                arguments,
-                claim_transfers: plan.claim_transfers.clone(),
-                operation_ordinal: attribution.operation_ordinal,
+            target_vocabulary::CallSiteOwner::InvokeNoNormal(edge)
+            | target_vocabulary::CallSiteOwner::CleanupAction { edge, .. } => {
+                machine_code::SemanticCodeSite::Edge(edge)
+            }
+            _ => return Err(Error::Mismatch("Unit call has no attributed span")),
+        };
+        let attribution = rows
+            .iter()
+            .find(|row| row.site == site)
+            .ok_or(Error::Mismatch("Unit call has no attributed span"))?;
+        let (_, call) = index.lookup(plan.instruction)?;
+        if call
+            .internal_machine_fixup
+            .as_ref()
+            .is_none_or(|fixup| fixup.callee != plan.target)
+        {
+            return Err(Error::Mismatch(
+                "Unit call fixup differs from current target",
+            ));
+        }
+        let code_offset = host(call.offset)?;
+        let scalar_arguments = plan
+            .scalar_arguments
+            .iter()
+            .map(|argument| InternalUnitScalarCallArgumentRecord {
+                parameter_index: argument.parameter_index,
+                source: argument.source,
+                destination: argument.destination.clone(),
                 code_offset,
                 byte_count: call.bytes.len(),
             })
-        })
-        .collect()
+            .collect();
+        let mut arguments = Vec::with_capacity(plan.arguments.len());
+        for argument in &plan.arguments {
+            let (code_offset, byte_count) =
+                argument_extent_with_index(fragment, &index, &mut seen_rows, &argument.span, call)?;
+            let end = code_offset.checked_add(byte_count).ok_or(Error::Overflow)?;
+            let bytes = fragment
+                .bytes
+                .get(code_offset..end)
+                .ok_or(Error::Mismatch("argument extent exceeds function"))?
+                .to_vec();
+            arguments.push(InternalUnitCallArgumentRecord {
+                place: argument.place,
+                access: argument.access,
+                path: argument.path.clone(),
+                root_structural_type: argument.root_structural_type,
+                structural_type: argument.structural_type,
+                shape: argument.shape,
+                source_byte_offset: argument.source_byte_offset,
+                source_location: argument.source_location,
+                call_stack_bytes: argument.call_stack_bytes,
+                fixed_array_length: argument.fixed_array_length,
+                element_stride: argument.element_stride,
+                source: argument.source.clone(),
+                destination: argument.destination.clone(),
+                code_offset,
+                byte_count,
+                bytes,
+            });
+        }
+        placed.push(InternalUnitCallRecord {
+            source: plan.source.clone(),
+            owner: plan.owner,
+            target: plan.target,
+            result: plan.semantic_result.map(|result| result.scalar_type),
+            semantic_result: plan.semantic_result,
+            structural_result: None,
+            scalar_arguments,
+            arguments,
+            claim_transfers: plan.claim_transfers.clone(),
+            operation_ordinal: attribution.operation_ordinal,
+            code_offset,
+            byte_count: call.bytes.len(),
+        });
+    }
+    Ok(placed)
 }
 
 #[cfg(test)]

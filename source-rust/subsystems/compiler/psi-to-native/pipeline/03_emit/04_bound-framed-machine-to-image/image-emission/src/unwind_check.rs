@@ -36,7 +36,9 @@ pub(crate) fn validate(
         planned_frames(&private.body, private.text_offset, text_rva, &mut expected)
             .map_err(failure)?;
     }
-    expected.sort_unstable_by_key(|frame| frame.begin_rva);
+    if !expected.is_sorted_by_key(|frame| frame.begin_rva) {
+        expected.sort_unstable_by_key(|frame| frame.begin_rva);
+    }
     let mut found = read_pe_function_frames(&output.bytes).map_err(failure)?;
     for frame in &mut found {
         frame.epilogue_offsets.clear();
@@ -98,7 +100,9 @@ fn planned_frames(
                 .ok_or("frame plan restores an unknown register")?;
             saved.push((machine_register(name)?, restore.frame_offset_bytes));
         }
-        saved.sort_unstable();
+        if !saved.is_sorted() {
+            saved.sort_unstable();
+        }
         frames.push(PeFunctionFrame {
             begin_rva,
             end_rva,
