@@ -901,7 +901,7 @@ public machine validate_representation_policy(
                             let s_err: u8 = validate_selections(package_id, declarations, producers, selections);
                             match s_err != CALL_OK {
                                 true -> s_err,
-                                false -> validate_demands(selections, demands, 0u64, demands.length)
+                                false -> validate_demands(selections, demands, 0u64)
                             }
                         }
                     }
@@ -1222,25 +1222,28 @@ public machine validate_representation_policy(
     machine validate_demands(
         selections: @[ReprSelectionSummary],
         demands: @[ReprDemandSummary],
-        idx: u64,
-        remaining: u64
+        idx: u64
     ) -> u8
         requires idx <= demands.length
-        terminates by remaining
+        terminates by demands.length - idx
     {
-        transition idx < demands.length && remaining > 0u64 {
+        transition idx < demands.length {
             false -> CALL_OK,
             true -> {
                 let first: ReprDemandSummary = demands[idx];
                 let end: u64 = group_end(demands, first.calling_group_id, idx + 1u64);
                 let count: u64 = end - idx;
-                match count != first.calling_opaque_use_count || count > remaining {
+                match count != first.calling_opaque_use_count {
                     true -> CALL_ERR_REPR_DEMAND_COVERAGE,
                     false -> {
                         let g_err: u8 = check_group_items(selections, demands, idx, end);
                         match g_err != CALL_OK {
                             true -> g_err,
-                            false -> validate_demands(selections, demands, end, remaining - count)
+                            false ->
+                                match demands.length - end < demands.length - idx {
+                                    true -> validate_demands(selections, demands, end),
+                                    false -> CALL_ERR_REPR_DEMAND_COVERAGE
+                                }
                         }
                     }
                 }

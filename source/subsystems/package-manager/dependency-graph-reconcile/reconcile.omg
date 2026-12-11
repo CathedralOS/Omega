@@ -213,19 +213,21 @@ machine binary_search_package_order_loop(
     package_order: @[u64; 16],
     target_key_id: u32,
     low_index: u64,
-    high_index: u64,
-    fuel: u64
+    span: u64
 ) -> PackageOrderSearch
-    requires low_index <= high_index
-    terminates by fuel
+    requires low_index <= MAX_PACKAGES
+    requires span <= MAX_PACKAGES
+    terminates by span
 {
-    transition fuel == 0u64 || low_index >= high_index {
+    transition span == 0u64 {
         true -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
         false -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            match middle_index >= MAX_PACKAGES {
-                true -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
-                false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let middle_index: u64 = low_index + half;
+            match half <= span_minus_one && middle_index < MAX_PACKAGES {
+                false -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
+                true -> {
                     let candidate_node_index: u64 = package_order[middle_index];
                     match candidate_node_index >= nodes.length {
                         true -> PackageOrderSearch { found: false, slot_index: low_index, node_index: NONE_IDX },
@@ -240,8 +242,8 @@ machine binary_search_package_order_loop(
                                 false ->
                                     match candidate_key_id < target_key_id {
                                         true ->
-                                            binary_search_package_order_loop(nodes, package_order, target_key_id, middle_index + 1u64, high_index, fuel - 1u64),
-                                        false -> binary_search_package_order_loop(nodes, package_order, target_key_id, low_index, middle_index, fuel - 1u64)
+                                            binary_search_package_order_loop(nodes, package_order, target_key_id, middle_index + 1u64, span_minus_one - half),
+                                        false -> binary_search_package_order_loop(nodes, package_order, target_key_id, low_index, half)
                                     }
                             }
                         }
@@ -277,11 +279,11 @@ machine lookup_package_order(
                                         slot_index: last_slot,
                                         node_index: last_node_index
                                     },
-                                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, last_slot, 17u64)
+                                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, last_slot)
                             }
                     }
                 },
-                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, count, 17u64)
+                false -> binary_search_package_order_loop(nodes, package_order, target_key_id, 0u64, count)
             }
         }
     }
@@ -290,17 +292,16 @@ machine lookup_package_order(
 machine insert_package_order_shift_loop(
     package_order: @mutable [u64; 16],
     insert_index: u64,
-    cursor_index: u64,
-    fuel: u64
+    cursor_index: u64
 )
-    terminates by fuel
+    terminates by cursor_index
 {
-    transition fuel == 0u64 || cursor_index <= insert_index || cursor_index >= MAX_PACKAGES {
+    transition cursor_index <= insert_index || cursor_index >= MAX_PACKAGES {
         true -> {
         },
         false -> {
             package_order[cursor_index] = package_order[cursor_index - 1u64];
-            insert_package_order_shift_loop(package_order, insert_index, cursor_index - 1u64, fuel - 1u64)
+            insert_package_order_shift_loop(package_order, insert_index, cursor_index - 1u64)
         }
     }
 }
@@ -806,7 +807,7 @@ machine process_requester_edges_loop(
                                                                         edges_len: 0u64,
                                                                         has_conflict: false
                                                                     };
-                                                                    insert_package_order_shift_loop(package_order, lookup.slot_index, new_idx, 17u64);
+                                                                    insert_package_order_shift_loop(package_order, lookup.slot_index, new_idx);
                                                                     package_order[lookup.slot_index] = new_idx;
                                                                     node_custody_idx[new_idx] = inp.resolved_custody_idx;
                                                                     queue[st.q_tail] = new_idx;
@@ -1272,17 +1273,16 @@ machine walk_pred_chain_loop(
     preds: @[PredecessorEntry; 16],
     root_pos: u64,
     cur: u64,
-    fuel: u64,
     rev_edge_indices: @mutable [u64; 16],
     step_count: u64
 ) -> PathExtractResult
-    requires step_count <= MAX_PACKAGES && fuel <= MAX_PACKAGES
-    terminates by fuel
+    requires step_count <= MAX_PACKAGES
+    terminates by MAX_PACKAGES - step_count
 {
     transition cur == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false ->
-            match fuel == 0u64 || cur >= MAX_PACKAGES || step_count >= MAX_PACKAGES {
+            match cur >= MAX_PACKAGES || step_count >= MAX_PACKAGES {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false -> {
                     let pe: PredecessorEntry = preds[cur];
@@ -1290,7 +1290,7 @@ machine walk_pred_chain_loop(
                         true -> PathExtractResult { found: false, step_count: 0u64 },
                         false -> {
                             rev_edge_indices[step_count] = pe.edge_idx;
-                            walk_pred_chain_loop(preds, root_pos, pe.requester_pos, fuel - 1u64, rev_edge_indices, step_count + 1u64)
+                            walk_pred_chain_loop(preds, root_pos, pe.requester_pos, rev_edge_indices, step_count + 1u64)
                         }
                     }
                 }
@@ -1337,7 +1337,7 @@ public machine extract_dependency_path_at(
         true -> PathExtractResult { found: false, step_count: 0u64 },
         false -> {
             mutable rev_indices: [u64; 16];
-            let res: PathExtractResult = walk_pred_chain_loop(preds, root_position, target_position, MAX_PACKAGES, @mutable rev_indices, 0u64);
+            let res: PathExtractResult = walk_pred_chain_loop(preds, root_position, target_position, @mutable rev_indices, 0u64);
             match !res.found || res.step_count > MAX_PACKAGES {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false ->

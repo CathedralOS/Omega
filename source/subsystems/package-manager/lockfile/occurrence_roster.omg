@@ -56,24 +56,31 @@ machine binary_search_u64_loop(
     values: @[u64],
     target_value: u64,
     low_index: u64,
-    high_index: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    requires high_index <= values.length && low_index <= high_index
-    terminates by fuel
+    requires low_index <= values.length
+    requires span <= values.length - low_index
+    terminates by span
 {
-    transition fuel == 0u64 || low_index >= high_index {
+    transition span == 0u64 {
         true -> UNRESOLVED_TARGET,
         false -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            let candidate_value: u64 = values[middle_index];
-            match candidate_value == target_value {
-                true -> middle_index,
-                false ->
-                    match candidate_value < target_value {
-                        true -> binary_search_u64_loop(values, target_value, middle_index + 1u64, high_index, fuel - 1u64),
-                        false -> binary_search_u64_loop(values, target_value, low_index, middle_index, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < values.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let candidate_value: u64 = values[middle_index];
+                    match candidate_value == target_value {
+                        true -> middle_index,
+                        false ->
+                            match candidate_value < target_value {
+                                true -> binary_search_u64_loop(values, target_value, middle_index + 1u64, span_minus_one - half),
+                                false -> binary_search_u64_loop(values, target_value, low_index, half)
+                            }
                     }
+                },
+                false -> UNRESOLVED_TARGET
             }
         }
     }
@@ -224,7 +231,7 @@ machine propagate_requester_edges_loop(
             };
             let resolved_target: u64 = edge_targets[edge_index];
             let selected_index: u64 = match resolved_target == UNRESOLVED_TARGET {
-                true -> binary_search_u64_loop(package_key_ids, request.selected_key_id, 0u64, package_count, 17u64),
+                true -> binary_search_u64_loop(package_key_ids, request.selected_key_id, 0u64, package_count),
                 false -> resolved_target
             };
             match selected_index >= package_count || selected_index >= MAX_LOCK_PACKAGES {
@@ -395,7 +402,7 @@ public machine derive_occurrence_purpose_masks(
     requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
 {
     clear_purpose_masks_loop(purpose_masks, 0u64, package_count);
-    let root_index: u64 = binary_search_u64_loop(package_key_ids, root_key_id, 0u64, package_count, 17u64);
+    let root_index: u64 = binary_search_u64_loop(package_key_ids, root_key_id, 0u64, package_count);
     match root_index >= package_count || root_index >= MAX_LOCK_PACKAGES {
         true -> OccurrenceRosterVerdict::UnknownPackage,
         false -> {
@@ -491,7 +498,7 @@ machine validate_single_occurrence_row(
         true -> LockTargetVerdict::OccurrenceCoverage,
         false -> {
             let binding_missing: bool = match row.has_semantic_binding {
-                true -> binary_search_u64_loop(sorted_package_identities, row.bound_package_identity, 0u64, package_count, 17u64) == UNRESOLVED_TARGET,
+                true -> binary_search_u64_loop(sorted_package_identities, row.bound_package_identity, 0u64, package_count) == UNRESOLVED_TARGET,
                 false -> false
             };
             match binding_missing {
