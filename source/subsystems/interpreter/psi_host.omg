@@ -1504,7 +1504,77 @@ machine dispatch_host_svc_call(
         2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval),
         2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
         |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval),
+        |pw_cod|::HOST_SVC_FOREIGN_MEMSET -> svc_foreign_memset(m, st, f, oidx, a0, a1, a2, out_rval),
         _ -> CHK_HOST_DENIED
+    }
+
+    machine svc_foreign_memset(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        oidx: u64,
+        addr: u64,
+        byte: u64,
+        count: u64,
+        out_rval: @mutable u64
+    ) -> u8
+        terminates?
+    {
+        transition {
+            f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && addr >= 64 && addr <= |pw_cod|::PSI_MAX_MEM && count <= |pw_cod|::PSI_MAX_MEM - addr -> {
+                let first: u64 = m.op_arg1[oidx];
+                transition {
+                    m.has_memset_admission && m.op_memset_extent[oidx] > 0 && count <= (m.op_memset_extent[oidx] as u64) && m.op_imm[oidx] == 3 && m.op_dst[oidx] > 0 && m.op_res_ty[oidx] == |fir|::TY_BORROW_MUT && first > 0 && first < |pw_cod|::PSI_MAX_CALL_ARGS -> {
+                        let source: u64 = m.call_args[first];
+                        let last: |pw_cod|::FrameWindow = st.frame_places[f];
+                        transition {
+                            |pw_cod|::get_val_ptr(st, f, source) == 1 && last.base <= |pw_cod|::PSI_MAX_SLOTS && last.count <= |pw_cod|::PSI_MAX_SLOTS - last.base && has_exact_backing(st, addr, count, 0, last.base + last.count) -> {
+                                memset_bytes(st, addr, count, byte & 255);
+                                $out_rval = addr;
+                                CHK_HOST_OK
+                            },
+                            _ -> CHK_HOST_DENIED
+                        }
+                    },
+                    _ -> CHK_HOST_DENIED
+                }
+            },
+            _ -> CHK_HOST_DENIED
+        }
+    }
+
+    machine has_exact_backing(
+        st: @|pw_cod|::PsiExecState,
+        addr: u64,
+        count: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= end || i >= |pw_cod|::PSI_MAX_SLOTS -> false,
+            (st.place_offs[i] as u64) == addr && count <= (st.place_sizes[i] as u64) -> true,
+            _ -> has_exact_backing(st, addr, count, i + 1, end)
+        }
+    }
+
+    machine memset_bytes(
+        st: @mutable |pw_cod|::PsiExecState,
+        addr: u64,
+        count: u64,
+        byte: u64
+    )
+        terminates?
+    {
+        transition count > 0 && addr < |pw_cod|::PSI_MAX_MEM {
+            true -> {
+                |pw_cod|::mem_write_le(st, addr, 1, byte);
+                memset_bytes(st, addr + 1, count - 1, byte)
+            },
+            _ -> {
+            }
+        }
     }
 
     machine svc_foreign_lldiv(
@@ -2260,6 +2330,11 @@ public machine psi_run_module_with_host(
                     true -> {
                         st.result_width = |pw_cod|::atomic_width(m.op_res_ty[oidx]);
                         |psi|::psi_host_write_ret(m, st, f, oidx, rval);
+                        match cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET {
+                            true -> |pw_cod|::set_val_ptr(st, f, m.op_dst[oidx], 1),
+                            _ -> {
+                            }
+                        };
                         let size: u64 = match {
                             cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
                             cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |fir|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->

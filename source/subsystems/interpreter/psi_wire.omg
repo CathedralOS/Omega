@@ -2510,7 +2510,7 @@ public machine psi_exec_step_or_host(
         let tag: u8 = m.op_tag[oidx];
         let cid: u64 = m.op_arg0[oidx];
         let is_call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
-        let is_service: bool = (cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX) || cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV;
+        let is_service: bool = (cid >= |pw_cod|::HOST_SVC_MIN && cid <= |pw_cod|::HOST_SVC_MAX) || cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV || cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET;
         transition {
             tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
             is_call && is_service -> yield_host(st, f, oidx, cid),

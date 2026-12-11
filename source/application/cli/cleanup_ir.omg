@@ -4,6 +4,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/standalone_core.omg as sa_cor;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
 // Post-check FlatIR normalization helpers owned by the CLI driver:
 // 1. Overwrite cleanup on `OP_DEREF_WRITE` (`$slot = rhs;`) for types with `dropped by`.
@@ -631,6 +632,7 @@ public machine fixup_cleanup_ir(
 }
 
 public machine rewrite_psi_mod_nat_ffi(
+    src: @[u8],
     pm: @mutable |pw_cod|::PsiModule,
     prog: @|pops|::ProgramArena,
     req_dids: @[u64; 32],
@@ -640,11 +642,12 @@ public machine rewrite_psi_mod_nat_ffi(
     terminates?
 {
     transition cnt > 0 {
-        true -> walk_o(pm, prog, req_dids, syms, cnt, 1),
+        true -> walk_o(src, pm, prog, req_dids, syms, cnt, 1),
         _ -> {
         }
     }
     machine walk_o(
+        src: @[u8],
         pm: @mutable |pw_cod|::PsiModule,
         prog: @|pops|::ProgramArena,
         req_dids: @[u64; 32],
@@ -655,12 +658,13 @@ public machine rewrite_psi_mod_nat_ffi(
         terminates?
     {
         transition o <= pm.op_count && o < |pw_cod|::PSI_MAX_OPS {
-            true -> step_o(pm, prog, req_dids, syms, cnt, o),
+            true -> step_o(src, pm, prog, req_dids, syms, cnt, o),
             _ -> {
             }
         }
     }
     machine step_o(
+        src: @[u8],
         pm: @mutable |pw_cod|::PsiModule,
         prog: @|pops|::ProgramArena,
         req_dids: @[u64; 32],
@@ -677,10 +681,19 @@ public machine rewrite_psi_mod_nat_ffi(
             true -> find_sym(req_dids, syms, cnt, pm.op_arg0[o], 0),
             _ -> 0
         };
+        let extent: u64 = match sym == |sa_cor|::NAT_SYM_MEMSET && pm.op_res_ty[o] == |fir|::TY_BORROW_MUT && pm.op_imm[o] == 3 {
+            true -> fill_extent(src, prog, pm.op_arg0[o]),
+            _ -> 0
+        };
         let service: u64 = match {
             sym == |sa_cor|::NAT_SYM_LLDIV ->
                 match is_division_result(prog, pm.op_res_ty[o]) {
                     true -> |pw_cod|::HOST_SVC_FOREIGN_LLDIV,
+                    _ -> 0
+                },
+            sym == |sa_cor|::NAT_SYM_MEMSET ->
+                match extent > 0 && extent <= |pw_cod|::PSI_MAX_MEM {
+                    true -> |pw_cod|::HOST_SVC_FOREIGN_MEMSET,
                     _ -> 0
                 },
             sym > 0 -> |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64),
@@ -689,11 +702,19 @@ public machine rewrite_psi_mod_nat_ffi(
         match service > 0 {
             true -> {
                 pm.op_arg0[o] = service;
+                match service == |pw_cod|::HOST_SVC_FOREIGN_MEMSET && extent <= |pw_cod|::PSI_MAX_MEM {
+                    true -> {
+                        pm.op_memset_extent[o] = extent as u32;
+                        pm.has_memset_admission = true;
+                    },
+                    _ -> {
+                    }
+                };
             },
             _ -> {
             }
         };
-        walk_o(pm, prog, req_dids, syms, cnt, o + 1)
+        walk_o(src, pm, prog, req_dids, syms, cnt, o + 1)
     }
     machine find_sym(
         req_dids: @[u64; 32],
@@ -712,6 +733,85 @@ public machine rewrite_psi_mod_nat_ffi(
                 },
             _ -> 0
         }
+    }
+}
+
+// A raw byte fill can initialize integer storage without manufacturing a
+// borrow, a domain member, or a value satisfying a record invariant.
+machine fill_extent(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    req: u64
+) -> u64
+    terminates?
+{
+    transition req > 0 && req < |arena|::MAX_DECLS {
+        true -> {
+            let decl: |ptab|::Decl = prog.decls[req];
+            let first: u64 = decl.first_param;
+            transition first > 0 && first < |arena|::MAX_PARAMS && decl.ret_lifetime_origin == 1 {
+                true -> {
+                    let param: |ptab|::Param = prog.params[first];
+                    let referent: u16 = |llfp|::resolve_borrow_pointee_in_file(src, prog, decl.file_id, param.type_start, param.type_len);
+                    let result: u16 = |llfp|::resolve_borrow_pointee_in_file(src, prog, decl.file_id, decl.ret_type_start, decl.ret_type_len);
+                    transition referent != 0 && referent == result {
+                        true -> fill_referent_extent(prog, referent),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+machine fill_referent_extent(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> u64
+    terminates?
+{
+    let did: u64 = |fir|::data_decl_id(ty);
+    transition {
+        is_byte_fill_integer(ty) -> |fir|::scalar_byte_size(ty),
+        did > 0 && did < |arena|::MAX_DECLS -> {
+            let decl: |ptab|::Decl = prog.decls[did];
+            match decl.kind == |arena|::DECL_DATA && (decl.flags & (|arena|::FLAG_IS_SUM | |arena|::FLAG_BOUNDARY_OP)) == 0 && decl.req_count == 0
+                    && decl.contract_count == 0 && |fir|::type_cleanup_decl(prog, ty) == 0 && decl.member_count > 0 && integer_fields(
+                    prog,
+                    decl.first_member,
+                    decl.member_count
+                ) {
+                true -> decl.byte_size,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine integer_fields(
+        prog: @|pops|::ProgramArena,
+        i: u64,
+        count: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            count == 0 -> true,
+            i > 0 && i < |arena|::MAX_MEMBERS && is_byte_fill_integer(prog.members[i].type_id) -> integer_fields(prog, i + 1, count - 1),
+            _ -> false
+        }
+    }
+}
+
+machine is_byte_fill_integer(
+    ty: u16
+) -> bool
+    terminates?
+{
+    let bits: u64 = |fir|::int_bit_width(ty);
+    transition {
+        bits >= 8 && bits <= 64 && (bits & 7) == 0 -> true,
+        _ -> false
     }
 }
 

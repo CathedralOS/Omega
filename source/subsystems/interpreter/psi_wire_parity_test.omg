@@ -967,3 +967,76 @@ machine claim_test_place(
         0
     )
 }
+
+machine g10_foreign_fill_retains_guest_borrow(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U64);
+    let backing: u64 = claim_test_place(ir, |fir|::TY_U64, 8);
+    let ref_place: u64 = claim_test_place(ir, |fir|::TY_BORROW_MUT, 8);
+    let initial: u64 = add_c(ir, |fir|::TY_U64, 43707);
+    let byte: u64 = add_c(ir, |fir|::TY_I32, 204);
+    let count: u64 = add_c(ir, |fir|::TY_U64, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: backing, arg0: initial, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let source: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_BORROW_MUT);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW_MUT, dst: source, arg0: backing, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let first: u64 = |fir|::push_call_arg(ir, source, 0);
+    _ = |fir|::push_call_arg(ir, byte, 0);
+    _ = |fir|::push_call_arg(ir, count, 0);
+    let returned: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_BORROW_MUT);
+    let call: u64 = |fir|::push_inst(
+        ir,
+        |fir|::Inst {
+            op: |fir|::OP_CALL,
+            type_id: |fir|::TY_BORROW_MUT,
+            dst: returned,
+            arg0: |pw_cod|::HOST_SVC_FOREIGN_MEMSET,
+            arg1: first,
+            imm: 3,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW_MUT, dst: ref_place, arg0: returned, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let observed: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U64);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_DEREF_READ, type_id: |fir|::TY_U64, dst: observed, arg0: ref_place, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: observed, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    m.entry_machine_id = 1;
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    transition appended && call > 0 && call < |pw_cod|::PSI_MAX_OPS {
+        true -> check_fill(m, st, call, returned),
+        _ -> require_true(false)
+    }
+
+    machine check_fill(
+        m: @mutable |pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        call: u64,
+        returned: u64
+    )
+        requires call < |pw_cod|::PSI_MAX_OPS
+        crashes? Trap
+        terminates?
+    {
+        mutable mem: |pmem|::PsiMemArena;
+        mutable env: |phost|::PsiHostEnv;
+        |pmem|::reset_psi_mem_arena(@mutable mem);
+        |phost|::reset_psi_host_env(@mutable env, 0);
+        let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(1000);
+        let denied: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+        m.has_memset_admission = true;
+        m.op_memset_extent[call] = 8;
+        let filled: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+        require_true(denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
+            && filled.exit_code == 43724 && |pw_cod|::get_val_ptr(st, 0, returned) == 1);
+    }
+}

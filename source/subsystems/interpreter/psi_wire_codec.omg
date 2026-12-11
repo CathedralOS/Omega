@@ -203,6 +203,9 @@ public data PsiModule {
     op_arg0: [u64; 4096];
     op_arg1: [u64; 4096];
     op_imm: [u64; 4096];
+    // Live Build admission. These bits are absent from saved Psi.
+    has_memset_admission: bool;
+    op_memset_extent: [u32; 4096];
     // Flat call args across all ops (1-based 1..=call_arg_count):
     call_arg_count: u64; // <= 2047
     call_args: [u64; 2048];
@@ -283,6 +286,12 @@ public machine reset_psi_module(
 )
     terminates?
 {
+    match m.has_memset_admission {
+        true -> clear_memset(m, 0),
+        _ -> {
+        }
+    };
+    m.has_memset_admission = false;
     m.entry_machine_id = 0;
     m.machine_count = 0;
     m.blk_count = 0;
@@ -297,6 +306,21 @@ public machine reset_psi_module(
     m.big_place_count = 0;
     m.err_code = PSI_ERR_NONE;
     m.ok = false;
+    machine clear_memset(
+        m: @mutable PsiModule,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= m.op_count && i < PSI_MAX_OPS {
+            true -> {
+                m.op_memset_extent[i] = 0;
+                clear_memset(m, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
     machine zero_dsizes(
         m: @mutable PsiModule,
         i: u64
@@ -3217,6 +3241,7 @@ public const HOST_SVC_FOREIGN_INET_LNAOF: u64 = 2026;
 public const HOST_SVC_MAX: u64 = 2026;
 // Keep new service IDs outside the source declaration ID range.
 public const HOST_SVC_FOREIGN_LLDIV: u64 = 4294967296u64;
+public const HOST_SVC_FOREIGN_MEMSET: u64 = 4294967297u64;
 
 public const PSI_STEP_CONTINUE: u8 = 0;
 public const PSI_STEP_HOST_CALL: u8 = 10;

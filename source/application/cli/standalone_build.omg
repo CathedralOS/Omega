@@ -743,7 +743,7 @@ machine parse_build_call_with_scan(
         transition k < 4093 && k + 2 <= ts.count {
             true -> step_ns(src, ts, tgt, k, depth, selected, locator_parts, elf),
             _ ->
-                match selected != |sa_cor|::NAT_SYM_LLDIV {
+                match selected != |sa_cor|::NAT_SYM_LLDIV && selected != |sa_cor|::NAT_SYM_MEMSET {
                     true -> selected,
                     _ -> |sa_cor|::NAT_SYM_NONE
                 }
@@ -790,7 +790,7 @@ machine parse_build_call_with_scan(
                             1,
                         windows && |sa_cor|::span_eq(src, token.start, token.len, "library") && |sa_cor|::span_eq(src, value.start, value.len, "\"api-ms-win-crt-utility-l1-1-0.dll\"") ->
                             1,
-                        |sa_cor|::span_eq(src, token.start, token.len, "symbol") && ((linux && |sa_cor|::span_eq(src, value.start, value.len, "\"lldiv\"")) || (macos && |sa_cor|::span_eq(src, value.start, value.len, "\"_lldiv\""))) ->
+                        |sa_cor|::span_eq(src, token.start, token.len, "symbol") && ((linux && (|sa_cor|::span_eq(src, value.start, value.len, "\"lldiv\"") || |sa_cor|::span_eq(src, value.start, value.len, "\"memset\""))) || (macos && |sa_cor|::span_eq(src, value.start, value.len, "\"_lldiv\""))) ->
                             2,
                         windows && |sa_cor|::span_eq(src, token.start, token.len, "export") && |sa_cor|::span_eq(src, value.start, value.len, "\"lldiv\"") -> 2,
                         linux && |sa_cor|::span_eq(src, token.start, token.len, "version") && ((tgt == |sa_cor|::TGT_LINUX_X86_64 && |sa_cor|::span_eq(src, value.start, value.len, "\"GLIBC_2.2.5\"")) || (tgt == |sa_cor|::TGT_LINUX_ARM64 && |sa_cor|::span_eq(src, value.start, value.len, "\"GLIBC_2.17\""))) ->
@@ -826,7 +826,7 @@ machine parse_build_call_with_scan(
                 is_close && depth > 0 -> depth - 1,
                 _ -> depth
             };
-            match tgt == |sa_cor|::TGT_LINUX_X86_64 && (locator_parts & 248) == 248 && locator_field && value.len > 2 {
+            match linux && (locator_parts & 248) == 248 && locator_field && value.len > 2 {
                 true -> record_elf_field(src, token, value, elf),
                 _ -> {
                 }
@@ -834,8 +834,10 @@ machine parse_build_call_with_scan(
             transition {
                 depth == 0 && (token.kind == |lex|::TOK_RPAREN || token.kind == |lex|::TOK_SEMI) -> {
                     elf.complete = (locator_parts & 248) == 248 && elf.object_len > 0 && elf.symbol_len > 0 && elf.version_len > 0;
-                    match selected != |sa_cor|::NAT_SYM_LLDIV || (locator_parts & 31) == expected {
-                        true -> selected,
+                    match {
+                        selected == |sa_cor|::NAT_SYM_MEMSET && !(linux && locator_parts == 255 && elf.complete && !elf.duplicate_field) ->
+                            |sa_cor|::NAT_SYM_NONE,
+                        selected != |sa_cor|::NAT_SYM_LLDIV || (locator_parts & 31) == expected -> selected,
                         _ -> |sa_cor|::NAT_SYM_NONE
                     }
                 },
@@ -877,6 +879,7 @@ machine parse_build_call_with_scan(
                     |sa_cor|::span_eq(src, ns, nl, "inet_makeaddr") -> |sa_cor|::NAT_SYM_INET_MAKEADDR,
                     |sa_cor|::span_eq(src, ns, nl, "inet_lnaof") -> |sa_cor|::NAT_SYM_INET_LNAOF,
                     |sa_cor|::span_eq(src, ns, nl, "lldiv") -> |sa_cor|::NAT_SYM_LLDIV,
+                    |sa_cor|::span_eq(src, ns, nl, "memset") -> |sa_cor|::NAT_SYM_MEMSET,
                     _ -> |sa_cor|::NAT_SYM_NONE
                 }
             }
