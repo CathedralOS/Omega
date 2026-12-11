@@ -49,13 +49,12 @@ pub(crate) struct DependencyRequestPaths<'closure> {
 }
 
 impl<'closure> DependencyRequestPaths<'closure> {
-    pub(super) fn new(
+    pub(super) fn new_with_stop_position(
         closure: &'closure ResolvedPackageSourceClosure,
-        stop_at: Option<&PackageKey>,
+        stop_position: Option<usize>,
     ) -> Option<Self> {
         let graph = closure.graph();
         let root_position = graph.package_position(graph.root())?;
-        let stop_position = stop_at.and_then(|key| graph.package_position(key));
         let mut predecessors = vec![None; graph.packages().len()];
         if stop_position == Some(root_position) {
             return Some(Self {
@@ -90,10 +89,12 @@ impl<'closure> DependencyRequestPaths<'closure> {
         })
     }
 
-    pub(crate) fn path(&self, target: &PackageKey) -> Option<DependencyRequestPath> {
-        self.closure.custody(target)?;
+    pub(super) fn path_at(&self, target_position: usize) -> Option<DependencyRequestPath> {
         let graph = self.closure.graph();
-        let mut current = graph.package_position(target)?;
+        if target_position >= graph.packages().len() {
+            return None;
+        }
+        let mut current = target_position;
         let mut steps = Vec::new();
         while current != self.root_position {
             let (requester_position, edge_position) = self.predecessors[current]?;

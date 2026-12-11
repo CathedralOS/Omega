@@ -115,34 +115,38 @@ impl<'a> ResolvedPackageSourceRequestSet<'a> {
 
     pub fn dependencies(&self) -> impl Iterator<Item = ResolvedDependencySourceRequest<'a>> + 'a {
         let closure = self.closure;
-        closure.graph.packages().iter().flat_map(move |requester| {
-            let requester_key = requester.source().key();
-            let custody = closure
-                .custody(requester_key)
-                .expect("every validated graph package has source custody");
-            debug_assert_eq!(
-                requester.dependencies().len(),
-                custody.dependency_projections().authored_request_count()
-            );
-            requester.dependencies().iter().map(move |dependency| {
-                let request = &custody.dependency_requests(dependency.purpose())
-                    [dependency.dependency_index()]
-                .source;
-                let selected = closure
-                    .graph
-                    .package(dependency.target())
-                    .expect("validated dependency edge has a target package")
-                    .source();
-                ResolvedDependencySourceRequest {
-                    requester: requester_key,
-                    purpose: dependency.purpose(),
-                    dependency_index: dependency.dependency_index(),
-                    request,
-                    alias: dependency.alias(),
-                    selected,
-                }
+        debug_assert_eq!(closure.graph.packages().len(), closure.custodies.len());
+        closure
+            .graph
+            .packages()
+            .iter()
+            .zip(&closure.custodies)
+            .flat_map(move |(requester, custody)| {
+                let requester_key = requester.source().key();
+                debug_assert_eq!(requester_key, custody.key());
+                debug_assert_eq!(
+                    requester.dependencies().len(),
+                    custody.dependency_projections().authored_request_count()
+                );
+                requester.dependencies().iter().map(move |dependency| {
+                    let request = &custody.dependency_requests(dependency.purpose())
+                        [dependency.dependency_index()]
+                    .source;
+                    let selected = closure
+                        .graph
+                        .package(dependency.target())
+                        .expect("validated dependency edge has a target package")
+                        .source();
+                    ResolvedDependencySourceRequest {
+                        requester: requester_key,
+                        purpose: dependency.purpose(),
+                        dependency_index: dependency.dependency_index(),
+                        request,
+                        alias: dependency.alias(),
+                        selected,
+                    }
+                })
             })
-        })
     }
 }
 
@@ -185,13 +189,14 @@ impl ResolvedPackageSourceClosure {
     }
 
     pub(crate) fn dependency_path(&self, target: &PackageKey) -> Option<DependencyRequestPath> {
-        self.custody(target)?;
+        let target_position = self.graph.package_position(target)?;
         if target == self.graph.root() {
             return Some(DependencyRequestPath {
                 root: target.clone(),
                 steps: Vec::new(),
             });
         }
-        DependencyRequestPaths::new(self, Some(target))?.path(target)
+        DependencyRequestPaths::new_with_stop_position(self, Some(target_position))?
+            .path_at(target_position)
     }
 }

@@ -40,7 +40,6 @@ enum CustodyOrigin {
     Root,
     Dependency {
         requester_index: usize,
-        requester: PackageKey,
         purpose: DependencyPurpose,
         dependency_index: usize,
         alias: AliasName,
@@ -58,7 +57,8 @@ struct AcceptedPackage {
     custody: PackageSourceCustody,
     depth: usize,
     dependencies: Vec<ResolvedDependency>,
-    observed: Vec<ObservedCustody>,
+    primary_origins: Vec<CustodyOrigin>,
+    conflicting_custodies: Vec<ObservedCustody>,
 }
 
 type AcquiredKey = (
@@ -78,7 +78,8 @@ struct SourceClosureTraversal {
     root_role: BuildDeclarationKind,
     limits: PackageSourceClosureLimits,
     packages: Vec<AcceptedPackage>,
-    package_index: Vec<(PackageKey, usize)>,
+    // Sorted indices into `packages` ordered by `packages[package_index].key`.
+    package_index: Vec<usize>,
     acquired: Vec<(AcquiredKey, PackageSourceCustody)>,
     dependency_request_count: usize,
     pending: VecDeque<usize>,
@@ -126,15 +127,13 @@ pub(crate) fn begin_source_closure<E>(
     )];
     let packages = vec![AcceptedPackage {
         key: root_key.clone(),
-        custody: root.clone(),
+        custody: root,
         depth: 0,
         dependencies: Vec::new(),
-        observed: vec![ObservedCustody {
-            custody: root,
-            origins: vec![CustodyOrigin::Root],
-        }],
+        primary_origins: vec![CustodyOrigin::Root],
+        conflicting_custodies: Vec::new(),
     }];
-    let package_index = vec![(root_key.clone(), 0)];
+    let package_index = vec![0];
     SourceClosureTraversal {
         root_request,
         root_index: 0,
@@ -150,11 +149,15 @@ pub(crate) fn begin_source_closure<E>(
     .advance()
 }
 
-fn lookup_package_index(package_index: &[(PackageKey, usize)], key: &PackageKey) -> Option<usize> {
+fn lookup_package_index(
+    packages: &[AcceptedPackage],
+    package_index: &[usize],
+    key: &PackageKey,
+) -> Option<usize> {
     package_index
-        .binary_search_by(|(candidate, _)| candidate.cmp(key))
+        .binary_search_by(|&package_position| packages[package_position].key.cmp(key))
         .ok()
-        .map(|position| package_index[position].1)
+        .map(|position| package_index[position])
 }
 
 impl PendingSourceResolution {
@@ -286,8 +289,8 @@ impl SourceClosureTraversal {
         let package_count = self.package_index.len();
         let mut nodes = Vec::with_capacity(package_count);
         let mut custodies = Vec::with_capacity(package_count);
-        for (_, package_idx) in self.package_index {
-            let package = package_slots[package_idx]
+        for package_position in self.package_index {
+            let package = package_slots[package_position]
                 .take()
                 .expect("package_index references each accepted package once");
             let resolution = package.custody.resolution().clone();
@@ -343,27 +346,33 @@ impl RequesterResolution {
     }
 
     fn join<E>(mut self) -> Result<SourceClosureTraversal, PackageSourceClosureResolutionError<E>> {
-        let requester_key = self.requester.key().clone();
-        let mut selected_package_names = Vec::with_capacity(self.selected.len());
+        let mut selected_package_names = Vec::new();
         for purpose in DependencyPurpose::ALL {
+            let authored_count = self.requester.dependency_requests(purpose).len();
+            if authored_count <= 1 {
+                debug_assert_eq!(
+                    self.selected
+                        .iter()
+                        .filter(|dependency| dependency.purpose == purpose)
+                        .count(),
+                    authored_count
+                );
+                continue;
+            }
             selected_package_names.clear();
+            selected_package_names.reserve(authored_count);
             selected_package_names.extend(
                 self.selected
                     .iter()
                     .filter(|dependency| dependency.purpose == purpose)
                     .map(|dependency| dependency.custody.key().name().clone()),
             );
-            if selected_package_names.is_empty()
-                && self.requester.dependency_requests(purpose).is_empty()
-            {
-                continue;
-            }
             self.requester
                 .dependency_projections()
                 .validate_aliases(purpose, &selected_package_names)
                 .map_err(
                     |error| PackageSourceClosureResolutionError::InvalidAliases {
-                        requester: requester_key.clone(),
+                        requester: self.requester.key().clone(),
                         purpose,
                         error,
                     },
@@ -380,7 +389,6 @@ impl RequesterResolution {
             ));
             let origin = CustodyOrigin::Dependency {
                 requester_index: self.requester_index,
-                requester: requester_key.clone(),
                 purpose: selected.purpose,
                 dependency_index: selected.dependency_index,
                 alias: selected.alias,
@@ -388,17 +396,22 @@ impl RequesterResolution {
             match self
                 .traversal
                 .package_index
-                .binary_search_by(|(candidate, _)| candidate.cmp(&target))
-            {
+                .binary_search_by(|&package_position| {
+                    self.traversal.packages[package_position].key.cmp(&target)
+                }) {
                 Ok(position) => {
-                    let target_index = self.traversal.package_index[position].1;
-                    let candidates = &mut self.traversal.packages[target_index].observed;
-                    if let Some(candidate) = candidates.iter_mut().find(|candidate| {
-                        candidate.custody.semantically_equivalent(&selected.custody)
-                    }) {
+                    let target_index = self.traversal.package_index[position];
+                    let package = &mut self.traversal.packages[target_index];
+                    if package.custody.semantically_equivalent(&selected.custody) {
+                        package.primary_origins.push(origin);
+                    } else if let Some(candidate) =
+                        package.conflicting_custodies.iter_mut().find(|candidate| {
+                            candidate.custody.semantically_equivalent(&selected.custody)
+                        })
+                    {
                         candidate.origins.push(origin);
                     } else {
-                        candidates.push(ObservedCustody {
+                        package.conflicting_custodies.push(ObservedCustody {
                             custody: selected.custody,
                             origins: vec![origin],
                         });
@@ -413,18 +426,14 @@ impl RequesterResolution {
                     }
                     let target_index = self.traversal.packages.len();
                     self.traversal.packages.push(AcceptedPackage {
-                        key: target.clone(),
-                        custody: selected.custody.clone(),
+                        key: target,
+                        custody: selected.custody,
                         depth: selected.depth,
                         dependencies: Vec::new(),
-                        observed: vec![ObservedCustody {
-                            custody: selected.custody,
-                            origins: vec![origin],
-                        }],
+                        primary_origins: vec![origin],
+                        conflicting_custodies: Vec::new(),
                     });
-                    self.traversal
-                        .package_index
-                        .insert(position, (target, target_index));
+                    self.traversal.package_index.insert(position, target_index);
                     self.traversal.pending.push_back(target_index);
                 }
             }
@@ -438,23 +447,27 @@ fn collect_conflicts(
     root_index: usize,
     root: &PackageKey,
     packages: &[AcceptedPackage],
-    package_index: &[(PackageKey, usize)],
+    package_index: &[usize],
 ) -> Vec<PackageSourceClosureConflict> {
     package_index
         .iter()
-        .filter_map(|(key, pkg_idx)| {
-            let candidates = &packages[*pkg_idx].observed;
-            if candidates.len() <= 1 {
+        .filter_map(|&package_position| {
+            let package = &packages[package_position];
+            if package.conflicting_custodies.is_empty() {
                 return None;
             }
-            Some(PackageSourceClosureConflict {
-                key: key.clone(),
-                candidates: candidates
-                    .iter()
-                    .map(|candidate| PackageSourceClosureConflictCandidate {
-                        custody: candidate.custody.clone(),
-                        requesting_paths: candidate
-                            .origins
+            let key = &package.key;
+            let candidates =
+                std::iter::once((&package.custody, package.primary_origins.as_slice()))
+                    .chain(
+                        package
+                            .conflicting_custodies
+                            .iter()
+                            .map(|candidate| (&candidate.custody, candidate.origins.as_slice())),
+                    )
+                    .map(|(custody, origins)| PackageSourceClosureConflictCandidate {
+                        custody: custody.clone(),
+                        requesting_paths: origins
                             .iter()
                             .flat_map(|origin| {
                                 paths_for_origin(
@@ -468,7 +481,10 @@ fn collect_conflicts(
                             })
                             .collect(),
                     })
-                    .collect(),
+                    .collect();
+            Some(PackageSourceClosureConflict {
+                key: key.clone(),
+                candidates,
             })
         })
         .collect()
@@ -480,7 +496,7 @@ fn paths_for_origin(
     origin: &CustodyOrigin,
     target: &PackageKey,
     packages: &[AcceptedPackage],
-    package_index: &[(PackageKey, usize)],
+    package_index: &[usize],
 ) -> Vec<DependencyRequestPath> {
     match origin {
         CustodyOrigin::Root => vec![DependencyRequestPath {
@@ -489,11 +505,11 @@ fn paths_for_origin(
         }],
         CustodyOrigin::Dependency {
             requester_index,
-            requester,
             purpose,
             dependency_index,
             alias,
         } => {
+            let requester = &packages[*requester_index].key;
             let mut requester_paths =
                 paths_to_package(root_index, root, *requester_index, packages, package_index);
             for path in &mut requester_paths {
@@ -515,7 +531,7 @@ fn paths_to_package(
     root: &PackageKey,
     target_index: usize,
     packages: &[AcceptedPackage],
-    package_index: &[(PackageKey, usize)],
+    package_index: &[usize],
 ) -> Vec<DependencyRequestPath> {
     let mut paths = Vec::new();
     let mut steps = Vec::new();
@@ -539,7 +555,7 @@ fn collect_paths(
     current_index: usize,
     target_index: usize,
     packages: &[AcceptedPackage],
-    package_index: &[(PackageKey, usize)],
+    package_index: &[usize],
     active: &mut [bool],
     steps: &mut Vec<DependencyRequestPathStep>,
     paths: &mut Vec<DependencyRequestPath>,
@@ -565,7 +581,8 @@ fn collect_paths(
         current.dependencies.len()
     );
     for dependency in &current.dependencies {
-        let Some(next_index) = lookup_package_index(package_index, dependency.target()) else {
+        let Some(next_index) = lookup_package_index(packages, package_index, dependency.target())
+        else {
             continue;
         };
         if active[next_index] {

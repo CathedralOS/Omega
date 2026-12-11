@@ -204,8 +204,47 @@ fn resumed_sources_keep_role_alias_conflict_and_cycle_checks() {
             .complete::<String>(source("shared", &[], &[]))
             .unwrap(),
     );
-    assert!(matches!(
-        second.complete::<String>(source("shared", &["different"], &[])),
-        Err(PackageSourceClosureResolutionError::ConflictingCustody { .. })
-    ));
+    let Err(PackageSourceClosureResolutionError::ConflictingCustody { conflicts }) =
+        second.complete::<String>(source("shared", &["different"], &[]))
+    else {
+        panic!("expected conflicting custody");
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].candidates.len(), 2);
+    assert_eq!(conflicts[0].candidates[0].requesting_paths.len(), 1);
+    assert_eq!(
+        conflicts[0].candidates[0].requesting_paths[0].steps()[0]
+            .target()
+            .name()
+            .as_str(),
+        "shared"
+    );
+    assert_eq!(conflicts[0].candidates[1].requesting_paths.len(), 1);
+}
+
+#[test]
+fn dependency_path_resolves_root_leaf_and_absent_packages() {
+    let root = source("root", &["shared"], &["shared"]);
+    let shared = source("shared", &["leaf"], &[]);
+    let leaf = source("leaf", &[], &[]);
+    let absent = source("absent", &[], &[]);
+    let first = request(begin(root.clone(), Default::default()).unwrap());
+    let second = request(first.complete::<String>(shared.clone()).unwrap());
+    let third = request(second.complete::<String>(shared.clone()).unwrap());
+    let SourceClosureStep::Complete(closure) = third.complete::<String>(leaf.clone()).unwrap()
+    else {
+        panic!("closure did not join");
+    };
+
+    let root_path = closure.dependency_path(root.key()).unwrap();
+    assert_eq!(root_path.root(), root.key());
+    assert!(root_path.steps().is_empty());
+
+    let leaf_path = closure.dependency_path(leaf.key()).unwrap();
+    assert_eq!(leaf_path.root(), root.key());
+    assert_eq!(leaf_path.steps().len(), 2);
+    assert_eq!(leaf_path.steps()[0].target(), shared.key());
+    assert_eq!(leaf_path.steps()[1].target(), leaf.key());
+
+    assert!(closure.dependency_path(absent.key()).is_none());
 }
