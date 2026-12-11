@@ -7,6 +7,7 @@ from pathlib import Path
 
 from build_dependencies import deployments as dependency_deployments
 from build_designators import deployments as designator_deployments
+from terminal_provider_selection import deployments as terminal_deployments
 from service_reach import (ROOT, add_invocation_budget, epsilon_request, execute,
                            pack, rooted_application_cases, stamp)
 
@@ -43,7 +44,7 @@ DEPLOYMENTS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
-    deployments = chain(dependency_deployments(), designator_deployments())
+    deployments = chain(dependency_deployments(), designator_deployments(), terminal_deployments())
     standalone = {name: (wire, roots, status) for name, wire, roots, status in deployments}
     parser.add_argument('--deployment', choices=[*DEPLOYMENTS, *standalone], default='selected')
     route = parser.add_mutually_exclusive_group()

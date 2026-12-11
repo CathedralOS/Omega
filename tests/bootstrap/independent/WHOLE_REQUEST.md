@@ -99,8 +99,20 @@ The unchanged 357-unit packet ran for 2,537 seconds. Generation one passed
 the earlier type-row refusal and returned guest status 2 with nine output
 bytes. Arena byte 3,596,049 (wire byte 3,603,365) is the start of the selected
 `source/application/construction/build.omg`. The Build replay uses this
-location when it lacks a more specific diagnostic. The failing operation
-still needs a separate trace.
+location when it lacks a more specific diagnostic.
+
+A source-mapped replay of that same ELF and packet reproduced the original
+nine bytes (SHA-256
+`58ba5bc33ebf857c7e573ac56efa20c8fe7dfd86876750afd2a722bc6b27a506`).
+The root Build selected its entry and registered its bundled system supplier.
+The supplier's 246 demanded Product sources yielded 1,768 machines, 913
+imports and 3,767 roots. Its 125,567-byte Build added 107 imports and 15
+machines. The import and service-declaration checks passed. Before executing
+that Build, `check_terminal_suppliers` returned Incomplete at arena byte
+2,290,662, the inline `exit_process` at
+`targets/wasm32_wasi/process_exit_impl.omg:13:13`. That provider forwards to
+the WASI import. The system Build selects it for `wasm32_wasi` and selects
+`NativeProcessExit` for `alpha_bootstrap`.
 
 The construction and generation reports include `reported_source_locations`
 for a guest source offset. Each candidate identifies the captured Product or
