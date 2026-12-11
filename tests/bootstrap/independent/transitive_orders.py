@@ -8123,6 +8123,136 @@ machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@p
     )
 
 
+def mut_slice_write_after_call_and_zero_length_array_cases():
+    pos_mut_slice_after_call = rb"""
+const VER: u32 = 42u32;
+machine to_le(v: u32) -> [u8; 4] { [(v & 255u32) as u8, 0u8, 0u8, 0u8] }
+machine get_cnt(x: u64) -> u64 ensures result <= 9u64 terminates? { match x <= 9u64 { true -> x, _ -> 9u64 } }
+machine copy_head(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine encode(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_head(out);
+            let vb: [u8; 4] = to_le(VER);
+            out[8u64] = vb[0u64];
+            total
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    mutable b: [u8; 32];
+    let n: u64 = encode(3u64, @mutable b[..]);
+    match n == 19u64 && b[0u64] == 1u8 && b[8u64] == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_zero_arrays = rb"""
+const EMPTY_ARR: [u8; 0] = [];
+const EMPTY_STR: [u8; 0] = "";
+machine slice_len(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let loc: [u8; 0] = [];
+    let a: u64 = slice_len(@loc[..]);
+    let b: u64 = slice_len(@EMPTY_ARR[..]);
+    let c: u64 = slice_len(@EMPTY_STR[..]);
+    let d: u64 = slice_len(@loc as @[u8]);
+    match a == 0u64 && b == 0u64 && c == 0u64 && d == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_loc_lit_idx = rb"""
+machine main() -> u8 terminates? {
+    let e: [u8; 0] = [];
+    e[0u64]
+}
+"""
+    neg_loc_dyn_idx = rb"""
+machine bad(i: u64) -> u8 terminates? {
+    let e: [u8; 0] = [];
+    match i == 0u64 { true -> e[i], _ -> 0u8 }
+}
+machine main() -> u8 terminates? { bad(0u64) }
+"""
+    neg_const_lit_idx = rb"""
+const E: [u8; 0] = [];
+machine main() -> u8 terminates? { E[0u64] }
+"""
+    neg_const_dyn_idx = rb"""
+const E: [u8; 0] = [];
+machine bad(i: u64) -> u8 terminates? {
+    match i == 0u64 { true -> E[i], _ -> 0u8 }
+}
+machine main() -> u8 terminates? { bad(0u64) }
+"""
+    neg_loc_oob_slice = rb"""
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let e: [u8; 0] = [];
+    (take(@e[0u64..1u64]) & 255u64) as u8
+}
+"""
+    neg_const_oob_slice = rb"""
+const E: [u8; 0] = [];
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? { (take(@E[0u64..1u64]) & 255u64) as u8 }
+"""
+    neg_loc_dyn_slice = rb"""
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine bad(n: u64) -> u64 terminates? {
+    let e: [u8; 0] = [];
+    take(@e[0u64..n])
+}
+machine main() -> u8 terminates? { (bad(1u64) & 255u64) as u8 }
+"""
+    neg_zero_nonempty = rb"""
+machine main() -> u8 terminates? { let e: [u8; 0] = [1u8]; 42u8 }
+"""
+    neg_nonempty_zero = rb"""
+machine main() -> u8 terminates? { let e: [u8; 1] = []; 42u8 }
+"""
+    neg_mut_write_exact = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(out: @mutable [u8]) -> u64 terminates? {
+    match out.length >= 16u64 {
+        true -> { copy_m(out); out[16u64] = 1u8; 16u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 16]; (bad(@mutable b[..]) & 255u64) as u8 }
+"""
+    return (
+        [
+            ("mutable-slice-write-after-call-under-sum-floor",
+             encode([("app", 0)], [], [(0, pos_mut_slice_after_call)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("zero-length-fixed-and-const-arrays-with-slices",
+             encode([("app", 0)], [], [(0, pos_zero_arrays)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("local-zero-array-literal-index-refused",
+             encode([("app", 0)], [], [(0, neg_loc_lit_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("local-zero-array-dynamic-guarded-index-refused",
+             encode([("app", 0)], [], [(0, neg_loc_dyn_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("const-zero-array-literal-index-refused",
+             encode([("app", 0)], [], [(0, neg_const_lit_idx)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-zero-array-dynamic-guarded-index-refused",
+             encode([("app", 0)], [], [(0, neg_const_dyn_idx)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("local-zero-array-oob-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_loc_oob_slice)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-zero-array-oob-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_oob_slice)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("local-zero-array-unproved-dynamic-slice-refused",
+             encode([("app", 0)], [], [(0, neg_loc_dyn_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("zero-array-nonempty-literal-refused",
+             encode([("app", 0)], [], [(0, neg_zero_nonempty)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("nonempty-array-empty-literal-refused",
+             encode([("app", 0)], [], [(0, neg_nonempty_zero)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("mutable-slice-write-at-exact-length-after-call-refused",
+             encode([("app", 0)], [], [(0, neg_mut_write_exact)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -8297,4 +8427,7 @@ if __name__ == "__main__":
     sl_pr57_pos, sl_pr57_neg = slice_len_floor_and_endpoint_origin_cases()
     programs.extend(sl_pr57_pos)
     refusals.extend(sl_pr57_neg)
+    za_pr58_pos, za_pr58_neg = mut_slice_write_after_call_and_zero_length_array_cases()
+    programs.extend(za_pr58_pos)
+    refusals.extend(za_pr58_neg)
     run_cases(__doc__, programs, refusals)

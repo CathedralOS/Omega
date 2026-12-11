@@ -6754,14 +6754,14 @@ machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i3
     machine named_const(const_idx: i32) {
         transition (const_idx >= 0) && (self.const_states[const_idx] == 2) &&
             ((self.const_types[const_idx] == 8) || (self.const_types[const_idx] == 32) || (self.const_types[const_idx] == 64)) &&
-            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] > 0) {
+            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) {
             true -> return self.const_lows[const_idx]
             _ -> return -1
         }
     }
     machine literal(row: OmegaTypeReferenceSyntax) {
         self.scan_scalar_literal(source, row.payload1, row.payload2, 32);
-        transition (self.literal_status == 1) && (self.literal_value > 0) {
+        transition (self.literal_status == 1) && (self.literal_value >= 0) {
             true -> return self.literal_value
             _ -> return -1
         }
@@ -6842,7 +6842,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
     }
     machine array_reference(row: OmegaTypeReferenceSyntax) {
         let element: i32 = self.array_element_kind(source, row.payload0);
-        transition (element > 0) && (element != 2) && (element < 104096) && (self.array_count(source, row.payload0) > 0) {
+        transition (element > 0) && (element != 2) && (element < 104096) && (self.array_count(source, row.payload0) >= 0) {
             true -> return omega_array_reference(row.payload0, row.payload1)
             _ -> return 0
         }
@@ -6916,7 +6916,7 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
         }
     }
     machine child(element: i32, count: i32, depth: i32) {
-        transition (count > 0) && (element != 8) {
+        transition (count >= 0) && (element != 8) {
             true -> visit(element, depth)
             _ -> return self.type_size(source, kind)
         }
@@ -6963,15 +6963,21 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
         }
     }
     machine element(element_kind: i32, count: i32) {
-        transition (count > 0) && (element_kind > 0) && (element_kind < 400000) && (element_kind != 2) {
+        transition (count >= 0) && (element_kind > 0) && (element_kind < 400000) && (element_kind != 2) {
             true -> extent(count, self.array_element_stride(source, element_kind))
             _ -> return 0
         }
     }
     machine extent(count: i32, stride: i32) {
         transition stride > 0 {
-            true -> bounded(count, stride)
+            true -> empty_or_bounded(count, stride)
             _ -> return 0
+        }
+    }
+    machine empty_or_bounded(count: i32, stride: i32) {
+        transition count == 0 {
+            true -> return 8
+            _ -> bounded(count, stride)
         }
     }
     machine bounded(count: i32, stride: i32) {
@@ -8955,10 +8961,16 @@ machine OmegaScalarCompiler::check_integer_index(
 machine OmegaScalarCompiler::check_index_bound(
     @mutable self, source: @[u8], expression: i32, selector: i32
 ) -> i32 {
-    transition self.value_kinds[selector] {
-        OmegaCheckedValueKind::Literal -> literal(self.value_payloads[selector])
-        OmegaCheckedValueKind::RepresentationCast -> return self.check_index_bound(source, expression, self.value_payloads[selector])
-        _ -> contextual()
+    transition self.index_plans[expression].extent > 0 {
+        true -> dispatch()
+        _ -> rejected()
+    }
+    machine dispatch() {
+        transition self.value_kinds[selector] {
+            OmegaCheckedValueKind::Literal -> literal(self.value_payloads[selector])
+            OmegaCheckedValueKind::RepresentationCast -> return self.check_index_bound(source, expression, self.value_payloads[selector])
+            _ -> contextual()
+        }
     }
     machine literal(value: i32) {
         transition (value >= 0) && (value < self.index_plans[expression].extent) {
