@@ -1041,6 +1041,14 @@ fn compile_target(
             if options.capture_process_evidence
                 && let Some(artifact) = product.retained_dynamic_elf_artifact()
             {
+                for site in artifact.image().linux_x64_process_exit_sites() {
+                    writeln!(
+                        process_evidence,
+                        "linux-x64-exit-site {:#x}..{:#x}",
+                        site.start, site.end
+                    )
+                    .unwrap();
+                }
                 for address in artifact.image().linux_x64_process_exit_returns() {
                     writeln!(process_evidence, "linux-x64-exit-return {address:#x}").unwrap();
                 }
