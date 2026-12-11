@@ -2,6 +2,7 @@
 // frontier lower bounds, return completion & opened-owner installation, and
 // range-scoped structural-return frontier checks.
 
+use cleanup_delta.omg as cd;
 use return_completion.omg as rc;
 use structural_return.omg as sr;
 use terminator_dispatch.omg as td;
@@ -234,4 +235,65 @@ machine test_borrowed_descriptor_and_carried_multiplicity()
     assert_true(|sr|::resolve_carried_return_multiplicity(borrowed_carried) == |sr|::CARRIED_RETURN_UNRESTRICTED);
     assert_true(|sr|::resolve_carried_return_multiplicity(owned_affine_transfer) == |sr|::CARRIED_RETURN_AFFINE);
     assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_transfer) == |sr|::CARRIED_RETURN_MALFORMED);
+}
+
+machine test_cleanup_delta_homes_frontier_and_commit()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    // Disjoint sorted homes pass; overlapping place fails.
+    let linear_ok: [u64; 2] = [2u64, 8u64];
+    let struct_ok: [u64; 3] = [1u64, 5u64, 9u64];
+    let struct_overlap: [u64; 3] = [1u64, 8u64, 9u64];
+    assert_true(|cd|::verify_homes_disjoint(@linear_ok[..], @struct_ok[..]));
+    assert_true(!|cd|::verify_homes_disjoint(@linear_ok[..], @struct_overlap[..]));
+
+    // Retire classification distinguishes structural/linear home vs packed scalar array.
+    assert_true(|cd|::classify_retire_home(true, false, false, false, false) == |cd|::RETIRE_STRUCTURAL);
+    assert_true(|cd|::classify_retire_home(false, false, false, true, false) == |cd|::RETIRE_PACKED_ARRAY);
+    assert_true(|cd|::classify_retire_home(true, false, false, true, false) == |cd|::RETIRE_MALFORMED);
+    assert_true(|cd|::classify_retire_home(true, false, true, true, true) == |cd|::RETIRE_MALFORMED);
+
+    // Overlay frontier: base = {10, 30, 50}; discard 30, re-discard 30 (no-op), add 20, add 60, discard 20 (cancels), add 40.
+    let base_entries: [u64; 3] = [10u64, 30u64, 50u64];
+    mutable delta: [|cd|::FrontierDeltaEntry; 8];
+    mutable delta_count: u64 = 0u64;
+
+    let d1: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    assert_true(d1.changed && d1.new_delta_count == 1u64 && !d1.capacity_exceeded);
+    delta_count = d1.new_delta_count;
+    assert_true(!|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
+
+    // Discarding an already-tombstoned entry is a no-op.
+    let d1_repeat: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    assert_true(!d1_repeat.changed && d1_repeat.new_delta_count == 1u64);
+
+    let a1: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
+    assert_true(a1.changed && a1.new_delta_count == 2u64);
+    delta_count = a1.new_delta_count;
+
+    // Adding an already-present base entry is a no-op.
+    let a_dup_base: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 10u64);
+    assert_true(!a_dup_base.changed && a_dup_base.new_delta_count == 2u64);
+
+    // Discarding an overlay-added entry cancels it back out of the delta table.
+    let d_added: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
+    assert_true(d_added.changed && d_added.new_delta_count == 1u64);
+    delta_count = d_added.new_delta_count;
+
+    let a2: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 40u64);
+    delta_count = a2.new_delta_count;
+    let a3: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 60u64);
+    delta_count = a3.new_delta_count;
+
+    // Canonical merge yields {10, 40, 50, 60}.
+    mutable merged: [u64; 8];
+    let merged_count: u64 = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable merged[..]);
+    assert_true(merged_count == 4u64 && merged[0u64] == 10u64 && merged[1u64] == 40u64 && merged[2u64] == 50u64 && merged[3u64] == 60u64);
+
+    // Re-adding tombstoned base entry 30 removes the tombstone cleanly.
+    let readd: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    assert_true(readd.changed && readd.new_delta_count == 2u64);
+    delta_count = readd.new_delta_count;
+    assert_true(|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
 }

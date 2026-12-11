@@ -41,8 +41,10 @@ impl TerminalExecution<'_> {
         mut remaining: std::vec::IntoIter<TerminalAffineCleanupAction>,
         continuation: CleanupContinuation,
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
-        while let Some(action) = remaining.next() {
+        if remaining.len() > 0 {
             self.collect_retired_descriptor_storage(Some(&continuation));
+        }
+        while let Some(action) = remaining.next() {
             if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = &action {
                 self.begin_owned_cleanup_call(cleanup, remaining, continuation)?;
                 return Ok(TerminatorFlow::Continue);
@@ -77,8 +79,9 @@ impl TerminalExecution<'_> {
                             &retired,
                         ))
                         .cloned();
-                    self.record_retired_structural_home(*place, retired.clone(), origin);
-                    self.queue_retired_descriptor_home((&retired).into());
+                    let descriptor_home = (&retired).into();
+                    self.record_retired_structural_home(*place, retired, origin);
+                    self.queue_retired_descriptor_home(descriptor_home);
                 }
                 self.retire_home_companions(*place);
             }

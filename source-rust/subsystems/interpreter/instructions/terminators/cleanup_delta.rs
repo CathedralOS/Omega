@@ -18,14 +18,19 @@ impl<'a, 'program> CleanupHomes<'a, 'program> {
     pub(super) fn new(
         execution: &'a TerminalExecution<'program>,
     ) -> Result<Self, TerminalInterpretError> {
-        let (smaller, larger) = if execution.linear_homes.len() < execution.structural_values.len()
-        {
-            (&execution.linear_homes, &execution.structural_values)
-        } else {
-            (&execution.structural_values, &execution.linear_homes)
-        };
-        if smaller.keys().any(|place| larger.contains_key(place)) {
-            return Err(malformed());
+        if !execution.linear_homes.is_empty() && !execution.structural_values.is_empty() {
+            let mut linear_keys = execution.linear_homes.keys();
+            let mut structural_keys = execution.structural_values.keys();
+            let mut next_linear = linear_keys.next();
+            let mut next_structural = structural_keys.next();
+            while let (Some(linear_place), Some(structural_place)) = (next_linear, next_structural)
+            {
+                match linear_place.cmp(structural_place) {
+                    std::cmp::Ordering::Less => next_linear = linear_keys.next(),
+                    std::cmp::Ordering::Greater => next_structural = structural_keys.next(),
+                    std::cmp::Ordering::Equal => return Err(malformed()),
+                }
+            }
         }
         Ok(Self {
             execution,
@@ -114,10 +119,16 @@ impl<F: AffineFrontier> AffineFrontier for CleanupFrontier<'_, F> {
     }
 
     fn discard(&mut self, entry: &StructuralAffineDiscard) -> Result<(), TerminalInterpretError> {
-        if self.changes.get(entry) == Some(&true) {
-            self.changes.remove(entry);
-        } else if self.base.contains_entry(entry) {
-            self.changes.insert(entry.clone(), false)?;
+        match self.changes.get(entry).copied() {
+            Some(true) => {
+                self.changes.remove(entry);
+            }
+            Some(false) => {}
+            None => {
+                if self.base.contains_entry(entry) {
+                    self.changes.insert(entry.clone(), false)?;
+                }
+            }
         }
         Ok(())
     }
