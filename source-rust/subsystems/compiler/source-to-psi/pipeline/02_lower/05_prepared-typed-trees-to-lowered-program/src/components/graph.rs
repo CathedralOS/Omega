@@ -428,6 +428,7 @@ mod tests {
         for callees in adjacencies {
             calls.sites.extend(callees.iter().map(|&callee| CallSite {
                 callee: machines[callee],
+                source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 terminal: true,
                 required_contract: None,
                 arguments: &[],
