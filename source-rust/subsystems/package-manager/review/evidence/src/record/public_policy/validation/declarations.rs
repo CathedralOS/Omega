@@ -25,6 +25,31 @@ use crate::record::validation::ordered;
 use crate::record::validation::signatures;
 use crate::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
 
+fn check_unique_keys<T, K: Ord>(
+    items: &[T],
+    key: impl Fn(&T) -> &K,
+    duplicate_error: &'static str,
+) -> Result {
+    if items.len() <= 1 {
+        return Ok(());
+    }
+    if items.len() <= 16 {
+        for (index, item) in items.iter().enumerate() {
+            let item_key = key(item);
+            if items[..index].iter().any(|prior| key(prior) == item_key) {
+                return Err(duplicate_error);
+            }
+        }
+        return Ok(());
+    }
+    let mut keys: Vec<&K> = items.iter().map(key).collect();
+    keys.sort_unstable();
+    if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(duplicate_error);
+    }
+    Ok(())
+}
+
 pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPublicApi) -> Result {
     let scope = super::scope(&value.type_parameters, value.lifetime_parameter_count);
     signatures::parameters(&scope, 0)?;
@@ -41,8 +66,6 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
     }
     let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
     let mut requirements_strictly_ascending = true;
-    let mut seen_requirements: Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>> =
-        None;
     for (requirement_index, requirement) in value.requirements.iter().enumerate() {
         owned_pair(&value.identity, &requirement.identity)?;
         if requirement_index > 0 {
@@ -53,22 +76,6 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                 return Err("public trait repeats an exact requirement");
             } else {
                 requirements_strictly_ascending = false;
-                if value.requirements.len() > 16 {
-                    let seen = seen_requirements.get_or_insert_with(|| {
-                        value.requirements[..requirement_index]
-                            .iter()
-                            .map(|prior| &prior.identity)
-                            .collect()
-                    });
-                    if !seen.insert(&requirement.identity) {
-                        return Err("public trait repeats an exact requirement");
-                    }
-                } else if value.requirements[..requirement_index]
-                    .iter()
-                    .any(|prior| prior.identity == requirement.identity)
-                {
-                    return Err("public trait repeats an exact requirement");
-                }
             }
         }
         if requirement.admitted_same_stack_bytes != 0
@@ -213,6 +220,13 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             }
             qualification.domain().validate_resolved()?;
         }
+    }
+    if !requirements_strictly_ascending {
+        check_unique_keys(
+            &value.requirements,
+            |requirement| &requirement.identity,
+            "public trait repeats an exact requirement",
+        )?;
     }
     Ok(())
 }
@@ -455,13 +469,10 @@ fn evidence(
         local_owner,
     )?;
     let mut requirements_strictly_ascending = true;
-    let mut seen_requirements: Option<
-        std::collections::BTreeSet<&crate::record::PackageReviewEvidenceRequirement>,
-    > = None;
     let mut cached_declaring_trait: Option<(
         &PackagePolicyTraitShape,
         bool,
-        Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>>,
+        Option<Vec<&PackageReviewNominalIdentity>>,
     )> = None;
     for (requirement_index, requirement) in value.requirements.iter().enumerate() {
         if requirement_index > 0 {
@@ -472,19 +483,6 @@ fn evidence(
                 return Err("public evidence repeats an exact inherited requirement");
             } else {
                 requirements_strictly_ascending = false;
-                if value.requirements.len() > 16 {
-                    let seen = seen_requirements.get_or_insert_with(|| {
-                        value.requirements[..requirement_index].iter().collect()
-                    });
-                    if !seen.insert(requirement) {
-                        return Err("public evidence repeats an exact inherited requirement");
-                    }
-                } else if value.requirements[..requirement_index]
-                    .iter()
-                    .any(|prior| prior == requirement)
-                {
-                    return Err("public evidence repeats an exact inherited requirement");
-                }
             }
         }
         let declaring_trait = application(
@@ -496,7 +494,7 @@ fn evidence(
             local_owner,
         )?;
         if let Some(declaration) = declaring_trait {
-            let (_, sorted, requirement_set) = match cached_declaring_trait {
+            let (_, sorted, sorted_requirements) = match cached_declaring_trait {
                 Some((cached, _, _)) if std::ptr::eq(cached, declaration) => {
                     cached_declaring_trait.as_ref().unwrap()
                 }
@@ -505,21 +503,21 @@ fn evidence(
                         .requirements
                         .windows(2)
                         .all(|pair| pair[0].identity < pair[1].identity);
-                    let requirement_set = if !sorted
+                    let sorted_requirements = if !sorted
                         && declaration.requirements.len() > 16
                         && value.requirements.len() > 2
                     {
-                        Some(
-                            declaration
-                                .requirements
-                                .iter()
-                                .map(|entry| &entry.identity)
-                                .collect(),
-                        )
+                        let mut identities: Vec<&PackageReviewNominalIdentity> = declaration
+                            .requirements
+                            .iter()
+                            .map(|entry| &entry.identity)
+                            .collect();
+                        identities.sort_unstable();
+                        Some(identities)
                     } else {
                         None
                     };
-                    cached_declaring_trait.insert((declaration, sorted, requirement_set))
+                    cached_declaring_trait.insert((declaration, sorted, sorted_requirements))
                 }
             };
             let present = if *sorted {
@@ -527,8 +525,10 @@ fn evidence(
                     .requirements
                     .binary_search_by(|entry| entry.identity.cmp(&requirement.requirement))
                     .is_ok()
-            } else if let Some(set) = requirement_set {
-                set.contains(&requirement.requirement)
+            } else if let Some(sorted_identities) = sorted_requirements {
+                sorted_identities
+                    .binary_search(&&requirement.requirement)
+                    .is_ok()
             } else {
                 declaration
                     .requirements
@@ -541,6 +541,13 @@ fn evidence(
                 );
             }
         }
+    }
+    if !requirements_strictly_ascending {
+        check_unique_keys(
+            &value.requirements,
+            |requirement| requirement,
+            "public evidence repeats an exact inherited requirement",
+        )?;
     }
     Ok(())
 }

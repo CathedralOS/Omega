@@ -1,0 +1,263 @@
+// 1:1 Omega port of flat requirement uniqueness checking and cached sorted
+// declaring-trait membership lookup from
+// `source-rust/subsystems/package-manager/review/evidence/src/record/public_policy/validation/declarations.rs`.
+// Zero `terminates?`: every pass uses a proved termination measure.
+
+public const DECL_OK: u8 = 0u8;
+public const DECL_ERR_DUPLICATE: u8 = 1u8;
+public const DECL_ERR_MISSING: u8 = 2u8;
+
+public data UniquenessResult [copy] {
+    status: u8;
+    fast_path: bool;
+}
+
+machine is_strictly_ascending_u64(
+    xs: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= xs.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        false -> true,
+        true ->
+            match xs[idx] < xs[idx + 1u64] {
+                true -> is_strictly_ascending_u64(xs, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_u64_left(
+    xs: @mutable [u64],
+    cursor: u64
+)
+    reaches none
+    requires cursor < xs.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match xs[prev] > xs[cursor] {
+                true -> {
+                    let tmp: u64 = xs[prev];
+                    xs[prev] = xs[cursor];
+                    xs[cursor] = tmp;
+                    sift_u64_left(xs, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_u64_from(
+    xs: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= xs.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            sift_u64_left(xs, idx);
+            sort_u64_from(xs, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine has_adjacent_dup_u64(
+    xs: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= xs.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        false -> false,
+        true ->
+            match xs[idx] == xs[idx + 1u64] {
+                true -> true,
+                false -> has_adjacent_dup_u64(xs, len, idx + 1u64)
+            }
+    }
+}
+
+machine copy_u64(
+    src: @[u64],
+    dst: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= src.length
+    requires len <= dst.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64(src, dst, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+/// Checks uniqueness of declaration requirement identities with an O(N)
+/// strictly-ascending fast path and flat sorted scratch fallback (zero BTreeSet).
+/// Mirrors `declarations::check_unique_keys`.
+public machine check_unique_requirement_ids(
+    ids: @[u64],
+    scratch: @mutable [u64]
+) -> UniquenessResult
+    reaches none
+    requires ids.length <= scratch.length
+{
+    let n: u64 = ids.length;
+    match n <= 1u64 {
+        true -> UniquenessResult { status: DECL_OK, fast_path: true },
+        false ->
+            match is_strictly_ascending_u64(ids, n, 0u64) {
+                true -> UniquenessResult { status: DECL_OK, fast_path: true },
+                false -> {
+                    copy_u64(ids, scratch, n, 0u64);
+                    sort_u64_from(scratch, n, 1u64);
+                    match has_adjacent_dup_u64(scratch, n, 0u64) {
+                        true -> UniquenessResult { status: DECL_ERR_DUPLICATE, fast_path: false },
+                        false -> UniquenessResult { status: DECL_OK, fast_path: false }
+                    }
+                }
+            }
+    }
+}
+
+/// Builds a flat sorted requirement membership table for a declaring trait
+/// (O(N) fast path when already sorted, otherwise flat sort into `sorted_out`).
+/// Mirrors `declarations::evidence`'s cached declaring-trait lookup.
+public machine build_sorted_requirement_table(
+    decl_reqs: @[u64],
+    sorted_out: @mutable [u64]
+) -> bool
+    reaches none
+    requires decl_reqs.length <= sorted_out.length
+{
+    let n: u64 = decl_reqs.length;
+    copy_u64(decl_reqs, sorted_out, n, 0u64);
+    match n <= 1u64 {
+        true -> true,
+        false ->
+            match is_strictly_ascending_u64(sorted_out, n, 0u64) {
+                true -> true,
+                false -> {
+                    sort_u64_from(sorted_out, n, 1u64);
+                    false
+                }
+            }
+    }
+}
+
+/// O(log N) binary-search membership test against a sorted requirement table.
+public machine contains_requirement_id(
+    sorted_reqs: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    reaches none
+    requires len <= sorted_reqs.length
+{
+    search(sorted_reqs, target, 0u64, len)
+
+    machine search(
+        xs: @[u64],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> bool
+        reaches none
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let key: u64 = xs[mid];
+                        match key == target {
+                            true -> true,
+                            false ->
+                                match key < target {
+                                    true -> search(xs, target, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, target, lo, half)
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+/// Validates that all evidence requirement IDs exist in the declaring trait's
+/// flat sorted requirement table.
+public machine verify_evidence_requirements_present(
+    evidence_reqs: @[u64],
+    sorted_decl_reqs: @[u64],
+    decl_len: u64
+) -> u8
+    reaches none
+    requires decl_len <= sorted_decl_reqs.length
+{
+    check_loop(evidence_reqs, sorted_decl_reqs, decl_len, 0u64)
+
+    machine check_loop(
+        ev: @[u64],
+        decl: @[u64],
+        decl_len: u64,
+        idx: u64
+    ) -> u8
+        reaches none
+        requires decl_len <= decl.length
+        requires idx <= ev.length
+        terminates by ev.length - idx
+    {
+        match idx < ev.length {
+            false -> DECL_OK,
+            true ->
+                match contains_requirement_id(decl, decl_len, ev[idx]) {
+                    true -> check_loop(ev, decl, decl_len, idx + 1u64),
+                    false -> DECL_ERR_MISSING
+                }
+        }
+    }
+}
