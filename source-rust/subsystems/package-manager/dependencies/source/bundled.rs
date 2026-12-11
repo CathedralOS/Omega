@@ -31,34 +31,57 @@ impl BundledPackages {
             .read_to_string(Path::new(toolchain_library::PACKAGE_CATALOG))
             .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
         let mut directories: Vec<(PackageName, SourceRelativePath)> = Vec::new();
-        let mut paths: Vec<SourceRelativePath> = Vec::new();
-        for (index, line) in text.lines().enumerate() {
-            let (name, directory) = line
+        let mut out_of_order_directories: Option<
+            std::collections::BTreeMap<PackageName, SourceRelativePath>,
+        > = None;
+        let mut seen_paths: std::collections::HashSet<std::borrow::Cow<'_, str>> =
+            std::collections::HashSet::new();
+        for (row_index, line) in text.lines().enumerate() {
+            let (raw_name, raw_directory) = line
                 .split_once('\t')
-                .ok_or_else(|| format!("invalid bundled package catalog row {}", index + 1))?;
-            let name = PackageName::parse(name)?;
+                .ok_or_else(|| format!("invalid bundled package catalog row {}", row_index + 1))?;
+            let name = PackageName::parse(raw_name)?;
             let directory =
-                SourceRelativePath::parse(directory).map_err(|error| error.to_string())?;
-            let path_pos = match paths.binary_search(&directory) {
-                Ok(_) => {
+                SourceRelativePath::parse(raw_directory).map_err(|error| error.to_string())?;
+            let path_key = if directory.as_str() == raw_directory {
+                std::borrow::Cow::Borrowed(raw_directory)
+            } else {
+                std::borrow::Cow::Owned(directory.as_str().to_owned())
+            };
+            if !seen_paths.insert(path_key) {
+                return Err(format!(
+                    "duplicate directory or name in bundled package catalog row {}",
+                    row_index + 1
+                ));
+            }
+            if let Some(directory_map) = out_of_order_directories.as_mut() {
+                if directory_map.insert(name, directory).is_some() {
                     return Err(format!(
                         "duplicate directory or name in bundled package catalog row {}",
-                        index + 1
+                        row_index + 1
                     ));
                 }
-                Err(pos) => pos,
-            };
-            let name_pos = match directories.binary_search_by(|(existing, _)| existing.cmp(&name)) {
-                Ok(_) => {
+            } else if directories.last().is_none_or(|(last, _)| last < &name) {
+                directories.push((name, directory));
+            } else if directories.last().is_some_and(|(last, _)| last == &name) {
+                return Err(format!(
+                    "duplicate directory or name in bundled package catalog row {}",
+                    row_index + 1
+                ));
+            } else {
+                let mut directory_map: std::collections::BTreeMap<_, _> =
+                    directories.drain(..).collect();
+                if directory_map.insert(name, directory).is_some() {
                     return Err(format!(
                         "duplicate directory or name in bundled package catalog row {}",
-                        index + 1
+                        row_index + 1
                     ));
                 }
-                Err(pos) => pos,
-            };
-            paths.insert(path_pos, directory.clone());
-            directories.insert(name_pos, (name, directory));
+                out_of_order_directories = Some(directory_map);
+            }
+        }
+        if let Some(directory_map) = out_of_order_directories {
+            directories = directory_map.into_iter().collect();
         }
         Ok(Self {
             capture,

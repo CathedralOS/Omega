@@ -179,3 +179,91 @@ public machine validate_stage_build_edit_root(
         built_entire_tree_request: !has_explicit_selection
     }
 }
+
+public data HostRoleCheckResult [copy] {
+    is_unique: bool;
+    strictly_ascending: bool;
+}
+
+machine role_prefix_contains(
+    roles: @[u64],
+    prefix_count: u64,
+    target_role: u64,
+    probe_index: u64
+) -> bool
+    requires prefix_count <= roles.length
+    requires probe_index <= prefix_count
+    terminates by prefix_count - probe_index
+{
+    transition probe_index < prefix_count {
+        false -> false,
+        true -> {
+            transition roles[probe_index] == target_role {
+                true -> true,
+                false -> role_prefix_contains(roles, prefix_count, target_role, probe_index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_host_roles(
+    roles: @[u64],
+    role_count: u64,
+    role_index: u64,
+    strictly_ascending: bool
+) -> HostRoleCheckResult
+    requires role_count <= roles.length
+    requires role_index >= 1u64
+    requires role_index <= role_count
+    terminates by role_count - role_index
+{
+    transition role_index < role_count {
+        false -> {
+            HostRoleCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
+        },
+        true -> {
+            let previous_role: u64 = roles[role_index - 1u64];
+            let current_role: u64 = roles[role_index];
+            transition strictly_ascending && previous_role < current_role {
+                true -> {
+                    scan_host_roles(roles, role_count, role_index + 1u64, true)
+                },
+                false -> {
+                    transition previous_role == current_role {
+                        true -> {
+                            HostRoleCheckResult { is_unique: false, strictly_ascending: false }
+                        },
+                        false -> {
+                            transition role_prefix_contains(roles, role_index, current_role, 0u64) {
+                                true -> {
+                                    HostRoleCheckResult { is_unique: false, strictly_ascending: false }
+                                },
+                                false -> {
+                                    scan_host_roles(roles, role_count, role_index + 1u64, false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dependencies/reviewed_host_packages.rs`: zero-allocation strictly-ascending
+// fast path for host semantic binding role uniqueness with out-of-order fallback.
+public machine validate_host_semantic_roles_monotonic(
+    roles: @[u64],
+    role_count: u64
+) -> HostRoleCheckResult
+    requires role_count <= roles.length
+{
+    transition role_count <= 1u64 {
+        true -> {
+            HostRoleCheckResult { is_unique: true, strictly_ascending: true }
+        },
+        false -> {
+            scan_host_roles(roles, role_count, 1u64, true)
+        }
+    }
+}

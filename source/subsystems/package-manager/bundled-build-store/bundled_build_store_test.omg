@@ -222,3 +222,46 @@ machine test_prepare_project_policy(
     require_true(|bs|::check_complete_preparation(true, true, false, true) == |bs|::ERR_CONCURRENT_LOCK_EDIT);
     require_true(|bs|::check_complete_preparation(true, true, true, false) == |bs|::ERR_MISSING_ROOT_CUSTODY);
 }
+
+// Test 4: Bundled package catalog row uniqueness & strictly-ascending name fast path.
+machine test_bundled_catalog_row_validation(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let ascending_rows: [|bs|::BundledCatalogRow; 3] = [
+        |bs|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 300u64 },
+        |bs|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 100u64 },
+        |bs|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 200u64 }
+    ];
+    let ascending_result: |bs|::BundledCatalogCheckResult = |bs|::validate_bundled_catalog_rows(@ascending_rows[..], 3u64);
+    require_true(ascending_result.is_valid && ascending_result.names_strictly_ascending);
+
+    let unsorted_unique_rows: [|bs|::BundledCatalogRow; 3] = [
+        |bs|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
+        |bs|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
+        |bs|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 300u64 }
+    ];
+    let unsorted_result: |bs|::BundledCatalogCheckResult = |bs|::validate_bundled_catalog_rows(@unsorted_unique_rows[..], 3u64);
+    require_true(unsorted_result.is_valid && !unsorted_result.names_strictly_ascending);
+
+    let duplicate_dir_rows: [|bs|::BundledCatalogRow; 3] = [
+        |bs|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 100u64 },
+        |bs|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 200u64 },
+        |bs|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 }
+    ];
+    let dup_dir_result: |bs|::BundledCatalogCheckResult = |bs|::validate_bundled_catalog_rows(@duplicate_dir_rows[..], 3u64);
+    require_true(!dup_dir_result.is_valid && dup_dir_result.conflicting_row_number == 3u64);
+
+    let duplicate_name_rows: [|bs|::BundledCatalogRow; 3] = [
+        |bs|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
+        |bs|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
+        |bs|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 300u64 }
+    ];
+    let dup_name_result: |bs|::BundledCatalogCheckResult = |bs|::validate_bundled_catalog_rows(@duplicate_name_rows[..], 3u64);
+    require_true(!dup_name_result.is_valid && dup_name_result.conflicting_row_number == 3u64);
+
+    bufs.targets_in[0] = 1u32;
+    require_true(bufs.targets_in[0] == 1u32);
+}
