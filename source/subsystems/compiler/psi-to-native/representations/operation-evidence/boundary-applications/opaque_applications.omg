@@ -40,9 +40,7 @@ public machine opaque_apps_init(
 public machine opaque_apps_push_text(
     a: @mutable BoundaryOpaqueRepresentationApplications,
     bytes: @[u8]
-) -> TextSpan
-    terminates?
-{
+) -> TextSpan {
     let pl: u64 = a.pool_len;
     match pl <= OPAQUE_MAX_POOL && bytes.length <= OPAQUE_MAX_POOL - pl {
         true -> {
@@ -60,7 +58,7 @@ public machine opaque_apps_push_text(
         i: u64
     )
         requires i <= bytes.length && base <= OPAQUE_MAX_POOL && bytes.length <= OPAQUE_MAX_POOL - base
-        terminates?
+        terminates by bytes.length - i
     {
         transition i < bytes.length {
             true -> {
@@ -77,9 +75,7 @@ machine cmp_text(
     pool: @[u8; 2048],
     a: TextSpan,
     b: TextSpan
-) -> i8
-    terminates?
-{
+) -> i8 {
     let sa: u64 = a.start as u64;
     let la: u64 = a.len as u64;
     let sb: u64 = b.start as u64;
@@ -98,7 +94,7 @@ machine cmp_text(
         i: u64
     ) -> i8
         requires i <= la && i <= lb && sa <= OPAQUE_MAX_POOL && la <= OPAQUE_MAX_POOL - sa && sb <= OPAQUE_MAX_POOL && lb <= OPAQUE_MAX_POOL - sb
-        terminates?
+        terminates by la - i
     {
         transition i < la && i < lb {
             true -> {
@@ -129,9 +125,7 @@ machine cmp_text(
 machine cmp_digest32(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     scan(a, b, 0u64)
 
     machine scan(
@@ -140,7 +134,7 @@ machine cmp_digest32(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -161,9 +155,7 @@ machine cmp_abi(
     pool: @[u8; 2048],
     a: BoundaryOpaqueRepresentationApplication,
     b: BoundaryOpaqueRepresentationApplication
-) -> i8
-    terminates?
-{
+) -> i8 {
     let c0: i8 = cmp_text(pool, a.abi_requirement, b.abi_requirement);
     match c0 != 0i8 {
         true -> c0,
@@ -175,9 +167,7 @@ machine cmp_row(
     pool: @[u8; 2048],
     a: BoundaryOpaqueRepresentationApplication,
     b: BoundaryOpaqueRepresentationApplication
-) -> i8
-    terminates?
-{
+) -> i8 {
     let ca: i8 = cmp_abi(pool, a, b);
     match ca != 0i8 {
         true -> ca,
@@ -214,9 +204,7 @@ machine cmp_row(
 public machine opaque_apps_canonicalize(
     a: @mutable BoundaryOpaqueRepresentationApplications,
     input: @[BoundaryOpaqueRepresentationApplication]
-) -> u8
-    terminates?
-{
+) -> u8 {
     a.count = 0u64;
     match input.length <= OPAQUE_MAX_ROWS {
         true -> {
@@ -252,7 +240,7 @@ public machine opaque_apps_canonicalize(
         i: u64
     ) -> u8
         requires i <= input.length && input.length <= OPAQUE_MAX_ROWS
-        terminates?
+        terminates by input.length - i
     {
         transition i < input.length {
             true -> {
@@ -275,7 +263,7 @@ public machine opaque_apps_canonicalize(
         i: u64
     )
         requires i <= n && n <= OPAQUE_MAX_ROWS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -294,7 +282,7 @@ public machine opaque_apps_canonicalize(
         key: BoundaryOpaqueRepresentationApplication
     )
         requires j < OPAQUE_MAX_ROWS
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && cmp_row(@a.pool, a.rows[j - 1u64], key) > 0i8 {
             true -> {
@@ -314,7 +302,7 @@ public machine opaque_apps_canonicalize(
         w: u64
     ) -> u64
         requires i <= n && w <= i && w >= 1u64 && n <= OPAQUE_MAX_ROWS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -337,7 +325,7 @@ public machine opaque_apps_canonicalize(
         i: u64
     ) -> bool
         requires i <= n && n <= OPAQUE_MAX_ROWS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -356,7 +344,7 @@ public machine opaque_apps_canonicalize(
         j: u64
     ) -> bool
         requires i < n && j <= n && n <= OPAQUE_MAX_ROWS
-        terminates?
+        terminates by n - j
     {
         transition j < n {
             true ->

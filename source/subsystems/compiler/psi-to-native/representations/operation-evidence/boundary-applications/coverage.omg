@@ -79,9 +79,7 @@ public machine demands_init(
 public machine demands_push_text(
     d: @mutable TerminalBoundaryApplicationDemands,
     bytes: @[u8]
-) -> |oa|::TextSpan
-    terminates?
-{
+) -> |oa|::TextSpan {
     let pl: u64 = d.pool_len;
     match pl <= COV_MAX_POOL && bytes.length <= COV_MAX_POOL - pl {
         true -> {
@@ -99,7 +97,7 @@ public machine demands_push_text(
         i: u64
     )
         requires i <= bytes.length && base <= COV_MAX_POOL && bytes.length <= COV_MAX_POOL - base
-        terminates?
+        terminates by bytes.length - i
     {
         transition i < bytes.length {
             true -> {
@@ -146,9 +144,7 @@ public machine demands_push_row(
 machine hash_u32_le_bytes(
     enc: @mutable |dde|::DomainDigestEncoder,
     value: u32
-)
-    terminates?
-{
+) {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(value);
     |dde|::dde_bytes(enc, @b[..]);
 }
@@ -157,9 +153,7 @@ machine hash_pool_span(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8; 2048],
     span: |oa|::TextSpan
-)
-    terminates?
-{
+) {
     let s: u64 = span.start as u64;
     let l: u64 = span.len as u64;
     match s <= COV_MAX_POOL && l <= COV_MAX_POOL - s {
@@ -172,9 +166,7 @@ machine encode_application(
     enc: @mutable |dde|::DomainDigestEncoder,
     demands: @TerminalBoundaryApplicationDemands,
     demand: @TerminalBoundaryApplicationDemand
-)
-    terminates?
-{
+) {
     match demand.application_kind == APP_EMPTY {
         true -> |dde|::dde_byte(enc, 0u8),
         _ -> {
@@ -198,7 +190,7 @@ machine encode_application(
         i: u64
     )
         requires i <= len && base <= COV_MAX_ARGS && len <= COV_MAX_ARGS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -229,9 +221,7 @@ machine encode_application(
 machine encode_realization(
     enc: @mutable |dde|::DomainDigestEncoder,
     r: @|real|::BoundaryApplicationRealization
-)
-    terminates?
-{
+) {
     match r.role {
         3u8 -> {
             |dde|::dde_byte(enc, 3u8);
@@ -272,7 +262,6 @@ public machine coverage_identity(
     companion: @|real|::BoundaryApplicationRealizationCompanion
 ) -> [u8; 32]
     requires demand_idx < COV_MAX_DEMANDS
-    terminates?
 {
     let domain: [u8; 50] = "omega.d29-operator-application-coverage.blake3.v1\0";
     |dde|::dde_init(enc, @domain[..]);
@@ -298,9 +287,7 @@ public machine coverage_identity(
 public machine coverage_build_references(
     cov: @mutable TerminalBoundaryApplicationCoverage,
     enc: @mutable |dde|::DomainDigestEncoder
-) -> u8
-    terminates?
-{
+) -> u8 {
     cov.ref_count = 0u64;
     let dc: u64 = cov.demands.count;
     match dc <= COV_MAX_DEMANDS {
@@ -325,7 +312,7 @@ public machine coverage_build_references(
         i: u64
     )
         requires i <= n && n <= COV_MAX_DEMANDS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -348,9 +335,7 @@ public machine coverage_validate_for_terminal(
     cov: @TerminalBoundaryApplicationCoverage,
     enc: @mutable |dde|::DomainDigestEncoder,
     terminal: |real|::TerminalPsiIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !|real|::psi_identity_eq(@cov.demands.terminal_psi, @terminal) {
         true -> COV_ERR_TERMINAL_MISMATCH,
         _ -> {
@@ -383,7 +368,7 @@ public machine coverage_validate_for_terminal(
         i: u64
     ) -> bool
         requires i <= n && n <= COV_MAX_DEMANDS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

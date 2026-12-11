@@ -197,25 +197,18 @@ impl PackagePolicyCallingPlan {
         shapes::validate(self)?;
         let mut semantic_native_counts = [0u16; 256];
         let mut names_strictly_ascending = true;
+        let mut seen_native_names: Option<std::collections::BTreeSet<&str>> = None;
         for (ordinal, parameter) in self.native_parameters.iter().enumerate() {
             if parameter.name.is_empty() {
                 return Err("calling native names are empty or repeated");
             }
-            if ordinal > 0 {
-                let previous_name = &self.native_parameters[ordinal - 1].name;
-                if names_strictly_ascending && previous_name < &parameter.name {
-                    // Strictly ascending prefix guarantees uniqueness in O(1).
-                } else if previous_name == &parameter.name {
-                    return Err("calling native names are empty or repeated");
-                } else {
-                    names_strictly_ascending = false;
-                    if self.native_parameters[..ordinal]
-                        .iter()
-                        .any(|prior| prior.name == parameter.name)
-                    {
-                        return Err("calling native names are empty or repeated");
-                    }
-                }
+            if is_duplicate_native_name(
+                &self.native_parameters,
+                ordinal,
+                &mut names_strictly_ascending,
+                &mut seen_native_names,
+            ) {
+                return Err("calling native names are empty or repeated");
             }
             let placement = &self.physical.parameters[ordinal];
             let (byte_size, alignment) = match parameter.origin {
@@ -287,6 +280,39 @@ impl PackagePolicyCallingPlan {
     }
 }
 
+fn is_duplicate_native_name<'a>(
+    parameters: &'a [super::PackagePolicyNativeParameter],
+    ordinal: usize,
+    strictly_ascending: &mut bool,
+    seen: &mut Option<std::collections::BTreeSet<&'a str>>,
+) -> bool {
+    if ordinal == 0 {
+        return false;
+    }
+    let previous_name = parameters[ordinal - 1].name.as_str();
+    let current_name = parameters[ordinal].name.as_str();
+    if *strictly_ascending && previous_name < current_name {
+        return false;
+    }
+    if previous_name == current_name {
+        return true;
+    }
+    *strictly_ascending = false;
+    if parameters.len() > 16 {
+        let name_set = seen.get_or_insert_with(|| {
+            parameters[..ordinal]
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect()
+        });
+        !name_set.insert(current_name)
+    } else {
+        parameters[..ordinal]
+            .iter()
+            .any(|prior| prior.name == current_name)
+    }
+}
+
 fn validate_application_lifetimes(
     policy: &PackagePolicyCallingPlan,
     application: &crate::record::PackagePolicyClosedConformanceApplication,
@@ -324,6 +350,8 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
     ordered_by(&callbacks.binders, |a, b| {
         a.static_machine_ordinal.cmp(&b.static_machine_ordinal)
     })?;
+    let mut scanned_static_end = 0usize;
+    let mut machine_count_before_cursor = 0usize;
     for binder in &callbacks.binders {
         binder.parameter.validate_resolved()?;
         binder.requirement.validate_resolved()?;
@@ -334,30 +362,65 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
                 .get(ordinal)
                 .map(|parameter| &parameter.kind),
             Some(PackagePolicyTypeParameterKind::Machine(_))
-        ) || policy.static_parameters[..ordinal]
-            .iter()
-            .filter(|parameter| {
-                matches!(parameter.kind, PackagePolicyTypeParameterKind::Machine(_))
-            })
-            .count()
-            != binder.static_machine_ordinal as usize
-        {
+        ) {
+            return Err(
+                "internal compiler error: callback binder changed its static parameter position",
+            );
+        }
+        let prior_machines = if ordinal >= scanned_static_end {
+            for parameter in &policy.static_parameters[scanned_static_end..ordinal] {
+                if matches!(parameter.kind, PackagePolicyTypeParameterKind::Machine(_)) {
+                    machine_count_before_cursor += 1;
+                }
+            }
+            scanned_static_end = ordinal;
+            machine_count_before_cursor
+        } else {
+            policy.static_parameters[..ordinal]
+                .iter()
+                .filter(|parameter| {
+                    matches!(parameter.kind, PackagePolicyTypeParameterKind::Machine(_))
+                })
+                .count()
+        };
+        if prior_machines != binder.static_machine_ordinal as usize {
             return Err(
                 "internal compiler error: callback binder changed its static parameter position",
             );
         }
     }
+    let materializations_by_destination = if callbacks.materializations.len() > 8 {
+        let mut entries: Vec<(&Destination, usize)> = callbacks
+            .materializations
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (&row.destination, row_index))
+            .collect();
+        entries.sort_unstable();
+        Some(entries)
+    } else {
+        None
+    };
+    let mut param_demand_counts = [0u16; 256];
+    let mut layout_demand_counts = vec![0u16; callbacks.layouts.len()];
     for (index, demand) in callbacks.demands.iter().enumerate() {
         demand.requirement.validate_resolved()?;
         if index > 0 && callbacks.demands[index - 1].destination == demand.destination {
             return Err("calling callback demand destination is repeated");
         }
-        let rows = callbacks
-            .materializations
-            .iter()
-            .filter(|row| row.destination == demand.destination);
-        let mut count = 0;
-        for row in rows {
+        match demand.destination {
+            Destination::Parameter { native_ordinal } => {
+                if let Some(slot) = param_demand_counts.get_mut(native_ordinal as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+            Destination::Field { layout_index, .. } => {
+                if let Some(slot) = layout_demand_counts.get_mut(layout_index as usize) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+        }
+        let check_row = |row: &crate::record::PackagePolicyCallbackMaterialization| -> Result<(), &'static str> {
             let binder = callbacks
                 .binders
                 .get(row.binder_index as usize)
@@ -389,7 +452,28 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
                     }
                 }
             }
-            count += 1;
+            Ok(())
+        };
+        let mut count = 0usize;
+        if let Some(indexed) = &materializations_by_destination {
+            let start =
+                indexed.partition_point(|(destination, _)| *destination < &demand.destination);
+            for (destination, row_index) in &indexed[start..] {
+                if *destination != &demand.destination {
+                    break;
+                }
+                check_row(&callbacks.materializations[*row_index])?;
+                count += 1;
+            }
+        } else {
+            for row in callbacks
+                .materializations
+                .iter()
+                .filter(|row| row.destination == demand.destination)
+            {
+                check_row(row)?;
+                count += 1;
+            }
         }
         if count != 1 {
             return Err("calling callback demand has no unique materialization");
@@ -399,9 +483,13 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
         return Err("calling callback materializations contain extra destinations");
     }
     for (index, native) in policy.native_parameters.iter().enumerate() {
-        if matches!(native.origin, PackagePolicyNativeParameterOrigin::PrivateCallback { .. })
-            && callbacks.demands.iter().filter(|demand| matches!(demand.destination, Destination::Parameter { native_ordinal } if native_ordinal as usize == index)).count() != 1
-        { return Err("calling private native parameter has no unique callback demand"); }
+        if matches!(
+            native.origin,
+            PackagePolicyNativeParameterOrigin::PrivateCallback { .. }
+        ) && param_demand_counts[index] != 1
+        {
+            return Err("calling private native parameter has no unique callback demand");
+        }
     }
     let mut all_ranges: Vec<(u32, u64, u64)> = Vec::new();
     for (index, layout) in callbacks.layouts.iter().enumerate() {
@@ -416,8 +504,10 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
             .get(layout.native_ordinal as usize)
             .ok_or("calling layout native parameter is out of bounds")?;
         if !matches!(native.origin, PackagePolicyNativeParameterOrigin::SemanticFormal { formal_ordinal, .. } if formal_ordinal == layout.formal_ordinal)
-            || callbacks.demands.iter().filter(|demand| matches!(demand.destination, Destination::Field { layout_index, .. } if layout_index as usize == index)).count() != 1
-        { return Err("calling callback layout has no unique semantic destination"); }
+            || layout_demand_counts[index] != 1
+        {
+            return Err("calling callback layout has no unique semantic destination");
+        }
         let placement = &policy.physical.parameters[layout.native_ordinal as usize];
         let formal = &policy.semantic_parameters[layout.formal_ordinal as usize];
         let by_reference = matches!(
@@ -804,5 +894,44 @@ mod result_dispatch_tests {
             "arithmetic:Wrap(1)",
             Some(escaped_arithmetic)
         ));
+    }
+
+    #[test]
+    fn duplicate_native_name_check_handles_sorted_and_large_unsorted_slices() {
+        use super::{PackagePolicyNativeParameterOrigin, is_duplicate_native_name};
+        use crate::record::calling::application::PackagePolicyNativeParameter;
+
+        let make = |names: &[String]| -> Vec<PackagePolicyNativeParameter> {
+            names
+                .iter()
+                .map(|name| PackagePolicyNativeParameter {
+                    name: name.clone(),
+                    origin: PackagePolicyNativeParameterOrigin::SemanticFormal {
+                        formal_ordinal: 0,
+                        shape_root: 0,
+                    },
+                })
+                .collect()
+        };
+        let first_dup = |params: &[PackagePolicyNativeParameter]| {
+            let mut asc = true;
+            let mut seen = None;
+            (0..params.len())
+                .find(|&ordinal| is_duplicate_native_name(params, ordinal, &mut asc, &mut seen))
+        };
+
+        let sorted_names: Vec<String> = (0..24).map(|i| format!("p{i:02}")).collect();
+        assert_eq!(first_dup(&make(&sorted_names)), None);
+
+        let mut unsorted_unique = sorted_names.clone();
+        unsorted_unique.swap(2, 20);
+        assert_eq!(first_dup(&make(&unsorted_unique)), None);
+
+        let mut unsorted_dup = sorted_names;
+        unsorted_dup[22] = unsorted_dup[5].clone();
+        assert_eq!(first_dup(&make(&unsorted_dup)), Some(22));
+
+        let small_dup = ["z".into(), "a".into(), "m".into(), "a".into()];
+        assert_eq!(first_dup(&make(&small_dup)), Some(3));
     }
 }
