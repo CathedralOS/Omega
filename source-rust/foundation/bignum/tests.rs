@@ -167,7 +167,7 @@ fn gcd_is_euclid() {
 
 #[test]
 fn display_and_parse_round_trip() {
-    let cases = [
+    let decimal_inputs = [
         "0",
         "1",
         "-1",
@@ -178,9 +178,13 @@ fn display_and_parse_round_trip() {
         "-340282366920938463463374607431768211456",
         "10000000000000000000000000000000000000000000000000000000001",
     ];
-    for case in cases {
-        let value = BigInt::from_decimal_str(case).unwrap();
-        assert_eq!(value.to_string(), case, "round trip {case}");
+    for decimal_text in decimal_inputs {
+        let parsed_integer = BigInt::from_decimal_str(decimal_text).unwrap();
+        assert_eq!(
+            parsed_integer.to_string(),
+            decimal_text,
+            "round trip {decimal_text}"
+        );
     }
     assert!(BigInt::from_decimal_str("").is_none());
     assert!(BigInt::from_decimal_str("-").is_none());
