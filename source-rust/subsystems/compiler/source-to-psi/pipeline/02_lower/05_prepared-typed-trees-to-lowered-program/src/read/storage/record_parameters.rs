@@ -241,10 +241,8 @@ impl Program<'_> {
         signature: &StateSignature,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Checked<MachineId> {
-        if let Some(instance) = self
-            .record_parameter(receiver)
-            .and_then(|binding| binding.account.members.get(position))
-            .and_then(|member| {
+        let owner = if let Some(binding) = self.record_parameter(receiver) {
+            if let Some(instance) = binding.account.members.get(position).and_then(|member| {
                 // The member's signature names the binder's type arguments,
                 // which the current type scope supplies: a generic body
                 // applied at two types, such as `convert` at `Pair -> Frame`
@@ -256,22 +254,31 @@ impl Program<'_> {
                             .machine_context(instance.machine)
                             .is_some_and(|row| *row.source_scope == *self.source_scope)
                 })
-            })
-        {
-            return Ok(instance.machine);
-        }
-        // The applied requirement names the binder's type arguments, which
-        // belong to the declaration that wrote the binder. Retain the view
-        // under that declaration so publication finds `T` in its lexical
-        // context, as the implementation paths do.
-        let owner = self
-            .record_parameter(receiver)
-            .map(|binding| binding.account.owner);
+            }) {
+                return Ok(instance.machine);
+            }
+            // The applied requirement names the binder's type arguments, which
+            // belong to the declaration that wrote the binder. Retain the view
+            // under that declaration so publication finds `T` in its lexical
+            // context, as the implementation paths do.
+            Some(binding.account.owner)
+        } else {
+            None
+        };
         let id = self.reserve_row(signature.symbol)?;
         let read_result = (|| {
             let mut enclosing_binders = Vec::new();
             if let Some(view_owner) = owner {
                 let parameters = self.typed.declaration_type_parameters(view_owner);
+                let receiver_applied = parameters
+                    .iter()
+                    .find(|parameter| parameter.symbol == receiver)
+                    .and_then(|parameter| match parameter.kind {
+                        crate::source_state::data::TypeParameterKind::Const { type_reference } => {
+                            Some(type_reference)
+                        }
+                        _ => None,
+                    });
                 for parameter in parameters {
                     let (crate::source_state::data::TypeParameterKind::Const { type_reference }
                     | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
@@ -288,9 +295,11 @@ impl Program<'_> {
                                 .iter()
                                 .any(|argument| argument.any_value_id(|value| value == input.value))
                     });
-                    if !self.binder_application_names(view_owner, receiver, parameter.symbol)
-                        && !named_by_arguments
-                    {
+                    let named_by_receiver = receiver_applied.is_some_and(|applied| {
+                        self.typed
+                            .type_reference_mentions_any(applied, &[parameter.symbol])
+                    });
+                    if !named_by_receiver && !named_by_arguments {
                         continue;
                     }
                     let value_type = self.value_type(id, type_reference)?;
