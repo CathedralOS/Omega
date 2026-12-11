@@ -138,9 +138,26 @@ public machine check_admit_domain_inst(
                 |cint|::reject(cs, |cst|::CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
-            !|cown|::check_issuance_change(prog, ir.decl_id, src_mask, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) ->
+            !|cown|::check_issuance_change(prog, ir.decl_id, src_mask, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) && !counted_transfer_obligation(ir, idx, ins.arg1) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, add_m, cs)
+        }
+    }
+    // An entry-to-result transfer must be proved on this very return path.
+    // A caller assumption or an unused equality cannot authorize issuance.
+    machine counted_transfer_obligation(
+        ir: @|psi|::TerminalMachine,
+        index: u64,
+        predicate: u64
+    ) -> bool
+        terminates?
+    {
+        let proof: u64 = |psi|::defining_inst(ir, predicate, |psi|::MAX_INSTS);
+        match ir.block_count == 1 && index < proof && proof < |psi|::MAX_INSTS - 1 && proof < ir.inst_count && ir.inst_count < |psi|::MAX_INSTS {
+            true ->
+                ir.insts[proof].op == |psi|::OP_CMP_EQ && ir.insts[proof + 1].op == |psi|::OP_ASSERT_ENS && ir.insts[proof + 1].arg0 == predicate
+                    && ir.insts[ir.inst_count].op == |psi|::OP_RETURN,
+            _ -> false
         }
     }
     machine content_conservation_admits(
@@ -4562,7 +4579,12 @@ public machine check_assert_inst(
     {
         let is_req: bool = ins.op == |psi|::OP_ASSERT_REQ;
         let pid: u64 = ins.arg1;
-        let proved: bool = prove_assert_tree(prog, ir, cs, cv, idx, is_req, 0);
+        let proved: bool = prove_assert_tree(prog, ir, cs, cv, idx, is_req, 0) || (ins.op == |psi|::OP_ASSERT_ENS && boundary_result_membership(
+            prog,
+            ir,
+            cv,
+            idx
+        ));
 
         let skip_recast_uninit: bool = is_req && ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |psi|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |psi|::PLACE_LOCAL;
@@ -4593,6 +4615,95 @@ public machine check_assert_inst(
             },
             is_req && ins.imm == |psi|::ASSERT_SELECTED_CASE -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
+        }
+    }
+    // A requirement can issue a nominal qualification on its returned value.
+    // This discharges only the bare membership at the crossing. No fact is
+    // installed in the body, and predicates and cleanup remain separate.
+    machine boundary_result_membership(
+        program: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        predicate: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, predicate, index);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
+            true -> {
+                let application: |psi|::Inst = ir.insts[definition];
+                let provider: |ptab|::Decl = program.decls[ir.decl_id];
+                let member: u64 = provider.const_val;
+                let owner: u64 = match provider.kind == |arena|::DECL_MACHINE && provider.alias_type_len > 0 && member > 0 && member < |arena|::MAX_DECLS
+                        && program.decls[member].kind == |arena|::DECL_MACHINE {
+                    true -> program.decls[member].parent_decl,
+                    _ -> 0
+                };
+                let subject: u64 = match application.op == |psi|::OP_MATH_APP && application.imm == 1 && application.arg1 > 0 && application.arg1 < |psi|::MAX_CALL_ARGS {
+                    true -> ir.call_args[application.arg1],
+                    _ -> 0
+                };
+                transition owner > 0 && owner < |arena|::MAX_DECLS && program.decls[owner].kind == |arena|::DECL_BOUNDARY && subject > 0 && subject < |psi|::MAX_VALS
+                        && application.arg0 > 0 && application.arg0 < |arena|::MAX_DECLS && program.decls[application.arg0].kind == |arena|::DECL_DOMAIN
+                        && returned(ir, subject, index) {
+                    true ->
+                        authorized(
+                            program,
+                            member,
+                            application.arg0,
+                            |psi|::strip_domains(program, ir.vals[subject].type_id),
+                            |arena|::DOM_FIRST_USER_BIT as u64
+                        ),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+        machine returned(
+            ir: @|psi|::TerminalMachine,
+            subject: u64,
+            index: u64
+        ) -> bool
+            terminates?
+        {
+            transition index < ir.inst_count && index < |psi|::MAX_INSTS - 1 {
+                true -> {
+                    let next: |psi|::Inst = ir.insts[index + 1];
+                    transition {
+                        next.op == |psi|::OP_RETURN -> (next.arg0 == subject),
+                        (ir.inst_flags[index + 1] & |psi|::INST_ERASED) != 0 -> returned(ir, subject, index + 1),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine authorized(
+            program: @|pops|::ProgramArena,
+            member: u64,
+            domain: u64,
+            carrier: u16,
+            bit: u64
+        ) -> bool
+            terminates?
+        {
+            transition bit <= program.domain_count && bit < 64 {
+                true -> {
+                    let entry: |ptab|::DomainEntry = program.domains[bit];
+                    transition entry.decl_id == domain && entry.carrier_ty == carrier {
+                        true ->
+                            (entry.pred_len == 0 && entry.cleanup_decl == 0 && entry.is_alias == 0 && entry.parent_bit == 0 && program.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY
+                                && |arena|::route_list_contains(
+                                @program.access_policies,
+                                program.access_policies.issuance_first[bit] as u64,
+                                program.access_policies.issuance_count[bit] as u64,
+                                member
+                            )),
+                        _ -> authorized(program, member, domain, carrier, bit + 1)
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine prove_assert_tree(

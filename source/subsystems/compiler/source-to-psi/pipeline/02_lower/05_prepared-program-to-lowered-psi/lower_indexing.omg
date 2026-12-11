@@ -8174,6 +8174,8 @@ data ContentTermResult [copy] {
     count: u64;
     next_token: u64;
     domain_mask: u64;
+    counted_projection: u64;
+    input_place: u64;
     start_values: [u64; 2];
     end_values: [u64; 2];
 }
@@ -8238,7 +8240,13 @@ machine lower_content_identity(
             },
         _ -> 0
     };
-    match predicate_value > 0 && left_term.domain_mask != 0 && left_term.domain_mask == right_term.domain_mask {
+    match predicate_value > 0 && !is_interval && subst_call_args == 0 && result_value > 0 && left_term.count == 1 && left_term.input_place > 0
+            && left_term.domain_mask != 0 && left_term.counted_projection > 0 && left_term.counted_projection == right_term.counted_projection {
+        true -> bind_counted_result(ir, left_term, right_term, result_value, predicate_value),
+        _ -> {
+        }
+    };
+    match is_interval && predicate_value > 0 && left_term.domain_mask != 0 && left_term.domain_mask == right_term.domain_mask {
         true -> {
             ir.content_conserved_mask = ir.content_conserved_mask | left_term.domain_mask;
         },
@@ -8267,6 +8275,116 @@ machine lower_content_identity(
                 next_tok: call_site_rp + 1
             },
         _ -> |lcor|::err_expr_d(ir, 112, position)
+    }
+
+    // Bind the conservation obligation to the casts that actually supplied
+    // the returned fields. An unrelated cast in this machine gains no rights.
+    machine bind_counted_result(
+        ir: @mutable |psi|::TerminalMachine,
+        input: ContentTermResult,
+        output: ContentTermResult,
+        result_value: u64,
+        predicate: u64
+    )
+        terminates?
+    {
+        let result_store: u64 = |psi|::defining_inst(ir, result_value, |psi|::MAX_INSTS);
+        let moved: u64 = match result_store > 0 && result_store < |psi|::MAX_INSTS && ir.insts[result_store].op == |psi|::OP_MOVE {
+            true -> ir.insts[result_store].arg0,
+            _ -> 0
+        };
+        let result_place: u64 = match moved > 0 && moved < |psi|::MAX_PLACES && ir.places[moved].kind == |psi|::PLACE_LOCAL {
+            true -> moved,
+            _ -> 0
+        };
+        let first_read: u64 = projection_read(ir, output.start_values[0]);
+        let second_read: u64 = projection_read(ir, output.start_values[1]);
+        match ir.block_count == 1 && result_place > 0 && input.input_place < |psi|::MAX_PLACES && output.count == 2 && first_read > 0 && first_read < |psi|::MAX_INSTS
+                && second_read > 0 && second_read < |psi|::MAX_INSTS && ir.insts[first_read].arg0 == ir.insts[second_read].arg0 && ir.insts[first_read].arg1 != ir.insts[second_read].arg1 {
+            true -> {
+                let first_cast: u64 = field_cast(ir, result_place, ir.insts[first_read].arg1, result_store);
+                let second_cast: u64 = field_cast(ir, result_place, ir.insts[second_read].arg1, result_store);
+                let carrier: u16 = ir.places[input.input_place].type_id;
+                match first_cast > 0 && first_cast < |psi|::MAX_INSTS && second_cast > 0 && second_cast < |psi|::MAX_INSTS && first_cast != second_cast
+                        && ir.insts[first_cast].type_id == carrier && ir.insts[second_cast].type_id == carrier && ir.insts[first_cast].imm == input.domain_mask
+                        && ir.insts[second_cast].imm == input.domain_mask && consumed(ir, input.input_place, first_cast) && consumed(
+                        ir,
+                        input.input_place,
+                        second_cast
+                    ) {
+                    true -> {
+                        ir.insts[first_cast].arg1 = predicate;
+                        ir.insts[second_cast].arg1 = predicate;
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
+        machine projection_read(
+            ir: @|psi|::TerminalMachine,
+            magnitude: u64
+        ) -> u64
+            terminates?
+        {
+            let embed_index: u64 = |psi|::defining_inst(ir, magnitude, |psi|::MAX_INSTS);
+            let read_index: u64 = match embed_index > 0 && embed_index < |psi|::MAX_INSTS && ir.insts[embed_index].op == |psi|::OP_EMBED {
+                true -> |psi|::defining_inst(ir, ir.insts[embed_index].arg0, embed_index),
+                _ -> 0
+            };
+            match read_index > 0 && read_index < |psi|::MAX_INSTS && ir.insts[read_index].op == |psi|::OP_FIELD_READ {
+                true -> read_index,
+                _ -> 0
+            }
+        }
+        machine consumed(
+            ir: @|psi|::TerminalMachine,
+            place: u64,
+            before: u64
+        ) -> bool
+            terminates?
+        {
+            transition before > 1 && before < |psi|::MAX_INSTS {
+                true -> {
+                    let instruction: |psi|::Inst = ir.insts[before - 1];
+                    transition instruction.op == |psi|::OP_MOVE && instruction.arg0 == place && instruction.imm == |psi|::FIELD_WHOLE {
+                        true -> true,
+                        _ -> consumed(ir, place, before - 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine field_cast(
+            ir: @|psi|::TerminalMachine,
+            place: u64,
+            slot: u64,
+            before: u64
+        ) -> u64
+            terminates?
+        {
+            transition before > 1 && before < |psi|::MAX_INSTS {
+                true -> {
+                    let instruction: |psi|::Inst = ir.insts[before - 1];
+                    transition {
+                        instruction.op == |psi|::OP_FIELD_WRITE && instruction.dst == place && instruction.arg1 == slot -> {
+                            let producer: u64 = |psi|::defining_inst(ir, instruction.arg0, before - 1);
+                            match producer > 0 && producer < |psi|::MAX_INSTS && ir.insts[producer].op == |psi|::OP_ADMIT_DOMAIN {
+                                true -> producer,
+                                _ -> 0
+                            }
+                        },
+                        instruction.op == |psi|::OP_STORE && instruction.dst == place -> 0,
+                        (instruction.op == |psi|::OP_BORROW || instruction.op == |psi|::OP_BORROW_FIELD || instruction.op == |psi|::OP_MOVE) && instruction.arg0 == place ->
+                            0,
+                        _ -> field_cast(ir, place, slot, before - 1)
+                    }
+                },
+                _ -> 0
+            }
+        }
     }
 
     machine skip_call_site_content_args(
@@ -8529,6 +8647,12 @@ machine lower_content_identity(
                             ok: true,
                             count: 2,
                             next_token: second_leaf.next_token + 1,
+                            counted_projection: match first_leaf.counted_projection == second_leaf.counted_projection && first_leaf.input_place == 0
+                                    && second_leaf.input_place == 0 {
+                                true -> first_leaf.counted_projection,
+                                _ -> 0
+                            },
+                            input_place: 0,
                             domain_mask: match same_domain {
                                 true -> first_leaf.domain_mask,
                                 _ -> 0
@@ -8634,6 +8758,9 @@ machine lower_content_identity(
                             program,
                             tokens,
                             projection_decl,
+                            domain_start,
+                            domain_len,
+                            scope_file,
                             subject_token,
                             has_old,
                             position,
@@ -8653,6 +8780,9 @@ machine lower_content_identity(
         program: @|pops|::ProgramArena,
         tokens: @|lex|::SmallTokenStream,
         projection_decl: u64,
+        domain_start: u64,
+        domain_len: u64,
+        scope_file: u64,
         subject_token: u64,
         has_old: bool,
         position: u64,
@@ -8706,12 +8836,38 @@ machine lower_content_identity(
                 read_counted_field(src, program, tokens, subject_token, base, field, owner, arguments, result_value, ir).val_id,
             _ -> 0
         };
+        let name_start: u64 = |lcor|::ctok_abs_start(tokens, subject_token, base);
+        let name_len: u64 = |lcor|::ctok_len(tokens, subject_token);
+        let direct: bool = shared && field.len > 0 && !is_unit_body && arguments == 0;
+        let input_place: u64 = match direct && has_old && subject_end == subject_token + 1 {
+            true -> |lcor|::lookup_place(src, ir, name_start, name_len),
+            _ -> 0
+        };
+        let input_type: u16 = match input_place > 0 && input_place < |psi|::MAX_PLACES && ir.places[input_place].kind == |psi|::PLACE_PARAM {
+            true -> ir.places[input_place].type_id,
+            _ -> |psi|::TY_NONE
+        };
+        let bit: u8 = match input_type != |psi|::TY_NONE {
+            true -> |psi|::lookup_domain_bit_in_file(src, program, |psi|::strip_domains(program, input_type), domain_start, domain_len, scope_file),
+            _ -> 255
+        };
+        let owned_mask: u64 = match bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
+            true -> |psi|::type_domain_mask(program, input_type) & |arena|::bit_u64(bit),
+            _ -> 0
+        };
+        let result_field: bool = direct && !has_old && subject_end == subject_token + 3 && |lcor|::span_eq(src, name_start, name_len, "result");
         transition magnitude > 0 && after_old_rp < 4095 {
-            true -> ContentTermResult {
+            true ->
+                ContentTermResult {
                     ok: true,
                     count: 1,
                     next_token: after_old_rp + 1,
-                    domain_mask: 0,
+                    domain_mask: owned_mask,
+                    input_place: input_place,
+                    counted_projection: match result_field || owned_mask != 0 {
+                        true -> projection_decl,
+                        _ -> 0
+                    },
                     start_values: [magnitude, 0],
                     end_values: [0, 0]
                 },
@@ -8875,6 +9031,8 @@ machine lower_content_identity(
                     count: 1,
                     next_token: after_old_rp + 1,
                     domain_mask: leaf_domain_mask,
+                    input_place: 0,
+                    counted_projection: 0,
                     start_values: [start_val, 0],
                     end_values: [end_val, 0]
                 },
