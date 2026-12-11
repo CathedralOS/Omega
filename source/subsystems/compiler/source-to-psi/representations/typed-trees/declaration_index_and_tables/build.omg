@@ -1,0 +1,8 @@
+use declaration_index_and_tables_test.omg as ditt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_declaration_index_and_tables" };
+    _ = builder.tests.group::<|ditt|::DeclarationIndexAndTablesTests::run>();
+}

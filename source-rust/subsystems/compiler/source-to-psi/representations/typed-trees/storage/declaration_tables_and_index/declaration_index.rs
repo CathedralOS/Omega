@@ -138,11 +138,92 @@ pub(crate) mod relationships {
                         self.trait_machine_signature(symbol)
                             .is_some_and(|(owner, _)| {
                                 self.symbols.get(symbol).parent == owner.symbol
-                                    && !self.data_field_positions_for_symbol(symbol).is_empty()
+                                    && self.has_data_field_position_for_symbol(symbol)
                             })
                     }
                     _ => false,
                 }
+        }
+
+        fn has_data_field_position_for_symbol(&self, symbol: SymbolHandle) -> bool {
+            use crate::source_state::spelled_declarations::roster_offset;
+            if !self.data_members_well_formed() {
+                return false;
+            }
+            let direct_members = self.tables.data_members.field_handles_for_symbol(symbol);
+            let payload_fields = self.tables.data_payload_fields.handles_for_symbol(symbol);
+            if direct_members.is_empty() && payload_fields.is_empty() {
+                return false;
+            }
+            let data_roster = self.roots.data_definitions;
+            let live_data = self
+                .tables
+                .data_definitions
+                .span_or_empty(data_roster)
+                .len() as u32;
+            if live_data == 0 {
+                return false;
+            }
+            for &member_handle in direct_members {
+                for &data_handle in self
+                    .tables
+                    .data_definitions
+                    .data_definitions_owning_member(member_handle)
+                {
+                    if roster_offset(data_roster, live_data, data_handle).is_none() {
+                        continue;
+                    }
+                    let definition = self.tables.data_definitions.get(data_handle);
+                    let live_members = self
+                        .tables
+                        .data_members
+                        .span_or_empty(definition.members)
+                        .len() as u32;
+                    if roster_offset(definition.members, live_members, member_handle).is_some() {
+                        return true;
+                    }
+                }
+            }
+            for &payload_handle in payload_fields {
+                for &member_handle in self
+                    .tables
+                    .data_members
+                    .variants_owning_payload(payload_handle)
+                {
+                    let DataMember::Variant(variant) = self.tables.data_members.get(member_handle)
+                    else {
+                        continue;
+                    };
+                    let live_payloads = self
+                        .tables
+                        .data_payload_fields
+                        .span_or_empty(variant.payload)
+                        .len() as u32;
+                    if roster_offset(variant.payload, live_payloads, payload_handle).is_none() {
+                        continue;
+                    }
+                    for &data_handle in self
+                        .tables
+                        .data_definitions
+                        .data_definitions_owning_member(member_handle)
+                    {
+                        if roster_offset(data_roster, live_data, data_handle).is_none() {
+                            continue;
+                        }
+                        let definition = self.tables.data_definitions.get(data_handle);
+                        let live_members = self
+                            .tables
+                            .data_members
+                            .span_or_empty(definition.members)
+                            .len() as u32;
+                        if roster_offset(definition.members, live_members, member_handle).is_some()
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
         }
 
         pub fn data_field_positions_for_symbol(
@@ -250,9 +331,23 @@ pub(crate) mod relationships {
             &self,
             symbol: SymbolHandle,
         ) -> Option<&crate::source_state::data::DataField> {
-            if !self.is_record_field_declaration(symbol) {
+            if !self.symbols.symbols().nodes().is_valid(symbol) {
                 return None;
             }
+            let symbol_entry = self.symbols.get(symbol);
+            let is_state_requirement = match symbol_entry.kind {
+                symbols::SymbolKind::Field => false,
+                symbols::SymbolKind::State => {
+                    if !self
+                        .trait_machine_signature(symbol)
+                        .is_some_and(|(owner, _)| symbol_entry.parent == owner.symbol)
+                    {
+                        return None;
+                    }
+                    true
+                }
+                _ => return None,
+            };
             let positions = self.data_field_positions_for_symbol(symbol);
             let field_at = |(data, member, payload): (u32, u32, u32)| {
                 let definition = self
@@ -276,9 +371,7 @@ pub(crate) mod relationships {
             };
             match positions.as_slice() {
                 [only] => field_at(*only),
-                [first, rest @ ..]
-                    if self.symbols.get(symbol).kind == symbols::SymbolKind::State =>
-                {
+                [first, rest @ ..] if is_state_requirement => {
                     let canonical = field_at(*first)?;
                     for position in rest {
                         let other = field_at(*position)?;
