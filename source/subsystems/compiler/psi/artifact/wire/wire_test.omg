@@ -395,9 +395,9 @@ public machine test_semantic_prefix()
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
     let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
     let ok: bool = match result {
-        |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+        |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
             match entry {
-                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_count == 3 && next == 40),
+                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
                 _ -> false
             },
         _ -> false
@@ -407,9 +407,9 @@ public machine test_semantic_prefix()
     let machine_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
     require_true(
         match machine_entry {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
                 match entry {
-                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_count == 3 && next == 40),
+                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_start == 26 && identity_count == 3 && next == 40),
                     _ -> false
                 },
             _ -> false
@@ -420,9 +420,9 @@ public machine test_semantic_prefix()
     let no_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@empty[..], @mutable slots[..], @mutable work);
     require_true(
         match no_entry {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
                 match entry {
-                    |prefix|::CallableEntry::None -> (identity_count == 1 && next == 21),
+                    |prefix|::CallableEntry::None -> (identity_start == 17 && identity_count == 1 && next == 21),
                     _ -> false
                 },
             _ -> false

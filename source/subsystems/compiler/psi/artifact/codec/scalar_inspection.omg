@@ -15,7 +15,7 @@ public data MachineSummary [copy] {
 }
 
 public data ScalarProgram {
-    entry: u64;
+    entry: |prefix|::CallableEntry;
     count: u64;
     machines: [MachineSummary; 128];
 }
@@ -59,9 +59,8 @@ public machine read_with_arguments(
                 layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
-                        |prefix|::CallableEntry::Machine { id } ->
-                            close_scalar(@bytes[start..start + len], layout, @metadata, id, parameters, operations, arguments),
-                        _ -> Inspection::UnsupportedShape
+                        |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
+                        _ -> close_scalar(@bytes[start..start + len], layout, @metadata, parameters, operations, arguments)
                     }
             }
         },
@@ -73,7 +72,6 @@ machine close_scalar(
     bytes: @[u8],
     layout: |records|::RecordLayout,
     metadata: @|publication|::PublishedEntryMetadata,
-    machine: u64,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
@@ -89,18 +87,17 @@ machine close_scalar(
         bytes.length == 0 -> Inspection::UnsupportedShape,
         !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > widths.length ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|scope|::fixed_unsigned_widths(bytes, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
-        !|scope|::read_graph(bytes, layout.next_semantic_table, layout.identity_count, machine, @mutable types[..], @mutable graph) ->
+        !|scope|::fixed_unsigned_widths_at(bytes, layout.identity_start, layout.identity_count, @mutable widths[..]) -> Inspection::UnsupportedShape,
+        !|scope|::decode_graph(bytes, layout.identity_start, layout.next_semantic_table, layout.identity_count, @mutable types[..], @mutable graph) ->
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
         _ -> {
-            summary.entry =
-            machine;
+            summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
                 !bodies(bytes, @graph, @widths[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
-                !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, machine) -> Inspection::UnsupportedShape,
+                !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                 _ -> Inspection::Program {
                         summary: move summary,
@@ -311,8 +308,8 @@ machine check_calls(
     }
 }
 
-// These named scalar artifacts publish empty recursion facts. Require the
-// graph rooted at the selected entry to reach every declaration and have no cycle.
+// Empty recursion facts require an acyclic graph. An explicit entry must
+// reach every declaration. With no entry, inspect each component.
 data Reachability {
     marks: [u8; 128];
     machines: [u64; 128];
@@ -321,19 +318,56 @@ data Reachability {
 }
 machine reachable(
     graph: @|scope|::ScalarGraph,
-    entry: u64
+    entry: |prefix|::CallableEntry
 ) -> bool
     terminates?
 {
     mutable walk: Reachability;
-    let root: u64 = |scope|::machine_index(graph, entry);
+    transition graph.count <= walk.marks.length {
+        false -> false,
+        true ->
+            match entry {
+                |prefix|::CallableEntry::None -> visit_components(graph, @mutable walk, 0),
+                |prefix|::CallableEntry::Machine { id } -> {
+                    let root: u64 = |scope|::machine_index(graph, id);
+                    start_component(graph, @mutable walk, root) && walk.finished == graph.count
+                },
+                _ -> false
+            }
+    }
+}
+
+// A library has no process entry. Check every component, including exported
+// functions independent of one another; all still have empty recursion facts.
+machine visit_components(
+    graph: @|scope|::ScalarGraph,
+    walk: @mutable Reachability,
+    i: u64
+) -> bool
+    terminates?
+{
     transition {
-        root >= graph.count || graph.count > walk.marks.length -> false,
+        i == graph.count -> (walk.finished == graph.count),
+        i >= walk.marks.length -> false,
+        walk.marks[i] == 2 -> visit_components(graph, walk, i + 1),
+        !start_component(graph, walk, i) -> false,
+        _ -> visit_components(graph, walk, i + 1)
+    }
+}
+machine start_component(
+    graph: @|scope|::ScalarGraph,
+    walk: @mutable Reachability,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i >= graph.count || i >= walk.marks.length || walk.marks[i] != 0 -> false,
         _ -> {
-            walk.marks[root] = 1;
-            walk.machines[0] = root;
+            walk.marks[i] = 1;
+            walk.machines[0] = i;
             walk.next_call[0] = 0;
-            walk_graph(graph, @mutable walk, 1)
+            walk_graph(graph, walk, 1)
         }
     }
 }
@@ -345,7 +379,7 @@ machine walk_graph(
     terminates?
 {
     transition {
-        depth == 0 -> (walk.finished == graph.count),
+        depth == 0 -> true,
         depth > walk.machines.length -> false,
         _ -> {
             let top: u64 = depth - 1;

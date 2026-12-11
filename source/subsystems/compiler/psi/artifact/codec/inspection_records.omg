@@ -17,6 +17,7 @@ public data RecordLayout [copy] {
     sections: |envelope|::EnvelopeSlices;
     entry: |prefix|::CallableEntry;
     identity_count: u64;
+    identity_start: u64;
     next_semantic_table: u64;
     semantic_identity: |loading|::TerminalPsiIdentity;
     seal_count: u64;
@@ -71,7 +72,7 @@ public machine read_with_metadata(
                 true ->
                     match |prefix|::decode_semantic_prefix(semantic, identities, @mutable work) {
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
-                        |prefix|::PrefixResult::Decoded { next, entry, identity_count } -> {
+                        |prefix|::PrefixResult::Decoded { next, entry, identity_count, identity_start } -> {
                             mutable enc: |digest|::DomainDigestEncoder;
                             |digest|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
                             |digest|::dde_bytes(@mutable enc, semantic);
@@ -82,6 +83,7 @@ public machine read_with_metadata(
                                 sections: at,
                                 entry: entry,
                                 identity_count: identity_count,
+                                identity_start: identity_start,
                                 next_semantic_table: next,
                                 semantic_identity: module,
                                 seal_count: 0,

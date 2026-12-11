@@ -272,7 +272,18 @@ public machine fixed_unsigned_widths(
 ) -> bool
     terminates?
 {
-    mutable rr: |record|::WireReader = |record|::WireReader { offset: 26 };
+    fixed_unsigned_widths_at(bytes, 26, count, out)
+}
+
+public machine fixed_unsigned_widths_at(
+    bytes: @[u8],
+    identity_start: u64,
+    count: u64,
+    out: @mutable [u16]
+) -> bool
+    terminates?
+{
+    mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
     transition count <= out.length {
         true -> widths(bytes, @mutable rr, count, out, 0),
         _ -> false
@@ -406,22 +417,35 @@ public machine read_graph(
 ) -> bool
     terminates?
 {
+    entry != 0 && decode_graph(bytes, 26, first_table, identities, parameters, graph) && machine_index(graph, entry) != graph.count
+}
+
+public machine decode_graph(
+    bytes: @[u8],
+    identity_start: u64,
+    first_table: u64,
+    identities: u64,
+    parameters: @mutable [u32],
+    graph: @mutable ScalarGraph
+) -> bool
+    terminates?
+{
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
-    mutable strings: |cursor|::Cursor = |cursor|::Cursor { offset: 26 };
+    mutable strings: |cursor|::Cursor = |cursor|::Cursor { offset: identity_start };
     mutable offsets: [u64; 4096];
     mutable declared: [bool; 4096];
     graph.call_count = 0;
     transition {
-        entry == 0 || identities > offsets.length || first_table > bytes.length || !prelude(bytes, @mutable p) -> false,
+        identity_start > first_table || identities > offsets.length || first_table > bytes.length || !prelude(bytes, @mutable p) -> false,
         _ -> {
             let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable p);
             graph.count = n.value as u64;
             transition {
-                !n.ok || graph.count == 0 || graph.count > graph.rows.length -> false,
+                !n.ok || graph.count > graph.rows.length -> false,
                 !name_positions(bytes, @mutable strings, identities, @mutable offsets[..], 0) || strings.offset != first_table -> false,
                 !declarations(bytes, @mutable p, identities, parameters, graph, @mutable declared[..], 0) || !count_is(bytes, @mutable p, n.value) -> false,
                 !headers(bytes, @mutable p, graph, @offsets[..], 0) || !count_is(bytes, @mutable p, n.value) -> false,
-                !associations(bytes, @mutable p, graph, 0) || machine_index(graph, entry) == graph.count -> false,
+                !associations(bytes, @mutable p, graph, 0) -> false,
                 !byte_is(bytes, @mutable p, 0) || !byte_is(bytes, @mutable p, 0) || !count_is(bytes, @mutable p, n.value) || !plans(bytes, @mutable p, graph.count, 0) ->
                     false,
                 !count_is(bytes, @mutable p, 0) || !count_is(bytes, @mutable p, n.value) || !ordinals(bytes, @mutable p, graph.count, 0) || !empty_lists(bytes, @mutable p, 2) ->
@@ -433,8 +457,13 @@ public machine read_graph(
                 !empty_lists(bytes, @mutable p, 18) || !count_is(bytes, @mutable p, n.value) -> false,
                 _ -> {
                     graph.body_start = p.offset;
-                    graph.rows[0].decl.machine_start = p.offset;
-                    true
+                    transition graph.count > 0 {
+                        true -> {
+                            graph.rows[0].decl.machine_start = p.offset;
+                            true
+                        },
+                        _ -> true
+                    }
                 }
             }
         }
