@@ -88,6 +88,33 @@ public machine test_remount_attenuation_and_shadowing()
     require_true(|dm|::valid_components("a/b/c", true));
     require_true(!|dm|::valid_components("a/C:foo", true));
     require_true(!|dm|::valid_components("a\\b", false));
+
+    // Full 16-mount binary search saturation (first, middle, last, missing, capacity).
+    mutable full: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_insert(@mutable full, "/m08", 8u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m00", 1u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m15", 16u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m04", 5u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m12", 13u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m02", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m06", 7u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m10", 11u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m14", 15u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m01", 2u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m03", 4u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m05", 6u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m07", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m09", 10u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m11", 12u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m13", 14u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert(@mutable full, "/m16", 17u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_CAPACITY);
+    let hit_first: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m00/f", false);
+    require_true(hit_first.status == |dm|::MAP_OK && hit_first.backing_id == 1u64);
+    let hit_mid: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m07/f", false);
+    require_true(hit_mid.status == |dm|::MAP_OK && hit_mid.backing_id == 9u64);
+    let hit_last: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m15/f", false);
+    require_true(hit_last.status == |dm|::MAP_OK && hit_last.backing_id == 16u64);
+    require_true(|dm|::mappings_resolve_file(@full, "/m99/f", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
 }
 
 public machine test_record_file_and_publication_custody()
@@ -129,6 +156,15 @@ public machine test_record_file_and_publication_custody()
     mutable minimum_stage_buffer: [u8; 23];
     let minimum_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable minimum_stage_buffer[..]);
     require_true(minimum_stage_result.status == |rf|::REC_FILE_OK && minimum_stage_result.len == 23u64);
+
+    mutable tight_stage_buffer: [u8; 22];
+    let tight_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable tight_stage_buffer[..]);
+    require_true(tight_stage_result.status == |rf|::REC_FILE_ERR_CAPACITY);
+
+    mutable wide_stage_buffer: [u8; 64];
+    let wide_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(4294967295u64, 18446744073709551615u64, @mutable wide_stage_buffer[..]);
+    require_true(wide_stage_result.status == |rf|::REC_FILE_OK && wide_stage_result.len == 51u64);
+    require_true(wide_stage_buffer[30u64] == 45u8 && wide_stage_buffer[31u64] == 49u8 && wide_stage_buffer[50u64] == 53u8);
 
     mutable publication_buffer: [u8; 64];
     let publication_result: |rf|::FormatNameResult = |fp|::format_staged_publication_name("app", 99u64, @mutable publication_buffer[..]);

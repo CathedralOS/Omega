@@ -99,9 +99,9 @@ impl RecordFileRoot {
         &self,
         file_name: &OsStr,
         file: &CapabilityFile,
+        display_path: &Path,
     ) -> Result<(), RecordFileError> {
-        let display_path = self.display_path.join(file_name);
-        self.verify_regular_with_metadata(file_name, file, &display_path)?;
+        self.verify_regular_with_metadata(file_name, file, display_path)?;
         Ok(())
     }
 
@@ -206,13 +206,13 @@ impl RecordFileRoot {
 
         let same_staging_directory = std::ptr::eq(self, staging);
         let confirmation = (|| {
-            self.verify_regular(file_name, &stage.file)?;
+            self.verify_regular(file_name, &stage.file, &display_path)?;
             stage.remove()?;
             synchronize_directory(&self.directory, &self.display_path)?;
             if !same_staging_directory {
                 synchronize_directory(&staging.directory, &staging.display_path)?;
             }
-            self.verify_regular(file_name, &stage.file)
+            self.verify_regular(file_name, &stage.file, &display_path)
         })();
 
         confirmation.map_err(unconfirmed_at(&display_path))
@@ -314,7 +314,8 @@ impl RootRecordRead<'_> {
 
     pub fn verify_current(&mut self, limits: RecordFileLimits) -> Result<(), RecordFileError> {
         verify_exact_file_bytes(&mut self.file, &self.display_path, &self.bytes, limits)?;
-        self.root.verify_regular(&self.file_name, &self.file)
+        self.root
+            .verify_regular(&self.file_name, &self.file, &self.display_path)
     }
 }
 

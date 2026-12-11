@@ -288,35 +288,40 @@ machine find_mount_bounded(
     requires upper_bound <= MAX_MOUNTS
     reaches none
 {
-    bsearch(m, key, 0u64, upper_bound, MAX_MOUNTS)
+    bsearch(m, key, 0u64, upper_bound)
 
     machine bsearch(
         m: @DirectoryMappings,
         key: @[u8],
         lo: u64,
-        hi: u64,
-        fuel: u64
+        span: u64
     ) -> FindMountResult
-        requires lo <= hi && hi <= MAX_MOUNTS
-        ensures result.index <= hi
-        terminates by fuel
+        requires lo <= MAX_MOUNTS && span <= MAX_MOUNTS
+        terminates by span
     {
-        transition lo < hi && fuel > 0u64 {
+        transition span > 0u64 {
             false -> FindMountResult { found: false, index: lo },
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let e: MountEntry = m.entries[mid];
-                match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                let mid: u64 = lo + half;
+                match half <= span_minus_one && mid < MAX_MOUNTS {
                     false -> FindMountResult { found: false, index: lo },
                     true -> {
-                        let c: i8 = cmp_bytes(@m.pool[e.guest_start..e.guest_start + e.guest_len], key);
-                        match c == 0i8 {
-                            true -> FindMountResult { found: true, index: mid },
-                            false ->
-                                match c < 0i8 {
-                                    true -> bsearch(m, key, mid + 1u64, hi, fuel - 1u64),
-                                    false -> bsearch(m, key, lo, mid, fuel - 1u64)
+                        let e: MountEntry = m.entries[mid];
+                        match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
+                            false -> FindMountResult { found: false, index: lo },
+                            true -> {
+                                let c: i8 = cmp_bytes(@m.pool[e.guest_start..e.guest_start + e.guest_len], key);
+                                match c == 0i8 {
+                                    true -> FindMountResult { found: true, index: mid },
+                                    false ->
+                                        match c < 0i8 {
+                                            true -> bsearch(m, key, mid + 1u64, span_minus_one - half),
+                                            false -> bsearch(m, key, lo, half)
+                                        }
                                 }
+                            }
                         }
                     }
                 }

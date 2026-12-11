@@ -35,7 +35,7 @@ impl RecordFileRoot {
         {
             return Err(RecordFileError::ContentsChanged { path });
         }
-        self.verify_regular(output_file_name, &previous_file)?;
+        self.verify_regular(output_file_name, &previous_file, &path)?;
         stage::replace(
             self,
             staged_output,
