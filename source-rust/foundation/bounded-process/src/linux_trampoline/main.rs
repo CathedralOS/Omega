@@ -865,13 +865,13 @@ unsafe fn run_child(
 
         // Relocate received retained descriptors above `err_fd` so `dup2` onto
         // exact target descriptor numbers cannot clobber any sibling descriptor.
-        for (i, (_, received)) in req.retained_fds.iter().enumerate() {
-            let tmp = fcntl(*received, F_DUPFD_CLOEXEC, max_target + 2);
-            if tmp < 0 {
+        for (descriptor_index, (_, received)) in req.retained_fds.iter().enumerate() {
+            let relocated_fd = fcntl(*received, F_DUPFD_CLOEXEC, max_target + 2);
+            if relocated_fd < 0 {
                 child_fail(err_fd, last_errno());
             }
             close(*received);
-            temp_retained[i].1 = tmp;
+            temp_retained[descriptor_index].1 = relocated_fd;
         }
 
         close(CTRL_FD);
@@ -880,11 +880,11 @@ unsafe fn run_child(
             child_fail(err_fd, last_errno());
         }
 
-        for &(target, tmp) in temp_retained.iter() {
-            if dup2(tmp, target) < 0 {
+        for &(target, relocated_fd) in temp_retained.iter() {
+            if dup2(relocated_fd, target) < 0 {
                 child_fail(err_fd, last_errno());
             }
-            close(tmp);
+            close(relocated_fd);
         }
 
         if req.create_private_files {

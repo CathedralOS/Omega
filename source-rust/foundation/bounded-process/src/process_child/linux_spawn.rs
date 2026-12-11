@@ -72,17 +72,17 @@ impl LinuxLaunchSpec {
     ) -> io::Result<Self> {
         let mut env_map = BTreeMap::<OsString, OsString>::new();
         if !env_cleared {
-            for (k, v) in std::env::vars_os() {
-                env_map.insert(k, v);
+            for (name, value) in std::env::vars_os() {
+                env_map.insert(name, value);
             }
         }
-        for (k, v) in env_entries {
-            match v {
-                Some(val) => {
-                    env_map.insert(k, val);
+        for (name, value) in env_entries {
+            match value {
+                Some(override_value) => {
+                    env_map.insert(name, override_value);
                 }
                 None => {
-                    env_map.remove(&k);
+                    env_map.remove(&name);
                 }
             }
         }
@@ -92,10 +92,10 @@ impl LinuxLaunchSpec {
             .or_else(|| std::env::var_os("PATH"));
 
         let mut envp = Vec::with_capacity(env_map.len());
-        for (k, v) in env_map {
-            let mut entry = k.as_bytes().to_vec();
+        for (name, value) in env_map {
+            let mut entry = name.as_bytes().to_vec();
             entry.push(b'=');
-            entry.extend_from_slice(v.as_bytes());
+            entry.extend_from_slice(value.as_bytes());
             envp.push(CString::new(entry)?);
         }
 
