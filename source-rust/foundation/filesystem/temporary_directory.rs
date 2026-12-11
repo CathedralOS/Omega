@@ -15,15 +15,22 @@ pub struct TemporaryDirectory {
 
 impl TemporaryDirectory {
     pub fn create(purpose: &str, keep: bool) -> io::Result<Self> {
-        let directory = &mut std::fs::DirBuilder::new();
+        let directory_builder = &mut std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(directory, 0o700);
+        std::os::unix::fs::DirBuilderExt::mode(directory_builder, 0o700);
         loop {
-            let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir()
-                .join(format!("omega-{purpose}-{}-{sequence}", std::process::id()));
-            match directory.create(&path) {
-                Ok(()) => return Ok(Self { path, keep }),
+            let candidate_sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+            let candidate_path = std::env::temp_dir().join(format!(
+                "omega-{purpose}-{}-{candidate_sequence}",
+                std::process::id()
+            ));
+            match directory_builder.create(&candidate_path) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: candidate_path,
+                        keep,
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }

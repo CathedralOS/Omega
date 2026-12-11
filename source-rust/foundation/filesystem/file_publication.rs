@@ -15,21 +15,24 @@
 
 use std::io::Read;
 
-pub fn publish_exact_file_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let staged = stage_path_for(path)?;
-    write_and_replay_staged(&staged, bytes, false)?;
-    install_staged(&staged, path)?;
-    if let Err(mut error) = replay_path_exact(
-        path,
+pub fn publish_exact_file_bytes(
+    destination_path: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let staged_path = stage_path_for(destination_path)?;
+    write_and_replay_staged(&staged_path, bytes, false)?;
+    install_staged(&staged_path, destination_path)?;
+    if let Err(mut error) = verify_exact_file_contents(
+        destination_path,
         bytes,
         "published native output bytes failed exact replay",
     ) {
-        match std::fs::remove_file(path) {
+        match std::fs::remove_file(destination_path) {
             Ok(()) => {}
             Err(cleanup_error) if cleanup_error.kind() == std::io::ErrorKind::NotFound => {}
             Err(cleanup_error) => error.push_str(&format!(
                 "; failed to remove incomplete publication {}: {cleanup_error}",
-                path.display()
+                destination_path.display()
             )),
         }
         return Err(error);
@@ -56,9 +59,9 @@ fn stage_path_for(path: &std::path::Path) -> Result<std::path::PathBuf, String> 
     Ok(parent.join(staged_name))
 }
 
-fn replay_path_exact(
+fn verify_exact_file_contents(
     path: &std::path::Path,
-    expected: &[u8],
+    expected_bytes: &[u8],
     mismatch_message: &str,
 ) -> Result<(), String> {
     let mut file = std::fs::File::open(path)
@@ -66,13 +69,13 @@ fn replay_path_exact(
     let metadata = file
         .metadata()
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
-    if metadata.len() != expected.len() as u64 {
+    if metadata.len() != expected_bytes.len() as u64 {
         return Err(mismatch_message.to_owned());
     }
-    let mut buffer = [0u8; 8192];
-    for chunk in expected.chunks(buffer.len()) {
-        let slice = &mut buffer[..chunk.len()];
-        match file.read_exact(slice) {
+    let mut replay_buffer = [0u8; 8192];
+    for expected_chunk in expected_bytes.chunks(replay_buffer.len()) {
+        let replayed_chunk = &mut replay_buffer[..expected_chunk.len()];
+        match file.read_exact(replayed_chunk) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
                 return Err(mismatch_message.to_owned());
@@ -81,12 +84,12 @@ fn replay_path_exact(
                 return Err(format!("failed to replay {}: {error}", path.display()));
             }
         }
-        if slice != chunk {
+        if replayed_chunk != expected_chunk {
             return Err(mismatch_message.to_owned());
         }
     }
     if file
-        .read(&mut buffer[..1])
+        .read(&mut replay_buffer[..1])
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?
         != 0
     {
@@ -103,7 +106,7 @@ fn write_and_replay_staged(
     let _ = std::fs::remove_file(staged);
     std::fs::write(staged, bytes)
         .map_err(|error| format!("failed to stage {}: {error}", staged.display()))?;
-    if let Err(error) = replay_path_exact(
+    if let Err(error) = verify_exact_file_contents(
         staged,
         bytes,
         "staged native output bytes failed exact replay",
@@ -133,7 +136,7 @@ pub fn stage_exact_bytes(
 }
 
 fn replay_installed_product(product: &StagedFile) -> Result<(), String> {
-    replay_path_exact(
+    verify_exact_file_contents(
         &product.destination,
         &product.bytes,
         "published native output bytes failed exact replay",
@@ -230,6 +233,6 @@ mod tests {
         let payload: Vec<u8> = (0..20_000usize).map(|i| (i % 251) as u8).collect();
         publish_exact_file_bytes(&output, &payload).unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), payload);
-        assert!(replay_path_exact(&output, &payload[..19_999], "mismatch").is_err());
+        assert!(verify_exact_file_contents(&output, &payload[..19_999], "mismatch").is_err());
     }
 }
