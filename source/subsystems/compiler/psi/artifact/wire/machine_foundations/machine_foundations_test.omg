@@ -1,0 +1,180 @@
+use machine_foundations.omg as mf;
+
+public trait MachineFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_privilege_exit_and_parameter_slots()
+    satisfies MachineFoundationsTests::run
+    crashes? Trap
+{
+    let two_u64: [bool; 2] = [true, true];
+    let bad_op: [bool; 2] = [true, false];
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_OK);
+    require_true(|mf|::validate_privilege_exit(false, true, 2u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_PRIV_MISSING_SERVICE);
+    require_true(|mf|::validate_privilege_exit(true, true, 3u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_PRIV_OPERAND_COUNT);
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @bad_op[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_PRIV_OPERAND_TYPE);
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], true, true, |mf|::ACCESS_SHARED_BORROW) == |mf|::ERR_OK);
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], true, true, |mf|::ACCESS_WRITE_ONLY_BORROW) == |mf|::ERR_PRIV_REG_BORROW_ACCESS);
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], true, false, |mf|::ACCESS_SHARED_BORROW) == |mf|::ERR_PRIV_REG_BORROW_MISSING);
+    require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], false, true, |mf|::ACCESS_SHARED_BORROW) == |mf|::ERR_PRIV_REG_BORROW_UNEXPECTED);
+
+    let sig_params: [|mf|::StructuralParamSpec; 1] = [|mf|::StructuralParamSpec { slot_id: 1u64, block_id: 0u64, position: 0u32, structural_type: 10u64, access: |mf|::ACCESS_OWNED, multiplicity: |mf|::MULT_AFFINE }];
+    let blk_params: [|mf|::StructuralParamSpec; 1] = [|mf|::StructuralParamSpec { slot_id: 2u64, block_id: 2u64, position: 0u32, structural_type: 11u64, access: |mf|::ACCESS_OWNED, multiplicity: |mf|::MULT_AFFINE }];
+    let slots_ok: [|mf|::StructuralSlotSpec; 2] = [
+        |mf|::StructuralSlotSpec {
+            id: 1u64,
+            kind: |mf|::SLOT_PARAMETER,
+            owner_id: 0u64,
+            position: 0u32,
+            structural_type: 10u64
+        },
+        |mf|::StructuralSlotSpec {
+            id: 2u64,
+            kind: |mf|::SLOT_BLOCK_PARAMETER,
+            owner_id: 2u64,
+            position: 0u32,
+            structural_type: 11u64
+        }
+    ];
+    let empty_params: [|mf|::StructuralParamSpec; 0] = [];
+    require_true(|mf|::validate_block_parameters(1u64, 1u64, @empty_params[..], @slots_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_block_parameters(1u64, 1u64, @blk_params[..], @slots_ok[..]) == |mf|::ERR_ENTRY_BLOCK_PARAMS);
+    require_true(|mf|::validate_block_parameters(1u64, 2u64, @blk_params[..], @slots_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_parameter_slots(@sig_params[..], @slots_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_block_parameter_slots(@blk_params[..], @slots_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_block_parameter_slots(@empty_params[..], @slots_ok[..]) == |mf|::ERR_SLOT_NO_MATCHING_BLOCK_PARAM);
+}
+
+public machine test_claims_completions_producers_and_discards()
+    satisfies MachineFoundationsTests::run
+    crashes? Trap
+{
+    let blk_params: [|mf|::StructuralParamSpec; 1] = [|mf|::StructuralParamSpec { slot_id: 2u64, block_id: 2u64, position: 0u32, structural_type: 11u64, access: |mf|::ACCESS_OWNED, multiplicity: |mf|::MULT_AFFINE }];
+    let steps: [|mf|::CompletionStepSpec; 3] = [
+        |mf|::CompletionStepSpec {
+            kind: |mf|::STEP_FIELD,
+            id: 1u64,
+            parent_is_inline_owned: true
+        },
+        |mf|::CompletionStepSpec {
+            kind: |mf|::STEP_FIELD,
+            id: 2u64,
+            parent_is_inline_owned: true
+        },
+        |mf|::CompletionStepSpec {
+            kind: |mf|::STEP_FIXED_INDEX,
+            id: 0u64,
+            parent_is_inline_owned: false
+        }
+    ];
+    let disjoint_claims: [|mf|::BlockEntryClaimSpec; 2] = [
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 0u64,
+            step_count: 1u64
+        },
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 1u64,
+            step_count: 1u64
+        }
+    ];
+    let conflict_claims: [|mf|::BlockEntryClaimSpec; 2] = [
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 0u64,
+            step_count: 1u64
+        },
+        |mf|::BlockEntryClaimSpec {
+            input_slot: 2u64,
+            is_static_owned: true,
+            step_start: 0u64,
+            step_count: 2u64
+        }
+    ];
+    require_true(|mf|::validate_block_entry_claims(@blk_params[..], @disjoint_claims[..], @steps[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_block_entry_claims(@blk_params[..], @conflict_claims[..], @steps[..]) == |mf|::ERR_BLOCK_CLAIM_CONFLICT);
+
+    // Owned completion steps: fast path without fixed index, and parent check with fixed index
+    require_true(|mf|::validate_owned_completion_steps(@steps[..], 0u64, 2u64) == |mf|::ERR_OK);
+    require_true(|mf|::validate_owned_completion_steps(@steps[..], 2u64, 1u64) == |mf|::ERR_LOAN_FIXED_INDEX_STORAGE);
+
+    // Sorted producer binary search
+    let op_slots: [|mf|::StructuralSlotSpec; 1] = [|mf|::StructuralSlotSpec { id: 5u64, kind: |mf|::SLOT_OPERATION_RESULT, owner_id: 10u64, position: 0u32, structural_type: 99u64 }];
+    let ops_ok: [|mf|::OpProducerSpec; 2] = [
+        |mf|::OpProducerSpec {
+            op_id: 4u64,
+            has_structural_result: false,
+            result_slot: 0u64,
+            result_type: 0u64,
+            is_structural_call: false
+        },
+        |mf|::OpProducerSpec {
+            op_id: 10u64,
+            has_structural_result: true,
+            result_slot: 5u64,
+            result_type: 99u64,
+            is_structural_call: true
+        }
+    ];
+    let ops_dup: [|mf|::OpProducerSpec; 2] = [
+        |mf|::OpProducerSpec {
+            op_id: 10u64,
+            has_structural_result: true,
+            result_slot: 5u64,
+            result_type: 99u64,
+            is_structural_call: true
+        },
+        |mf|::OpProducerSpec {
+            op_id: 10u64,
+            has_structural_result: true,
+            result_slot: 5u64,
+            result_type: 99u64,
+            is_structural_call: true
+        }
+    ];
+    require_true(|mf|::validate_operation_result_slots(@op_slots[..], @ops_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_operation_result_slots(@op_slots[..], @ops_dup[..]) == |mf|::ERR_OP_RESULT_DUP_PRODUCER);
+
+    // Zero-alloc partial affine discard actions
+    let empty_sig: [|mf|::StructuralParamSpec; 0] = [];
+    let actions_ok: [|mf|::CleanupActionSpec; 1] = [|mf|::CleanupActionSpec { kind: |mf|::CLEANUP_DISCARD_RESIDUAL, slot_id: 2u64, leaf_type: 42u64, resolved_leaf_type: 42u64, is_owned_cleanup_op_result: false }];
+    let actions_conflict: [|mf|::CleanupActionSpec; 2] = [
+        |mf|::CleanupActionSpec {
+            kind: |mf|::CLEANUP_DISCARD_ROOT,
+            slot_id: 2u64,
+            leaf_type: 0u64,
+            resolved_leaf_type: 0u64,
+            is_owned_cleanup_op_result: false
+        },
+        |mf|::CleanupActionSpec {
+            kind: |mf|::CLEANUP_DISCARD_RESIDUAL,
+            slot_id: 2u64,
+            leaf_type: 42u64,
+            resolved_leaf_type: 42u64,
+            is_owned_cleanup_op_result: false
+        }
+    ];
+    require_true(|mf|::validate_partial_affine_discard_actions(@empty_sig[..], @blk_params[..], @actions_ok[..]) == |mf|::ERR_OK);
+    require_true(|mf|::validate_partial_affine_discard_actions(@empty_sig[..], @blk_params[..], @actions_conflict[..]) == |mf|::ERR_DISCARD_WHOLE_ROOT_CONFLICT);
+}

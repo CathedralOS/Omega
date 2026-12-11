@@ -1,0 +1,740 @@
+// Pure Omega port of PSI wire machine-foundations validation:
+// privilege-exit checks, block/signature parameter slot checks, zero-alloc entry-claim
+// validation, loan-completion subtree checks, sorted O(O + P log O) operation-result
+// producer checks, and zero-alloc partial affine discard validation.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/machine_foundations.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_PRIV_MISSING_SERVICE: u32 = 1u32;
+public const ERR_PRIV_OPERAND_COUNT: u32 = 2u32;
+public const ERR_PRIV_OPERAND_TYPE: u32 = 3u32;
+public const ERR_PRIV_REG_BORROW_ACCESS: u32 = 4u32;
+public const ERR_PRIV_REG_BORROW_MISSING: u32 = 5u32;
+public const ERR_PRIV_REG_BORROW_UNEXPECTED: u32 = 6u32;
+public const ERR_ENTRY_BLOCK_PARAMS: u32 = 7u32;
+public const ERR_BLOCK_PARAM_DENSE_POS: u32 = 8u32;
+public const ERR_BLOCK_PARAM_SLOT_MISMATCH: u32 = 9u32;
+public const ERR_SLOT_NO_MATCHING_BLOCK_PARAM: u32 = 10u32;
+public const ERR_PARAM_NO_DECLARED_SLOT: u32 = 11u32;
+public const ERR_PARAM_SLOT_KIND_MISMATCH: u32 = 12u32;
+public const ERR_ENTRY_CLAIM_UNBOUND: u32 = 13u32;
+public const ERR_ENTRY_CLAIM_UNRESTRICTED: u32 = 14u32;
+public const ERR_BLOCK_CLAIM_UNBOUND: u32 = 15u32;
+public const ERR_BLOCK_CLAIM_NOT_OWNED_AFFINE: u32 = 16u32;
+public const ERR_BLOCK_CLAIM_NOT_STATIC: u32 = 17u32;
+public const ERR_BLOCK_CLAIM_CONFLICT: u32 = 18u32;
+public const ERR_LOAN_NO_CALL_OP: u32 = 19u32;
+public const ERR_LOAN_NOT_STRUCTURAL_CALL: u32 = 20u32;
+public const ERR_LOAN_BORROWED_INGRESS: u32 = 21u32;
+public const ERR_LOAN_STEP_KIND: u32 = 22u32;
+public const ERR_LOAN_FIXED_INDEX_STORAGE: u32 = 23u32;
+public const ERR_LOAN_CLAIM_OUTSIDE: u32 = 24u32;
+public const ERR_OP_RESULT_NO_PRODUCER: u32 = 25u32;
+public const ERR_OP_RESULT_DUP_PRODUCER: u32 = 26u32;
+public const ERR_OP_RESULT_NOT_STRUCTURAL: u32 = 27u32;
+public const ERR_OP_RESULT_MISMATCH: u32 = 28u32;
+public const ERR_DISCARD_BAD_CUSTODY_ROOT: u32 = 29u32;
+public const ERR_DISCARD_WHOLE_ROOT_CONFLICT: u32 = 30u32;
+public const ERR_DISCARD_LEAF_MISMATCH: u32 = 31u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const SLOT_PARAMETER: u32 = 0u32;
+public const SLOT_BLOCK_PARAMETER: u32 = 1u32;
+public const SLOT_OPERATION_RESULT: u32 = 2u32;
+public const SLOT_RESULT: u32 = 3u32;
+
+public const STEP_CASE: u32 = 0u32;
+public const STEP_FIELD: u32 = 1u32;
+public const STEP_FIXED_INDEX: u32 = 2u32;
+public const STEP_DYNAMIC_INDEX: u32 = 3u32;
+
+public const CLEANUP_DISCARD_ROOT: u32 = 0u32;
+public const CLEANUP_DISCARD_RESIDUAL: u32 = 1u32;
+public const CLEANUP_RETIRE_HOME: u32 = 2u32;
+
+public data StructuralParamSpec [copy] {
+    slot_id: u64;
+    block_id: u64;
+    position: u32;
+    structural_type: u64;
+    access: u32;
+    multiplicity: u32;
+}
+
+public data StructuralSlotSpec [copy] {
+    id: u64;
+    kind: u32;
+    owner_id: u64;
+    position: u32;
+    structural_type: u64;
+}
+
+public data BlockEntryClaimSpec [copy] {
+    input_slot: u64;
+    is_static_owned: bool;
+    step_start: u64;
+    step_count: u64;
+}
+
+public data CompletionStepSpec [copy] {
+    kind: u32;
+    id: u64;
+    parent_is_inline_owned: bool;
+}
+
+public data OpProducerSpec [copy] {
+    op_id: u64;
+    has_structural_result: bool;
+    result_slot: u64;
+    result_type: u64;
+    is_structural_call: bool;
+}
+
+public data CleanupActionSpec [copy] {
+    kind: u32;
+    slot_id: u64;
+    leaf_type: u64;
+    resolved_leaf_type: u64;
+    is_owned_cleanup_op_result: bool;
+}
+
+public machine validate_privilege_exit(
+    has_machine_control: bool,
+    has_interrupt_control: bool,
+    expected_input_count: u64,
+    operand_is_u64: @[bool],
+    restores_register_block: bool,
+    has_restored_registers: bool,
+    restored_access: u32
+) -> u32 {
+    match !has_machine_control || !has_interrupt_control {
+        true -> ERR_PRIV_MISSING_SERVICE,
+        false ->
+            match operand_is_u64.length != expected_input_count {
+                true -> ERR_PRIV_OPERAND_COUNT,
+                false ->
+                    match all_u64(operand_is_u64, 0u64) {
+                        false -> ERR_PRIV_OPERAND_TYPE,
+                        true ->
+                            match restores_register_block {
+                                false ->
+                                    match has_restored_registers {
+                                        false -> ERR_OK,
+                                        true -> ERR_PRIV_REG_BORROW_UNEXPECTED
+                                    },
+                                true ->
+                                    match has_restored_registers {
+                                        false -> ERR_PRIV_REG_BORROW_MISSING,
+                                        true ->
+                                            match restored_access == ACCESS_SHARED_BORROW || restored_access == ACCESS_MUTABLE_BORROW {
+                                                true -> ERR_OK,
+                                                false -> ERR_PRIV_REG_BORROW_ACCESS
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine all_u64(
+        flags: @[bool],
+        idx: u64
+    ) -> bool
+        requires idx <= flags.length
+        terminates by flags.length - idx
+    {
+        match idx >= flags.length {
+            true -> true,
+            false ->
+                match flags[idx] {
+                    false -> false,
+                    true -> all_u64(flags, idx + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_block_parameters(
+    entry_block_id: u64,
+    block_id: u64,
+    block_params: @[StructuralParamSpec],
+    slots: @[StructuralSlotSpec]
+) -> u32 {
+    match block_params.length == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match block_id == entry_block_id {
+                true -> ERR_ENTRY_BLOCK_PARAMS,
+                false -> walk(block_id, block_params, slots, 0u64)
+            }
+    }
+
+    machine has_matching_slot(
+        slots: @[StructuralSlotSpec],
+        slot_id: u64,
+        block_id: u64,
+        position: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx >= slots.length {
+            true -> false,
+            false -> {
+                let s: StructuralSlotSpec = slots[idx];
+                match s.id == slot_id && s.kind == SLOT_BLOCK_PARAMETER && s.owner_id == block_id && s.position == position {
+                    true -> true,
+                    false -> has_matching_slot(slots, slot_id, block_id, position, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk(
+        block_id: u64,
+        block_params: @[StructuralParamSpec],
+        slots: @[StructuralSlotSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= block_params.length
+        terminates by block_params.length - idx
+    {
+        match idx >= block_params.length {
+            true -> ERR_OK,
+            false -> {
+                let p: StructuralParamSpec = block_params[idx];
+                let pos_u64: u64 = p.position as u64;
+                match pos_u64 != idx {
+                    true -> ERR_BLOCK_PARAM_DENSE_POS,
+                    false ->
+                        match has_matching_slot(slots, p.slot_id, block_id, p.position, 0u64) {
+                            false -> ERR_BLOCK_PARAM_SLOT_MISMATCH,
+                            true -> walk(block_id, block_params, slots, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_parameter_slots(
+    sig_params: @[StructuralParamSpec],
+    slots: @[StructuralSlotSpec]
+) -> u32 {
+    walk(sig_params, slots, 0u64)
+
+    machine check_slot(
+        slots: @[StructuralSlotSpec],
+        slot_id: u64,
+        position: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx >= slots.length {
+            true -> ERR_PARAM_NO_DECLARED_SLOT,
+            false -> {
+                let s: StructuralSlotSpec = slots[idx];
+                match s.id == slot_id {
+                    false -> check_slot(slots, slot_id, position, idx + 1u64),
+                    true ->
+                        match s.kind == SLOT_PARAMETER && s.position == position {
+                            true -> ERR_OK,
+                            false -> ERR_PARAM_SLOT_KIND_MISMATCH
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        sig_params: @[StructuralParamSpec],
+        slots: @[StructuralSlotSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= sig_params.length
+        terminates by sig_params.length - idx
+    {
+        match idx >= sig_params.length {
+            true -> ERR_OK,
+            false -> {
+                let p: StructuralParamSpec = sig_params[idx];
+                let code: u32 = check_slot(slots, p.slot_id, p.position, 0u64);
+                match code != ERR_OK {
+                    true -> code,
+                    false -> walk(sig_params, slots, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_block_parameter_slots(
+    block_params: @[StructuralParamSpec],
+    slots: @[StructuralSlotSpec]
+) -> u32 {
+    walk(block_params, slots, 0u64)
+
+    machine has_param(
+        block_params: @[StructuralParamSpec],
+        slot_id: u64,
+        block_id: u64,
+        position: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= block_params.length
+        terminates by block_params.length - idx
+    {
+        match idx >= block_params.length {
+            true -> false,
+            false -> {
+                let p: StructuralParamSpec = block_params[idx];
+                match p.slot_id == slot_id && p.block_id == block_id && p.position == position {
+                    true -> true,
+                    false -> has_param(block_params, slot_id, block_id, position, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk(
+        block_params: @[StructuralParamSpec],
+        slots: @[StructuralSlotSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx >= slots.length {
+            true -> ERR_OK,
+            false -> {
+                let s: StructuralSlotSpec = slots[idx];
+                match s.kind != SLOT_BLOCK_PARAMETER {
+                    true -> walk(block_params, slots, idx + 1u64),
+                    false ->
+                        match has_param(block_params, s.id, s.owner_id, s.position, 0u64) {
+                            false -> ERR_SLOT_NO_MATCHING_BLOCK_PARAM,
+                            true -> walk(block_params, slots, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Zero-alloc prefix scan over `claims[0..idx]` for block entry claim validation.
+public machine validate_block_entry_claims(
+    block_params: @[StructuralParamSpec],
+    claims: @[BlockEntryClaimSpec],
+    steps: @[CompletionStepSpec]
+) -> u32 {
+    walk(block_params, claims, steps, 0u64)
+
+    machine find_param_mult_owned(
+        block_params: @[StructuralParamSpec],
+        slot_id: u64,
+        idx: u64
+    ) -> u32
+        requires idx <= block_params.length
+        terminates by block_params.length - idx
+    {
+        match idx >= block_params.length {
+            true -> ERR_BLOCK_CLAIM_UNBOUND,
+            false -> {
+                let p: StructuralParamSpec = block_params[idx];
+                match p.slot_id == slot_id {
+                    false -> find_param_mult_owned(block_params, slot_id, idx + 1u64),
+                    true ->
+                        match p.access == ACCESS_OWNED && p.multiplicity != MULT_UNRESTRICTED {
+                            true -> ERR_OK,
+                            false -> ERR_BLOCK_CLAIM_NOT_OWNED_AFFINE
+                        }
+                }
+            }
+        }
+    }
+
+    machine steps_prefix_conflict(
+        steps: @[CompletionStepSpec],
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        idx: u64
+    ) -> bool
+        requires a_start <= steps.length
+        requires a_len <= steps.length - a_start
+        requires b_start <= steps.length
+        requires b_len <= steps.length - b_start
+        requires idx <= a_len
+        requires idx <= b_len
+        terminates by a_len - idx
+    {
+        match idx >= a_len || idx >= b_len {
+            true -> true,
+            false -> {
+                let sa: CompletionStepSpec = steps[a_start + idx];
+                let sb: CompletionStepSpec = steps[b_start + idx];
+                match sa.kind == sb.kind && sa.id == sb.id {
+                    false -> false,
+                    true -> steps_prefix_conflict(steps, a_start, a_len, b_start, b_len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_prior(
+        claims: @[BlockEntryClaimSpec],
+        steps: @[CompletionStepSpec],
+        cur: BlockEntryClaimSpec,
+        limit: u64,
+        prev_idx: u64
+    ) -> bool
+        requires limit <= claims.length
+        requires prev_idx <= limit
+        terminates by limit - prev_idx
+    {
+        match prev_idx >= limit {
+            true -> true,
+            false -> {
+                let prev: BlockEntryClaimSpec = claims[prev_idx];
+                match prev.input_slot != cur.input_slot {
+                    true -> check_prior(claims, steps, cur, limit, prev_idx + 1u64),
+                    false -> {
+                        let conflict: bool = match prev.step_start > steps.length || cur.step_start > steps.length {
+                            true -> false,
+                            false ->
+                                match prev.step_count > steps.length - prev.step_start {
+                                    true -> false,
+                                    false ->
+                                        match cur.step_count > steps.length - cur.step_start {
+                                            true -> false,
+                                            false -> steps_prefix_conflict(steps, prev.step_start, prev.step_count, cur.step_start, cur.step_count, 0u64)
+                                        }
+                                }
+                        };
+                        match conflict {
+                            true -> false,
+                            false -> check_prior(claims, steps, cur, limit, prev_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        block_params: @[StructuralParamSpec],
+        claims: @[BlockEntryClaimSpec],
+        steps: @[CompletionStepSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= claims.length
+        terminates by claims.length - idx
+    {
+        match idx >= claims.length {
+            true -> ERR_OK,
+            false -> {
+                let c: BlockEntryClaimSpec = claims[idx];
+                let param_res: u32 = find_param_mult_owned(block_params, c.input_slot, 0u64);
+                match param_res != ERR_OK {
+                    true -> param_res,
+                    false ->
+                        match !c.is_static_owned {
+                            true -> ERR_BLOCK_CLAIM_NOT_STATIC,
+                            false ->
+                                match check_prior(claims, steps, c, idx, 0u64) {
+                                    false -> ERR_BLOCK_CLAIM_CONFLICT,
+                                    true -> walk(block_params, claims, steps, idx + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_owned_completion_steps(
+    steps: @[CompletionStepSpec],
+    start: u64,
+    count: u64
+) -> u32 {
+    match start > steps.length {
+        true -> ERR_LOAN_STEP_KIND,
+        false ->
+            match count > steps.length - start {
+                true -> ERR_LOAN_STEP_KIND,
+                false -> {
+                    let kind_scan: u32 = check_kinds(steps, start, count, 0u64, false);
+                    match kind_scan == 2u32 {
+                        true -> ERR_LOAN_STEP_KIND,
+                        false ->
+                            match kind_scan == 0u32 {
+                                true -> ERR_OK,
+                                false -> check_fixed_parents(steps, start, count, 0u64)
+                            }
+                    }
+                }
+            }
+    }
+
+    // Returns: 0 = ok & no fixed index, 1 = ok & has fixed index, 2 = invalid kind
+    machine check_kinds(
+        steps: @[CompletionStepSpec],
+        start: u64,
+        count: u64,
+        idx: u64,
+        has_fixed: bool
+    ) -> u32
+        requires start <= steps.length
+        requires count <= steps.length - start
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true ->
+                match has_fixed {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+            false -> {
+                let s: CompletionStepSpec = steps[start + idx];
+                match s.kind == STEP_CASE || s.kind == STEP_FIELD {
+                    true -> check_kinds(steps, start, count, idx + 1u64, has_fixed),
+                    false ->
+                        match s.kind == STEP_FIXED_INDEX {
+                            true -> check_kinds(steps, start, count, idx + 1u64, true),
+                            false -> 2u32
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_fixed_parents(
+        steps: @[CompletionStepSpec],
+        start: u64,
+        count: u64,
+        idx: u64
+    ) -> u32
+        requires start <= steps.length
+        requires count <= steps.length - start
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> ERR_OK,
+            false -> {
+                let s: CompletionStepSpec = steps[start + idx];
+                match s.kind == STEP_FIXED_INDEX && !s.parent_is_inline_owned {
+                    true -> ERR_LOAN_FIXED_INDEX_STORAGE,
+                    false -> check_fixed_parents(steps, start, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with optimized `validate_operation_result_places` using sorted binary search
+// over operations (assumed sorted by `op_id`) to check producer existence, uniqueness,
+// and result slot/type agreement in O(P log O).
+public machine validate_operation_result_slots(
+    slots: @[StructuralSlotSpec],
+    sorted_ops: @[OpProducerSpec]
+) -> u32 {
+    walk(slots, sorted_ops, 0u64)
+
+    machine lower_bound(
+        ops: @[OpProducerSpec],
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        ensures result <= ops.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true ->
+                match lo > ops.length {
+                    true -> ops.length,
+                    false -> lo
+                },
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= ops.length {
+                    true -> ops.length,
+                    false ->
+                        match ops[mid].op_id < needle {
+                            true -> lower_bound(ops, needle, mid +% 1u64, hi, fuel - 1u64),
+                            false -> lower_bound(ops, needle, lo, mid, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        slots: @[StructuralSlotSpec],
+        sorted_ops: @[OpProducerSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= slots.length
+        terminates by slots.length - idx
+    {
+        match idx >= slots.length {
+            true -> ERR_OK,
+            false -> {
+                let s: StructuralSlotSpec = slots[idx];
+                match s.kind != SLOT_OPERATION_RESULT {
+                    true -> walk(slots, sorted_ops, idx + 1u64),
+                    false -> {
+                        let pos: u64 = lower_bound(sorted_ops, s.owner_id, 0u64, sorted_ops.length, 64u64);
+                        match pos >= sorted_ops.length {
+                            true -> ERR_OP_RESULT_NO_PRODUCER,
+                            false -> {
+                                let op: OpProducerSpec = sorted_ops[pos];
+                                match op.op_id != s.owner_id {
+                                    true -> ERR_OP_RESULT_NO_PRODUCER,
+                                    false -> {
+                                        let has_dup: bool = match pos + 1u64 >= sorted_ops.length {
+                                            true -> false,
+                                            false -> sorted_ops[pos + 1u64].op_id == s.owner_id
+                                        };
+                                        match has_dup {
+                                            true -> ERR_OP_RESULT_DUP_PRODUCER,
+                                            false ->
+                                                match !op.has_structural_result {
+                                                    true -> ERR_OP_RESULT_NOT_STRUCTURAL,
+                                                    false ->
+                                                        match op.result_slot != s.id || op.result_type != s.structural_type {
+                                                            true -> ERR_OP_RESULT_MISMATCH,
+                                                            false -> walk(slots, sorted_ops, idx + 1u64)
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with zero-alloc `validate_partial_affine_discard_actions`.
+public machine validate_partial_affine_discard_actions(
+    sig_params: @[StructuralParamSpec],
+    block_params: @[StructuralParamSpec],
+    actions: @[CleanupActionSpec]
+) -> u32 {
+    match actions.length == 0u64 {
+        true -> ERR_OK,
+        false -> walk(sig_params, block_params, actions, 0u64)
+    }
+
+    machine is_supported_param(
+        params: @[StructuralParamSpec],
+        slot_id: u64,
+        idx: u64
+    ) -> u32
+        requires idx <= params.length
+        terminates by params.length - idx
+    {
+        // Returns: 0 = not found, 1 = found & supported owned affine/linear, 2 = found & unsupported
+        match idx >= params.length {
+            true -> 0u32,
+            false -> {
+                let p: StructuralParamSpec = params[idx];
+                match p.slot_id == slot_id {
+                    false -> is_supported_param(params, slot_id, idx + 1u64),
+                    true ->
+                        match p.access == ACCESS_OWNED && (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_LINEAR) {
+                            true -> 1u32,
+                            false -> 2u32
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_whole_root_discard(
+        actions: @[CleanupActionSpec],
+        slot_id: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= actions.length
+        terminates by actions.length - idx
+    {
+        match idx >= actions.length {
+            true -> false,
+            false -> {
+                let a: CleanupActionSpec = actions[idx];
+                match a.kind == CLEANUP_DISCARD_ROOT && a.slot_id == slot_id {
+                    true -> true,
+                    false -> has_whole_root_discard(actions, slot_id, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk(
+        sig_params: @[StructuralParamSpec],
+        block_params: @[StructuralParamSpec],
+        actions: @[CleanupActionSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= actions.length
+        terminates by actions.length - idx
+    {
+        match idx >= actions.length {
+            true -> ERR_OK,
+            false -> {
+                let a: CleanupActionSpec = actions[idx];
+                match a.kind != CLEANUP_DISCARD_RESIDUAL {
+                    true -> walk(sig_params, block_params, actions, idx + 1u64),
+                    false -> {
+                        let sig_res: u32 = is_supported_param(sig_params, a.slot_id, 0u64);
+                        let supported: bool = match sig_res == 1u32 {
+                            true -> true,
+                            false ->
+                                match sig_res == 2u32 {
+                                    true -> false,
+                                    false ->
+                                        match a.is_owned_cleanup_op_result {
+                                            true -> true,
+                                            false -> is_supported_param(block_params, a.slot_id, 0u64) == 1u32
+                                        }
+                                }
+                        };
+                        match !supported {
+                            true -> ERR_DISCARD_BAD_CUSTODY_ROOT,
+                            false ->
+                                match has_whole_root_discard(actions, a.slot_id, 0u64) {
+                                    true -> ERR_DISCARD_WHOLE_ROOT_CONFLICT,
+                                    false ->
+                                        match a.resolved_leaf_type != a.leaf_type {
+                                            true -> ERR_DISCARD_LEAF_MISMATCH,
+                                            false -> walk(sig_params, block_params, actions, idx + 1u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

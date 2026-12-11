@@ -1,0 +1,8 @@
+use machine_foundations_test.omg as mftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_machine_foundations" };
+    _ = builder.tests.group::<|mftest|::MachineFoundationsTests::run>();
+}
