@@ -117,16 +117,70 @@ fn check_grants(
     granted_assumptions: &BTreeSet<u32>,
 ) -> Result<(), MathematicalProofActualError> {
     let closure = proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
+    if closure.iter().all(|id| granted_assumptions.contains(id)) {
+        return Ok(());
+    }
     let ungranted = closure
         .difference(granted_assumptions)
         .copied()
         .collect::<BTreeSet<_>>();
-    if !ungranted.is_empty() {
-        return Err(MathematicalProofActualError::UngrantedAssumptions(
-            ungranted,
-        ));
+    Err(MathematicalProofActualError::UngrantedAssumptions(
+        ungranted,
+    ))
+}
+
+fn index_carriers_by_id(
+    carriers: &[terminal_psi::TerminalMathematicalCarrier],
+) -> Vec<(
+    terminal_psi::TerminalIdentityIndex,
+    &terminal_psi::TerminalMathematicalCarrier,
+)> {
+    let mut rows: Vec<_> = carriers
+        .iter()
+        .map(|row| (row.type_identity, row))
+        .collect();
+    if rows.len() > 1 && !rows.is_sorted_by(|a, b| a.0 <= b.0) {
+        rows.sort_unstable_by_key(|&(id, _)| id);
     }
-    Ok(())
+    rows
+}
+
+fn find_carrier_by_id<'a>(
+    index: &[(
+        terminal_psi::TerminalIdentityIndex,
+        &'a terminal_psi::TerminalMathematicalCarrier,
+    )],
+    id: terminal_psi::TerminalIdentityIndex,
+) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
+    index
+        .binary_search_by_key(&id, |&(key, _)| key)
+        .ok()
+        .map(|slot| index[slot].1)
+}
+
+fn index_carriers_by_text(
+    module: &terminal_psi::TerminalModule,
+) -> Vec<(&str, &terminal_psi::TerminalMathematicalCarrier)> {
+    let mut rows: Vec<_> = module
+        .types
+        .mathematical_carriers
+        .iter()
+        .filter_map(|row| Some((module.identities.text(row.type_identity)?, row)))
+        .collect();
+    if rows.len() > 1 && !rows.is_sorted_by(|a, b| a.0 <= b.0) {
+        rows.sort_unstable_by_key(|&(text, _)| text);
+    }
+    rows
+}
+
+fn find_carrier_by_text<'a>(
+    index: &[(&str, &'a terminal_psi::TerminalMathematicalCarrier)],
+    identity: &str,
+) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
+    index
+        .binary_search_by_key(&identity, |&(key, _)| key)
+        .ok()
+        .map(|slot| index[slot].1)
 }
 
 /// Ordinal grants authorize declarations in the trusted proof's complete
@@ -206,6 +260,8 @@ pub fn verify_module_mathematical_actuals(
         return Err(Error::SourceCarrierMismatch);
     }
     expected_slots.sort_unstable_by_key(|slot| slot.key);
+    let expected_carriers_by_id = index_carriers_by_id(&expected.types.mathematical_carriers);
+    let actual_carriers_by_text = index_carriers_by_text(module);
     let mut pending = Vec::new();
     let mut matched = vec![false; expected_slots.len()];
     for actual in &actual_slots {
@@ -236,22 +292,14 @@ pub fn verify_module_mathematical_actuals(
             .zip(trusted.formals)
             .zip(trusted.actuals)
         {
-            let carrier = expected
-                .types
-                .mathematical_carriers
-                .iter()
-                .find(|row| row.type_identity == formal.type_identity);
+            let carrier = find_carrier_by_id(&expected_carriers_by_id, formal.type_identity);
             match (term, carrier) {
                 (ProofTerm::Mathematical { .. }, Some(carrier)) => {
                     let identity = expected
                         .identities
                         .text(formal.type_identity)
                         .ok_or(Error::SourceCarrierMismatch)?;
-                    let actual_carrier = module
-                        .types
-                        .mathematical_carriers
-                        .iter()
-                        .find(|row| module.identities.text(row.type_identity) == Some(identity))
+                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
                         .ok_or(Error::KernelCarrierMismatch)?;
                     if actual_carrier.carrier_key != carrier.carrier_key {
                         return Err(Error::KernelCarrierMismatch);
@@ -289,11 +337,7 @@ pub fn verify_module_mathematical_actuals(
                     if type_identity != identity {
                         return Err(Error::SourceCarrierMismatch);
                     }
-                    let actual_carrier = module
-                        .types
-                        .mathematical_carriers
-                        .iter()
-                        .find(|row| module.identities.text(row.type_identity) == Some(identity))
+                    let actual_carrier = find_carrier_by_text(&actual_carriers_by_text, identity)
                         .ok_or(Error::KernelCarrierMismatch)?;
                     if actual_carrier.carrier_key != carrier.carrier_key {
                         return Err(Error::KernelCarrierMismatch);
