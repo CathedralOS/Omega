@@ -377,37 +377,47 @@ public machine find_top_byte(
 ) -> u64
     terminates?
 {
-    walk(src, start, end, want, 0)
+    walk(src, start, end, want, 0, 0)
     machine walk(
         src: @[u8],
-        i: u64,
+        cursor: u64,
         end: u64,
         want: u8,
-        depth: u64
+        angle_depth: u64,
+        group_depth: u64
     ) -> u64
         terminates?
     {
-        transition i < end && i < src.length {
-            true -> step(src, i, end, want, depth),
+        transition cursor < end && cursor < src.length {
+            true -> step(src, cursor, end, want, angle_depth, group_depth),
             _ -> end
         }
     }
     machine step(
         src: @[u8],
-        i: u64,
+        cursor: u64,
         end: u64,
         want: u8,
-        depth: u64
+        angle_depth: u64,
+        group_depth: u64
     ) -> u64
-        requires i < src.length
+        requires cursor < src.length
         terminates?
     {
-        let b: u8 = src[i];
+        let byte: u8 = src[cursor];
+        let opens_group: bool = byte == 40 || byte == 91 || byte == 123;
+        let closes_group: bool = byte == 41 || byte == 93 || byte == 125;
+        // Angles inside grouped operands can be comparisons. The group
+        // already shields its contents from the surrounding argument list.
         transition {
-            depth == 0 && b == want -> i,
-            (b == 60 || b == 91 || b == 40) && depth < 32 -> walk(src, i + 1, end, want, depth + 1),
-            (b == 62 || b == 93 || b == 41) && depth > 0 -> walk(src, i + 1, end, want, depth - 1),
-            _ -> walk(src, i + 1, end, want, depth)
+            angle_depth == 0 && group_depth == 0 && byte == want -> cursor,
+            opens_group && group_depth < 32 -> walk(src, cursor + 1, end, want, angle_depth, group_depth + 1),
+            opens_group -> end,
+            closes_group && group_depth > 0 -> walk(src, cursor + 1, end, want, angle_depth, group_depth - 1),
+            group_depth == 0 && byte == 60 && angle_depth < 32 -> walk(src, cursor + 1, end, want, angle_depth + 1, group_depth),
+            group_depth == 0 && byte == 60 -> end,
+            group_depth == 0 && byte == 62 && angle_depth > 0 -> walk(src, cursor + 1, end, want, angle_depth - 1, group_depth),
+            _ -> walk(src, cursor + 1, end, want, angle_depth, group_depth)
         }
     }
 }
