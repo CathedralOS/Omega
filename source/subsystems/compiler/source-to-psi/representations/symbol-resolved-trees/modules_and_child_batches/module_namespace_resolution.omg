@@ -385,3 +385,85 @@ public machine same_semantic_name_bytes(
             }
     }
 }
+
+/*
+    Verify whether gathered `(order, symbol)` pool entries are already in
+    strictly ascending order so `find_module_qualified_candidates` can skip
+    sorting and deduplication.
+*/
+machine pool_strictly_sorted_loop(
+    orders: @[u32],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= orders.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match len > 0u64 && idx < len - 1u64 {
+        false -> true,
+        true ->
+            match orders[idx] < orders[idx + 1u64] {
+                true -> pool_strictly_sorted_loop(orders, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine pool_is_strictly_sorted(
+    orders: @[u32],
+    len: u64
+) -> bool
+    requires len <= orders.length
+{
+    match len <= 1u64 {
+        true -> true,
+        false -> pool_strictly_sorted_loop(orders, len, 0u64)
+    }
+}
+
+public const QUAL_OUTCOME_NONE: u8 = 0u8;
+public const QUAL_OUTCOME_LOCAL: u8 = 1u8;
+public const QUAL_OUTCOME_MATCHES: u8 = 2u8;
+public const QUAL_OUTCOME_CARRIER_DOMAIN: u8 = 3u8;
+
+/*
+    Final branch selection in `SymbolTable::find_module_qualified_candidates`:
+    module-local matches take precedence; otherwise qualified lookups fall back
+    to a unique carrier-qualified domain when direct/imported matches are empty,
+    and unqualified lookups return `None` when no module matched.
+*/
+public machine resolve_module_qualified_outcome(
+    qualified: bool,
+    local_count: u64,
+    match_count: u64,
+    carrier_domain_count: u64
+) -> u8 {
+    match local_count > 0u64 {
+        true -> QUAL_OUTCOME_LOCAL,
+        false ->
+            match qualified {
+                true ->
+                    match match_count == 0u64 && carrier_domain_count == 1u64 {
+                        true -> QUAL_OUTCOME_CARRIER_DOMAIN,
+                        false -> QUAL_OUTCOME_MATCHES
+                    },
+                false ->
+                    match match_count == 0u64 {
+                        true -> QUAL_OUTCOME_NONE,
+                        false -> QUAL_OUTCOME_MATCHES
+                    }
+            }
+    }
+}
+
+/*
+    Both `SignatureFree` same-package filtering and `Ordinary` source-file
+    tie-breaking in `SymbolTable::lookup_top_level_candidates` are no-ops when
+    zero or one candidate survived initial filtering.
+*/
+public machine top_level_needs_disambiguation(
+    candidate_count: u64
+) -> bool {
+    candidate_count > 1u64
+}
