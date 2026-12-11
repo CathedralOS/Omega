@@ -12,6 +12,9 @@ pub(crate) fn equal(
     let Some(carrier) = left.scalar_type().as_integer() else {
         return Ok(false);
     };
+    let Some(bits) = carrier.bits() else {
+        return Ok(false);
+    };
     if carrier.is_address() || right.scalar_type() != ScalarType::Integer(carrier) {
         return Ok(false);
     }
@@ -20,9 +23,6 @@ pub(crate) fn equal(
         return Ok(false);
     };
     let Some(right) = project(right, carrier, &mut remaining, 0)? else {
-        return Ok(false);
-    };
-    let Some(bits) = carrier.bits() else {
         return Ok(false);
     };
     open_terms::compare_modulo(&left, &right, bits, false)
