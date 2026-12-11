@@ -16,11 +16,11 @@ pub(crate) fn write_hex_32(
     bytes: &[u8; 32],
 ) -> std::fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0u8; 64];
-    for (index, &byte) in bytes.iter().enumerate() {
-        buf[index * 2] = HEX[usize::from(byte >> 4)];
-        buf[index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+    let mut hex_bytes = [0u8; 64];
+    for (byte_index, &byte) in bytes.iter().enumerate() {
+        hex_bytes[byte_index * 2] = HEX[usize::from(byte >> 4)];
+        hex_bytes[byte_index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
     }
-    let text = std::str::from_utf8(&buf).expect("hex table produces valid ASCII");
-    formatter.write_str(text)
+    let hex_text = std::str::from_utf8(&hex_bytes).expect("hex table produces valid ASCII");
+    formatter.write_str(hex_text)
 }
