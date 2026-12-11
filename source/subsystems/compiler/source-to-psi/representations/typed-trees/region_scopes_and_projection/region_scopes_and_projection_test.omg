@@ -1,0 +1,139 @@
+use region_scopes_and_retention.omg as rs;
+use service_projection_correspondence.omg as sp;
+
+public trait RegionScopesAndProjectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_region_scopes_and_retention()
+    satisfies RegionScopesAndProjectionTests::run
+    crashes? Trap
+{
+    // Zero-param / zero-lifetime traits skip identity-scope framing.
+    require_true(!|rs|::scope_identity_needs_frames(0u64, 0u64));
+    require_true(|rs|::scope_identity_needs_frames(1u64, 0u64));
+    require_true(|rs|::scope_identity_needs_frames(0u64, 1u64));
+
+    // Innermost substitution lookup + scope-start binary search.
+    let subs: [|rs|::SubstitutionEntry; 3] = [
+        |rs|::SubstitutionEntry { binder: 10u64, actual_ref: 100u64, is_type_arg: true },
+        |rs|::SubstitutionEntry { binder: 20u64, actual_ref: 200u64, is_type_arg: false },
+        |rs|::SubstitutionEntry { binder: 10u64, actual_ref: 300u64, is_type_arg: true }
+    ];
+    let starts: [u64; 2] = [0u64, 2u64];
+    let p10: |rs|::ParamAppLookup = |rs|::resolve_parameter_application(@subs[..], @starts[..], 10u64);
+    require_true(p10.found && p10.actual_ref == 300u64 && p10.outer_scope_idx == 1u64);
+
+    let p20: |rs|::ParamAppLookup = |rs|::resolve_parameter_application(@subs[..], @starts[..], 20u64);
+    require_true(p20.found && p20.actual_ref == 200u64 && p20.outer_scope_idx == 0u64);
+
+    let p99: |rs|::ParamAppLookup = |rs|::resolve_parameter_application(@subs[..], @starts[..], 99u64);
+    require_true(!p99.found);
+
+    // Flattened single-buffer identity scopes.
+    let regions: [|rs|::RegionScopeHeader; 2] = [
+        |rs|::RegionScopeHeader {
+            declaration_symbol: 1u64,
+            declaration_kind: |rs|::SYM_MACHINE,
+            owner_symbol: 5u64,
+            lifetime_count: 1u64
+        },
+        |rs|::RegionScopeHeader {
+            declaration_symbol: 2u64,
+            declaration_kind: |rs|::SYM_TRAIT,
+            owner_symbol: 6u64,
+            lifetime_count: 0u64
+        }
+    ];
+    let empty_flat: |rs|::FlatIdentityScope = |rs|::FlatIdentityScope {
+        declaration_symbol: 0u64,
+        owner_symbol: 0u64,
+        arg_start: 0u64,
+        arg_end: 0u64,
+        lifetime_count: 0u64
+    };
+    mutable flat_out: [|rs|::FlatIdentityScope; 2] = [empty_flat, empty_flat];
+    let flat_count: u64 = |rs|::build_flat_identity_scopes(@regions[..], @starts[..], 3u64, @mutable flat_out[..]);
+    require_true(flat_count == 2u64);
+    require_true(flat_out[0u64].arg_start == 0u64 && flat_out[0u64].arg_end == 2u64);
+    require_true(flat_out[1u64].arg_start == 2u64 && flat_out[1u64].arg_end == 3u64);
+
+    // Machine invocation prefix does not invalidate abstract projection when trait suffix has 0 substitutions & 0 lifetimes.
+    let starts_abs: [u64; 2] = [0u64, 3u64];
+    require_true(|rs|::scope_keeps_declared_signatures(@regions[..], @starts_abs[..], 3u64, 0u64));
+    require_true(|rs|::scope_is_abstract_projection_equivalent(@regions[..], @starts_abs[..], 3u64, 0u64, 0u64));
+    require_true(!|rs|::scope_keeps_declared_signatures(@regions[..], @starts[..], 3u64, 0u64));
+
+    // Hoisted lifetime owner reverse frame lookup.
+    let owners: [u64; 3] = [11u64, 22u64, 11u64];
+    require_true(|rs|::find_lifetime_owner_frame(@owners[..], 3u64, 11u64) == 2u64);
+    require_true(|rs|::find_lifetime_owner_frame(@owners[..], 2u64, 11u64) == 0u64);
+    require_true(|rs|::find_lifetime_owner_frame(@owners[..], 3u64, 99u64) == |rs|::INVALID_U64);
+}
+
+public machine test_service_projection_correspondence()
+    satisfies RegionScopesAndProjectionTests::run
+    crashes? Trap
+{
+    let scopes: [|sp|::CollectedScopeEntry; 2] = [
+        |sp|::CollectedScopeEntry { declaration_symbol: 10u64, application_identity: 100u64 },
+        |sp|::CollectedScopeEntry { declaration_symbol: 20u64, application_identity: 200u64 }
+    ];
+    let active: [u64; 1] = [30u64];
+
+    // New scope admitted, identical repeat collapsed, conflicting application and cycle refused.
+    require_true(|sp|::admit_collected_scope(@scopes[..], 2u64, @active[..], 1u64, 40u64, 400u64) == |sp|::SCOPE_OK);
+    require_true(|sp|::admit_collected_scope(@scopes[..], 2u64, @active[..], 1u64, 10u64, 100u64) == |sp|::SCOPE_DUPLICATE_SAME);
+    require_true(|sp|::admit_collected_scope(@scopes[..], 2u64, @active[..], 1u64, 10u64, 999u64) == |sp|::SCOPE_ERR_CONFLICTING_APP);
+    require_true(|sp|::admit_collected_scope(@scopes[..], 2u64, @active[..], 1u64, 30u64, 300u64) == |sp|::SCOPE_ERR_CYCLE);
+
+    // Sorted InheritedRequirements uniqueness lookup.
+    let rows: [|sp|::SourceRequirementRow; 4] = [
+        |sp|::SourceRequirementRow {
+            declaring_trait: 1u64,
+            symbol: 101u64,
+            package_identity: 1u64,
+            callable_identity: 10u64
+        },
+        |sp|::SourceRequirementRow {
+            declaring_trait: 2u64,
+            symbol: 201u64,
+            package_identity: 1u64,
+            callable_identity: 20u64
+        },
+        |sp|::SourceRequirementRow {
+            declaring_trait: 3u64,
+            symbol: 202u64,
+            package_identity: 1u64,
+            callable_identity: 20u64
+        },
+        |sp|::SourceRequirementRow {
+            declaring_trait: 4u64,
+            symbol: 301u64,
+            package_identity: 2u64,
+            callable_identity: 10u64
+        }
+    ];
+    require_true(|sp|::has_unique_inherited_source(@rows[..], 1u64, 10u64, 101u64));
+    require_true(|sp|::has_unique_inherited_source(@rows[..], 2u64, 10u64, 301u64));
+    // Ambiguous duplicate key (1, 20) must be rejected.
+    require_true(!|sp|::has_unique_inherited_source(@rows[..], 1u64, 20u64, 201u64));
+    // Wrong symbol for unique key must be rejected.
+    require_true(!|sp|::has_unique_inherited_source(@rows[..], 1u64, 10u64, 999u64));
+}

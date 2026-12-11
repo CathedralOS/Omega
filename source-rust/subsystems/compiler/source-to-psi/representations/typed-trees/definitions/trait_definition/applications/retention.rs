@@ -110,9 +110,9 @@ impl TraitApplicationEnvironment {
                 let region_owner =
                     type_identity::lifetime_parameter_identity(program, retained_owner, name)?
                         .declaration;
+                let target_owner = program.lifetime_declaration_owner(region_owner);
                 let frame = visible.iter().rposition(|frame| {
-                    program.lifetime_declaration_owner(frame.declaration)
-                        == program.lifetime_declaration_owner(region_owner)
+                    program.lifetime_declaration_owner(frame.declaration) == target_owner
                 });
                 if let Some(ordinal) = frame {
                     visible = &visible[..=ordinal];
@@ -176,6 +176,13 @@ impl TraitApplicationEnvironment {
         if self.scope_starts.len() != self.region_scopes.len() {
             return Err("trait application lost its simultaneous region frames");
         }
+        if self.region_scopes.is_empty() {
+            return Ok(RetainedTraitScope {
+                declaration: self.declaration,
+                argument_owner: self.argument_owner,
+                frames: HandleSpan::empty(),
+            });
+        }
         let mut frames = Vec::with_capacity(self.scope_starts.len());
         for (ordinal, region) in self.region_scopes.iter().enumerate() {
             let start = self.scope_starts[ordinal];
@@ -189,15 +196,21 @@ impl TraitApplicationEnvironment {
                 .get(start..end)
                 .ok_or("trait application has an invalid substitution frame")?;
             let arguments =
-                program
-                    .callable_substitutions
-                    .insert_many(arguments.iter().map(|(parameter, actual)| {
-                        CallableSubstitution {
-                            parameter: *parameter,
-                            actual: *actual,
-                        }
-                    }));
-            let lifetimes =
+                if arguments.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    program
+                        .callable_substitutions
+                        .insert_many(arguments.iter().map(|(parameter, actual)| {
+                            CallableSubstitution {
+                                parameter: *parameter,
+                                actual: *actual,
+                            }
+                        }))
+                };
+            let lifetimes = if region.lifetimes.is_empty() {
+                HandleSpan::empty()
+            } else {
                 program
                     .callable_lifetime_substitutions
                     .insert_many(region.lifetimes.iter().map(|(parameter, actual)| {
@@ -205,7 +218,8 @@ impl TraitApplicationEnvironment {
                             parameter: Identifier::generated(parameter),
                             argument: Identifier::generated(actual),
                         }
-                    }));
+                    }))
+            };
             frames.push(RetainedTraitApplicationFrame {
                 declaration: region.declaration,
                 argument_owner: region.argument_owner,
@@ -257,7 +271,6 @@ impl RetainedTraitScope {
                 retained.enter_lexical_scope(frame.declaration);
                 retained.declaration_description_dependency(binding.parameter);
                 retained.leave_lexical_scope();
-
                 // Copies retain an operand's original source scope.
                 // This frame's supplier owns only operands without
                 // a more specific retained author; target parentage
@@ -285,25 +298,29 @@ impl RetainedTraitScope {
         self,
         program: &'program TypedTrees,
     ) -> Option<AppliedTraitScope<'program>> {
+        let declaration = program.trait_definition_by_symbol(self.declaration)?;
+        let frames = program.trait_application_frames.span_or_empty(self.frames);
         let mut substitutions = Vec::new();
-        let mut scope_starts = Vec::new();
-        let mut region_scopes = Vec::new();
-        for frame in program.trait_application_frames.span_or_empty(self.frames) {
+        let mut scope_starts = Vec::with_capacity(frames.len());
+        let mut region_scopes = Vec::with_capacity(frames.len());
+        for frame in frames {
             scope_starts.push(substitutions.len());
-            substitutions.extend(
-                program
-                    .callable_substitutions
-                    .span_or_empty(frame.arguments)
-                    .iter()
-                    .map(|binding| (binding.parameter, binding.actual)),
-            );
-            region_scopes.push(AppliedDeclarationRegionScope {
-                declaration: frame.declaration,
-                argument_owner: frame.argument_owner,
-                product_head: frame.product_head,
-                lifetimes: program
-                    .callable_lifetime_substitutions
-                    .span_or_empty(frame.lifetimes)
+            let args = program
+                .callable_substitutions
+                .span_or_empty(frame.arguments);
+            if !args.is_empty() {
+                substitutions.extend(
+                    args.iter()
+                        .map(|binding| (binding.parameter, binding.actual)),
+                );
+            }
+            let lifetime_rows = program
+                .callable_lifetime_substitutions
+                .span_or_empty(frame.lifetimes);
+            let lifetimes = if lifetime_rows.is_empty() {
+                Vec::new()
+            } else {
+                lifetime_rows
                     .iter()
                     .map(|binding| {
                         (
@@ -311,11 +328,17 @@ impl RetainedTraitScope {
                             binding.argument.as_str().to_owned(),
                         )
                     })
-                    .collect(),
+                    .collect()
+            };
+            region_scopes.push(AppliedDeclarationRegionScope {
+                declaration: frame.declaration,
+                argument_owner: frame.argument_owner,
+                product_head: frame.product_head,
+                lifetimes,
             });
         }
         Some(AppliedTraitScope {
-            declaration: program.trait_definition_by_symbol(self.declaration)?,
+            declaration,
             argument_owner: self.argument_owner,
             substitutions,
             substitution_scope_starts: scope_starts,
