@@ -288,31 +288,48 @@ fn admit_contract(
             matches!(formal.access, terminal_psi::reading_borrow_pair_pattern!())
         }
     };
-    let (scalar_parameters, parameter_order, native_parameters) = match &buffer {
-        DescriptorBuffer::Scalar(_) | DescriptorBuffer::Aggregate(_) => (
-            vec![
-                ScalarType::Integer(descriptor_type),
-                ScalarType::Integer(count_type),
-            ],
-            vec![
-                BoundaryParameterKind::Scalar,
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Scalar,
-            ],
-            vec![
-                ValueShape::integer(4, 4),
-                ValueShape::integer(8, 8),
-                ValueShape::integer(u32::from(width / 8), width / 8),
-            ],
-        ),
-        DescriptorBuffer::Bytes => (
-            vec![ScalarType::Integer(descriptor_type)],
-            vec![
-                BoundaryParameterKind::Scalar,
-                BoundaryParameterKind::Structural,
-            ],
-            vec![ValueShape::integer(4, 4), ValueShape::integer(16, 8)],
-        ),
+    let expected_scalars_two = [
+        ScalarType::Integer(descriptor_type),
+        ScalarType::Integer(count_type),
+    ];
+    let expected_scalars_one = [ScalarType::Integer(descriptor_type)];
+    let (scalar_parameters, parameter_order): (&[ScalarType], &'static [BoundaryParameterKind]) =
+        match &buffer {
+            DescriptorBuffer::Scalar(_) | DescriptorBuffer::Aggregate(_) => (
+                &expected_scalars_two,
+                &[
+                    BoundaryParameterKind::Scalar,
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Scalar,
+                ],
+            ),
+            DescriptorBuffer::Bytes => (
+                &expected_scalars_one,
+                &[
+                    BoundaryParameterKind::Scalar,
+                    BoundaryParameterKind::Structural,
+                ],
+            ),
+        };
+    if signature.scalar_parameters.as_slice() != scalar_parameters
+        || (!signature.result.is_unit()
+            && signature.result
+                != BoundaryMachineResult::Scalar(ScalarType::Integer(result_type).into()))
+        || declaration.parameter_order.as_slice() != parameter_order
+        || !access_supported
+        || formal.multiplicity != StructuralMultiplicity::Unrestricted
+        || !formal.qualifications.is_empty()
+        || !formal.projected_qualifications.is_empty()
+    {
+        return Err(invalid());
+    }
+    let native_parameters = match &buffer {
+        DescriptorBuffer::Scalar(_) | DescriptorBuffer::Aggregate(_) => vec![
+            ValueShape::integer(4, 4),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(u32::from(width / 8), width / 8),
+        ],
+        DescriptorBuffer::Bytes => vec![ValueShape::integer(4, 4), ValueShape::integer(16, 8)],
     };
     let native_signature = CallSignature {
         parameters: native_parameters,
@@ -322,18 +339,6 @@ fn admit_contract(
             Some(ValueShape::integer(u32::from(width / 8), width / 8))
         },
     };
-    if signature.scalar_parameters != scalar_parameters
-        || (!signature.result.is_unit()
-            && signature.result
-                != BoundaryMachineResult::Scalar(ScalarType::Integer(result_type).into()))
-        || declaration.parameter_order != parameter_order
-        || !access_supported
-        || formal.multiplicity != StructuralMultiplicity::Unrestricted
-        || !formal.qualifications.is_empty()
-        || !formal.projected_qualifications.is_empty()
-    {
-        return Err(invalid());
-    }
     super::super::admit_exact_foreign_call(&signature, declaration, binding, &native_signature)?;
 
     Ok(Some(DescriptorContract {

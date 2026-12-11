@@ -3,6 +3,7 @@ use native_provider_codecs.omg as npc;
 use native_provider_shapes.omg as nps;
 use clock_and_wasm_host.omg as cwh;
 use program_launch_policy.omg as plp;
+use descriptor_io_and_process.omg as dip;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -494,4 +495,54 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
     require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 0u64) == |plp|::STAGE_BUDGET_FILE_COUNT_EXCEEDED);
     require_true(|plp|::check_argument_limits(4096u64, |plp|::MAX_ARGUMENT_BYTES));
     require_true(!|plp|::check_argument_limits(4097u64, 0u64));
+}
+
+public machine test_descriptor_io_and_process_cmdline_encoding()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Descriptor transfer count ceilings & input error errno policy.
+    require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES));
+    require_true(!|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64));
+    require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES + 1u64));
+
+    let darwin_err: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_DARWIN_LIBSYSTEM, false, false, 0i64);
+    require_true(darwin_err.is_admitted && darwin_err.status_code == -1i64);
+    let linux_ok: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, true, true, 11i64);
+    require_true(linux_ok.is_admitted && linux_ok.status_code == -11i64);
+    let linux_non_linux: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, false, true, 11i64);
+    require_true(!linux_non_linux.is_admitted);
+    let linux_libc_err: |dip|::InputErrorStatusResult = |dip|::resolve_descriptor_input_error_status(|dip|::DESCRIPTOR_ABI_LINUX_LIBC, true, true, 11i64);
+    require_true(!linux_libc_err.is_admitted);
+
+    // 2. Windows CommandLineToArgvW quoting: `a \"b\` -> `"a \\\"b\\"` (11 bytes).
+    let raw_arg: [u8; 6] = [97u8, 32u8, 92u8, 34u8, 98u8, 92u8];
+    mutable quoted_buf: [u8; 32];
+    let q_res: |dip|::WindowsQuoteResult = |dip|::format_windows_argument_quoted(@raw_arg[..], @mutable quoted_buf[..], 0u64);
+    require_true(q_res.status == |dip|::QUOTE_STATUS_OK && q_res.next_output_offset == 11u64);
+    require_true(quoted_buf[0u64] == 34u8 && quoted_buf[3u64] == 92u8 && quoted_buf[4u64] == 92u8 && quoted_buf[5u64] == 92u8 && quoted_buf[6u64] == 34u8
+        && quoted_buf[10u64] == 34u8);
+
+    // 3. Windows lstrcpynW slice geometry (UTF-16 2-byte units).
+    let wide_base: u64 = 4294967296u64;
+    let cp_ok: |dip|::WindowsCopySliceResult = |dip|::compute_windows_copy_slice(wide_base + 4u64, wide_base, 2u64, 20u64, 5i64);
+    require_true(cp_ok.is_valid && cp_ok.source_byte_offset == 4u64 && cp_ok.copy_byte_length == 8u64 && cp_ok.write_byte_length == 10u64);
+    let cp_misaligned: |dip|::WindowsCopySliceResult = |dip|::compute_windows_copy_slice(wide_base + 3u64, wide_base, 2u64, 20u64, 5i64);
+    require_true(!cp_misaligned.is_valid);
+
+    // 4. Linux /proc/self/cmdline independent-offset file table.
+    mutable fd_slots: [|dip|::ModeledCmdlineSlot; 2] = [
+        |dip|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 },
+        |dip|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
+    ];
+    let fd0: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
+    let fd1: |dip|::CmdlineOpenResult = |dip|::linux_cmdline_open_slot(@mutable fd_slots[..], 2u64);
+    require_true(fd0.succeeded && fd0.file_descriptor == 1000i64 && fd1.succeeded && fd1.file_descriptor == 1001i64);
+    let r0a: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
+    let r0b: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd0.file_descriptor, 10u64, 6u64);
+    let r1a: |dip|::CmdlineReadResult = |dip|::linux_cmdline_read_slice(@mutable fd_slots[..], 2u64, fd1.file_descriptor, 10u64, 4u64);
+    require_true(r0a.is_valid && r0a.start_offset == 0u64 && r0a.bytes_read == 6u64);
+    require_true(r0b.is_valid && r0b.start_offset == 6u64 && r0b.bytes_read == 4u64);
+    require_true(r1a.is_valid && r1a.start_offset == 0u64 && r1a.bytes_read == 4u64);
 }

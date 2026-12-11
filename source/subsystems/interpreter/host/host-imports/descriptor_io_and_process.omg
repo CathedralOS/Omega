@@ -1,0 +1,438 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/io/descriptor_io.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/process.rs
+//
+// Descriptor I/O transfer-count ceilings and errno-contract status mapping,
+// Windows CommandLineToArgvW quoting & lstrcpynA/W slicing, and Linux
+// /proc/self/cmdline modeled descriptor table cursors.
+
+public const DESCRIPTOR_ABI_WINDOWS_CRT: u8 = 0u8;
+public const DESCRIPTOR_ABI_DARWIN_LIBSYSTEM: u8 = 1u8;
+public const DESCRIPTOR_ABI_LINUX_KERNEL: u8 = 2u8;
+public const DESCRIPTOR_ABI_LINUX_LIBC: u8 = 3u8;
+
+public const LINUX_VFS_MAX_TRANSFER_BYTES: u64 = 2147418112u64;
+public const WINDOWS_CMDLINE_MAX_UTF16_UNITS: u64 = 32767u64;
+public const FIRST_LINUX_CMDLINE_FD: i64 = 1000i64;
+
+public const QUOTE_STATUS_OK: u8 = 0u8;
+public const QUOTE_STATUS_BUFFER_TOO_SMALL: u8 = 1u8;
+
+public data InputErrorStatusResult [copy] {
+    is_admitted: bool;
+    status_code: i64;
+}
+
+public data WindowsQuoteResult [copy] {
+    status: u8;
+    next_output_offset: u64;
+}
+
+public data WindowsCopySliceResult [copy] {
+    is_valid: bool;
+    source_byte_offset: u64;
+    copy_byte_length: u64;
+    write_byte_length: u64;
+}
+
+public data ModeledCmdlineSlot [copy] {
+    is_open: bool;
+    byte_offset: u64;
+}
+
+public data CmdlineOpenResult [copy] {
+    succeeded: bool;
+    file_descriptor: i64;
+}
+
+public data CmdlineReadResult [copy] {
+    is_valid: bool;
+    start_offset: u64;
+    bytes_read: u64;
+}
+
+public machine validate_descriptor_transfer_count(
+    abi: u8,
+    byte_count: u64
+) -> bool
+    terminates?
+{
+    match abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
+        true -> byte_count <= LINUX_VFS_MAX_TRANSFER_BYTES,
+        false -> true
+    }
+}
+
+public machine resolve_descriptor_input_error_status(
+    abi: u8,
+    is_linux_host: bool,
+    has_raw_errno: bool,
+    raw_errno: i64
+) -> InputErrorStatusResult
+    terminates?
+{
+    match abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM {
+        true -> InputErrorStatusResult { is_admitted: true, status_code: -1i64 },
+        false ->
+            match abi == DESCRIPTOR_ABI_LINUX_KERNEL {
+                true ->
+                    match is_linux_host && has_raw_errno && raw_errno >= 1i64 && raw_errno <= 4095i64 {
+                        true -> InputErrorStatusResult { is_admitted: true, status_code: 0i64 - raw_errno },
+                        false -> InputErrorStatusResult { is_admitted: false, status_code: 0i64 }
+                    },
+                false -> InputErrorStatusResult { is_admitted: false, status_code: 0i64 }
+            }
+    }
+}
+
+machine argument_needs_windows_quotes_loop(
+    argument: @[u8],
+    byte_index: u64,
+    byte_count: u64
+) -> bool
+    requires byte_count <= argument.length
+    requires byte_index <= byte_count
+    terminates?
+{
+    match byte_index == byte_count {
+        true -> false,
+        false -> {
+            let current: u8 = argument[byte_index];
+            match current == 32u8 || current == 9u8 || current == 34u8 {
+                true -> true,
+                false -> argument_needs_windows_quotes_loop(argument, byte_index + 1u64, byte_count)
+            }
+        }
+    }
+}
+
+machine write_repeated_byte_loop(
+    output: @mutable [u8],
+    output_offset: u64,
+    byte_value: u8,
+    remaining_count: u64
+) -> WindowsQuoteResult
+    requires output_offset <= output.length
+    terminates?
+{
+    match remaining_count == 0u64 {
+        true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
+        false ->
+            match output_offset < output.length {
+                false -> WindowsQuoteResult {
+                        status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                        next_output_offset: output_offset
+                    },
+                true -> {
+                    output[output_offset] = byte_value;
+                    write_repeated_byte_loop(output, output_offset + 1u64, byte_value, remaining_count - 1u64)
+                }
+            }
+    }
+}
+
+machine copy_raw_argument_loop(
+    argument: @[u8],
+    byte_index: u64,
+    byte_count: u64,
+    output: @mutable [u8],
+    output_offset: u64
+) -> WindowsQuoteResult
+    requires byte_count <= argument.length
+    requires byte_index <= byte_count
+    requires output_offset <= output.length
+    terminates?
+{
+    match byte_index == byte_count {
+        true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
+        false ->
+            match output_offset < output.length {
+                false -> WindowsQuoteResult {
+                        status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                        next_output_offset: output_offset
+                    },
+                true -> {
+                    output[output_offset] = argument[byte_index];
+                    copy_raw_argument_loop(argument, byte_index + 1u64, byte_count, output, output_offset + 1u64)
+                }
+            }
+    }
+}
+
+machine quote_windows_argument_loop(
+    argument: @[u8],
+    byte_index: u64,
+    byte_count: u64,
+    output: @mutable [u8],
+    output_offset: u64,
+    pending_backslashes: u64
+) -> WindowsQuoteResult
+    requires byte_count <= argument.length
+    requires byte_index <= byte_count
+    requires output_offset <= output.length
+    terminates?
+{
+    match byte_index == byte_count {
+        true ->
+            match pending_backslashes >(18446744073709551615u64 - pending_backslashes) {
+                true -> WindowsQuoteResult {
+                        status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                        next_output_offset: output_offset
+                    },
+                false -> {
+                    let trailing: WindowsQuoteResult = write_repeated_byte_loop(output, output_offset, 92u8, pending_backslashes + pending_backslashes);
+                    match trailing.status == QUOTE_STATUS_OK && trailing.next_output_offset < output.length {
+                        false -> WindowsQuoteResult {
+                                status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                next_output_offset: output_offset
+                            },
+                        true -> {
+                            output[trailing.next_output_offset] = 34u8;
+                            WindowsQuoteResult {
+                                status: QUOTE_STATUS_OK,
+                                next_output_offset: trailing.next_output_offset + 1u64
+                            }
+                        }
+                    }
+                }
+            },
+        false -> {
+            let current: u8 = argument[byte_index];
+            match current == 92u8 {
+                true ->
+                    match pending_backslashes < 18446744073709551615u64 {
+                        false -> WindowsQuoteResult {
+                                status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                next_output_offset: output_offset
+                            },
+                        true -> quote_windows_argument_loop(argument, byte_index + 1u64, byte_count, output, output_offset, pending_backslashes + 1u64)
+                    },
+                false ->
+                    match current == 34u8 {
+                        true ->
+                            match pending_backslashes >(9223372036854775807u64 - 1u64) {
+                                true -> WindowsQuoteResult {
+                                        status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                        next_output_offset: output_offset
+                                    },
+                                false -> {
+                                    let slash_count: u64 = pending_backslashes + pending_backslashes + 1u64;
+                                    let escaped: WindowsQuoteResult = write_repeated_byte_loop(output, output_offset, 92u8, slash_count);
+                                    match escaped.status == QUOTE_STATUS_OK && escaped.next_output_offset < output.length {
+                                        false -> WindowsQuoteResult {
+                                                status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                                next_output_offset: output_offset
+                                            },
+                                        true -> {
+                                            output[escaped.next_output_offset] = 34u8;
+                                            quote_windows_argument_loop(
+                                                argument,
+                                                byte_index + 1u64,
+                                                byte_count,
+                                                output,
+                                                escaped.next_output_offset + 1u64,
+                                                0u64
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        false -> {
+                            let flushed: WindowsQuoteResult = write_repeated_byte_loop(output, output_offset, 92u8, pending_backslashes);
+                            match flushed.status == QUOTE_STATUS_OK && flushed.next_output_offset < output.length {
+                                false -> WindowsQuoteResult {
+                                        status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                        next_output_offset: output_offset
+                                    },
+                                true -> {
+                                    output[flushed.next_output_offset] = current;
+                                    quote_windows_argument_loop(argument, byte_index + 1u64, byte_count, output, flushed.next_output_offset + 1u64, 0u64)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine format_windows_argument_quoted(
+    argument: @[u8],
+    output: @mutable [u8],
+    output_offset: u64
+) -> WindowsQuoteResult
+    terminates?
+{
+    match output_offset > output.length {
+        true -> WindowsQuoteResult {
+                status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                next_output_offset: output_offset
+            },
+        false -> {
+            let needs_quotes: bool = (argument.length == 0u64) || argument_needs_windows_quotes_loop(argument, 0u64, argument.length);
+            match needs_quotes {
+                false -> copy_raw_argument_loop(argument, 0u64, argument.length, output, output_offset),
+                true ->
+                    match output_offset < output.length {
+                        false -> WindowsQuoteResult {
+                                status: QUOTE_STATUS_BUFFER_TOO_SMALL,
+                                next_output_offset: output_offset
+                            },
+                        true -> {
+                            output[output_offset] = 34u8;
+                            quote_windows_argument_loop(argument, 0u64, argument.length, output, output_offset + 1u64, 0u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_windows_copy_slice(
+    source_address: u64,
+    base_address: u64,
+    unit_bytes: u64,
+    line_byte_length: u64,
+    max_units: i64
+) -> WindowsCopySliceResult
+    terminates?
+{
+    let valid_unit: bool = (unit_bytes == 1u64) || (unit_bytes == 2u64);
+    match !valid_unit || max_units <= 0i64 || source_address < base_address {
+        true -> WindowsCopySliceResult {
+                is_valid: false,
+                source_byte_offset: 0u64,
+                copy_byte_length: 0u64,
+                write_byte_length: 0u64
+            },
+        false -> {
+            let source_offset: u64 = source_address - base_address;
+            match source_offset > line_byte_length || (source_offset % unit_bytes) != 0u64 {
+                true -> WindowsCopySliceResult {
+                        is_valid: false,
+                        source_byte_offset: 0u64,
+                        copy_byte_length: 0u64,
+                        write_byte_length: 0u64
+                    },
+                false -> {
+                    let tail_bytes: u64 = line_byte_length - source_offset;
+                    let tail_units: u64 = tail_bytes / unit_bytes;
+                    let limit_units: u64 = (max_units - 1i64) as u64;
+                    let copy_units: u64 = match tail_units < limit_units {
+                        true -> tail_units,
+                        false -> limit_units
+                    };
+                    let copy_bytes: u64 = match unit_bytes == 1u64 {
+                        true -> copy_units,
+                        false -> copy_units + copy_units
+                    };
+                    match copy_bytes >(18446744073709551615u64 - unit_bytes) {
+                        true -> WindowsCopySliceResult {
+                                is_valid: false,
+                                source_byte_offset: 0u64,
+                                copy_byte_length: 0u64,
+                                write_byte_length: 0u64
+                            },
+                        false ->
+                            WindowsCopySliceResult {
+                                is_valid: true,
+                                source_byte_offset: source_offset,
+                                copy_byte_length: copy_bytes,
+                                write_byte_length: copy_bytes + unit_bytes
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_closed_cmdline_slot_loop(
+    slots: @[ModeledCmdlineSlot],
+    slot_index: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates?
+{
+    match slot_index == slot_count {
+        true -> slot_count,
+        false ->
+            match !slots[slot_index].is_open {
+                true -> slot_index,
+                false -> find_closed_cmdline_slot_loop(slots, slot_index + 1u64, slot_count)
+            }
+    }
+}
+
+public machine linux_cmdline_open_slot(
+    slots: @mutable [ModeledCmdlineSlot],
+    slot_count: u64
+) -> CmdlineOpenResult
+    terminates?
+{
+    match slot_count > slots.length || slot_count > 1000000u64 {
+        true -> CmdlineOpenResult { succeeded: false, file_descriptor: -1i64 },
+        false -> {
+            let found_index: u64 = find_closed_cmdline_slot_loop(slots, 0u64, slot_count);
+            match found_index < slot_count {
+                false -> CmdlineOpenResult { succeeded: false, file_descriptor: -1i64 },
+                true -> {
+                    slots[found_index] = ModeledCmdlineSlot { is_open: true, byte_offset: 0u64 };
+                    CmdlineOpenResult {
+                        succeeded: true,
+                        file_descriptor: FIRST_LINUX_CMDLINE_FD + (found_index as i64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine linux_cmdline_read_slice(
+    slots: @mutable [ModeledCmdlineSlot],
+    slot_count: u64,
+    file_descriptor: i64,
+    payload_length: u64,
+    requested_bytes: u64
+) -> CmdlineReadResult
+    terminates?
+{
+    match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
+        true -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+        false -> {
+            let slot_index: u64 = (file_descriptor - FIRST_LINUX_CMDLINE_FD) as u64;
+            match slot_index < slot_count {
+                false -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+                true -> {
+                    let current: ModeledCmdlineSlot = slots[slot_index];
+                    match current.is_open {
+                        false -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
+                        true ->
+                            match current.byte_offset >= payload_length {
+                                true -> CmdlineReadResult {
+                                        is_valid: true,
+                                        start_offset: payload_length,
+                                        bytes_read: 0u64
+                                    },
+                                false -> {
+                                    let remaining: u64 = payload_length - current.byte_offset;
+                                    let read_count: u64 = match requested_bytes < remaining {
+                                        true -> requested_bytes,
+                                        false -> remaining
+                                    };
+                                    slots[slot_index] = ModeledCmdlineSlot { is_open: true, byte_offset: current.byte_offset + read_count };
+                                    CmdlineReadResult {
+                                        is_valid: true,
+                                        start_offset: current.byte_offset,
+                                        bytes_read: read_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -198,7 +198,9 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
 const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
 
 fn format_windows_cmdline(guest_arguments: &[String]) -> String {
-    let mut line = String::from(MODELED_WINDOWS_CMDLINE);
+    let extra_bytes: usize = guest_arguments.iter().map(|arg| arg.len() + 3).sum();
+    let mut line = String::with_capacity(MODELED_WINDOWS_CMDLINE.len() + extra_bytes);
+    line.push_str(MODELED_WINDOWS_CMDLINE);
     for arg in guest_arguments {
         line.push(' ');
         let needs_quotes =
@@ -259,15 +261,30 @@ impl CommandLineEncoding {
         // CreateProcessW limits the complete command line, terminator included.
         // Refuse an unrepresentable modeled launch before a reader could
         // mistake a truncated argument for the original one.
-        if line.encode_utf16().count() >= 32_767 {
-            return Err(TerminalRuntimeError::InvalidProvision(
-                "guest arguments exceed the Windows command-line limit",
-            ));
+        match self {
+            Self::Narrow => {
+                if line.encode_utf16().count() >= 32_767 {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "guest arguments exceed the Windows command-line limit",
+                    ));
+                }
+                Ok(line.into_bytes())
+            }
+            Self::Wide => {
+                let mut wide = Vec::with_capacity(line.len().min(32_766) * 2);
+                let mut units = 0usize;
+                for unit in line.encode_utf16() {
+                    units += 1;
+                    if units >= 32_767 {
+                        return Err(TerminalRuntimeError::InvalidProvision(
+                            "guest arguments exceed the Windows command-line limit",
+                        ));
+                    }
+                    wide.extend_from_slice(&unit.to_le_bytes());
+                }
+                Ok(wide)
+            }
         }
-        Ok(match self {
-            Self::Narrow => line.into_bytes(),
-            Self::Wide => line.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        })
     }
 }
 
@@ -546,7 +563,13 @@ const MODELED_MACOS_PID: i32 = 1000;
 const MODELED_POSIX_ARGV0: &str = "omega-program";
 
 fn format_linux_proc_cmdline(guest_arguments: &[String]) -> Vec<u8> {
-    let mut bytes = Vec::new();
+    let capacity = MODELED_POSIX_ARGV0.len()
+        + 1
+        + guest_arguments
+            .iter()
+            .map(|arg| arg.len() + 1)
+            .sum::<usize>();
+    let mut bytes = Vec::with_capacity(capacity);
     bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
     bytes.push(0);
     for arg in guest_arguments {
@@ -558,7 +581,13 @@ fn format_linux_proc_cmdline(guest_arguments: &[String]) -> Vec<u8> {
 
 fn format_macos_procargs2(guest_arguments: &[String]) -> Vec<u8> {
     let argc = u32::try_from(1 + guest_arguments.len()).unwrap_or(u32::MAX);
-    let mut bytes = Vec::new();
+    let capacity = 4
+        + (MODELED_POSIX_ARGV0.len() + 1) * 2
+        + guest_arguments
+            .iter()
+            .map(|arg| arg.len() + 1)
+            .sum::<usize>();
+    let mut bytes = Vec::with_capacity(capacity);
     bytes.extend_from_slice(&argc.to_le_bytes());
     bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
     bytes.push(0);
