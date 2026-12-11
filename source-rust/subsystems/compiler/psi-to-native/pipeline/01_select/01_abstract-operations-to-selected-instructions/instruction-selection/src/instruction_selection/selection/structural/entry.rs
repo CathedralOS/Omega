@@ -199,8 +199,14 @@ pub(crate) fn entry(
                 let fixed = environment
                     .fixed_register_view(*register)
                     .ok_or_else(|| invalid())?;
-                let input = fixed_input_register(builder, place, parameter_index, fixed)?;
                 let offset = *value_byte_offset;
+                let input = if descriptor {
+                    let input = transport_register(builder, place, offset)?;
+                    builder.registers[input.0 as usize].entry_fixed_view = Some(fixed);
+                    input
+                } else {
+                    fixed_input_register(builder, place, parameter_index, fixed)?
+                };
                 let output = transport_register(builder, place, offset)?;
                 builder.emit_copy_i64(input, output, SelectedInstructionProvenance::default())?;
                 builder.transport.fragments.push(super::TransportFragment {
