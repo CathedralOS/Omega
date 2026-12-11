@@ -53,9 +53,7 @@ public data CallGraphOrder {
 public machine call_graph_init(
     cg: @mutable CallGraph,
     node_count: u64
-)
-    terminates?
-{
+) {
     let clamped: u64 = match node_count <= MAX_CG_NODES {
         true -> node_count,
         _ -> MAX_CG_NODES
@@ -66,34 +64,35 @@ public machine call_graph_init(
 
     machine clr_nodes(
         cg: @mutable CallGraph,
-        i: u64,
+        node_index: u64,
         lim: u64
     )
-        terminates?
+        requires node_index <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index) + 1
     {
-        transition i < lim && i < MAX_CG_NODES {
-            true -> do_cn(cg, i, lim),
+        transition node_index < lim && node_index < MAX_CG_NODES {
+            true -> do_cn(cg, node_index, lim),
             _ -> {
             }
         }
     }
     machine do_cn(
         cg: @mutable CallGraph,
-        i: u64,
+        node_index: u64,
         lim: u64
     )
-        requires i < MAX_CG_NODES
-        terminates?
+        requires node_index < MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index)
     {
-        cg.decl_ids[i] = 0;
-        cg.has_self_loop[i] = 0;
-        cg.is_hw_entry[i] = 0;
-        cg.has_direct_caller[i] = 0;
-        cg.has_any_call[i] = false;
-        cg.virtual_register_count[i] = 0;
-        cg.head_edge[i] = 0;
+        cg.decl_ids[node_index] = 0;
+        cg.has_self_loop[node_index] = 0;
+        cg.is_hw_entry[node_index] = 0;
+        cg.has_direct_caller[node_index] = 0;
+        cg.has_any_call[node_index] = false;
+        cg.virtual_register_count[node_index] = 0;
+        cg.head_edge[node_index] = 0;
         transition {
-            _ -> clr_nodes(cg, i + 1, lim)
+            _ -> clr_nodes(cg, node_index + 1, lim)
         }
     }
 }
@@ -103,9 +102,7 @@ public machine call_graph_set_decl(
     node: u64,
     decl_id: u32,
     virtual_register_count: u64
-)
-    terminates?
-{
+) {
     transition node < (cg.node_count as u64) && node < MAX_CG_NODES {
         true -> do_sd(cg, node, decl_id, virtual_register_count),
         _ -> {
@@ -118,7 +115,6 @@ public machine call_graph_set_decl(
         virtual_register_count: u64
     )
         requires node < MAX_CG_NODES
-        terminates?
     {
         cg.decl_ids[node] = decl_id;
         cg.virtual_register_count[node] = virtual_register_count;
@@ -128,9 +124,7 @@ public machine call_graph_set_decl(
 public machine call_graph_mark_hw_entry(
     cg: @mutable CallGraph,
     node: u64
-)
-    terminates?
-{
+) {
     transition node < (cg.node_count as u64) && node < MAX_CG_NODES {
         true -> do_hw(cg, node),
         _ -> {
@@ -141,7 +135,6 @@ public machine call_graph_mark_hw_entry(
         node: u64
     )
         requires node < MAX_CG_NODES
-        terminates?
     {
         cg.is_hw_entry[node] = 1;
     }
@@ -151,9 +144,7 @@ public machine call_graph_add_edge(
     cg: @mutable CallGraph,
     caller: u64,
     callee: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = cg.node_count as u64;
     match caller < n && caller < MAX_CG_NODES {
         true -> {
@@ -173,7 +164,6 @@ public machine call_graph_add_edge(
         u: u64
     ) -> bool
         requires u < MAX_CG_NODES
-        terminates?
     {
         cg.has_self_loop[u] = 1;
         true
@@ -184,7 +174,6 @@ public machine call_graph_add_edge(
         v: u64
     ) -> bool
         requires u < MAX_CG_NODES
-        terminates?
     {
         walk_he(cg, cg.head_edge[u] as u64, v, 0)
     }
@@ -194,7 +183,8 @@ public machine call_graph_add_edge(
         v: u64,
         steps: u64
     ) -> bool
-        terminates?
+        requires steps <= MAX_CG_EDGES
+        terminates by 2 * (MAX_CG_EDGES - steps) + 1
     {
         transition e1 > 0 && e1 <= MAX_CG_EDGES && steps < MAX_CG_EDGES {
             true -> step_he(cg, e1 - 1, v, steps),
@@ -203,16 +193,16 @@ public machine call_graph_add_edge(
     }
     machine step_he(
         cg: @CallGraph,
-        ei: u64,
+        edge_index: u64,
         v: u64,
         steps: u64
     ) -> bool
-        requires ei < MAX_CG_EDGES, steps < MAX_CG_EDGES
-        terminates?
+        requires edge_index < MAX_CG_EDGES, steps < MAX_CG_EDGES
+        terminates by 2 * (MAX_CG_EDGES - steps)
     {
-        transition (cg.edge_to[ei] as u64) == v {
+        transition (cg.edge_to[edge_index] as u64) == v {
             true -> true,
-            _ -> walk_he(cg, cg.edge_next[ei] as u64, v, steps + 1)
+            _ -> walk_he(cg, cg.edge_next[edge_index] as u64, v, steps + 1)
         }
     }
     machine push_edge(
@@ -221,7 +211,6 @@ public machine call_graph_add_edge(
         v: u64
     ) -> bool
         requires u < MAX_CG_NODES, v < MAX_CG_NODES
-        terminates?
     {
         let ec: u64 = cg.edge_count as u64;
         transition ec < MAX_CG_EDGES {
@@ -236,7 +225,6 @@ public machine call_graph_add_edge(
         ec: u64
     ) -> bool
         requires u < MAX_CG_NODES, v < MAX_CG_NODES, ec < MAX_CG_EDGES
-        terminates?
     {
         cg.edge_to[ec] = v as u16;
         cg.edge_next[ec] = cg.head_edge[u];
@@ -252,21 +240,20 @@ public machine call_graph_extract_ir_calls(
     ir: @|psi|::TerminalMachine,
     caller_node: u64,
     cg: @mutable CallGraph
-)
-    terminates?
-{
+) {
     walk_insts(ir, caller_node, 1, cg);
 
     machine walk_insts(
         ir: @|psi|::TerminalMachine,
         caller_node: u64,
-        idx: u64,
+        inst_index: u64,
         cg: @mutable CallGraph
     )
-        terminates?
+        requires inst_index <= 1024
+        terminates by 2 * (1024 - inst_index) + 1
     {
-        transition idx <= ir.inst_count && idx < 1024 {
-            true -> step_inst(ir, caller_node, idx, cg),
+        transition inst_index <= ir.inst_count && inst_index < 1024 {
+            true -> step_inst(ir, caller_node, inst_index, cg),
             _ -> {
             }
         }
@@ -274,14 +261,14 @@ public machine call_graph_extract_ir_calls(
     machine step_inst(
         ir: @|psi|::TerminalMachine,
         caller_node: u64,
-        idx: u64,
+        inst_index: u64,
         cg: @mutable CallGraph
     )
-        requires idx < 1024
-        terminates?
+        requires inst_index < 1024
+        terminates by 2 * (1024 - inst_index)
     {
-        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[idx];
+        let er: bool = (ir.inst_flags[inst_index] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[inst_index];
         match !er && caller_node < MAX_CG_NODES && (ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT || ins.op == |psi|::OP_FOREIGN_CALL
                 || ins.op == |psi|::OP_IO_CALL) {
             true -> {
@@ -295,19 +282,20 @@ public machine call_graph_extract_ir_calls(
             _ -> true
         };
         transition {
-            _ -> walk_insts(ir, caller_node, idx + 1, cg)
+            _ -> walk_insts(ir, caller_node, inst_index + 1, cg)
         }
     }
     machine link_decl(
         cg: @mutable CallGraph,
         caller_node: u64,
         callee_decl: u32,
-        i: u64
+        node_index: u64
     ) -> bool
-        terminates?
+        requires node_index <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index) + 1
     {
-        transition i < (cg.node_count as u64) && i < MAX_CG_NODES {
-            true -> step_ld(cg, caller_node, callee_decl, i),
+        transition node_index < (cg.node_count as u64) && node_index < MAX_CG_NODES {
+            true -> step_ld(cg, caller_node, callee_decl, node_index),
             _ -> true
         }
     }
@@ -315,14 +303,14 @@ public machine call_graph_extract_ir_calls(
         cg: @mutable CallGraph,
         caller_node: u64,
         callee_decl: u32,
-        i: u64
+        node_index: u64
     ) -> bool
-        requires i < MAX_CG_NODES
-        terminates?
+        requires node_index < MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index)
     {
-        transition cg.decl_ids[i] == callee_decl {
-            true -> call_graph_add_edge(cg, caller_node, i),
-            _ -> link_decl(cg, caller_node, callee_decl, i + 1)
+        transition cg.decl_ids[node_index] == callee_decl {
+            true -> call_graph_add_edge(cg, caller_node, node_index),
+            _ -> link_decl(cg, caller_node, callee_decl, node_index + 1)
         }
     }
 }
@@ -331,9 +319,7 @@ public machine call_graph_extract_ir_calls(
 public machine compute_call_graph_order(
     cg: @CallGraph,
     order: @mutable CallGraphOrder
-)
-    terminates?
-{
+) {
     let n: u64 = cg.node_count as u64;
     order.count = 0;
     transition n > 0 && n <= MAX_CG_NODES {
@@ -348,7 +334,6 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires n > 0, n <= MAX_CG_NODES
-        terminates?
     {
         mutable indices: [u16; 128];
         mutable lowlink: [u16; 128];
@@ -380,13 +365,14 @@ public machine compute_call_graph_order(
         indices: @mutable [u16; 128],
         lowlink: @mutable [u16; 128],
         on_stack: @mutable [u8; 128],
-        i: u64,
+        node_index: u64,
         n: u64
     )
-        terminates?
+        requires node_index <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index) + 1
     {
-        transition i < n && i < MAX_CG_NODES {
-            true -> step_it(indices, lowlink, on_stack, i, n),
+        transition node_index < n && node_index < MAX_CG_NODES {
+            true -> step_it(indices, lowlink, on_stack, node_index, n),
             _ -> {
             }
         }
@@ -395,17 +381,17 @@ public machine compute_call_graph_order(
         indices: @mutable [u16; 128],
         lowlink: @mutable [u16; 128],
         on_stack: @mutable [u8; 128],
-        i: u64,
+        node_index: u64,
         n: u64
     )
-        requires i < MAX_CG_NODES
-        terminates?
+        requires node_index < MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - node_index)
     {
-        indices[i] = TARJAN_UNVISITED;
-        lowlink[i] = 0;
-        on_stack[i] = 0;
+        indices[node_index] = TARJAN_UNVISITED;
+        lowlink[node_index] = 0;
+        on_stack[node_index] = 0;
         transition {
-            _ -> init_tarjan(indices, lowlink, on_stack, i + 1, n)
+            _ -> init_tarjan(indices, lowlink, on_stack, node_index + 1, n)
         }
     }
     machine outer_loop(
@@ -423,8 +409,8 @@ public machine compute_call_graph_order(
         next_index: @mutable u16,
         order: @mutable CallGraphOrder
     )
-        requires n <= MAX_CG_NODES
-        terminates?
+        requires n <= MAX_CG_NODES, start <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - start) + 1
     {
         transition start < n && start < MAX_CG_NODES {
             true -> step_outer(cg, n, start, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order),
@@ -448,12 +434,12 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires n <= MAX_CG_NODES, start < MAX_CG_NODES
-        terminates?
+        terminates by 2 * (MAX_CG_NODES - start)
     {
         match indices[start] == TARJAN_UNVISITED {
             true -> {
                 push_visit(cg, start, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index);
-                dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order);
+                dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, MAX_CG_NODES + MAX_CG_EDGES + 1);
             },
             _ -> {
             }
@@ -476,7 +462,6 @@ public machine compute_call_graph_order(
         next_index: @mutable u16
     )
         requires v < MAX_CG_NODES
-        terminates?
     {
         let ni: u16 = $next_index;
         indices[v] = ni;
@@ -506,7 +491,6 @@ public machine compute_call_graph_order(
         on_stack: @mutable [u8; 128]
     )
         requires v < MAX_CG_NODES, tl < MAX_CG_NODES
-        terminates?
     {
         t_stack[tl] = v as u16;
         $t_len = tl + 1;
@@ -521,7 +505,6 @@ public machine compute_call_graph_order(
         cs_len: @mutable u64
     )
         requires v < MAX_CG_NODES, cl < MAX_CG_NODES
-        terminates?
     {
         cs_node[cl] = v as u16;
         cs_edge[cl] = cg.head_edge[v];
@@ -538,12 +521,14 @@ public machine compute_call_graph_order(
         cs_edge: @mutable [u16; 128],
         cs_len: @mutable u64,
         next_index: @mutable u16,
-        order: @mutable CallGraphOrder
+        order: @mutable CallGraphOrder,
+        fuel: u64
     )
-        terminates?
+        requires fuel <= MAX_CG_NODES + MAX_CG_EDGES + 1
+        terminates by 3 * fuel + 2
     {
-        transition $cs_len > 0 && $cs_len <= MAX_CG_NODES {
-            true -> step_dfs(cg, $cs_len - 1, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order),
+        transition fuel > 0 && $cs_len > 0 && $cs_len <= MAX_CG_NODES {
+            true -> step_dfs(cg, $cs_len - 1, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, fuel),
             _ -> {
             }
         }
@@ -560,23 +545,24 @@ public machine compute_call_graph_order(
         cs_edge: @mutable [u16; 128],
         cs_len: @mutable u64,
         next_index: @mutable u16,
-        order: @mutable CallGraphOrder
+        order: @mutable CallGraphOrder,
+        fuel: u64
     )
-        requires top < MAX_CG_NODES
-        terminates?
+        requires top < MAX_CG_NODES, fuel > 0, fuel <= MAX_CG_NODES + MAX_CG_EDGES + 1
+        terminates by 3 * fuel + 1
     {
         let u: u64 = cs_node[top] as u64;
         let e1: u64 = cs_edge[top] as u64;
         transition e1 > 0 && e1 <= MAX_CG_EDGES {
-            true -> advance_edge(cg, top, u, e1 - 1, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order),
-            _ -> finish_node(cg, top, u, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order)
+            true -> advance_edge(cg, top, u, e1 - 1, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, fuel),
+            _ -> finish_node(cg, top, u, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, fuel)
         }
     }
     machine advance_edge(
         cg: @CallGraph,
         top: u64,
         u: u64,
-        ei: u64,
+        edge_index: u64,
         indices: @mutable [u16; 128],
         lowlink: @mutable [u16; 128],
         on_stack: @mutable [u8; 128],
@@ -586,20 +572,21 @@ public machine compute_call_graph_order(
         cs_edge: @mutable [u16; 128],
         cs_len: @mutable u64,
         next_index: @mutable u16,
-        order: @mutable CallGraphOrder
+        order: @mutable CallGraphOrder,
+        fuel: u64
     )
-        requires top < MAX_CG_NODES, ei < MAX_CG_EDGES
-        terminates?
+        requires top < MAX_CG_NODES, edge_index < MAX_CG_EDGES, fuel > 0, fuel <= MAX_CG_NODES + MAX_CG_EDGES + 1
+        terminates by 3 * fuel
     {
-        let v: u64 = cg.edge_to[ei] as u64;
-        cs_edge[top] = cg.edge_next[ei];
+        let v: u64 = cg.edge_to[edge_index] as u64;
+        cs_edge[top] = cg.edge_next[edge_index];
         match u < MAX_CG_NODES && v < MAX_CG_NODES {
             true -> visit_neighbor(cg, u, v, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index),
             _ -> {
             }
         };
         transition {
-            _ -> dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order)
+            _ -> dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, fuel - 1)
         }
     }
     machine visit_neighbor(
@@ -617,7 +604,6 @@ public machine compute_call_graph_order(
         next_index: @mutable u16
     )
         requires u < MAX_CG_NODES, v < MAX_CG_NODES
-        terminates?
     {
         transition {
             indices[v] == TARJAN_UNVISITED -> push_visit(cg, v, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index),
@@ -644,10 +630,11 @@ public machine compute_call_graph_order(
         cs_edge: @mutable [u16; 128],
         cs_len: @mutable u64,
         next_index: @mutable u16,
-        order: @mutable CallGraphOrder
+        order: @mutable CallGraphOrder,
+        fuel: u64
     )
-        requires top < MAX_CG_NODES
-        terminates?
+        requires top < MAX_CG_NODES, fuel > 0, fuel <= MAX_CG_NODES + MAX_CG_EDGES + 1
+        terminates by 3 * fuel
     {
         $cs_len = top;
         match top > 0 && u < MAX_CG_NODES {
@@ -661,19 +648,18 @@ public machine compute_call_graph_order(
             }
         };
         transition {
-            _ -> dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order)
+            _ -> dfs_loop(cg, indices, lowlink, on_stack, t_stack, t_len, cs_node, cs_edge, cs_len, next_index, order, fuel - 1)
         }
     }
     machine propagate_lowlink(
-        p_idx: u64,
+        parent_index: u64,
         u: u64,
         cs_node: @[u16; 128],
         lowlink: @mutable [u16; 128]
     )
-        requires p_idx < MAX_CG_NODES, u < MAX_CG_NODES
-        terminates?
+        requires parent_index < MAX_CG_NODES, u < MAX_CG_NODES
     {
-        let p: u64 = cs_node[p_idx] as u64;
+        let p: u64 = cs_node[parent_index] as u64;
         match p < MAX_CG_NODES {
             true -> upd_ll(p, lowlink[u], lowlink),
             _ -> {
@@ -686,7 +672,6 @@ public machine compute_call_graph_order(
         lowlink: @mutable [u16; 128]
     )
         requires p < MAX_CG_NODES
-        terminates?
     {
         lowlink[p] = match lu < lowlink[p] {
             true -> lu,
@@ -704,7 +689,6 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires u < MAX_CG_NODES
-        terminates?
     {
         transition lowlink[u] == indices[u] {
             true -> collect_and_emit_scc(cg, u, on_stack, t_stack, t_len, order),
@@ -721,11 +705,10 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires root < MAX_CG_NODES
-        terminates?
     {
         mutable scc: [u16; 128];
         mutable scc_len: u64 = 0;
-        pop_scc(root, on_stack, t_stack, t_len, @mutable scc, @mutable scc_len);
+        pop_scc(root, on_stack, t_stack, t_len, @mutable scc, @mutable scc_len, MAX_CG_NODES);
         transition scc_len == 1 {
             true -> emit_singleton(cg, scc[0] as u64, order),
             _ -> emit_cycle_sorted(@mutable scc, scc_len, order)
@@ -737,12 +720,14 @@ public machine compute_call_graph_order(
         t_stack: @mutable [u16; 128],
         t_len: @mutable u64,
         scc: @mutable [u16; 128],
-        scc_len: @mutable u64
+        scc_len: @mutable u64,
+        remaining: u64
     )
-        terminates?
+        requires remaining <= MAX_CG_NODES
+        terminates by 2 * remaining + 1
     {
-        transition $t_len > 0 && $t_len <= MAX_CG_NODES && $scc_len < MAX_CG_NODES {
-            true -> step_pop(root, $t_len - 1, $scc_len, on_stack, t_stack, t_len, scc, scc_len),
+        transition remaining > 0 && $t_len > 0 && $t_len <= MAX_CG_NODES && $scc_len < MAX_CG_NODES {
+            true -> step_pop(root, $t_len - 1, $scc_len, on_stack, t_stack, t_len, scc, scc_len, remaining),
             _ -> {
             }
         }
@@ -755,10 +740,11 @@ public machine compute_call_graph_order(
         t_stack: @mutable [u16; 128],
         t_len: @mutable u64,
         scc: @mutable [u16; 128],
-        scc_len: @mutable u64
+        scc_len: @mutable u64,
+        remaining: u64
     )
-        requires top < MAX_CG_NODES, sl < MAX_CG_NODES
-        terminates?
+        requires top < MAX_CG_NODES, sl < MAX_CG_NODES, remaining > 0, remaining <= MAX_CG_NODES
+        terminates by 2 * remaining
     {
         let w: u64 = t_stack[top] as u64;
         $t_len = top;
@@ -772,7 +758,7 @@ public machine compute_call_graph_order(
         transition w == root {
             true -> {
             },
-            _ -> pop_scc(root, on_stack, t_stack, t_len, scc, scc_len)
+            _ -> pop_scc(root, on_stack, t_stack, t_len, scc, scc_len, remaining - 1)
         }
     }
     machine clr_os(
@@ -780,7 +766,6 @@ public machine compute_call_graph_order(
         on_stack: @mutable [u8; 128]
     )
         requires w < MAX_CG_NODES
-        terminates?
     {
         on_stack[w] = 0;
     }
@@ -788,9 +773,7 @@ public machine compute_call_graph_order(
         cg: @CallGraph,
         node: u64,
         order: @mutable CallGraphOrder
-    )
-        terminates?
-    {
+    ) {
         transition node < MAX_CG_NODES {
             true -> do_es(cg, node, order),
             _ -> {
@@ -803,7 +786,6 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires node < MAX_CG_NODES
-        terminates?
     {
         let elig: u8 = match cg.has_self_loop[node] == 0 && cg.is_hw_entry[node] == 0 {
             true -> 1,
@@ -819,21 +801,20 @@ public machine compute_call_graph_order(
         scc: @mutable [u16; 128],
         scc_len: u64,
         order: @mutable CallGraphOrder
-    )
-        terminates?
-    {
+    ) {
         sort_scc(scc, scc_len, 1);
         emit_all(scc, scc_len, 0, order);
     }
     machine sort_scc(
         scc: @mutable [u16; 128],
         len: u64,
-        i: u64
+        member_index: u64
     )
-        terminates?
+        requires member_index <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - member_index) + 1
     {
-        transition i < len && i < MAX_CG_NODES {
-            true -> step_sort(scc, len, i),
+        transition member_index < len && member_index < MAX_CG_NODES {
+            true -> step_sort(scc, len, member_index),
             _ -> {
             }
         }
@@ -841,72 +822,54 @@ public machine compute_call_graph_order(
     machine step_sort(
         scc: @mutable [u16; 128],
         len: u64,
-        i: u64
+        member_index: u64
     )
-        requires i < MAX_CG_NODES
-        terminates?
+        requires member_index < MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - member_index)
     {
-        let key: u16 = scc[i];
-        insert_down(scc, i, key);
+        let key: u16 = scc[member_index];
+        insert_down(scc, member_index, key);
         transition {
-            _ -> sort_scc(scc, len, i + 1)
+            _ -> sort_scc(scc, len, member_index + 1)
         }
     }
     machine insert_down(
         scc: @mutable [u16; 128],
-        j: u64,
+        cursor: u64,
         key: u16
     )
-        requires j < MAX_CG_NODES
-        terminates?
+        requires cursor < MAX_CG_NODES
+        terminates by cursor
     {
-        transition j > 0 {
-            true -> chk_swap(scc, j - 1, j, key),
+        transition cursor > 0 {
+            true -> {
+                let prev: u64 = cursor - 1;
+                transition scc[prev] > key {
+                    true -> {
+                        scc[cursor] = scc[prev];
+                        insert_down(scc, prev, key)
+                    },
+                    _ -> {
+                        scc[cursor] = key;
+                    }
+                }
+            },
             _ -> {
-                scc[j] = key;
+                scc[cursor] = key;
             }
-        }
-    }
-    machine chk_swap(
-        scc: @mutable [u16; 128],
-        prev: u64,
-        j: u64,
-        key: u16
-    )
-        requires prev < MAX_CG_NODES, j < MAX_CG_NODES
-        terminates?
-    {
-        transition scc[prev] > key {
-            true -> do_swap(scc, prev, j, key),
-            _ -> {
-                scc[j] = key;
-            }
-        }
-    }
-    machine do_swap(
-        scc: @mutable [u16; 128],
-        prev: u64,
-        j: u64,
-        key: u16
-    )
-        requires prev < MAX_CG_NODES, j < MAX_CG_NODES
-        terminates?
-    {
-        scc[j] = scc[prev];
-        transition {
-            _ -> insert_down(scc, prev, key)
         }
     }
     machine emit_all(
         scc: @[u16; 128],
         len: u64,
-        i: u64,
+        member_index: u64,
         order: @mutable CallGraphOrder
     )
-        terminates?
+        requires member_index <= MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - member_index) + 1
     {
-        transition i < len && i < MAX_CG_NODES {
-            true -> step_ea(scc, len, i, order),
+        transition member_index < len && member_index < MAX_CG_NODES {
+            true -> step_ea(scc, len, member_index, order),
             _ -> {
             }
         }
@@ -914,15 +877,15 @@ public machine compute_call_graph_order(
     machine step_ea(
         scc: @[u16; 128],
         len: u64,
-        i: u64,
+        member_index: u64,
         order: @mutable CallGraphOrder
     )
-        requires i < MAX_CG_NODES
-        terminates?
+        requires member_index < MAX_CG_NODES
+        terminates by 2 * (MAX_CG_NODES - member_index)
     {
-        push_order(scc[i], 0, 0, order);
+        push_order(scc[member_index], 0, 0, order);
         transition {
-            _ -> emit_all(scc, len, i + 1, order)
+            _ -> emit_all(scc, len, member_index + 1, order)
         }
     }
     machine push_order(
@@ -930,9 +893,7 @@ public machine compute_call_graph_order(
         elig: u8,
         pres: u8,
         order: @mutable CallGraphOrder
-    )
-        terminates?
-    {
+    ) {
         let c: u64 = order.count as u64;
         transition c < MAX_CG_NODES {
             true -> wr_ord(c, node, elig, pres, order),
@@ -948,7 +909,6 @@ public machine compute_call_graph_order(
         order: @mutable CallGraphOrder
     )
         requires c < MAX_CG_NODES
-        terminates?
     {
         order.node_idx[c] = node;
         order.ipra_eligible[c] = elig;
@@ -964,9 +924,7 @@ public machine compute_callee_clobbers(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan
-) -> |ra|::IpraEntry
-    terminates?
-{
+) -> |ra|::IpraEntry {
     let arch: u8 = plan.arch;
     let init_gpr: u32 = (plan.clobber_mask & 2147483647u32) | plan.all_calls_clobber_gpr | |ra|::abi_frame_scratch_gpr_mask(arch) | ret_gpr_mask(prog, ir, arch);
     let legacy_simd_fp: u32 = match (plan.clobber_mask & 2147483648u32) != 0 {
@@ -1007,9 +965,7 @@ public machine compute_callee_clobbers(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
         let erased: bool = |psi|::is_erased_type(prog, ir.ret_type) || bty == |psi|::TY_UNIT;
         let is_fp: bool = |ra|::is_fp_or_vec_type(arch, bty);
@@ -1027,9 +983,7 @@ public machine compute_callee_clobbers(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         arch: u8
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
         transition |ra|::is_fp_or_vec_type(arch, bty) {
             true -> 1u32,
@@ -1039,32 +993,32 @@ public machine compute_callee_clobbers(
     machine scan_place_regs(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        pid: u64,
+        place_id: u64,
         gpr: @mutable u32,
         fp_lo: @mutable u32,
         fp_hi: @mutable u32
     )
-        terminates?
+        requires place_id <= 128
+        terminates by 2 * (128 - place_id) + 1
     {
-        transition pid <= ir.place_count && pid < 128 {
-            true -> step_pr_c(ir, plan, pid, gpr, fp_lo, fp_hi),
+        transition place_id <= ir.place_count && place_id < 128 {
+            true -> step_pr_c(ir, plan, place_id, gpr, fp_lo, fp_hi),
             _ -> {
             }
         }
     }
     machine is_unwritten_coalesced_param_place(
         plan: @|ra|::RegAllocPlan,
-        pid: u64
+        place_id: u64
     ) -> bool
-        requires pid < 128
-        terminates?
+        requires place_id < 128
     {
-        let pf: u8 = plan.place_flags[pid];
-        let r: u8 = plan.place_reg[pid];
+        let pf: u8 = plan.place_flags[place_id];
+        let r: u8 = plan.place_reg[place_id];
         let ok_hdr: bool = r != |ra|::REG_NONE && (pf & |ra|::PF_PARAM) != 0 && (pf & |ra|::PF_WRITTEN) == 0;
         let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
         transition ok_hdr {
-            true -> match_param_slot(plan, pid as u8, r, is_fp, 0),
+            true -> match_param_slot(plan, place_id as u8, r, is_fp, 0),
             _ -> false
         }
     }
@@ -1073,12 +1027,13 @@ public machine compute_callee_clobbers(
         pid8: u8,
         r: u8,
         is_fp: bool,
-        k: u64
+        param_slot: u64
     ) -> bool
-        terminates?
+        requires param_slot <= 8
+        terminates by 2 * (8 - param_slot) + 1
     {
-        transition k < 8 {
-            true -> step_mps(plan, pid8, r, is_fp, k),
+        transition param_slot < 8 {
+            true -> step_mps(plan, pid8, r, is_fp, param_slot),
             _ -> false
         }
     }
@@ -1087,74 +1042,71 @@ public machine compute_callee_clobbers(
         pid8: u8,
         r: u8,
         is_fp: bool,
-        k: u64
+        param_slot: u64
     ) -> bool
-        requires k < 8
-        terminates?
+        requires param_slot < 8
+        terminates by 2 * (8 - param_slot)
     {
         let hit: bool = match is_fp {
-            true -> (plan.vec_param_places[k] == pid8 && r == (k as u8)),
-            _ -> (plan.param_places[k] == pid8 && r == |ra|::abi_arg_reg(plan.arch, k))
+            true -> (plan.vec_param_places[param_slot] == pid8 && r == (param_slot as u8)),
+            _ -> (plan.param_places[param_slot] == pid8 && r == |ra|::abi_arg_reg(plan.arch, param_slot))
         };
         transition hit {
             true -> true,
-            _ -> match_param_slot(plan, pid8, r, is_fp, k + 1)
+            _ -> match_param_slot(plan, pid8, r, is_fp, param_slot + 1)
         }
     }
     machine is_unwritten_coalesced_param_read(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64
+        value_id: u64
     ) -> bool
-        requires v < 1024
-        terminates?
+        requires value_id < 1024
     {
-        let di: u64 = plan.val_def[v] as u64;
+        let di: u64 = plan.val_def[value_id] as u64;
         transition di > 0 && di < 1024 {
-            true -> chk_ucpr(ir, plan, v, di),
+            true -> chk_ucpr(ir, plan, value_id, di),
             _ -> false
         }
     }
     machine chk_ucpr(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64,
+        value_id: u64,
         di: u64
     ) -> bool
-        requires v < 1024, di < 1024
-        terminates?
+        requires value_id < 1024, di < 1024
     {
         let ins: |psi|::Inst = ir.insts[di];
         transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
-            true -> chk_ucpr_p(plan, v, ins.arg0),
+            true -> chk_ucpr_p(plan, value_id, ins.arg0),
             _ -> false
         }
     }
     machine chk_ucpr_p(
         plan: @|ra|::RegAllocPlan,
-        v: u64,
-        pid: u64
+        value_id: u64,
+        place_id: u64
     ) -> bool
-        requires v < 1024, pid < 128
-        terminates?
+        requires value_id < 1024, place_id < 128
     {
-        plan.val_reg[v] == plan.place_reg[pid] && is_unwritten_coalesced_param_place(plan, pid)
+        plan.val_reg[value_id] == plan.place_reg[place_id] && is_unwritten_coalesced_param_place(plan, place_id)
     }
     machine step_pr_c(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        pid: u64,
+        place_id: u64,
         gpr: @mutable u32,
         fp_lo: @mutable u32,
         fp_hi: @mutable u32
     )
-        requires pid < 128
-        terminates?
+        requires place_id < 128
+        terminates by 2 * (128 - place_id)
     {
-        let r: u8 = plan.place_reg[pid];
+        let r: u8 = plan.place_reg[place_id];
         let b: u32 = |ra|::bit_u32(r);
-        let is_fp: bool = (plan.place_flags[pid] & |ra|::PF_FLOAT) != 0;
-        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_place(plan, pid);
+        let is_fp: bool = (plan.place_flags[place_id] & |ra|::PF_FLOAT) != 0;
+        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_place(plan, place_id);
         match writes_reg {
             true ->
                 match is_fp {
@@ -1170,21 +1122,22 @@ public machine compute_callee_clobbers(
             }
         };
         transition {
-            _ -> scan_place_regs(ir, plan, pid + 1, gpr, fp_lo, fp_hi)
+            _ -> scan_place_regs(ir, plan, place_id + 1, gpr, fp_lo, fp_hi)
         }
     }
     machine scan_val_regs(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64,
+        value_id: u64,
         gpr: @mutable u32,
         fp_lo: @mutable u32,
         fp_hi: @mutable u32
     )
-        terminates?
+        requires value_id <= 1024
+        terminates by 2 * (1024 - value_id) + 1
     {
-        transition v <= ir.val_count && v < 1024 {
-            true -> step_vr_c(ir, plan, v, gpr, fp_lo, fp_hi),
+        transition value_id <= ir.val_count && value_id < 1024 {
+            true -> step_vr_c(ir, plan, value_id, gpr, fp_lo, fp_hi),
             _ -> {
             }
         }
@@ -1192,18 +1145,18 @@ public machine compute_callee_clobbers(
     machine step_vr_c(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64,
+        value_id: u64,
         gpr: @mutable u32,
         fp_lo: @mutable u32,
         fp_hi: @mutable u32
     )
-        requires v < 1024
-        terminates?
+        requires value_id < 1024
+        terminates by 2 * (1024 - value_id)
     {
-        let r: u8 = plan.val_reg[v];
+        let r: u8 = plan.val_reg[value_id];
         let b: u32 = |ra|::bit_u32(r);
-        let is_fp: bool = (plan.val_flags[v] & |ra|::VF_FLOAT) != 0;
-        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_read(ir, plan, v);
+        let is_fp: bool = (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0;
+        let writes_reg: bool = r != |ra|::REG_NONE && !is_unwritten_coalesced_param_read(ir, plan, value_id);
         match writes_reg {
             true ->
                 match is_fp {
@@ -1219,7 +1172,7 @@ public machine compute_callee_clobbers(
             }
         };
         transition {
-            _ -> scan_val_regs(ir, plan, v + 1, gpr, fp_lo, fp_hi)
+            _ -> scan_val_regs(ir, plan, value_id + 1, gpr, fp_lo, fp_hi)
         }
     }
 }
@@ -1231,9 +1184,7 @@ public machine record_finalized_callee(
     plan: @|ra|::RegAllocPlan,
     ipra_eligible: bool,
     ipra: @mutable |ra|::IpraClobberTable
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ipra_eligible && plan.plan_ready != 0 && ir.decl_id > 0 {
         true -> |ra|::ipra_insert(ipra, compute_callee_clobbers(prog, ir, plan)),
         _ -> false
@@ -1247,9 +1198,7 @@ public machine record_finalized_callee(
 public machine verify_ipra_plan(
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     transition plan.plan_ready == 0 || ir.place_count >= 128 || ir.val_count >= 1024 {
         true -> false,
         _ -> {
@@ -1260,28 +1209,29 @@ public machine verify_ipra_plan(
     machine check_places(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        pid: u64
+        place_id: u64
     ) -> bool
-        terminates?
+        requires place_id <= 128
+        terminates by 2 * (128 - place_id) + 1
     {
-        transition pid <= ir.place_count && pid < 128 {
-            true -> step_p(ir, plan, pid),
+        transition place_id <= ir.place_count && place_id < 128 {
+            true -> step_p(ir, plan, place_id),
             _ -> true
         }
     }
     machine step_p(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        pid: u64
+        place_id: u64
     ) -> bool
-        requires pid < 128
-        terminates?
+        requires place_id < 128
+        terminates by 2 * (128 - place_id)
     {
-        let r: u8 = plan.place_reg[pid];
-        let pf: u8 = plan.place_flags[pid];
+        let r: u8 = plan.place_reg[place_id];
+        let pf: u8 = plan.place_flags[place_id];
         let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
         let b: u32 = |ra|::bit_u32(r);
-        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.places[pid].type_id);
+        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.places[place_id].type_id);
         let call_clob: u32 = match is_fp {
             true ->
                 match is_scalar_fp {
@@ -1296,66 +1246,68 @@ public machine verify_ipra_plan(
         };
         let ok: bool = r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok);
         transition ok {
-            true -> check_places(ir, plan, pid + 1),
+            true -> check_places(ir, plan, place_id + 1),
             _ -> false
         }
     }
     machine check_vals(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64
+        value_id: u64
     ) -> bool
-        terminates?
+        requires value_id <= 1024
+        terminates by 2 * (1024 - value_id) + 1
     {
-        transition v <= ir.val_count && v < 1024 {
-            true -> step_v(ir, plan, v),
+        transition value_id <= ir.val_count && value_id < 1024 {
+            true -> step_v(ir, plan, value_id),
             _ -> true
         }
     }
     machine has_matching_cold_split(
         plan: @|ra|::RegAllocPlan,
-        v: u64,
+        value_id: u64,
         r: u8,
         cm: u16,
-        i: u64
+        split_index: u64
     ) -> bool
-        terminates?
+        requires split_index <= |ra|::MAX_COLD_SPLITS
+        terminates by 2 * (|ra|::MAX_COLD_SPLITS - split_index) + 1
     {
-        transition i < (plan.cold_split_count as u64) && i < |ra|::MAX_COLD_SPLITS {
-            true -> step_mcs(plan, v, r, cm, i),
+        transition split_index < (plan.cold_split_count as u64) && split_index < |ra|::MAX_COLD_SPLITS {
+            true -> step_mcs(plan, value_id, r, cm, split_index),
             _ -> false
         }
     }
     machine step_mcs(
         plan: @|ra|::RegAllocPlan,
-        v: u64,
+        value_id: u64,
         r: u8,
         cm: u16,
-        i: u64
+        split_index: u64
     ) -> bool
-        requires i < |ra|::MAX_COLD_SPLITS
-        terminates?
+        requires split_index < |ra|::MAX_COLD_SPLITS
+        terminates by 2 * (|ra|::MAX_COLD_SPLITS - split_index)
     {
-        let hit: bool = (plan.cold_split_val[i] as u64) == v && plan.cold_split_reg[i] == r && plan.cold_split_call_mask[i] == cm;
+        let hit: bool = (plan.cold_split_val[split_index] as u64) == value_id && plan.cold_split_reg[split_index] == r && plan.cold_split_call_mask[split_index] == cm;
         transition hit {
             true -> true,
-            _ -> has_matching_cold_split(plan, v, r, cm, i + 1)
+            _ -> has_matching_cold_split(plan, value_id, r, cm, split_index + 1)
         }
     }
     machine step_v(
         ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
-        v: u64
+        value_id: u64
     ) -> bool
-        requires v < 1024
-        terminates?
+        requires value_id < 1024
+        terminates by 2 * (1024 - value_id)
     {
-        let r: u8 = plan.val_reg[v];
-        let is_fp: bool = (plan.val_flags[v] & |ra|::VF_FLOAT) != 0;
-        let is_cold_split: bool = (plan.val_flags[v] & |ra|::VF_COLD_SPLIT) != 0;
-        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.vals[v].type_id);
-        let d: u16 = plan.val_def[v];
-        let u: u16 = plan.val_last_use[v];
+        let r: u8 = plan.val_reg[value_id];
+        let is_fp: bool = (plan.val_flags[value_id] & |ra|::VF_FLOAT) != 0;
+        let is_cold_split: bool = (plan.val_flags[value_id] & |ra|::VF_COLD_SPLIT) != 0;
+        let is_scalar_fp: bool = |ra|::is_scalar_float_type(ir.vals[value_id].type_id);
+        let d: u16 = plan.val_def[value_id];
+        let u: u16 = plan.val_last_use[value_id];
         let b: u32 = |ra|::bit_u32(r);
         let call_clob: u32 = match is_fp {
             true -> |ra|::clobbered_fp_across(plan, d, u, !is_scalar_fp),
@@ -1373,12 +1325,12 @@ public machine verify_ipra_plan(
             true -> ((plan.clobber_mask & 2147483648u32) == 0),
             _ -> ((plan.clobber_mask & b) == 0)
         };
-        let slot: u16 = plan.val_spill_slot[v];
+        let slot: u16 = plan.val_spill_slot[value_id];
         let ok: bool = match is_cold_split {
             true ->
                 (r != |ra|::REG_NONE && cm != 0 && slot > 0 && slot <= plan.spill_slot_count && split_clob_ok && cs_ok && has_matching_cold_split(
                     plan,
-                    v,
+                    value_id,
                     r,
                     cm,
                     0
@@ -1386,7 +1338,7 @@ public machine verify_ipra_plan(
             _ -> (r == |ra|::REG_NONE || ((call_clob & b) == 0 && cs_ok))
         };
         transition ok {
-            true -> check_vals(ir, plan, v + 1),
+            true -> check_vals(ir, plan, value_id + 1),
             _ -> false
         }
     }

@@ -9,21 +9,22 @@ use representations/target_program.omg as tp;
 public machine optimize_machine_body(
     summary: |tp|::MachineBodySummary,
     disable_opt: bool
-) -> |tp|::MachineBodySummary terminates? {
+) -> |tp|::MachineBodySummary {
     transition !summary.ok || disable_opt {
         true -> summary,
-        _ -> |tp|::MachineBodySummary {
-            ok: summary.ok,
-            err_code: summary.err_code,
-            target_id: summary.target_id,
-            arch: summary.arch,
-            decl_id: summary.decl_id,
-            frame_bytes: summary.frame_bytes,
-            callee_saved_count: summary.callee_saved_count,
-            is_leaf_frameless: summary.is_leaf_frameless,
-            has_call: summary.has_call,
-            fixed_frame_ok: summary.fixed_frame_ok,
-            opt_applied: true
-        }
+        _ ->
+            |tp|::MachineBodySummary {
+                ok: summary.ok,
+                err_code: summary.err_code,
+                target_id: summary.target_id,
+                arch: summary.arch,
+                decl_id: summary.decl_id,
+                frame_bytes: summary.frame_bytes,
+                callee_saved_count: summary.callee_saved_count,
+                is_leaf_frameless: summary.is_leaf_frameless,
+                has_call: summary.has_call,
+                fixed_frame_ok: summary.fixed_frame_ok,
+                opt_applied: true
+            }
     }
 }
