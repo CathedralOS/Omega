@@ -98,35 +98,30 @@ fn derive_checked_call_span(
     let function = object
         .function_on_machine(occurrence.machine())
         .ok_or("D29 checked call names an absent object function")?;
-    let calls = function
-        .internal_unit_calls
-        .iter()
-        .filter_map(|call| {
-            (call.owner == CallSiteOwner::Operation(occurrence.operation())
-                && call.operation_ordinal == occurrence.operation_ordinal())
-            .then_some((call.target, call.code_offset, call.byte_count))
-        })
-        .collect::<Vec<_>>();
-    let [(callee, code_offset, byte_count)] = calls.as_slice() else {
-        return if calls.is_empty() {
-            Ok(None)
-        } else {
-            Err("D29 checked call rejoins multiple emitted call records")
-        };
+    let mut calls = function.internal_unit_calls.iter().filter_map(|call| {
+        (call.owner == CallSiteOwner::Operation(occurrence.operation())
+            && call.operation_ordinal == occurrence.operation_ordinal())
+        .then_some((call.target, call.code_offset, call.byte_count))
+    });
+    let Some((callee, code_offset, byte_count)) = calls.next() else {
+        return Ok(None);
     };
+    if calls.next().is_some() {
+        return Err("D29 checked call rejoins multiple emitted call records");
+    }
     let object_offset = function
         .text_offset
-        .checked_add(*code_offset)
+        .checked_add(code_offset)
         .ok_or("D29 checked call object span overflow")?;
     let object_end = object_offset
-        .checked_add(*byte_count)
+        .checked_add(byte_count)
         .ok_or("D29 checked call object end overflow")?;
     let target_function = object
         .functions()
         .iter()
         .find(|candidate| candidate.machine == expected_callee)
         .ok_or("D29 checked call names an absent object callee")?;
-    let overlapping = object
+    let mut overlapping = object
         .relocations()
         .records()
         .map(|(_, relocation)| relocation)
@@ -138,15 +133,17 @@ fn derive_checked_call_span(
                     relocation.offset,
                     relocation.offset.saturating_add(relocation.byte_width),
                 )
-        })
-        .collect::<Vec<_>>();
-    let [relocation] = overlapping.as_slice() else {
+        });
+    let Some(relocation) = overlapping.next() else {
         return Err("D29 checked call does not contain one exact internal relocation");
     };
+    if overlapping.next().is_some() {
+        return Err("D29 checked call does not contain one exact internal relocation");
+    }
     validate_checked_call_relocation(
         expected_callee,
-        *callee,
-        *byte_count,
+        callee,
+        byte_count,
         target.architecture,
         function.symbol,
         target_function.symbol,
@@ -157,8 +154,8 @@ fn derive_checked_call_span(
     )?;
     derive_span(
         function,
-        *code_offset,
-        *byte_count,
+        code_offset,
+        byte_count,
         object,
         image,
         PhysicalRelocationDisposition::ResolvedInternalCall,
@@ -281,7 +278,6 @@ fn derive_span(
     if machine_bytes != object_bytes {
         return Err("D29 physical child changed before object custody");
     }
-    let mut windows = Vec::with_capacity(relocations.len());
     for &(relocation_offset, relocation_width) in relocations {
         let relative_start = relocation_offset
             .checked_sub(object_offset)
@@ -292,24 +288,21 @@ fn derive_span(
         if relative_end > byte_count {
             return Err("D29 relocation leaves its physical child");
         }
-        windows.push((relative_start, relative_end));
     }
-    if object_bytes
-        .iter()
-        .zip(final_image_bytes)
-        .enumerate()
-        .any(|(index, (before, after))| {
+    if relocations.is_empty() {
+        if object_bytes != final_image_bytes {
+            return Err("D29 direct physical child changed before final image custody");
+        }
+    } else if object_bytes.iter().zip(final_image_bytes).enumerate().any(
+        |(index, (before, after))| {
             before != after
-                && !windows
-                    .iter()
-                    .any(|&(start, end)| index >= start && index < end)
-        })
-    {
-        return Err(if relocations.is_empty() {
-            "D29 direct physical child changed before final image custody"
-        } else {
-            "D29 physical child bytes changed outside its relocation windows"
-        });
+                && !relocations.iter().any(|&(offset, width)| {
+                    let start = offset - object_offset;
+                    index >= start && index < start + width
+                })
+        },
+    ) {
+        return Err("D29 physical child bytes changed outside its relocation windows");
     }
     Ok(OperatorPhysicalSpan {
         machine,
