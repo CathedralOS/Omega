@@ -36,10 +36,9 @@ const REJECTION_FILES: &[&str] = &[
 /// Each non-empty line is a fragment the native build's output must contain.
 const NATIVE_REJECTION_FILE: &str = "expected_native_error.txt";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum PackageWorkflow {
-    #[default]
     Locked,
     Staged,
 }
@@ -280,7 +279,12 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
         .map_err(|e| format!("{}: package_workflow: {e}", meta_path.display()))?
-        .unwrap_or_default();
+        // Package review starts at build.omg. A descriptor-only sample can run directly.
+        .unwrap_or(if build_raw.is_some() {
+            PackageWorkflow::Locked
+        } else {
+            PackageWorkflow::Staged
+        });
     let psi_work_budget = meta
         .get("psi_work_budget")
         .map(|value| serde_json::from_value(value.clone()))
@@ -2316,6 +2320,11 @@ mod tests {
         let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
         let metadata = directory.join("sample.json");
         let project = || project_at(&directory, &directory);
+        assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Staged);
+        fs::write(&metadata, r#"{"package_workflow":"locked"}"#).unwrap();
+        assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Locked);
+        fs::write(&metadata, "{}").unwrap();
+        fs::write(directory.join("build.omg"), "machine build() {}").unwrap();
         assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Locked);
         fs::write(&metadata, r#"{"package_workflow":"staged"}"#).unwrap();
         assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Staged);

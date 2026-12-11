@@ -11,14 +11,13 @@ consumers import [the same ABI definitions](../../../../../source/library/system
 No sample duplicates the Omega struct and no test-only public accessor is added.
 
 
-On an ARM64 Mac, build the shared library from the repository root and run
-its C self-test against the installed SDK. The command prints the SDK version
-and library digest. All nine examples use the same library.
+On an ARM64 Mac, sample-gate builds the shared library, runs its C self-test
+against the installed SDK, and supplies the verified library to native and Psi
+execution. The fixture preparation receipt records the SDK version and library
+digest.
 
 ```sh
-python3 samples/cli/facts/darwin_stat_abi/fixture/prepare.py --output "$PWD/build/darwin-stat-fixture"
-export DYLD_LIBRARY_PATH="$PWD/build/darwin-stat-fixture${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-mbx xtask sample-gate --filter samples/cli/facts/darwin_stat_abi --target macos_arm64 < /dev/null
+mbx xtask sample-gate --filter samples/spec/layouts/darwin_stat_abi --target macos_arm64 < /dev/null
 ```
 
 The C fixture fills and verifies all 23 scalar field components. Each guard
