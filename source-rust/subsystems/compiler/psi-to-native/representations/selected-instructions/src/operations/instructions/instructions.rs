@@ -324,6 +324,12 @@ impl SelectedImageAddressReference {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VnniEncoding {
+    Vex,
+    Evex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum SelectedInstructionKind {
     InvokeNoNormal {
@@ -790,9 +796,9 @@ pub enum SelectedInstructionKind {
     PackedSubF32x8Reg,
     PackedMulF32x8Reg,
     PackedFmaF32x8Reg,
-    PackedSdotAddI8x32ToI32x8Reg { avx_vnni: bool },
+    PackedSdotAddI8x32ToI32x8Reg { vnni_encoding: Option<VnniEncoding> },
     PackedUsdotAddU8I8x32ToI32x8Reg,
-    PackedAvxVnniDotAddU8I8x32Reg,
+    PackedAvxVnniDotAddU8I8x32Reg { encoding: VnniEncoding },
     PackedConvertF16x8ToF32x8Reg,
     PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
@@ -1688,7 +1694,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
             | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
-            | $crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg
+            | $crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
             | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
             | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg

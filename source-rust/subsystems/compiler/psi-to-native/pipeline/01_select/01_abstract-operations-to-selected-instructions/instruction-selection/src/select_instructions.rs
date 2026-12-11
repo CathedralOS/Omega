@@ -43,11 +43,18 @@ pub fn select_instructions(
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.scaled_loads = true;
-    bound.avx_vnni = target.target.architecture == target::Architecture::X86_64
-        && semantic
-            .admission
-            .x86_features()
-            .contains(target::X86TargetFeature::AvxVnni);
+    if target.target.architecture == target::Architecture::X86_64 {
+        let features = semantic.admission.x86_features();
+        bound.vnni_encoding = if features.contains(target::X86TargetFeature::Avx512vl)
+            && features.contains(target::X86TargetFeature::Avx512Vnni)
+        {
+            Some(selected_instructions::instructions::VnniEncoding::Evex)
+        } else if features.contains(target::X86TargetFeature::AvxVnni) {
+            Some(selected_instructions::instructions::VnniEncoding::Vex)
+        } else {
+            None
+        };
+    }
     bound.x86_wide_compare_exchange = semantic
         .admission
         .x86_features()

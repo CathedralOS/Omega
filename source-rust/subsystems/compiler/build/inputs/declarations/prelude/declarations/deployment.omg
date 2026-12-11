@@ -53,4 +53,5 @@ public data X86DeploymentFeatures {
     case ShaNi;
     case AesNiShaNi;
     case CompareExchange16Bytes;
+    case Avx512Vnni;
 }

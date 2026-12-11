@@ -50,6 +50,7 @@ pub(crate) fn extract_build_settings(
         match variant.rsplit("::").next().unwrap_or(variant) {
             "Baseline" => X86DeploymentClaim::Baseline,
             "AvxFma3" => X86DeploymentClaim::AvxFma3,
+            "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
             "AvxVnni" => X86DeploymentClaim::AvxVnni,
             "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
             "AesNi" => X86DeploymentClaim::AesNi,

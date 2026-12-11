@@ -79,7 +79,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedFmaF32x8Reg
             | Kind::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
-            | Kind::PackedAvxVnniDotAddU8I8x32Reg
+            | Kind::PackedAvxVnniDotAddU8I8x32Reg { .. }
             | Kind::PackedConvertF16x8ToF32x8Reg
             | Kind::PackedConvertF32x8ToF16x8Reg
             | Kind::PackedHsumF32x8ToF32Reg
@@ -1063,7 +1063,7 @@ fn spec(
                 vec![1],
             ))
         }
-        Kind::PackedAvxVnniDotAddU8I8x32Reg => {
+        Kind::PackedAvxVnniDotAddU8I8x32Reg { encoding } => {
             check_alt(physical, alternative, Family::PackedAvxVnniDotAddU8I8x32Reg)?;
             let &[unsigned_bytes, signed_bytes, accumulator, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
@@ -1072,11 +1072,12 @@ fn spec(
                 return Err(Error::EncodedFormMismatch);
             }
             Ok(pure(
-                vec![Insn::VpdpbusdYmm {
-                    accumulator_ymm: resolve_ymm(physical, accumulator)?,
-                    unsigned_bytes_ymm: resolve_ymm(physical, unsigned_bytes)?,
-                    signed_bytes_ymm: resolve_ymm(physical, signed_bytes)?,
-                }],
+                vec![byte_dot_instruction(
+                    encoding,
+                    resolve_ymm(physical, accumulator)?,
+                    resolve_ymm(physical, unsigned_bytes)?,
+                    resolve_ymm(physical, signed_bytes)?,
+                )],
                 vec![unsigned_bytes, signed_bytes, accumulator],
                 vec![destination],
                 vec![0, 1, 2],
@@ -1108,9 +1109,13 @@ fn spec(
             let destination = resolve_ymm(physical, destination_register)?;
             let first_scratch = resolve_ymm(physical, first_scratch_register)?;
             let second_scratch = resolve_ymm(physical, second_scratch_register)?;
-            if matches!(kind, Kind::PackedSdotAddI8x32ToI32x8Reg { avx_vnni: true }) {
+            if let Kind::PackedSdotAddI8x32ToI32x8Reg {
+                vnni_encoding: Some(encoding),
+            } = kind
+            {
                 return Ok(pure(
                     signed_avx_vnni_dot(
+                        encoding,
                         left,
                         right,
                         accumulator,
@@ -1671,6 +1676,7 @@ pub(super) fn validate(
 }
 
 fn signed_avx_vnni_dot(
+    encoding: selected_instructions::instructions::VnniEncoding,
     left: u8,
     right: u8,
     accumulator: u8,
@@ -1702,11 +1708,7 @@ fn signed_avx_vnni_dot(
             left_ymm: negative,
             right_ymm: magnitude,
         },
-        Insn::VpdpbusdYmm {
-            accumulator_ymm: destination,
-            unsigned_bytes_ymm: negative,
-            signed_bytes_ymm: right,
-        },
+        byte_dot_instruction(encoding, destination, negative, right),
         Insn::VpadddYmm {
             destination_ymm: destination,
             left_ymm: destination,
@@ -1717,10 +1719,27 @@ fn signed_avx_vnni_dot(
             left_ymm: accumulator,
             right_ymm: destination,
         },
-        Insn::VpdpbusdYmm {
-            accumulator_ymm: destination,
-            unsigned_bytes_ymm: magnitude,
-            signed_bytes_ymm: right,
-        },
+        byte_dot_instruction(encoding, destination, magnitude, right),
     ]
+}
+
+fn byte_dot_instruction(
+    encoding: selected_instructions::instructions::VnniEncoding,
+    accumulator_ymm: u8,
+    unsigned_bytes_ymm: u8,
+    signed_bytes_ymm: u8,
+) -> Insn {
+    use selected_instructions::instructions::VnniEncoding;
+    match encoding {
+        VnniEncoding::Vex => Insn::VpdpbusdYmm {
+            accumulator_ymm,
+            unsigned_bytes_ymm,
+            signed_bytes_ymm,
+        },
+        VnniEncoding::Evex => Insn::EvexVpdpbusdYmm {
+            accumulator_ymm,
+            unsigned_bytes_ymm,
+            signed_bytes_ymm,
+        },
+    }
 }

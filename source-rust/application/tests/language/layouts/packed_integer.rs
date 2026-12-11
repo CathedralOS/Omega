@@ -8436,19 +8436,42 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn avx_vnni_tensor_dot_matches_psi_and_emits_register_only_instructions() {
+    check_vnni_tensor_dot("AvxVnni", 0xc4, std::is_x86_feature_detected!("avxvnni"));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn avx512_vnni_tensor_dot_matches_psi_and_emits_evex_instructions() {
+    check_vnni_tensor_dot(
+        "Avx512Vnni",
+        0x62,
+        std::is_x86_feature_detected!("avx512vnni") && std::is_x86_feature_detected!("avx512vl"),
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
-    let avx_vnni_project = |selections: &[&str]| {
+    let deployed_project = |selections: &[&str], register_tests: bool| {
         let scratch = selected_project_source(source, selections);
         let build_path = scratch.path().join("build.omg");
+        let registration = if register_tests {
+            "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n"
+        } else {
+            ""
+        };
+        let configuration = format!(
+            "    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n{registration}    Build::bind("
+        );
         let build = fs::read_to_string(&build_path).unwrap().replacen(
-        "    Build::bind(",
-        "    builder.x86_deployment_features = X86DeploymentFeatures::AvxVnni;\n    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
-        1,
-    );
+            "    Build::bind(",
+            &configuration,
+            1,
+        );
         fs::write(&build_path, build).unwrap();
         scratch
     };
-    let scratch = avx_vnni_project(&[]);
+    let scratch = deployed_project(&[], false);
     let (output, report) = observations::run(
         &scratch,
         &["build", "--target", "linux_x86_64"],
@@ -8456,6 +8479,17 @@ fn avx_vnni_tensor_dot_matches_psi_and_emits_register_only_instructions() {
     );
     assert!(output.status.success(), "{report}");
     let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let expected_prefix = format!("{prefix:02x} ");
+    let dot_count = |body: &str| {
+        body.lines()
+            .filter(|line| {
+                line.contains("vpdpbusd ymm")
+                    && line.split_once(':').is_some_and(|(_, instruction)| {
+                        instruction.trim_start().starts_with(&expected_prefix)
+                    })
+            })
+            .count()
+    };
     let register_bodies: Vec<_> = disassembly
         .split("\tret\n")
         .filter(|body| {
@@ -8465,16 +8499,14 @@ fn avx_vnni_tensor_dot_matches_psi_and_emits_register_only_instructions() {
         })
         .collect();
     assert!(
-        register_bodies.iter().any(|body| {
-            body.matches("{vex} vpdpbusd ymm").count() == 1 && !body.contains("vpmaddubsw")
-        }),
+        register_bodies
+            .iter()
+            .any(|body| dot_count(body) == 1 && !body.contains("vpmaddubsw")),
         "missing single-instruction mixed dot:\n{disassembly}"
     );
     assert!(
         register_bodies.iter().any(|body| {
-            body.matches("{vex} vpdpbusd ymm").count() == 2
-                && body.contains("vpsignb ymm")
-                && !body.contains("vpmaddubsw")
+            dot_count(body) == 2 && body.contains("vpsignb ymm") && !body.contains("vpmaddubsw")
         }),
         "missing exact signed dot:\n{disassembly}"
     );
@@ -8485,16 +8517,16 @@ fn avx_vnni_tensor_dot_matches_psi_and_emits_register_only_instructions() {
         "missing single-register conversion:\n{disassembly}"
     );
 
-    if std::is_x86_feature_detected!("avxvnni") {
+    if available {
         for selections in SELECTIONS {
-            let comparison = avx_vnni_project(selections);
+            let comparison = deployed_project(selections, true);
             let (output, report) = observations::run(
                 &comparison,
                 &["build", "--target", "linux_x86_64", "--compare-tests"],
                 &["build.omg"],
             );
             assert!(output.status.success(), "{selections:?}: {report}");
-            assert!(report.contains("passed on Psi interpreter"), "{report}");
+            assert!(report.contains("native/Psi comparison agrees"), "{report}");
         }
     }
 }

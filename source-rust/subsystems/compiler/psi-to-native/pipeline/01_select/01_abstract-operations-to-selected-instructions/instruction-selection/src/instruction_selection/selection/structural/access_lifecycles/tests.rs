@@ -69,7 +69,7 @@ pub(crate) fn with_builder(
         remainder_masks: Vec::new(),
         scaled_loads: false,
         allow_vector128_copy: true,
-        avx_vnni: false,
+        vnni_encoding: None,
         crypto_rounds: &[],
         x86_aes_ni: false,
         x86_sha_ni: false,

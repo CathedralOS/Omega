@@ -1263,6 +1263,12 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    /// Unmasked AVX-512 VL/VNNI wrapping byte dot product.
+    EvexVpdpbusdYmm {
+        accumulator_ymm: u8,
+        unsigned_bytes_ymm: u8,
+        signed_bytes_ymm: u8,
+    },
     /// AVX-VNNI wrapping dot product of unsigned and signed bytes.
     VpdpbusdYmm {
         accumulator_ymm: u8,

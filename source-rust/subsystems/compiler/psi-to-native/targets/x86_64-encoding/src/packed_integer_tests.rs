@@ -1874,3 +1874,52 @@ fn avx2_gather_round_trips_vsib_operands() {
         .is_none()
     );
 }
+
+#[test]
+fn evex_ymm_byte_dot_round_trips_only_unmasked_register_forms() {
+    // GNU as and objdump, Intel syntax with an explicit EVEX prefix.
+    for (accumulator_ymm, unsigned_bytes_ymm, signed_bytes_ymm, expected) in [
+        (1, 2, 3, [0x62, 0xf2, 0x6d, 0x28, 0x50, 0xcb]),
+        (12, 2, 3, [0x62, 0x72, 0x6d, 0x28, 0x50, 0xe3]),
+        (1, 13, 3, [0x62, 0xf2, 0x15, 0x28, 0x50, 0xcb]),
+        (1, 2, 14, [0x62, 0xd2, 0x6d, 0x28, 0x50, 0xce]),
+        (8, 9, 15, [0x62, 0x52, 0x35, 0x28, 0x50, 0xc7]),
+    ] {
+        assert_eq!(
+            encode_check(EvexVpdpbusdYmm {
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm
+            }),
+            expected
+        );
+    }
+
+    let canonical = [0x62, 0xf2, 0x6d, 0x28, 0x50, 0xcb];
+    for (byte_index, changed_bits) in [
+        (1, 0x01),
+        (1, 0x10),
+        (1, 0x40),
+        (2, 0x01),
+        (2, 0x80),
+        (3, 0x01),
+        (3, 0x08),
+        (3, 0x10),
+        (3, 0x20),
+        (3, 0x40),
+        (3, 0x80),
+        (4, 0x01),
+        (5, 0x40),
+    ] {
+        let mut unsupported = canonical;
+        unsupported[byte_index] ^= changed_bits;
+        assert_eq!(
+            Instruction::decode(&unsupported),
+            None,
+            "{unsupported:02x?}"
+        );
+    }
+    for length in 0..canonical.len() {
+        assert_eq!(Instruction::decode(&canonical[..length]), None);
+    }
+}

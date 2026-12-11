@@ -72,6 +72,8 @@ Each ISA extension on a target row takes one of three policies:
 
 Implied features follow the ISA catalog automatically: marking an extension `Guaranteed` guarantees every prerequisite it implies, and marking a prerequisite `Disabled` rejects any contradictory `Guaranteed` setting on a dependent extension in the same target row. Target CPU feature policies stay build-owned per target row and never probe the build host.
 
+The x86 deployment preset `X86DeploymentFeatures::Avx512Vnni` guarantees both AVX-512 VL and AVX-512 VNNI for 256-bit byte dot products. The `AvxVnni` preset guarantees the separate AVX VNNI extension. These presets authorize EVEX and VEX encodings, respectively.
+
 ## WebAssembly targets
 
 Omega defines five concrete WebAssembly target profiles, each requiring its exact canonical name:

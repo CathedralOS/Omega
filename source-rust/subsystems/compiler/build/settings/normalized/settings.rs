@@ -85,6 +85,7 @@ pub enum X86DeploymentClaim {
     ShaNi,
     AesNiShaNi,
     CompareExchange16Bytes,
+    Avx512Vnni,
 }
 
 impl X86DeploymentClaim {
@@ -97,6 +98,10 @@ impl X86DeploymentClaim {
             Self::AvxFma3 => {
                 target::X86FeatureSet::from_slice(&target::X86_SCALAR_FMA_REQUIRED_FEATURES)
             }
+            Self::Avx512Vnni => target::X86FeatureSet::from_slice(&[
+                target::X86TargetFeature::Avx512vl,
+                target::X86TargetFeature::Avx512Vnni,
+            ]),
             Self::AvxVnni => target::X86FeatureSet::from_feature(target::X86TargetFeature::AvxVnni),
             Self::AesNi => target::X86FeatureSet::from_feature(target::X86TargetFeature::AesNi),
             Self::ShaNi => target::X86FeatureSet::from_feature(target::X86TargetFeature::ShaNi),
@@ -122,6 +127,7 @@ impl X86DeploymentClaim {
             (
                 Self::Baseline
                 | Self::AvxVnni
+                | Self::Avx512Vnni
                 | Self::AesNi
                 | Self::ShaNi
                 | Self::AesNiShaNi
