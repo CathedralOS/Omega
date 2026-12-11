@@ -33,6 +33,8 @@ public data ProviderTestBufs {
     graph: |cp|::FlatCallGraph;
     paths: |cp|::PathTable;
     roots: |cp|::PathTable;
+    dense_paths: |cp|::DensePathTable;
+    dense_roots: |cp|::DensePathTable;
     queue: |cp|::BfsQueue;
     reached: [|cp|::CallableId; 64];
     path_out: [|cp|::CallableId; 64];
@@ -772,4 +774,58 @@ public machine test_component_memberships_admission_and_denial_distinction(
     bufs.recv_dom.domains[1u64].required_count = 1u64;
     bufs.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
     require_true(!|mem|::has_valid_required_closure(@bufs.recv_dom, 0u64));
+}
+
+public machine test_dense_predecessor_table_and_path_reconstruction(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let m1: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
+    let m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
+    let b1: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 1u32 };
+    let m3: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 3u32 };
+
+    // Graph: m1 -> m2, m2 -> m1 (cycle), b1 -> m3, m3 -> b1 (cycle).
+    bufs.graph.edges[0u64] = |cp|::CallEdge { caller: m1, callee: m2 };
+    bufs.graph.edges[1u64] = |cp|::CallEdge { caller: m2, callee: m1 };
+    bufs.graph.edges[2u64] = |cp|::CallEdge { caller: b1, callee: m3 };
+    bufs.graph.edges[3u64] = |cp|::CallEdge { caller: m3, callee: b1 };
+    bufs.graph.edge_count = 4u64;
+
+    // Root table BFS from m1 -> reaches [m1, m2].
+    |cp|::dense_path_init(@mutable bufs.dense_roots);
+    require_true(|cp|::dense_path_upsert(@mutable bufs.dense_roots, m1, |cp|::VIA_IMPORT_ROOT, m1));
+    bufs.queue.head = 0u64;
+    bufs.queue.tail = 0u64;
+    require_true(|cp|::queue_push(@mutable bufs.queue, m1));
+    let root_reached: u64 = |cp|::dense_complete_paths(@bufs.graph, @mutable bufs.dense_roots, @mutable bufs.queue, @mutable bufs.reached[..]);
+    require_true(root_reached == 2u64 && bufs.dense_roots.populated == 2u64);
+
+    // Dependency gate BFS starting at imported boundary b1 requested by m2 -> reaches [b1, m3].
+    |cp|::dense_path_init(@mutable bufs.dense_paths);
+    require_true(|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_REQUESTER, m2));
+    require_true(!|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_ROOT, m1));
+    bufs.queue.head = 0u64;
+    bufs.queue.tail = 0u64;
+    require_true(|cp|::queue_push(@mutable bufs.queue, b1));
+    let dep_reached: u64 = |cp|::dense_complete_paths(@bufs.graph, @mutable bufs.dense_paths, @mutable bufs.queue, @mutable bufs.reached[..]);
+    require_true(dep_reached == 2u64 && bufs.dense_paths.populated == 2u64);
+
+    // Cross-table path reconstruction: m1 -> m2 -> b1 -> m3.
+    let plen: u64 = |cp|::dense_call_path(@bufs.dense_paths, @bufs.dense_roots, m3, @mutable bufs.path_out[..]);
+    require_true(plen == 4u64);
+    require_true(|cp|::callable_eq(bufs.path_out[0u64], m1));
+    require_true(|cp|::callable_eq(bufs.path_out[1u64], m2));
+    require_true(|cp|::callable_eq(bufs.path_out[2u64], b1));
+    require_true(|cp|::callable_eq(bufs.path_out[3u64], m3));
+
+    // Reuse dense_paths cleanly after re-init.
+    |cp|::dense_path_init(@mutable bufs.dense_paths);
+    require_true(bufs.dense_paths.populated == 0u64);
+    require_true(|cp|::dense_path_insert_if_vacant(@mutable bufs.dense_paths, b1, |cp|::VIA_IMPORT_ROOT, b1));
+    let plen2: u64 = |cp|::dense_call_path(@bufs.dense_paths, @bufs.dense_roots, b1, @mutable bufs.path_out[..]);
+    require_true(plen2 == 1u64 && |cp|::callable_eq(bufs.path_out[0u64], b1));
 }

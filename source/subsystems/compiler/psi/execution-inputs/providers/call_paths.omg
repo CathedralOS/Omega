@@ -293,3 +293,283 @@ public machine call_path(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Dense O(1) direct-indexed predecessor table (`call_paths.rs::Predecessors`)
+// ---------------------------------------------------------------------------
+
+public const DENSE_HALF_CAP: u64 = 64u64;
+public const DENSE_TOTAL_CAP: u64 = 128u64;
+
+public data DensePathTable [copy] {
+    via_kind: [u8; 128];
+    predecessor: [CallableId; 128];
+    populated: u64;
+}
+
+public machine dense_callable_slot(
+    node: CallableId
+) -> u64 {
+    let raw: u64 = node.id as u64;
+    match raw < DENSE_HALF_CAP {
+        true ->
+            match node.is_boundary {
+                true -> DENSE_HALF_CAP + raw,
+                _ -> raw
+            },
+        _ -> DENSE_TOTAL_CAP
+    }
+}
+
+public machine dense_path_init(
+    table: @mutable DensePathTable
+) {
+    table.populated = 0u64;
+    zero_kinds(table, 0u64)
+
+    machine zero_kinds(
+        t: @mutable DensePathTable,
+        i: u64
+    )
+        requires i <= 128u64
+        terminates by 128u64 - i
+    {
+        transition i < 128u64 {
+            true -> {
+                t.via_kind[i] = VIA_UNVISITED;
+                zero_kinds(t, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine dense_path_insert_if_vacant(
+    table: @mutable DensePathTable,
+    node: CallableId,
+    via_kind: u8,
+    predecessor: CallableId
+) -> bool {
+    let slot: u64 = dense_callable_slot(node);
+    match slot < DENSE_TOTAL_CAP {
+        true ->
+            match table.via_kind[slot] != VIA_UNVISITED {
+                true -> false,
+                _ -> {
+                    table.via_kind[slot] = via_kind;
+                    table.predecessor[slot] = predecessor;
+                    match table.populated < DENSE_TOTAL_CAP {
+                        true -> {
+                            table.populated = table.populated + 1u64;
+                        },
+                        _ -> {
+                        }
+                    };
+                    true
+                }
+            },
+        _ -> false
+    }
+}
+
+public machine dense_path_upsert(
+    table: @mutable DensePathTable,
+    node: CallableId,
+    via_kind: u8,
+    predecessor: CallableId
+) -> bool {
+    let slot: u64 = dense_callable_slot(node);
+    match slot < DENSE_TOTAL_CAP {
+        true -> {
+            match table.via_kind[slot] == VIA_UNVISITED && table.populated < DENSE_TOTAL_CAP {
+                true -> {
+                    table.populated = table.populated + 1u64;
+                },
+                _ -> {
+                }
+            };
+            table.via_kind[slot] = via_kind;
+            table.predecessor[slot] = predecessor;
+            true
+        },
+        _ -> false
+    }
+}
+
+// O(1) predecessor lookup BFS over `FlatCallGraph` using `DensePathTable`.
+public machine dense_complete_paths(
+    graph: @FlatCallGraph,
+    paths: @mutable DensePathTable,
+    pending: @mutable BfsQueue,
+    reached: @mutable [CallableId]
+) -> u64
+    requires reached.length >= MAX_NODES
+    ensures result <= MAX_NODES
+{
+    match graph.edge_count <= MAX_EDGES {
+        true -> bfs_step(graph, graph.edge_count, paths, pending, reached, 0u64),
+        _ -> 0u64
+    }
+
+    machine expand_edges(
+        g: @FlatCallGraph,
+        edge_count: u64,
+        current: CallableId,
+        ps: @mutable DensePathTable,
+        q: @mutable BfsQueue,
+        e: u64
+    )
+        requires edge_count <= MAX_EDGES && e <= edge_count
+        terminates by edge_count - e
+    {
+        transition e < edge_count {
+            true -> {
+                let edge: CallEdge = g.edges[e];
+                match callable_eq(edge.caller, current) {
+                    true -> {
+                        let inserted: bool = dense_path_insert_if_vacant(ps, edge.callee, VIA_CALL, current);
+                        match inserted {
+                            true -> {
+                                _ = queue_push(q, edge.callee);
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                expand_edges(g, edge_count, current, ps, q, e + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine bfs_step(
+        g: @FlatCallGraph,
+        edge_count: u64,
+        ps: @mutable DensePathTable,
+        q: @mutable BfsQueue,
+        r: @mutable [CallableId],
+        reached_len: u64
+    ) -> u64
+        requires edge_count <= MAX_EDGES && r.length >= MAX_NODES && reached_len <= MAX_NODES
+        ensures result <= MAX_NODES
+        terminates by MAX_NODES - reached_len
+    {
+        transition q.head < q.tail && q.head < MAX_NODES && reached_len < MAX_NODES {
+            true -> {
+                let current: CallableId = q.items[q.head];
+                q.head = q.head + 1u64;
+                r[reached_len] = current;
+                expand_edges(g, edge_count, current, ps, q, 0u64);
+                bfs_step(g, edge_count, ps, q, r, reached_len + 1u64)
+            },
+            _ -> reached_len
+        }
+    }
+}
+
+// Reconstructs the root-to-`current` call chain using O(1) dense lookups.
+public machine dense_call_path(
+    paths: @DensePathTable,
+    roots: @DensePathTable,
+    current: CallableId,
+    out: @mutable [CallableId]
+) -> u64
+    requires out.length >= MAX_NODES
+    ensures result <= MAX_NODES
+{
+    let len: u64 = walk(paths, roots, false, current, out, 0u64);
+    rev_in_place(out, len);
+    len
+
+    machine rev_in_place(
+        buf: @mutable [CallableId],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            _ -> swap_step(buf, 0u64, len - 1u64)
+        }
+
+        machine swap_step(
+            b: @mutable [CallableId],
+            lo: u64,
+            hi: u64
+        )
+            requires hi < b.length
+            terminates by hi
+        {
+            transition lo < hi {
+                true -> {
+                    let tmp: CallableId = b[lo];
+                    b[lo] = b[hi];
+                    b[hi] = tmp;
+                    swap_step(b, lo + 1u64, hi - 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine walk(
+        ps: @DensePathTable,
+        rs: @DensePathTable,
+        in_roots: bool,
+        cursor: CallableId,
+        buf: @mutable [CallableId],
+        len: u64
+    ) -> u64
+        requires buf.length >= MAX_NODES && len <= MAX_NODES
+        ensures result <= MAX_NODES
+        terminates by MAX_NODES - len
+    {
+        transition len < MAX_NODES {
+            true -> {
+                buf[len] = cursor;
+                let next_len: u64 = len + 1u64;
+                let slot: u64 = dense_callable_slot(cursor);
+                match slot < DENSE_TOTAL_CAP {
+                    true -> {
+                        let vk: u8 = match in_roots {
+                            true -> rs.via_kind[slot],
+                            _ -> ps.via_kind[slot]
+                        };
+                        let pred: CallableId = match in_roots {
+                            true -> rs.predecessor[slot],
+                            _ -> ps.predecessor[slot]
+                        };
+                        match vk == VIA_CALL {
+                            true -> walk(ps, rs, in_roots, pred, buf, next_len),
+                            _ ->
+                                match vk == VIA_IMPORT_REQUESTER {
+                                    true ->
+                                        match rs.populated == 0u64 {
+                                            true ->
+                                                match next_len < MAX_NODES {
+                                                    true -> {
+                                                        buf[next_len] = pred;
+                                                        next_len + 1u64
+                                                    },
+                                                    _ -> next_len
+                                                },
+                                            _ -> walk(ps, rs, true, pred, buf, next_len)
+                                        },
+                                    _ -> next_len
+                                }
+                        }
+                    },
+                    _ -> next_len
+                }
+            },
+            _ -> len
+        }
+    }
+}
