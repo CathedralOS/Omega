@@ -8,7 +8,7 @@
 use text.omg as text;
 
 public const SUITE_VERSION: u64 = 1;
-public const WORKLOAD_COUNT: u64 = 13;
+public const WORKLOAD_COUNT: u64 = 9;
 
 public const SCALE_NONE: u64 = 0;
 public const SCALE_FILES: u64 = 1;
@@ -27,16 +27,12 @@ requires idx < WORKLOAD_COUNT terminates? {
         0 -> WorkloadSpec { id: 0, ms_only: true, scale_family: SCALE_NONE, scale_tier: 0 },
         1 -> WorkloadSpec { id: 1, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
         2 -> WorkloadSpec { id: 2, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
-        3 -> WorkloadSpec { id: 3, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
-        4 -> WorkloadSpec { id: 4, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
-        5 -> WorkloadSpec { id: 5, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
-        6 -> WorkloadSpec { id: 6, ms_only: false, scale_family: SCALE_NONE, scale_tier: 0 },
-        7 -> WorkloadSpec { id: 7, ms_only: false, scale_family: SCALE_FILES, scale_tier: 0 },
-        8 -> WorkloadSpec { id: 8, ms_only: false, scale_family: SCALE_FILES, scale_tier: 1 },
-        9 -> WorkloadSpec { id: 9, ms_only: false, scale_family: SCALE_FILES, scale_tier: 2 },
-        10 -> WorkloadSpec { id: 10, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 0 },
-        11 -> WorkloadSpec { id: 11, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 1 },
-        _ -> WorkloadSpec { id: 12, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 2 }
+        3 -> WorkloadSpec { id: 3, ms_only: false, scale_family: SCALE_FILES, scale_tier: 0 },
+        4 -> WorkloadSpec { id: 4, ms_only: false, scale_family: SCALE_FILES, scale_tier: 1 },
+        5 -> WorkloadSpec { id: 5, ms_only: false, scale_family: SCALE_FILES, scale_tier: 2 },
+        6 -> WorkloadSpec { id: 6, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 0 },
+        7 -> WorkloadSpec { id: 7, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 1 },
+        _ -> WorkloadSpec { id: 8, ms_only: false, scale_family: SCALE_JOINS, scale_tier: 2 }
     }
 }
 
@@ -44,17 +40,13 @@ public machine workload_name(idx: u64) -> @[u8]
 requires idx < WORKLOAD_COUNT terminates? {
     transition idx {
         0 -> "floor",
-        1 -> "filesystem",
-        2 -> "compiler_snapshot",
-        3 -> "numerical",
-        4 -> "proof_heavy",
-        5 -> "generics_heavy",
-        6 -> "codegen_heavy",
-        7 -> "scale_files_1x",
-        8 -> "scale_files_4x",
-        9 -> "scale_files_16x",
-        10 -> "scale_joins_1x",
-        11 -> "scale_joins_4x",
+        1 -> "generics_heavy",
+        2 -> "codegen_heavy",
+        3 -> "scale_files_1x",
+        4 -> "scale_files_4x",
+        5 -> "scale_files_16x",
+        6 -> "scale_joins_1x",
+        7 -> "scale_joins_4x",
         _ -> "scale_joins_16x"
     }
 }
@@ -63,17 +55,13 @@ public machine workload_build_path(idx: u64) -> @[u8]
 requires idx < WORKLOAD_COUNT terminates? {
     transition idx {
         0 -> "workloads/floor/build.omg",
-        1 -> "workloads/filesystem/build.omg",
-        2 -> "workloads/compiler_snapshot/build.omg",
-        3 -> "workloads/numerical/build.omg",
-        4 -> "workloads/proof_heavy/build.omg",
-        5 -> "workloads/generics_heavy/build.omg",
-        6 -> "workloads/codegen_heavy/build.omg",
-        7 -> "out/generated/scale_files_1x/build.omg",
-        8 -> "out/generated/scale_files_4x/build.omg",
-        9 -> "out/generated/scale_files_16x/build.omg",
-        10 -> "out/generated/scale_joins_1x/build.omg",
-        11 -> "out/generated/scale_joins_4x/build.omg",
+        1 -> "workloads/generics_heavy/build.omg",
+        2 -> "workloads/codegen_heavy/build.omg",
+        3 -> "out/generated/scale_files_1x/build.omg",
+        4 -> "out/generated/scale_files_4x/build.omg",
+        5 -> "out/generated/scale_files_16x/build.omg",
+        6 -> "out/generated/scale_joins_1x/build.omg",
+        7 -> "out/generated/scale_joins_4x/build.omg",
         _ -> "out/generated/scale_joins_16x/build.omg"
     }
 }
@@ -82,17 +70,13 @@ public machine workload_summary(idx: u64) -> @[u8]
 requires idx < WORKLOAD_COUNT terminates? {
     transition idx {
         0 -> "1-machine executable floor (startup + Build + core; ms only)",
-        1 -> "everyday Filesystem provider + ProcessExit application",
-        2 -> "frozen self-contained Omega compiler_foundation package snapshot",
-        3 -> "multi-file numerical simulation (frozen quantum_wavepacket_evolution)",
-        4 -> "verified Dijkstra binary heap (Stage 06 proof/join stress)",
-        5 -> "generic traits, const params, and monomorphization (Stages 02-05)",
-        6 -> "fixed-limb wide arithmetic loops & ABI calls (Native 04-15)",
-        7 -> "16 machines across 1 source file (file-count scaling 1x)",
-        8 -> "16 machines across 4 source files (file-count scaling 4x)",
-        9 -> "16 machines across 16 source files (file-count scaling 16x)",
-        10 -> "4 live locals across control-flow joins (join scaling 1x)",
-        11 -> "16 live locals across control-flow joins (join scaling 4x)",
+        1 -> "generic traits, const params, and monomorphization (Stages 02-05)",
+        2 -> "fixed-limb wide arithmetic loops & ABI calls (Native 04-15)",
+        3 -> "16 machines across 1 source file (file-count scaling 1x)",
+        4 -> "16 machines across 4 source files (file-count scaling 4x)",
+        5 -> "16 machines across 16 source files (file-count scaling 16x)",
+        6 -> "4 live locals across control-flow joins (join scaling 1x)",
+        7 -> "16 live locals across control-flow joins (join scaling 4x)",
         _ -> "64 live locals across control-flow joins (join scaling 16x)"
     }
 }
