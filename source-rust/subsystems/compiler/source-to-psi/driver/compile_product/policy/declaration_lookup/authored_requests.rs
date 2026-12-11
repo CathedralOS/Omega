@@ -45,16 +45,16 @@ pub fn refusal(
 
 fn authored_owner(
     typed: &TypedTrees,
-    occurrences: &[ProductSelectionOccurrence],
+    occurrences: &[(OccurrenceKey, ProductSelectionOccurrence)],
+    selected: OccurrenceKey,
     request: &ProductDeclarationRequest,
 ) -> Result<SymbolHandle, Vec<Diagnostic>> {
-    let selected = key(typed, request);
-    let start = occurrences.partition_point(|row| key(typed, &row.request) < selected);
+    let start = occurrences.partition_point(|(row_key, _)| *row_key < selected);
     let mut owners = occurrences[start..]
         .iter()
-        .take_while(|row| key(typed, &row.request) == selected)
-        .filter(|row| typed.same_product_request_source(&row.request, request))
-        .map(|row| typed.symbols.authored_origin(row.machine));
+        .take_while(|(row_key, _)| *row_key == selected)
+        .filter(|(_, row)| typed.same_product_request_source(&row.request, request))
+        .map(|(_, row)| typed.symbols.authored_origin(row.machine));
     let owner = owners.next().ok_or_else(|| {
         refusal(
             request,
@@ -90,6 +90,7 @@ pub struct DeclaredRequest<'request> {
 pub struct AuthoredRequests<'program, 'request> {
     typed: &'program TypedTrees,
     authors: ProductRequestAuthors<'program>,
+    row_keys: Vec<OccurrenceKey>,
     pub(super) rows: Vec<DeclaredRequest<'request>>,
 }
 
@@ -103,24 +104,37 @@ impl<'program, 'request> AuthoredRequests<'program, 'request> {
         declared: &'request [Arc<ProductDeclarationRequest>],
         operation: BuildOperation,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut occurrences = collect_product_selection_occurrences(typed);
-        occurrences.retain(|row| row.request.operation == operation);
-        occurrences.sort_unstable_by_key(|row| key(typed, &row.request));
         let mut requests = declared
             .iter()
             .filter(|request| request.operation == operation)
+            .map(|request| (key(typed, request), request.as_ref()))
             .collect::<Vec<_>>();
-        requests.sort_unstable_by_key(|request| key(typed, request));
-        let rows = requests
+        if requests.is_empty() {
+            return Ok(Self {
+                typed,
+                authors: ProductRequestAuthors::new(typed),
+                row_keys: Vec::new(),
+                rows: Vec::new(),
+            });
+        }
+        requests.sort_unstable_by_key(|(request_key, _)| *request_key);
+        let mut occurrences = collect_product_selection_occurrences(typed)
             .into_iter()
-            .map(|request| {
-                let author = authored_owner(typed, &occurrences, request)?;
-                Ok(DeclaredRequest { request, author })
-            })
-            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+            .filter(|row| row.request.operation == operation)
+            .map(|row| (key(typed, &row.request), row))
+            .collect::<Vec<_>>();
+        occurrences.sort_unstable_by_key(|(occurrence_key, _)| *occurrence_key);
+        let mut row_keys = Vec::with_capacity(requests.len());
+        let mut rows = Vec::with_capacity(requests.len());
+        for (request_key, request) in requests {
+            let author = authored_owner(typed, &occurrences, request_key, request)?;
+            row_keys.push(request_key);
+            rows.push(DeclaredRequest { request, author });
+        }
         Ok(Self {
             typed,
             authors: ProductRequestAuthors::new(typed),
+            row_keys,
             rows,
         })
     }
@@ -164,13 +178,12 @@ impl<'program, 'request> AuthoredRequests<'program, 'request> {
                 )
             })?;
         let selected = key(typed, request);
-        let start = self
-            .rows
-            .partition_point(|row| key(typed, row.request) < selected);
-        let index = self.rows[start..]
+        let start = self.row_keys.partition_point(|row_key| *row_key < selected);
+        let index = self.row_keys[start..]
             .iter()
-            .take_while(|row| key(typed, row.request) == selected)
-            .position(|row| {
+            .zip(&self.rows[start..])
+            .take_while(|(row_key, _)| **row_key == selected)
+            .position(|(_, row)| {
                 row.author == author && typed.same_product_request_source(row.request, request)
             })
             .map(|index| start + index)
