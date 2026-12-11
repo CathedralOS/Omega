@@ -7,6 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/source-to-psi/representations/source-files/custody" }));
     _ = builder.tests.group::<|parity_test|::PsiParityTests::run, |parity_test|::with_psi_parity_arenas>();
 }

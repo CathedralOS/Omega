@@ -3,92 +3,15 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as tables;
-use {compiler_foundation}/check_state.omg as check;
 use {compiler_psi}/psi.omg;
-use psi_wire_codec.omg as codec;
-use psi_wire.omg as publication;
 
 public const PATH_DEPENDENCY: u8 = 1;
 public const VALIDATE_DEPENDENCY: u8 = 2;
 
-// A single fresh output consumes one captured source image and its checked
-// machine bodies. A second publication cannot append to that output.
-public machine publish_checked_build(
+public machine selected_prelude(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
-    installed_prelude: @|custody|::SourceFile,
-    bodies: @[|psi|::TerminalMachine],
-    checks: @[|check|::CheckState],
-    program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
-    transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
-        true -> {
-            let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
-            transition file > 0 {
-                true -> {
-                    let ok: bool = walk(source, declarations, file, bodies, checks, program, 0);
-                    program.build_invocation = true;
-                    ok
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-    machine walk(
-        source: @[u8],
-        declarations: @|pops|::ProgramArena,
-        file: u64,
-        bodies: @[|psi|::TerminalMachine],
-        checks: @[|check|::CheckState],
-        program: @mutable |codec|::PsiModule,
-        i: u64
-    ) -> bool
-        requires bodies.length == checks.length, bodies.length < |codec|::PSI_MAX_MACHINES
-        terminates?
-    {
-        transition i < bodies.length && i < checks.length {
-            true -> {
-                let ok: bool = append_machine(source, declarations, file, @bodies[i], @checks[i], program);
-                transition ok {
-                    true -> walk(source, declarations, file, bodies, checks, program, i + 1),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-// Publish a single checked entry directly from the compiler's reusable arenas.
-public machine publish_checked_build_machine(
-    source: @[u8],
-    declarations: @|pops|::ProgramArena,
-    installed_prelude: @|custody|::SourceFile,
-    body: @|psi|::TerminalMachine,
-    checked: @|check|::CheckState,
-    program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
-    let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
-    transition file > 0 {
-        true -> {
-            let ok: bool = append_machine(source, declarations, file, body, checked, program);
-            program.build_invocation = true;
-            ok
-        },
-        _ -> false
-    }
-}
-
-machine selected_prelude(
-    source: @[u8],
-    declarations: @|pops|::ProgramArena,
-    installed_prelude: @|custody|::SourceFile,
-    program: @|codec|::PsiModule
+    installed_prelude: @|custody|::SourceFile
 ) -> u64
     terminates?
 {
@@ -97,30 +20,9 @@ machine selected_prelude(
     let root: bool = |tables|::canon_span_eq_lit(source, row.start, row.len, @|custody|::BUILD_PRELUDE_ROOT[..]);
     let owned: bool = installed_prelude.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && installed_prelude.dependency_scope == |provenance|::DEP_SCOPE_BUILD
         && !installed_prelude.has_package_identity && installed_prelude.resolution_stratum == |custody|::STRATUM_BASE;
-    let fresh: bool = !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0;
-    match declarations.ok && fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
+    match declarations.ok && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
         true -> indexed_prelude(declarations, row, text, 1, 0),
         _ -> 0
-    }
-}
-
-machine append_machine(
-    source: @[u8],
-    declarations: @|pops|::ProgramArena,
-    file: u64,
-    body: @|psi|::TerminalMachine,
-    checked: @|check|::CheckState,
-    program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
-    let previous: u64 = program.op_count;
-    transition previous < |codec|::PSI_MAX_OPS && |publication|::append_checked_ir_to_psi(declarations, body, checked, program) {
-        true -> bind_emitted(source, declarations, file, program, previous + 1),
-        _ -> {
-            program.ok = false;
-            false
-        }
     }
 }
 
@@ -150,26 +52,21 @@ machine indexed_prelude(
     }
 }
 
-machine bind_emitted(
+public machine request_kind(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
     prelude: u64,
-    program: @mutable |codec|::PsiModule,
-    i: u64
-) -> bool
+    requirement: u64,
+    callee: u64,
+    arguments: u64,
+    result_type: u16,
+    destination: u64
+) -> u8
     terminates?
 {
-    transition i <= program.op_count && i < |codec|::PSI_MAX_OPS {
-        true -> {
-            let requirement: u64 = program.op_source_boundary[i] as u64;
-            let action: u8 = match requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= declarations.decl_count && program.op_arg0[i] == requirement {
-                true -> classify(source, declarations, prelude, requirement, program.op_imm[i], program.op_res_ty[i], program.op_dst[i]),
-                _ -> 0
-            };
-            program.op_build_request[i] = action;
-            bind_emitted(source, declarations, prelude, program, i + 1)
-        },
-        _ -> true
+    transition requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= declarations.decl_count && callee == requirement {
+        true -> classify(source, declarations, prelude, requirement, arguments, result_type, destination),
+        _ -> 0
     }
 }
 

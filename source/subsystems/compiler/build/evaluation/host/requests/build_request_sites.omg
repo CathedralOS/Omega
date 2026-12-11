@@ -1,0 +1,145 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/check_state.omg as check;
+use {compiler_psi}/psi.omg;
+use {checked_build_request_sites}/source_binding.omg;
+use {omega_interpreter}/psi_wire_codec.omg as codec;
+use {omega_interpreter}/psi_wire.omg as publication;
+
+public const PATH_DEPENDENCY: u8 = |source_binding|::PATH_DEPENDENCY;
+public const VALIDATE_DEPENDENCY: u8 = |source_binding|::VALIDATE_DEPENDENCY;
+
+// A single fresh output consumes one captured source image and its checked
+// machine bodies. A second publication cannot append to that output.
+public machine publish_checked_build(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    bodies: @[|psi|::TerminalMachine],
+    checks: @[|check|::CheckState],
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
+        true -> {
+            let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
+            transition file > 0 {
+                true -> {
+                    let ok: bool = walk(source, declarations, file, bodies, checks, program, 0);
+                    program.build_invocation = true;
+                    ok
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine walk(
+        source: @[u8],
+        declarations: @|pops|::ProgramArena,
+        file: u64,
+        bodies: @[|psi|::TerminalMachine],
+        checks: @[|check|::CheckState],
+        program: @mutable |codec|::PsiModule,
+        i: u64
+    ) -> bool
+        requires bodies.length == checks.length, bodies.length < |codec|::PSI_MAX_MACHINES
+        terminates?
+    {
+        transition i < bodies.length && i < checks.length {
+            true -> {
+                let ok: bool = append_machine(source, declarations, file, @bodies[i], @checks[i], program);
+                transition ok {
+                    true -> walk(source, declarations, file, bodies, checks, program, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Publish a single checked entry directly from the compiler's reusable arenas.
+public machine publish_checked_build_machine(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    body: @|psi|::TerminalMachine,
+    checked: @|check|::CheckState,
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
+    transition file > 0 {
+        true -> {
+            let ok: bool = append_machine(source, declarations, file, body, checked, program);
+            program.build_invocation = true;
+            ok
+        },
+        _ -> false
+    }
+}
+
+machine selected_prelude(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    program: @|codec|::PsiModule
+) -> u64
+    terminates?
+{
+    transition !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0 {
+        true -> |source_binding|::selected_prelude(source, declarations, installed_prelude),
+        _ -> 0
+    }
+}
+
+machine append_machine(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    file: u64,
+    body: @|psi|::TerminalMachine,
+    checked: @|check|::CheckState,
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    let previous: u64 = program.op_count;
+    transition previous < |codec|::PSI_MAX_OPS && |publication|::append_checked_ir_to_psi(declarations, body, checked, program) {
+        true -> bind_emitted(source, declarations, file, program, previous + 1),
+        _ -> {
+            program.ok = false;
+            false
+        }
+    }
+}
+
+machine bind_emitted(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    prelude: u64,
+    program: @mutable |codec|::PsiModule,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i <= program.op_count && i < |codec|::PSI_MAX_OPS {
+        true -> {
+            let requirement: u64 = program.op_source_boundary[i] as u64;
+            program.op_build_request[i] = |source_binding|::request_kind(
+                source,
+                declarations,
+                prelude,
+                requirement,
+                program.op_arg0[i],
+                program.op_imm[i],
+                program.op_res_ty[i],
+                program.op_dst[i]
+            );
+            bind_emitted(source, declarations, prelude, program, i + 1)
+        },
+        _ -> true
+    }
+}
