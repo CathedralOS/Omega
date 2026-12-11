@@ -1,0 +1,717 @@
+// Package inspection context validation, bounded report output writer,
+// nominal owner name disambiguation, and build-snapshot summary rendering.
+// Mirrors `source-rust/subsystems/package-manager/review/inspect_packages/report/report.rs` 1:1.
+
+use rendering.omg as ren;
+
+public const REPORT_OK: u8 = 0u8;
+public const REPORT_ERR_ACCEPTED_TARGET_MISMATCH: u8 = 1u8;
+public const REPORT_ERR_FRESH_AND_UNAVAILABLE: u8 = 2u8;
+public const REPORT_ERR_FRESH_CONTEXT_MISMATCH: u8 = 3u8;
+public const REPORT_ERR_BYTE_LIMIT: u8 = 4u8;
+
+public const OWNER_KIND_PACKAGE: u8 = 0u8;
+public const OWNER_KIND_TOOLCHAIN: u8 = 1u8;
+public const OWNER_KIND_UNRESOLVED: u8 = 2u8;
+
+public const SEALED_KIND_DIRECTORY: u8 = 0u8;
+public const SEALED_KIND_FILE: u8 = 1u8;
+public const SEALED_KIND_SYMLINK: u8 = 2u8;
+
+public data BoundedOutput [copy] {
+    writer: |ren|::TextWriter;
+    maximum_bytes: u64;
+    failed: bool;
+    error_code: u8;
+}
+
+public data InspectionPackageRecord [copy] {
+    key_digest: [u8; 32];
+    resolution_digest: [u8; 32];
+    name: |ren|::TextSpan;
+}
+
+public data InspectionContextRecord [copy] {
+    purpose: u8;
+    target: |ren|::TextSpan;
+    has_build_profile: bool;
+    build_profile: |ren|::TextSpan;
+}
+
+public data InspectionChangeEntry [copy] {
+    key_digest: [u8; 32];
+    contexts_start: u64;
+    contexts_len: u64;
+    row_count: u64;
+    occurrence_contexts_changed: bool;
+}
+
+public data InspectionReviewEntry [copy] {
+    key_digest: [u8; 32];
+    resolution_digest: [u8; 32];
+    policy_owner_digest: [u8; 32];
+    policy_target: |ren|::TextSpan;
+    context: InspectionContextRecord;
+}
+
+public data SealedOutputEntry [copy] {
+    relative_path: |ren|::TextSpan;
+    kind: u8;
+    byte_len: u64;
+    executable: bool;
+    symlink_target: |ren|::TextSpan;
+}
+
+machine digest32_cmp(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8 {
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i8
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, i + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+machine span_eq(
+    pool: @[u8],
+    a: |ren|::TextSpan,
+    b: |ren|::TextSpan
+) -> bool {
+    match a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
+        true -> |ren|::bytes_eq(@pool[a.start..a.start + a.len], @pool[b.start..b.start + b.len]),
+        _ -> false
+    }
+}
+
+machine context_eq(
+    pool: @[u8],
+    a: @InspectionContextRecord,
+    b: @InspectionContextRecord
+) -> bool {
+    a.purpose == b.purpose && span_eq(pool, a.target, b.target) && a.has_build_profile == b.has_build_profile && (!a.has_build_profile || span_eq(
+        pool,
+        a.build_profile,
+        b.build_profile
+    ))
+}
+
+public machine bounded_output_new(
+    maximum_bytes: u64
+) -> BoundedOutput {
+    BoundedOutput {
+        writer: |ren|::TextWriter { len: 0u64 },
+        maximum_bytes: maximum_bytes,
+        failed: false,
+        error_code: REPORT_OK
+    }
+}
+
+// Mirrors `Output::write_str` in `report.rs:396-410`: sticky error latch + strict byte ceiling.
+public machine bounded_push(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    bytes: @[u8]
+) -> u8 {
+    match out.failed {
+        true -> out.error_code,
+        _ ->
+            match out.writer.len > out.maximum_bytes || bytes.length > out.maximum_bytes - out.writer.len {
+                true -> {
+                    out.failed = true;
+                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    REPORT_ERR_BYTE_LIMIT
+                },
+                _ ->
+                    match |ren|::writer_push(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK {
+                        true -> {
+                            out.failed = true;
+                            out.error_code = REPORT_ERR_BYTE_LIMIT;
+                            REPORT_ERR_BYTE_LIMIT
+                        },
+                        _ -> REPORT_OK
+                    }
+            }
+    }
+}
+
+public machine bounded_push_u64(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    value: u64
+) -> u8 {
+    match out.failed {
+        true -> out.error_code,
+        _ -> {
+            let before: u64 = out.writer.len;
+            match |ren|::writer_push_u64(@mutable out.writer, buf, value) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+                true -> {
+                    out.writer.len = before;
+                    out.failed = true;
+                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    REPORT_ERR_BYTE_LIMIT
+                },
+                _ -> REPORT_OK
+            }
+        }
+    }
+}
+
+public machine bounded_push_quoted(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    bytes: @[u8]
+) -> u8 {
+    match out.failed {
+        true -> out.error_code,
+        _ -> {
+            let before: u64 = out.writer.len;
+            match |ren|::writer_push_quoted(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+                true -> {
+                    out.writer.len = before;
+                    out.failed = true;
+                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    REPORT_ERR_BYTE_LIMIT
+                },
+                _ -> REPORT_OK
+            }
+        }
+    }
+}
+
+public machine bounded_push_hex(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    bytes: @[u8]
+) -> u8 {
+    match out.failed {
+        true -> out.error_code,
+        _ -> {
+            let before: u64 = out.writer.len;
+            match |ren|::writer_push_hex(@mutable out.writer, buf, bytes) != |ren|::RENDER_OK || out.writer.len > out.maximum_bytes {
+                true -> {
+                    out.writer.len = before;
+                    out.failed = true;
+                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    REPORT_ERR_BYTE_LIMIT
+                },
+                _ -> REPORT_OK
+            }
+        }
+    }
+}
+
+// Binary search over `changes` sorted by `key_digest` (O(log P) lookup).
+public machine find_change_by_key(
+    changes: @[InspectionChangeEntry],
+    key: @[u8; 32]
+) -> u64
+    ensures result <= changes.length
+{
+    search(changes, key, 0u64, changes.length)
+
+    machine search(
+        changes: @[InspectionChangeEntry],
+        key: @[u8; 32],
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= changes.length && span <= changes.length - lo
+        ensures result <= changes.length
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= changes.length - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cmp: i8 = digest32_cmp(@changes[mid].key_digest, key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            _ ->
+                                match cmp < 0i8 {
+                                    true -> search(changes, key, mid + 1u64, rem - 1u64),
+                                    _ -> search(changes, key, lo, half)
+                                }
+                        }
+                    },
+                    _ -> changes.length
+                }
+            },
+            _ -> changes.length
+        }
+    }
+}
+
+// Mirrors `report.rs:137`: unchanged iff zero row changes and occurrence contexts did not change.
+public machine is_accepted_package_unchanged(
+    change: @InspectionChangeEntry
+) -> bool {
+    change.row_count == 0u64 && !change.occurrence_contexts_changed
+}
+
+// Mirrors `report.rs::render` lines 29-69: validates target agreement, mutual exclusion of
+// fresh vs unavailable analysis, baseline/candidate source subject fingerprints, review count
+// coverage, and per-package occurrence context/resolution/policy agreement.
+// `changes` must be sorted by `key_digest` (canonical compare output order).
+public machine validate_package_inspection_context(
+    target: |ren|::TextSpan,
+    has_accepted: bool,
+    accepted_target: |ren|::TextSpan,
+    accepted_source_fp: @[u8; 32],
+    has_fresh: bool,
+    has_unavailable: bool,
+    fresh_source_target: |ren|::TextSpan,
+    fresh_source_fp: @[u8; 32],
+    change_has_baseline_fp: bool,
+    change_baseline_fp: @[u8; 32],
+    change_candidate_fp: @[u8; 32],
+    source_packages: @[InspectionPackageRecord],
+    changes: @[InspectionChangeEntry],
+    change_contexts: @[InspectionContextRecord],
+    reviews: @[InspectionReviewEntry],
+    pool: @[u8]
+) -> u8 {
+    match has_accepted && !span_eq(pool, accepted_target, target) {
+        true -> REPORT_ERR_ACCEPTED_TARGET_MISMATCH,
+        _ ->
+            match has_fresh && has_unavailable {
+                true -> REPORT_ERR_FRESH_AND_UNAVAILABLE,
+                _ ->
+                    match !has_fresh {
+                        true -> REPORT_OK,
+                        _ -> {
+                            let baseline_fp_ok: bool = has_accepted == change_has_baseline_fp && (!has_accepted || digest32_cmp(
+                                accepted_source_fp,
+                                change_baseline_fp
+                            ) == 0i8);
+                            let total_ctx: u64 = sum_change_contexts(changes, 0u64, 0u64);
+                            match !span_eq(pool, fresh_source_target, target) || digest32_cmp(change_candidate_fp, fresh_source_fp) != 0i8 || !baseline_fp_ok
+                                    || reviews.length != total_ctx {
+                                true -> REPORT_ERR_FRESH_CONTEXT_MISMATCH,
+                                _ -> check_packages(source_packages, changes, change_contexts, reviews, pool, 0u64)
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine sum_change_contexts(
+        changes: @[InspectionChangeEntry],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= changes.length
+        terminates by changes.length - i
+    {
+        transition i < changes.length {
+            true -> {
+                let c: u64 = changes[i].contexts_len;
+                match c <= 18446744073709551615u64 - acc {
+                    true -> sum_change_contexts(changes, i + 1u64, acc + c),
+                    _ -> 18446744073709551615u64
+                }
+            },
+            _ -> acc
+        }
+    }
+
+    machine find_review_occurrence(
+        reviews: @[InspectionReviewEntry],
+        key: @[u8; 32],
+        purpose: u8,
+        i: u64
+    ) -> u64
+        requires i <= reviews.length
+        ensures result <= reviews.length
+        terminates by reviews.length - i
+    {
+        transition i < reviews.length {
+            true ->
+                match reviews[i].context.purpose == purpose && digest32_cmp(@reviews[i].key_digest, key) == 0i8 {
+                    true -> i,
+                    _ -> find_review_occurrence(reviews, key, purpose, i + 1u64)
+                },
+            _ -> reviews.length
+        }
+    }
+
+    machine check_contexts(
+        pkg: @InspectionPackageRecord,
+        ctxs: @[InspectionContextRecord],
+        reviews: @[InspectionReviewEntry],
+        pool: @[u8],
+        ci: u64
+    ) -> bool
+        requires ci <= ctxs.length
+        terminates by ctxs.length - ci
+    {
+        transition ci < ctxs.length {
+            true -> {
+                let ctx: InspectionContextRecord = ctxs[ci];
+                let r_idx: u64 = find_review_occurrence(reviews, @pkg.key_digest, ctx.purpose, 0u64);
+                match r_idx >= reviews.length {
+                    true -> false,
+                    _ -> {
+                        let rev: InspectionReviewEntry = reviews[r_idx];
+                        let ok: bool = context_eq(pool, @rev.context, @ctx) && digest32_cmp(@rev.resolution_digest, @pkg.resolution_digest) == 0i8
+                            && digest32_cmp(@rev.policy_owner_digest, @pkg.key_digest) == 0i8 && span_eq(pool, rev.policy_target, ctx.target);
+                        match ok {
+                            true -> check_contexts(pkg, ctxs, reviews, pool, ci + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_packages(
+        pkgs: @[InspectionPackageRecord],
+        changes: @[InspectionChangeEntry],
+        change_contexts: @[InspectionContextRecord],
+        reviews: @[InspectionReviewEntry],
+        pool: @[u8],
+        pi: u64
+    ) -> u8
+        requires pi <= pkgs.length
+        terminates by pkgs.length - pi
+    {
+        transition pi < pkgs.length {
+            true -> {
+                let pkg: InspectionPackageRecord = pkgs[pi];
+                let ch_idx: u64 = find_change_by_key(changes, @pkg.key_digest);
+                match ch_idx >= changes.length {
+                    true -> REPORT_ERR_FRESH_CONTEXT_MISMATCH,
+                    _ -> {
+                        let ch: InspectionChangeEntry = changes[ch_idx];
+                        match ch.contexts_start <= change_contexts.length && ch.contexts_len <= change_contexts.length - ch.contexts_start {
+                            false -> REPORT_ERR_FRESH_CONTEXT_MISMATCH,
+                            _ -> {
+                                let sub: @[InspectionContextRecord] = @change_contexts[ch.contexts_start..ch.contexts_start + ch.contexts_len];
+                                match check_contexts(@pkg, sub, reviews, pool, 0u64) {
+                                    true -> check_packages(pkgs, changes, change_contexts, reviews, pool, pi + 1u64),
+                                    _ -> REPORT_ERR_FRESH_CONTEXT_MISMATCH
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> REPORT_OK
+        }
+    }
+}
+
+// Mirrors `Name::fmt` in `report.rs:417-449`: disambiguates duplicate package names
+// with `"[<hex>]::"` and renders `package[...]::`, `toolchain[...]::`, or `unresolved::`.
+public machine render_nominal_owner_name(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    owner_kind: u8,
+    owner_digest: @[u8; 32],
+    symbol_path: @[u8],
+    packages: @[InspectionPackageRecord],
+    pool: @[u8]
+) -> u8 {
+    let sep_cc: [u8; 2] = "::";
+    let p_pkg: [u8; 8] = "package[";
+    let p_tc: [u8; 10] = "toolchain[";
+    let p_unres: [u8; 12] = "unresolved::";
+    let p_lb: [u8; 1] = "[";
+    let p_rb_cc: [u8; 3] = "]::";
+
+    let prefix_st: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
+        true -> bounded_push(out, buf, @p_unres[..]),
+        _ ->
+            match owner_kind == OWNER_KIND_TOOLCHAIN {
+                true -> {
+                    _ = bounded_push(out, buf, @p_tc[..]);
+                    _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                    bounded_push(out, buf, @p_rb_cc[..])
+                },
+                _ -> {
+                    let idx: u64 = find_pkg_by_digest(packages, owner_digest, 0u64);
+                    match idx < packages.length {
+                        true -> {
+                            let pkg_name: |ren|::TextSpan = packages[idx].name;
+                            match pkg_name.start <= pool.length && pkg_name.len <= pool.length - pkg_name.start {
+                                false -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> {
+                                    let name_bytes: @[u8] = @pool[pkg_name.start..pkg_name.start + pkg_name.len];
+                                    _ = bounded_push_quoted(out, buf, name_bytes);
+                                    _ = bounded_push(out, buf, @sep_cc[..]);
+                                    let dup_count: u64 = count_same_name(packages, pool, name_bytes, 0u64, 0u64);
+                                    match dup_count > 1u64 {
+                                        true -> {
+                                            _ = bounded_push(out, buf, @p_lb[..]);
+                                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                            bounded_push(out, buf, @p_rb_cc[..])
+                                        },
+                                        _ ->
+                                            match out.failed {
+                                                true -> out.error_code,
+                                                _ -> REPORT_OK
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            _ = bounded_push(out, buf, @p_pkg[..]);
+                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                            bounded_push(out, buf, @p_rb_cc[..])
+                        }
+                    }
+                }
+            }
+    };
+    match prefix_st != REPORT_OK {
+        true -> prefix_st,
+        _ -> bounded_push_quoted(out, buf, symbol_path)
+    }
+
+    machine find_pkg_by_digest(
+        packages: @[InspectionPackageRecord],
+        digest: @[u8; 32],
+        i: u64
+    ) -> u64
+        requires i <= packages.length
+        ensures result <= packages.length
+        terminates by packages.length - i
+    {
+        transition i < packages.length {
+            true ->
+                match digest32_cmp(@packages[i].key_digest, digest) == 0i8 {
+                    true -> i,
+                    _ -> find_pkg_by_digest(packages, digest, i + 1u64)
+                },
+            _ -> packages.length
+        }
+    }
+
+    machine count_same_name(
+        packages: @[InspectionPackageRecord],
+        pool: @[u8],
+        name_bytes: @[u8],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= packages.length && acc <= i
+        terminates by packages.length - i
+    {
+        transition i < packages.length {
+            true -> {
+                let s: |ren|::TextSpan = packages[i].name;
+                let matches: bool = match s.start <= pool.length && s.len <= pool.length - s.start {
+                    true -> |ren|::bytes_eq(@pool[s.start..s.start + s.len], name_bytes),
+                    _ -> false
+                };
+                let next_acc: u64 = match matches {
+                    true -> acc + 1u64,
+                    _ -> acc
+                };
+                count_same_name(packages, pool, name_bytes, i + 1u64, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Mirrors `build_snapshot` in `report.rs:255-321`.
+public machine render_build_snapshot_summary(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    has_observation: bool,
+    has_captured_inventory: bool,
+    captured_entries: u64,
+    captured_file_bytes: u64,
+    settled_paths: @[|ren|::TextSpan],
+    has_staged_tree: bool,
+    sealed_entries: @[SealedOutputEntry],
+    pool: @[u8],
+    verbose: bool
+) -> u8 {
+    let p_none: [u8; 48] = "build-snapshot none (no build machine executed)\n";
+    let p_unb: [u8; 42] = "build-snapshot unbound (live source root)\n";
+    let p_cap1: [u8; 32] = "build-snapshot captured-entries ";
+    let p_cap2: [u8; 21] = " captured-file-bytes ";
+    let p_set_hdr: [u8; 16] = "settled-outputs ";
+    let p_set_item: [u8; 17] = "  settled-output ";
+    let p_seal_none: [u8; 20] = "sealed-outputs none\n";
+    let p_seal_hdr: [u8; 15] = "sealed-outputs ";
+    let p_seal_tail: [u8; 30] = "; each sealed entry: --details";
+    let nl: [u8; 1] = "\n";
+
+    match !has_observation {
+        true -> bounded_push(out, buf, @p_none[..]),
+        _ -> {
+            match has_captured_inventory {
+                true -> {
+                    _ = bounded_push(out, buf, @p_cap1[..]);
+                    _ = bounded_push_u64(out, buf, captured_entries);
+                    _ = bounded_push(out, buf, @p_cap2[..]);
+                    _ = bounded_push_u64(out, buf, captured_file_bytes);
+                    _ = bounded_push(out, buf, @nl[..]);
+                },
+                _ -> {
+                    _ = bounded_push(out, buf, @p_unb[..]);
+                }
+            };
+            _ = bounded_push(out, buf, @p_set_hdr[..]);
+            _ = bounded_push_u64(out, buf, settled_paths.length);
+            _ = bounded_push(out, buf, @nl[..]);
+            emit_settled(out, buf, settled_paths, pool, @p_set_item[..], @nl[..], 0u64);
+            match !has_staged_tree {
+                true -> bounded_push(out, buf, @p_seal_none[..]),
+                _ ->
+                    match !verbose {
+                        true -> {
+                            _ = bounded_push(out, buf, @p_seal_hdr[..]);
+                            _ = bounded_push_u64(out, buf, sealed_entries.length);
+                            _ = bounded_push(out, buf, @p_seal_tail[..]);
+                            bounded_push(out, buf, @nl[..])
+                        },
+                        _ -> {
+                            _ = bounded_push(out, buf, @p_seal_hdr[..]);
+                            _ = bounded_push_u64(out, buf, sealed_entries.length);
+                            _ = bounded_push(out, buf, @nl[..]);
+                            emit_sealed(out, buf, sealed_entries, pool, @nl[..], 0u64);
+                            match out.failed {
+                                true -> out.error_code,
+                                _ -> REPORT_OK
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine emit_settled(
+        out: @mutable BoundedOutput,
+        buf: @mutable [u8],
+        paths: @[|ren|::TextSpan],
+        pool: @[u8],
+        pfx: @[u8],
+        nl: @[u8],
+        i: u64
+    )
+        requires i <= paths.length
+        terminates by paths.length - i
+    {
+        transition i < paths.length && !out.failed {
+            true -> {
+                let s: |ren|::TextSpan = paths[i];
+                match s.start <= pool.length && s.len <= pool.length - s.start {
+                    false -> {
+                        out.failed = true;
+                        out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    },
+                    _ -> {
+                        _ = bounded_push(out, buf, pfx);
+                        _ = bounded_push_quoted(out, buf, @pool[s.start..s.start + s.len]);
+                        _ = bounded_push(out, buf, nl);
+                        emit_settled(out, buf, paths, pool, pfx, nl, i + 1u64)
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine emit_sealed(
+        out: @mutable BoundedOutput,
+        buf: @mutable [u8],
+        entries: @[SealedOutputEntry],
+        pool: @[u8],
+        nl: @[u8],
+        i: u64
+    )
+        requires i <= entries.length
+        terminates by entries.length - i
+    {
+        transition i < entries.length && !out.failed {
+            true -> {
+                let e: SealedOutputEntry = entries[i];
+                let p_item: [u8; 16] = "  sealed-output ";
+                let p_dir: [u8; 10] = " directory";
+                let p_file: [u8; 6] = " file ";
+                let p_bytes: [u8; 6] = " bytes";
+                let p_exec: [u8; 11] = " executable";
+                let p_sym: [u8; 9] = " symlink ";
+                match e.relative_path.start <= pool.length && e.relative_path.len <= pool.length - e.relative_path.start {
+                    false -> {
+                        out.failed = true;
+                        out.error_code = REPORT_ERR_BYTE_LIMIT;
+                    },
+                    _ -> {
+                        _ = bounded_push(out, buf, @p_item[..]);
+                        _ = bounded_push_quoted(out, buf, @pool[e.relative_path.start..e.relative_path.start + e.relative_path.len]);
+                        match e.kind == SEALED_KIND_DIRECTORY {
+                            true -> {
+                                _ = bounded_push(out, buf, @p_dir[..]);
+                            },
+                            _ ->
+                                match e.kind == SEALED_KIND_FILE {
+                                    true -> {
+                                        _ = bounded_push(out, buf, @p_file[..]);
+                                        _ = bounded_push_u64(out, buf, e.byte_len);
+                                        _ = bounded_push(out, buf, @p_bytes[..]);
+                                        match e.executable {
+                                            true -> {
+                                                _ = bounded_push(out, buf, @p_exec[..]);
+                                            },
+                                            _ -> {
+                                            }
+                                        };
+                                    },
+                                    _ -> {
+                                        _ = bounded_push(out, buf, @p_sym[..]);
+                                        match e.symlink_target.start <= pool.length && e.symlink_target.len <= pool.length - e.symlink_target.start {
+                                            true -> {
+                                                _ = bounded_push_quoted(out, buf, @pool[e.symlink_target.start..e.symlink_target.start + e.symlink_target.len]);
+                                            },
+                                            _ -> {
+                                                out.failed = true;
+                                                out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                            }
+                                        };
+                                    }
+                                }
+                        };
+                        _ = bounded_push(out, buf, nl);
+                        emit_sealed(out, buf, entries, pool, nl, i + 1u64)
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
