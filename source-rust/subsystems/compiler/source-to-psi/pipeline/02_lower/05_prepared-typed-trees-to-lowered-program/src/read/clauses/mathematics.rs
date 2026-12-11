@@ -305,10 +305,18 @@ impl<'t> Program<'t> {
         if !expression.is_valid() {
             return false;
         }
-        if self.address_bound(expression) {
-            return true;
-        }
         match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Name(name) => {
+                self.typed.symbols.builtin_type_member(name.symbol)
+                    == Some(BuiltinTypeMember::AddressBound)
+                    || self.mathematical_definition(name.symbol).is_some()
+            }
+            ExpressionNode::Member(member) => {
+                self.typed
+                    .symbols
+                    .builtin_type_member(member.selection.field_symbol())
+                    == Some(BuiltinTypeMember::AddressBound)
+            }
             ExpressionNode::Call(call) => {
                 self.typed
                     .symbols
@@ -327,7 +335,6 @@ impl<'t> Program<'t> {
                 .match_arms(matched.arms)
                 .iter()
                 .any(|arm| self.is_mathematical_term(arm.value)),
-            ExpressionNode::Name(name) => self.mathematical_definition(name.symbol).is_some(),
             _ => false,
         }
     }
@@ -428,7 +435,7 @@ impl<'t> Program<'t> {
                         let valid_level = argument
                             .const_literal
                             .as_ref()
-                            .is_some_and(|literal| literal.to_string() == "0")
+                            .is_some_and(|literal| literal.value_u64() == Some(0))
                             || (argument.symbol.is_valid()
                                 && self
                                     .typed
