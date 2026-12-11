@@ -1,0 +1,8 @@
+use callable_application_substitution_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_callable_application_substitution" };
+    _ = builder.tests.group::<|tests|::CallableApplicationSubstitutionTests::run>();
+}

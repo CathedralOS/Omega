@@ -1,0 +1,250 @@
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/substitution/`
+// (`callable.rs`, `payloads.rs`, `types.rs`).
+// Covers refinement postcondition contract validation & O(N) concatenation, statement & expression
+// substitution filtering, shadowed frame scoping for nested runtime callable contracts,
+// identity-substitution short-circuiting, and recursive nominal cycle refusal.
+// Contract kinds matching `SignatureContractKind`.
+public const CONTRACT_REQUIRES: u8 = 0u8;
+public const CONTRACT_ENSURES: u8 = 1u8;
+public const CONTRACT_ENSURES_CASE: u8 = 2u8;
+
+// Statement kinds for `apply_copied_callable_bodies` clone-skip gating.
+public const STMT_LOCAL_DATA: u8 = 0u8;
+public const STMT_CALL: u8 = 1u8;
+public const STMT_ASSIGN: u8 = 2u8;
+public const STMT_RETURN: u8 = 3u8;
+public const STMT_TRANSITION: u8 = 4u8;
+
+// Substitution outcomes.
+public const SUB_OK: u8 = 0u8;
+public const SUB_ERR_CALLER_OBLIGATION: u8 = 1u8;
+public const SUB_ERR_OUTPUT_TOO_SMALL: u8 = 2u8;
+public const SUB_ERR_RECURSIVE_NOMINAL: u8 = 3u8;
+
+public data ContractEntry [copy] {
+    kind: u8;
+    facts_id: u32;
+}
+
+public data MergeContractsResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data TypeSubstitutionRow [copy] {
+    binder: u32;
+    actual_symbol: u32;
+    is_named_same_binder: bool;
+    has_alias_obligation: bool;
+    is_lexical_origin: bool;
+    has_constant_origins: bool;
+}
+
+public data ActiveRequirementEdge [copy] {
+    trait_symbol: u32;
+    requirement_symbol: u32;
+}
+
+public data SymbolBindingPair [copy] {
+    source: u32;
+    target: u32;
+}
+
+// 1:1 port of `apply_copied_callable_bodies` statement filter:
+// only `LocalData` and `Call` statements carry substitutable payloads.
+public machine statement_needs_substitution(
+    stmt_kind: u8
+) -> bool
+    reaches none
+{
+    stmt_kind == STMT_LOCAL_DATA || stmt_kind == STMT_CALL
+}
+
+// 1:1 port of `apply_refinement_postconditions` contract merge:
+// validates every added contract is `Ensures` (refusing caller obligations) and writes
+// `receiving ++ additions` contiguously in O(N) instead of O(N^2) span appends.
+public machine merge_refinement_postconditions(
+    receiving: @[ContractEntry],
+    additions: @[ContractEntry],
+    out: @mutable [ContractEntry]
+) -> MergeContractsResult
+    reaches none
+{
+    match receiving.length <= out.length && additions.length <= out.length - receiving.length {
+        false -> MergeContractsResult { status: SUB_ERR_OUTPUT_TOO_SMALL, count: 0u64 },
+        true -> {
+            copy_receiving(receiving, out, 0u64);
+            append_ensures(additions, out, receiving.length, 0u64)
+        }
+    }
+
+    machine copy_receiving(
+        src: @[ContractEntry],
+        dst: @mutable [ContractEntry],
+        idx: u64
+    )
+        requires idx <= src.length, src.length <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> {
+            },
+            true -> {
+                dst[idx] = src[idx];
+                copy_receiving(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine append_ensures(
+        src: @[ContractEntry],
+        dst: @mutable [ContractEntry],
+        base: u64,
+        idx: u64
+    ) -> MergeContractsResult
+        requires idx <= src.length, base <= dst.length, src.length <= dst.length - base
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> MergeContractsResult { status: SUB_OK, count: base + src.length },
+            true -> {
+                let c: ContractEntry = src[idx];
+                match c.kind != CONTRACT_ENSURES {
+                    true -> MergeContractsResult { status: SUB_ERR_CALLER_OBLIGATION, count: 0u64 },
+                    false -> {
+                        dst[base + idx] = c;
+                        append_ensures(src, dst, base, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `substitute_type_parameters` identity-substitution filter:
+// returns true only when at least one substitution changes its binder or adds alias/origin metadata.
+public machine substitutions_have_effect(
+    rows: @[TypeSubstitutionRow]
+) -> bool
+    reaches none
+{
+    scan(rows, 0u64)
+
+    machine scan(
+        src: @[TypeSubstitutionRow],
+        idx: u64
+    ) -> bool
+        requires idx <= src.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> false,
+            true -> {
+                let r: TypeSubstitutionRow = src[idx];
+                let unchanged: bool = r.is_named_same_binder && r.actual_symbol == r.binder && !r.has_alias_obligation && r.is_lexical_origin
+                    && !r.has_constant_origins;
+                match unchanged {
+                    false -> true,
+                    true -> scan(src, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `CallableApplication::runtime_contract` frame shadowing:
+// copies outer bindings except those shadowed by `own_symbols`.
+public machine filter_outer_bindings(
+    outer: @[SymbolBindingPair],
+    own_symbols: @[u32],
+    out: @mutable [SymbolBindingPair]
+) -> u64
+    reaches none
+{
+    walk(outer, own_symbols, out, 0u64, 0u64)
+
+    machine contains_u32(
+        list: @[u32],
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= list.length
+        reaches none
+        terminates by list.length - idx
+    {
+        match idx < list.length {
+            false -> false,
+            true ->
+                match list[idx] == target {
+                    true -> true,
+                    false -> contains_u32(list, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        src: @[SymbolBindingPair],
+        shadowed: @[u32],
+        dst: @mutable [SymbolBindingPair],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires idx <= src.length, written <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> written,
+            true -> {
+                let pair: SymbolBindingPair = src[idx];
+                match contains_u32(shadowed, pair.source, 0u64) {
+                    true -> walk(src, shadowed, dst, idx + 1u64, written),
+                    false ->
+                        match written < dst.length {
+                            false -> written,
+                            true -> {
+                                dst[written] = pair;
+                                walk(src, shadowed, dst, idx + 1u64, written + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `CallableApplication::nominal` cycle refusal check.
+public machine check_nominal_requirement_acyclic(
+    active: @[ActiveRequirementEdge],
+    trait_symbol: u32,
+    requirement_symbol: u32
+) -> u8
+    reaches none
+{
+    scan(active, trait_symbol, requirement_symbol, 0u64)
+
+    machine scan(
+        edges: @[ActiveRequirementEdge],
+        tr: u32,
+        req: u32,
+        idx: u64
+    ) -> u8
+        requires idx <= edges.length
+        reaches none
+        terminates by edges.length - idx
+    {
+        match idx < edges.length {
+            false -> SUB_OK,
+            true -> {
+                let e: ActiveRequirementEdge = edges[idx];
+                match e.trait_symbol == tr && e.requirement_symbol == req {
+                    true -> SUB_ERR_RECURSIVE_NOMINAL,
+                    false -> scan(edges, tr, req, idx + 1u64)
+                }
+            }
+        }
+    }
+}

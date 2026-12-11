@@ -462,17 +462,19 @@ impl CallableApplication {
         program: &mut TypedTrees,
         original: HandleSpan<types::TypeReferenceHandle>,
     ) -> Result<HandleSpan<types::TypeReferenceHandle>, &'static str> {
-        let arguments = program.type_reference_handles(original).to_vec();
+        if original.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
+        let mut arguments = program.type_reference_handles(original).to_vec();
         if arguments.len() != original.len() {
             return Err("applied callable has a stale type-argument span");
         }
-        let applied = arguments
-            .into_iter()
-            .map(|argument| self.type_reference(program, argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        for argument in &mut arguments {
+            *argument = self.type_reference(program, *argument)?;
+        }
         Ok(program
             .type_reference_table
-            .insert_type_reference_handles(applied))
+            .insert_type_reference_handles(arguments))
     }
 
     pub fn expression(
@@ -492,33 +494,42 @@ impl CallableApplication {
             .iter_expressions_from(first)
             .map(|(handle, _)| handle)
             .collect::<Vec<_>>();
-        for handle in &rows {
-            let expression::ExpressionNode::Name(mut path) =
-                program.expression_table.expression(*handle).clone()
-            else {
-                continue;
-            };
-            if path.head_symbol.is_valid() || path.symbol.is_valid() {
-                continue;
-            }
-            let [member] = program.expression_table.name_path_members(path.members) else {
-                continue;
-            };
-            if let Some((_, symbol)) = self
-                .source_binders
-                .iter()
-                .rev()
-                .find(|(name, _)| name == member)
-            {
-                let mut member_symbols = HandleSpan::empty();
-                program
-                    .expression_table
-                    .push_name_path_member_symbol(&mut member_symbols, *symbol);
-                path.member_symbols = member_symbols;
-                path.head_symbol = *symbol;
-                path.symbol = *symbol;
-                *program.expression_table.expression_mut(*handle) =
-                    expression::ExpressionNode::Name(path);
+        if !self.source_binders.is_empty() {
+            for handle in &rows {
+                let matched_symbol = {
+                    let expression::ExpressionNode::Name(path) =
+                        program.expression_table.expression(*handle)
+                    else {
+                        continue;
+                    };
+                    if path.head_symbol.is_valid() || path.symbol.is_valid() {
+                        continue;
+                    }
+                    let [member] = program.expression_table.name_path_members(path.members) else {
+                        continue;
+                    };
+                    self.source_binders
+                        .iter()
+                        .rev()
+                        .find(|(name, _)| name == member)
+                        .map(|(_, symbol)| *symbol)
+                };
+                if let Some(symbol) = matched_symbol {
+                    let expression::ExpressionNode::Name(mut path) =
+                        program.expression_table.expression(*handle).clone()
+                    else {
+                        unreachable!("checked Name above");
+                    };
+                    let mut member_symbols = HandleSpan::empty();
+                    program
+                        .expression_table
+                        .push_name_path_member_symbol(&mut member_symbols, symbol);
+                    path.member_symbols = member_symbols;
+                    path.head_symbol = symbol;
+                    path.symbol = symbol;
+                    *program.expression_table.expression_mut(*handle) =
+                        expression::ExpressionNode::Name(path);
+                }
             }
         }
         let mut symbols = self.symbols.clone();
@@ -573,14 +584,13 @@ impl CallableApplication {
             if tests.iter().any(|test| test.application.is_valid()) {
                 let mut tests = tests.to_vec();
                 for test in tests.iter_mut().filter(|test| test.application.is_valid()) {
-                    let original = program
+                    let mut arguments = program
                         .domain_arguments_for_instance(test.domain, test.application)
                         .ok_or("copied membership lost its applied domain")?
                         .to_vec();
-                    let arguments = original
-                        .into_iter()
-                        .map(|argument| self.type_reference(program, argument))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    for argument in &mut arguments {
+                        *argument = self.type_reference(program, *argument)?;
+                    }
                     test.application = program
                         .retain_domain_arguments(test.domain, &arguments)
                         .map_err(|_| "copied membership lost its substituted application")?;
@@ -606,6 +616,53 @@ impl CallableApplication {
                 program
                     .expression_table
                     .set_construction_required_type_reference(handle, required);
+            }
+            let needs_node_apply = match program.expression_table.expression(handle) {
+                expression::ExpressionNode::TypeExpression(reference) => {
+                    let reference = *reference;
+                    let updated = self.type_reference(program, reference)?;
+                    *program.expression_table.expression_mut(handle) =
+                        expression::ExpressionNode::TypeExpression(updated);
+                    false
+                }
+                expression::ExpressionNode::ZeroValue(reference) => {
+                    let reference = *reference;
+                    let updated = self.type_reference(program, reference)?;
+                    *program.expression_table.expression_mut(handle) =
+                        expression::ExpressionNode::ZeroValue(updated);
+                    false
+                }
+                expression::ExpressionNode::Name(_)
+                | expression::ExpressionNode::StructLiteral(_)
+                | expression::ExpressionNode::Cast(_)
+                | expression::ExpressionNode::Call(_)
+                | expression::ExpressionNode::MachineValue(_) => true,
+                expression::ExpressionNode::Match(dispatch) => {
+                    let table = &program.expression_table;
+                    table.match_arms(dispatch.arms).iter().any(|arm| {
+                        table.match_patterns(arm.patterns).iter().any(|component| {
+                            matches!(component, expression::MatchPattern::Destructure(_))
+                        })
+                    })
+                }
+                expression::ExpressionNode::Block(_)
+                | expression::ExpressionNode::SavedSubject(_)
+                | expression::ExpressionNode::ArrayLiteral(_)
+                | expression::ExpressionNode::Atomic(_)
+                | expression::ExpressionNode::Binary(_)
+                | expression::ExpressionNode::Boolean(_)
+                | expression::ExpressionNode::Float(_)
+                | expression::ExpressionNode::UndeterminedNaN(_)
+                | expression::ExpressionNode::Indexed(_)
+                | expression::ExpressionNode::Integer(_)
+                | expression::ExpressionNode::Member(_)
+                | expression::ExpressionNode::Borrow(_)
+                | expression::ExpressionNode::Range(_)
+                | expression::ExpressionNode::String(_)
+                | expression::ExpressionNode::Unary(_) => false,
+            };
+            if !needs_node_apply {
+                continue;
             }
             let node = program.expression_table.expression(handle).clone();
             let applied = match node {
@@ -691,11 +748,19 @@ impl CallableApplication {
                     }
                     Some(expression::ExpressionNode::StructLiteral(literal))
                 }
-                // The block's statements are applied with the body's.
-                expression::ExpressionNode::Block(_) => None,
                 expression::ExpressionNode::Match(mut dispatch) => {
                     let mut arms = program.expression_table.match_arms(dispatch.arms).to_vec();
                     for arm in &mut arms {
+                        let has_destructure = program
+                            .expression_table
+                            .match_patterns(arm.patterns)
+                            .iter()
+                            .any(|component| {
+                                matches!(component, expression::MatchPattern::Destructure(_))
+                            });
+                        if !has_destructure {
+                            continue;
+                        }
                         let mut components = program
                             .expression_table
                             .match_patterns(arm.patterns)
@@ -770,14 +835,6 @@ impl CallableApplication {
                     }
                     Some(expression::ExpressionNode::Cast(cast))
                 }
-                expression::ExpressionNode::TypeExpression(reference) => {
-                    Some(expression::ExpressionNode::TypeExpression(
-                        self.type_reference(program, reference)?,
-                    ))
-                }
-                expression::ExpressionNode::ZeroValue(reference) => Some(
-                    expression::ExpressionNode::ZeroValue(self.type_reference(program, reference)?),
-                ),
                 expression::ExpressionNode::Call(mut call) => {
                     if let Some(runtime) = &mut call.runtime_call {
                         runtime.contract = self.runtime_contract(program, runtime.contract)?;
@@ -857,20 +914,7 @@ impl CallableApplication {
                     value.requirement = self.symbol(value.requirement);
                     Some(expression::ExpressionNode::MachineValue(value))
                 }
-                expression::ExpressionNode::SavedSubject(_)
-                | expression::ExpressionNode::ArrayLiteral(_)
-                | expression::ExpressionNode::Atomic(_)
-                | expression::ExpressionNode::Binary(_)
-                | expression::ExpressionNode::Boolean(_)
-                | expression::ExpressionNode::Float(_)
-                | expression::ExpressionNode::UndeterminedNaN(_)
-                | expression::ExpressionNode::Indexed(_)
-                | expression::ExpressionNode::Integer(_)
-                | expression::ExpressionNode::Member(_)
-                | expression::ExpressionNode::Borrow(_)
-                | expression::ExpressionNode::Range(_)
-                | expression::ExpressionNode::String(_)
-                | expression::ExpressionNode::Unary(_) => None,
+                _ => unreachable!("checked payload-bearing variants above"),
             };
             if let Some(applied) = applied {
                 *program.expression_table.expression_mut(handle) = applied;
@@ -1008,67 +1052,88 @@ impl CallableApplication {
         program: &mut TypedTrees,
         application: static_applications::StaticMachineApplicationHandle,
     ) -> Result<(), &'static str> {
-        let lifetimes = program
+        if !program
             .static_machine_application_lifetimes(application)
-            .iter()
-            .map(
-                |binding| static_applications::StaticMachineLifetimeBinding {
-                    parameter: binding.parameter.clone(),
-                    argument: self.lifetime(&binding.argument),
-                },
-            )
-            .collect::<Vec<_>>();
-        let declaration = program
-            .static_machine_application(application)
-            .lifetime_binding_declaration;
-        program
-            .expression_table
-            .set_static_machine_application_lifetimes(application, declaration, &lifetimes);
-        let mut arguments = program
+            .is_empty()
+        {
+            let lifetimes = program
+                .static_machine_application_lifetimes(application)
+                .iter()
+                .map(
+                    |binding| static_applications::StaticMachineLifetimeBinding {
+                        parameter: binding.parameter.clone(),
+                        argument: self.lifetime(&binding.argument),
+                    },
+                )
+                .collect::<Vec<_>>();
+            let declaration = program
+                .static_machine_application(application)
+                .lifetime_binding_declaration;
+            program
+                .expression_table
+                .set_static_machine_application_lifetimes(application, declaration, &lifetimes);
+        }
+        if !program
             .static_machine_application_arguments(application)
-            .to_vec();
-        self.static_arguments(program, &mut arguments)?;
-        program
-            .expression_table
-            .static_machine_application_arguments_mut(application)
-            .clone_from_slice(&arguments);
-        let mut selected = program
+            .is_empty()
+        {
+            let mut arguments = program
+                .static_machine_application_arguments(application)
+                .to_vec();
+            self.static_arguments(program, &mut arguments)?;
+            program
+                .expression_table
+                .static_machine_application_arguments_mut(application)
+                .clone_from_slice(&arguments);
+        }
+        if !program
             .expression_table
             .static_machine_application_selected_machines(application)
-            .to_vec();
-        self.static_arguments(program, &mut selected)?;
-        program
-            .expression_table
-            .static_machine_application_selected_machines_mut(application)
-            .clone_from_slice(&selected);
-        let mut bindings = program
+            .is_empty()
+        {
+            let mut selected = program
+                .expression_table
+                .static_machine_application_selected_machines(application)
+                .to_vec();
+            self.static_arguments(program, &mut selected)?;
+            program
+                .expression_table
+                .static_machine_application_selected_machines_mut(application)
+                .clone_from_slice(&selected);
+        }
+        if !program
             .static_machine_application_bindings(application)
-            .to_vec();
-        for binding in &mut bindings {
-            match &mut binding.value {
-                static_applications::StaticMachineBindingValue::Type(reference)
-                | static_applications::StaticMachineBindingValue::Const(reference) => {
-                    *reference = self.type_reference(program, *reference)?
-                }
-                static_applications::StaticMachineBindingValue::RuntimeValue {
-                    type_reference,
-                    expression,
-                    ..
-                } => {
-                    *type_reference = self.type_reference(program, *type_reference)?;
-                    *expression = self.expression(program, *expression)?;
-                }
-                static_applications::StaticMachineBindingValue::Machine(argument)
-                | static_applications::StaticMachineBindingValue::Proof(argument)
-                | static_applications::StaticMachineBindingValue::Conformance(argument) => {
-                    self.static_arguments(program, std::slice::from_mut(argument))?
+            .is_empty()
+        {
+            let mut bindings = program
+                .static_machine_application_bindings(application)
+                .to_vec();
+            for binding in &mut bindings {
+                match &mut binding.value {
+                    static_applications::StaticMachineBindingValue::Type(reference)
+                    | static_applications::StaticMachineBindingValue::Const(reference) => {
+                        *reference = self.type_reference(program, *reference)?
+                    }
+                    static_applications::StaticMachineBindingValue::RuntimeValue {
+                        type_reference,
+                        expression,
+                        ..
+                    } => {
+                        *type_reference = self.type_reference(program, *type_reference)?;
+                        *expression = self.expression(program, *expression)?;
+                    }
+                    static_applications::StaticMachineBindingValue::Machine(argument)
+                    | static_applications::StaticMachineBindingValue::Proof(argument)
+                    | static_applications::StaticMachineBindingValue::Conformance(argument) => {
+                        self.static_arguments(program, std::slice::from_mut(argument))?
+                    }
                 }
             }
+            program
+                .expression_table
+                .static_machine_application_bindings_mut(application)
+                .clone_from_slice(&bindings);
         }
-        program
-            .expression_table
-            .static_machine_application_bindings_mut(application)
-            .clone_from_slice(&bindings);
 
         Ok(())
     }

@@ -1,0 +1,97 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/callable_application_substitution/`.
+
+use callable_application_substitution.omg as cas;
+
+public trait CallableApplicationSubstitutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_postcondition_merge_and_stmt_gating()
+    satisfies CallableApplicationSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let recv: [|cas|::ContractEntry; 1] = [|cas|::ContractEntry { kind: |cas|::CONTRACT_REQUIRES, facts_id: 10u32 }];
+    let add_ok: [|cas|::ContractEntry; 2] = [
+        |cas|::ContractEntry { kind: |cas|::CONTRACT_ENSURES, facts_id: 20u32 },
+        |cas|::ContractEntry { kind: |cas|::CONTRACT_ENSURES, facts_id: 30u32 }
+    ];
+    let add_bad: [|cas|::ContractEntry; 1] = [|cas|::ContractEntry { kind: |cas|::CONTRACT_REQUIRES, facts_id: 40u32 }];
+    mutable out: [|cas|::ContractEntry; 3] = [
+        |cas|::ContractEntry { kind: 0u8, facts_id: 0u32 },
+        |cas|::ContractEntry { kind: 0u8, facts_id: 0u32 },
+        |cas|::ContractEntry { kind: 0u8, facts_id: 0u32 }
+    ];
+
+    // Ensures additions merge contiguously; Requires addition fails closed.
+    let m_ok: |cas|::MergeContractsResult = |cas|::merge_refinement_postconditions(@recv[..], @add_ok[..], @mutable out[..]);
+    let f0: u32 = out[0].facts_id;
+    let f1: u32 = out[1].facts_id;
+    let f2: u32 = out[2].facts_id;
+    let m_bad: |cas|::MergeContractsResult = |cas|::merge_refinement_postconditions(@recv[..], @add_bad[..], @mutable out[..]);
+
+    // Statement clone-skip gating matches only LocalData and Call.
+    let s_local: bool = |cas|::statement_needs_substitution(|cas|::STMT_LOCAL_DATA);
+    let s_call: bool = |cas|::statement_needs_substitution(|cas|::STMT_CALL);
+    let s_assign: bool = !|cas|::statement_needs_substitution(|cas|::STMT_ASSIGN);
+    let s_ret: bool = !|cas|::statement_needs_substitution(|cas|::STMT_RETURN);
+
+    require_true(m_ok.status == |cas|::SUB_OK && m_ok.count == 3u64 && f0 == 10u32 && f1 == 20u32 && f2 == 30u32 && m_bad.status == |cas|::SUB_ERR_CALLER_OBLIGATION
+        && s_local && s_call && s_assign && s_ret);
+}
+
+machine test_identity_sub_frame_shadowing_and_nominal_cycles()
+    satisfies CallableApplicationSubstitutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pure identity substitution `T -> T` with no alias/origin metadata has no effect.
+    let id_only: [|cas|::TypeSubstitutionRow; 1] = [|cas|::TypeSubstitutionRow { binder: 5u32, actual_symbol: 5u32, is_named_same_binder: true, has_alias_obligation: false, is_lexical_origin: true, has_constant_origins: false }];
+    let with_alias: [|cas|::TypeSubstitutionRow; 1] = [|cas|::TypeSubstitutionRow { binder: 5u32, actual_symbol: 5u32, is_named_same_binder: true, has_alias_obligation: true, is_lexical_origin: true, has_constant_origins: false }];
+    let no_eff_empty: bool = !|cas|::substitutions_have_effect(@id_only[0..0]);
+    let no_eff_id: bool = !|cas|::substitutions_have_effect(@id_only[..]);
+    let has_eff_alias: bool = |cas|::substitutions_have_effect(@with_alias[..]);
+
+    // Frame shadowing removes inner contract's own formals while keeping outer bindings.
+    let outer: [|cas|::SymbolBindingPair; 3] = [
+        |cas|::SymbolBindingPair { source: 1u32, target: 101u32 },
+        |cas|::SymbolBindingPair { source: 2u32, target: 102u32 },
+        |cas|::SymbolBindingPair { source: 3u32, target: 103u32 }
+    ];
+    let own: [u32; 1] = [2u32];
+    mutable kept: [|cas|::SymbolBindingPair; 3] = [
+        |cas|::SymbolBindingPair { source: 0u32, target: 0u32 },
+        |cas|::SymbolBindingPair { source: 0u32, target: 0u32 },
+        |cas|::SymbolBindingPair { source: 0u32, target: 0u32 }
+    ];
+    let kept_n: u64 = |cas|::filter_outer_bindings(@outer[..], @own[..], @mutable kept[..]);
+    let k0: u32 = kept[0].target;
+    let k1: u32 = kept[1].target;
+
+    // Recursive nominal requirement cycle detection.
+    let active: [|cas|::ActiveRequirementEdge; 2] = [
+        |cas|::ActiveRequirementEdge { trait_symbol: 10u32, requirement_symbol: 11u32 },
+        |cas|::ActiveRequirementEdge { trait_symbol: 20u32, requirement_symbol: 21u32 }
+    ];
+    let acyc_ok: u8 = |cas|::check_nominal_requirement_acyclic(@active[..], 30u32, 31u32);
+    let acyc_cyc: u8 = |cas|::check_nominal_requirement_acyclic(@active[..], 20u32, 21u32);
+
+    require_true(no_eff_empty && no_eff_id && has_eff_alias && kept_n == 2u64 && k0 == 101u32 && k1 == 103u32 && acyc_ok == |cas|::SUB_OK && acyc_cyc == |cas|::SUB_ERR_RECURSIVE_NOMINAL);
+}
