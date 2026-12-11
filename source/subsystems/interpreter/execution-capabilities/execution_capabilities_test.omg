@@ -1,5 +1,6 @@
 use execution_capabilities.omg as cap;
 use startup_and_transformations.omg as sat;
+use execution_state_and_loop.omg as esl;
 
 public trait InterpreterExecutionCapabilitiesTests {
     machine run()
@@ -239,4 +240,125 @@ public machine test_startup_native_layout_and_content_transformations()
 
     let loaned_parents: [|sat|::ContentParentCheck; 1] = [|sat|::ContentParentCheck { access_is_owned: true, has_live_loan_or_resident_overlap: true, projected_claim_count: 2u64, has_affine_frontier_overlap: false, descendants_accounted: true, memberships_valid: true }];
     require_true(|sat|::validate_content_transformation_parent_claims(@loaned_parents[..], 1u64, 1u64, @expected_claims[..], 2u64, @actual_claims[..], 2u64) == |sat|::STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH);
+}
+
+public machine test_execution_state_qualifications_and_step_loop()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. LiveClaim path multiplicity.
+    require_true(|esl|::live_claim_path_multiplicity(0u64, |esl|::CLAIM_MULTIPLICITY_AFFINE) == |esl|::CLAIM_MULTIPLICITY_AFFINE);
+    require_true(|esl|::live_claim_path_multiplicity(2u64, |esl|::CLAIM_MULTIPLICITY_UNRESTRICTED) == |esl|::CLAIM_MULTIPLICITY_LINEAR);
+
+    // 2. ResultClaimOrigin qualification & projected qualification matching.
+    let declared_domains: [u64; 2] = [10u64, 30u64];
+    let established_domains: [u64; 1] = [20u64];
+    let merged_domains: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|esl|::result_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CALLEE_RETURN,
+        @declared_domains[..],
+        2u64,
+        @declared_domains[..],
+        2u64,
+        @established_domains[..],
+        0u64
+    ));
+    require_true(|esl|::result_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CHECKED_PROVIDER,
+        @merged_domains[..],
+        3u64,
+        @declared_domains[..],
+        2u64,
+        @established_domains[..],
+        1u64
+    ));
+    require_true(!|esl|::result_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CHECKED_PROVIDER,
+        @declared_domains[..],
+        2u64,
+        @declared_domains[..],
+        2u64,
+        @established_domains[..],
+        1u64
+    ));
+
+    let subset_projected: [u64; 1] = [30u64];
+    let preserved_projected: [u64; 1] = [20u64];
+    require_true(|esl|::result_projected_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CHECKED_PROVIDER,
+        @subset_projected[..],
+        1u64,
+        @declared_domains[..],
+        2u64,
+        @preserved_projected[..],
+        0u64
+    ));
+    require_true(!|esl|::result_projected_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CHECKED_PROVIDER,
+        @subset_projected[..],
+        1u64,
+        @declared_domains[..],
+        2u64,
+        @preserved_projected[..],
+        1u64
+    ));
+    require_true(|esl|::result_projected_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CALLEE_RETURN,
+        @merged_domains[..],
+        3u64,
+        @declared_domains[..],
+        2u64,
+        @preserved_projected[..],
+        1u64
+    ));
+    require_true(|esl|::result_projected_qualifications_match(
+        |esl|::CLAIM_ORIGIN_CALLEE_RETURN,
+        @declared_domains[..],
+        2u64,
+        @declared_domains[..],
+        2u64,
+        @preserved_projected[..],
+        0u64
+    ));
+
+    // 3. Resume entry routing & operation step decision.
+    require_true(|esl|::classify_resume_entry_action(true, false, true, false, 0u64) == |esl|::RESUME_ACTION_ERROR_STICKY_FAILURE);
+    require_true(|esl|::classify_resume_entry_action(false, false, true, false, 1u64) == |esl|::RESUME_ACTION_RETURN_COMPLETE);
+    require_true(|esl|::classify_resume_entry_action(false, false, false, false, 1u64) == |esl|::RESUME_ACTION_ERROR_UNBOUND_EXTERNAL);
+    require_true(|esl|::classify_resume_entry_action(false, false, false, false, 0u64) == |esl|::RESUME_ACTION_RUN);
+
+    let fast_step: |esl|::OperationStepPrecheck = |esl|::OperationStepPrecheck {
+        has_pending_component: false,
+        has_pending_effect: false,
+        has_pending_reply: false,
+        pending_reply_site_matches: true,
+        meter_charge_succeeded: true,
+        has_compiled_operation: true,
+        has_call_observations: false,
+        has_awaiting_effect: false,
+        has_owned_step: false
+    };
+    require_true(|esl|::decide_operation_step_path(fast_step) == |esl|::STEP_DECISION_COMPILED_FAST_PATH);
+
+    let pending_reply_no_charge: |esl|::OperationStepPrecheck = |esl|::OperationStepPrecheck {
+        has_pending_component: false,
+        has_pending_effect: false,
+        has_pending_reply: true,
+        pending_reply_site_matches: true,
+        meter_charge_succeeded: false,
+        has_compiled_operation: true,
+        has_call_observations: false,
+        has_awaiting_effect: false,
+        has_owned_step: true
+    };
+    require_true(|esl|::decide_operation_step_path(pending_reply_no_charge) == |esl|::STEP_DECISION_INTERPRETED_PATH);
+
+    // 4. Flow post-action planning.
+    let advance_observe: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(|esl|::FLOW_ADVANCE, true, true);
+    require_true(advance_observe.should_observe_entry_result && advance_observe.should_increment_next_operation && !advance_observe.should_return_yield);
+    let advance_no_entry_results: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(|esl|::FLOW_ADVANCE, false, true);
+    require_true(!advance_no_entry_results.should_observe_entry_result && advance_no_entry_results.should_increment_next_operation);
+    let yield_done: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(|esl|::FLOW_YIELD_COMPLETE, false, false);
+    require_true(yield_done.should_retire_access_views && yield_done.should_return_yield);
 }

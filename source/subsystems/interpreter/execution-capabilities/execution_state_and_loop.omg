@@ -1,0 +1,374 @@
+// Omega port of `state.rs` and `execution.rs` from
+// `source-rust/subsystems/interpreter/instructions/execution/`.
+// Mirrors `LiveClaim::path_multiplicity`, `ResultClaimOrigin` qualification matching
+// (with zero-allocation sorted fast-paths), resume-entry state routing, operation step
+// metering & compiled fast-path eligibility, and flow-control transitions.
+
+public const LOOP_OK: u32 = 0u32;
+public const LOOP_ERR_MALFORMED: u32 = 1u32;
+public const LOOP_ERR_STICKY_FAILURE: u32 = 2u32;
+public const LOOP_ERR_UNBOUND_EXTERNAL_COMPLETIONS: u32 = 3u32;
+public const LOOP_ERR_METER_EXHAUSTED: u32 = 4u32;
+
+public const CLAIM_MULTIPLICITY_UNRESTRICTED: u32 = 0u32;
+public const CLAIM_MULTIPLICITY_AFFINE: u32 = 1u32;
+public const CLAIM_MULTIPLICITY_LINEAR: u32 = 2u32;
+
+public const CLAIM_ORIGIN_CALLEE_RETURN: u32 = 0u32;
+public const CLAIM_ORIGIN_CHECKED_PROVIDER: u32 = 1u32;
+
+public const RESUME_ACTION_RUN: u32 = 0u32;
+public const RESUME_ACTION_RETURN_EXTERNAL_COMPLETION: u32 = 1u32;
+public const RESUME_ACTION_RETURN_COMPLETE: u32 = 2u32;
+public const RESUME_ACTION_RETURN_CRASHED: u32 = 3u32;
+public const RESUME_ACTION_ERROR_STICKY_FAILURE: u32 = 4u32;
+public const RESUME_ACTION_ERROR_UNBOUND_EXTERNAL: u32 = 5u32;
+
+public const STEP_DECISION_ERROR_MALFORMED: u32 = 0u32;
+public const STEP_DECISION_METER_EXHAUSTED: u32 = 1u32;
+public const STEP_DECISION_COMPILED_FAST_PATH: u32 = 2u32;
+public const STEP_DECISION_INTERPRETED_PATH: u32 = 3u32;
+
+public const FLOW_ADVANCE: u32 = 0u32;
+public const FLOW_REDISPATCH: u32 = 1u32;
+public const FLOW_YIELD_COMPLETE: u32 = 2u32;
+public const FLOW_YIELD_PAUSED: u32 = 3u32;
+
+public data OperationStepPrecheck [copy] {
+    has_pending_component: bool;
+    has_pending_effect: bool;
+    has_pending_reply: bool;
+    pending_reply_site_matches: bool;
+    meter_charge_succeeded: bool;
+    has_compiled_operation: bool;
+    has_call_observations: bool;
+    has_awaiting_effect: bool;
+    has_owned_step: bool;
+}
+
+public data FlowPostAction [copy] {
+    should_observe_entry_result: bool;
+    should_increment_next_operation: bool;
+    should_re_resolve_block: bool;
+    should_retire_access_views: bool;
+    should_return_yield: bool;
+}
+
+public machine live_claim_path_multiplicity(
+    path_length: u64,
+    declared_multiplicity: u32
+) -> u32 {
+    match path_length == 0u64 {
+        true -> declared_multiplicity,
+        false -> CLAIM_MULTIPLICITY_LINEAR
+    }
+}
+
+machine u64_slices_equal(
+    left_values: @[u64],
+    right_values: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> true,
+        false ->
+            match entry_index >= left_values.length || entry_index >= right_values.length {
+                true -> false,
+                false ->
+                    match left_values[entry_index] != right_values[entry_index] {
+                        true -> false,
+                        false -> u64_slices_equal(left_values, right_values, entry_index + 1u64, entry_count)
+                    }
+            }
+    }
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    entry_index: u64,
+    entry_count: u64,
+    target_value: u64
+) -> bool
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count || entry_index >= values.length {
+        true -> false,
+        false ->
+            match values[entry_index] == target_value {
+                true -> true,
+                false -> u64_slice_contains(values, entry_index + 1u64, entry_count, target_value)
+            }
+    }
+}
+
+machine u64_slice_is_strictly_ascending(
+    values: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count || entry_index >= values.length {
+        true -> true,
+        false ->
+            match entry_index == 0u64 {
+                true -> u64_slice_is_strictly_ascending(values, 1u64, entry_count),
+                false ->
+                    match values[entry_index - 1u64] < values[entry_index] {
+                        false -> false,
+                        true -> u64_slice_is_strictly_ascending(values, entry_index + 1u64, entry_count)
+                    }
+            }
+    }
+}
+
+machine all_result_items_in_declared(
+    result_items: @[u64],
+    result_index: u64,
+    result_count: u64,
+    declared_items: @[u64],
+    declared_count: u64
+) -> bool
+    requires result_index <= result_count
+    terminates by result_count - result_index
+{
+    match result_index == result_count {
+        true -> true,
+        false ->
+            match result_index >= result_items.length {
+                true -> false,
+                false ->
+                    match u64_slice_contains(declared_items, 0u64, declared_count, result_items[result_index]) {
+                        false -> false,
+                        true -> all_result_items_in_declared(result_items, result_index + 1u64, result_count, declared_items, declared_count)
+                    }
+            }
+    }
+}
+
+machine all_union_items_present_in_result(
+    source_items: @[u64],
+    source_index: u64,
+    source_count: u64,
+    result_items: @[u64],
+    result_count: u64
+) -> bool
+    requires source_index <= source_count
+    terminates by source_count - source_index
+{
+    match source_index == source_count {
+        true -> true,
+        false ->
+            match source_index >= source_items.length {
+                true -> false,
+                false ->
+                    match u64_slice_contains(result_items, 0u64, result_count, source_items[source_index]) {
+                        false -> false,
+                        true -> all_union_items_present_in_result(source_items, source_index + 1u64, source_count, result_items, result_count)
+                    }
+            }
+    }
+}
+
+machine all_result_items_in_either(
+    result_items: @[u64],
+    result_index: u64,
+    result_count: u64,
+    first_source: @[u64],
+    first_count: u64,
+    second_source: @[u64],
+    second_count: u64
+) -> bool
+    requires result_index <= result_count
+    terminates by result_count - result_index
+{
+    match result_index == result_count {
+        true -> true,
+        false ->
+            match result_index >= result_items.length {
+                true -> false,
+                false -> {
+                    let candidate: u64 = result_items[result_index];
+                    match u64_slice_contains(first_source, 0u64, first_count, candidate) || u64_slice_contains(second_source, 0u64, second_count, candidate) {
+                        false -> false,
+                        true ->
+                            all_result_items_in_either(result_items, result_index + 1u64, result_count, first_source, first_count, second_source, second_count)
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `ResultClaimOrigin::result_qualifications_match` with zero-allocation fast-paths.
+public machine result_qualifications_match(
+    claim_origin: u32,
+    result_qualifications: @[u64],
+    result_count: u64,
+    declared_qualifications: @[u64],
+    declared_count: u64,
+    established_domains: @[u64],
+    established_count: u64
+) -> bool {
+    match result_count > result_qualifications.length || declared_count > declared_qualifications.length || established_count > established_domains.length {
+        true -> false,
+        false ->
+            match claim_origin != CLAIM_ORIGIN_CHECKED_PROVIDER {
+                true -> result_count == declared_count && u64_slices_equal(result_qualifications, declared_qualifications, 0u64, result_count),
+                false ->
+                    match established_count == 0u64 && u64_slice_is_strictly_ascending(declared_qualifications, 0u64, declared_count) {
+                        true -> result_count == declared_count && u64_slices_equal(result_qualifications, declared_qualifications, 0u64, result_count),
+                        false ->
+                            u64_slice_is_strictly_ascending(result_qualifications, 0u64, result_count) && all_union_items_present_in_result(
+                                declared_qualifications,
+                                0u64,
+                                declared_count,
+                                result_qualifications,
+                                result_count
+                            ) && all_union_items_present_in_result(established_domains, 0u64, established_count, result_qualifications, result_count)
+                                && all_result_items_in_either(
+                                result_qualifications,
+                                0u64,
+                                result_count,
+                                declared_qualifications,
+                                declared_count,
+                                established_domains,
+                                established_count
+                            )
+                    }
+            }
+    }
+}
+
+// Mirrors `ResultClaimOrigin::result_projected_qualifications_match` with zero-allocation fast-paths.
+public machine result_projected_qualifications_match(
+    claim_origin: u32,
+    result_projected: @[u64],
+    result_count: u64,
+    declared_projected: @[u64],
+    declared_count: u64,
+    preserved_projected: @[u64],
+    preserved_count: u64
+) -> bool {
+    match result_count > result_projected.length || declared_count > declared_projected.length || preserved_count > preserved_projected.length {
+        true -> false,
+        false ->
+            match claim_origin != CLAIM_ORIGIN_CALLEE_RETURN && preserved_count > 0u64 {
+                true -> false,
+                false ->
+                    match claim_origin == CLAIM_ORIGIN_CHECKED_PROVIDER {
+                        true -> all_result_items_in_declared(result_projected, 0u64, result_count, declared_projected, declared_count),
+                        false ->
+                            match preserved_count == 0u64 && u64_slice_is_strictly_ascending(declared_projected, 0u64, declared_count) {
+                                true -> result_count == declared_count && u64_slices_equal(result_projected, declared_projected, 0u64, result_count),
+                                false ->
+                                    u64_slice_is_strictly_ascending(result_projected, 0u64, result_count) && all_union_items_present_in_result(
+                                        declared_projected,
+                                        0u64,
+                                        declared_count,
+                                        result_projected,
+                                        result_count
+                                    ) && all_union_items_present_in_result(preserved_projected, 0u64, preserved_count, result_projected, result_count)
+                                        && all_result_items_in_either(
+                                        result_projected,
+                                        0u64,
+                                        result_count,
+                                        declared_projected,
+                                        declared_count,
+                                        preserved_projected,
+                                        preserved_count
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_resume_entry_action(
+    has_sticky_failure: bool,
+    has_external_completion: bool,
+    has_result: bool,
+    has_crash: bool,
+    unbound_external_demand_count: u64
+) -> u32 {
+    match has_sticky_failure {
+        true -> RESUME_ACTION_ERROR_STICKY_FAILURE,
+        false ->
+            match has_external_completion {
+                true -> RESUME_ACTION_RETURN_EXTERNAL_COMPLETION,
+                false ->
+                    match has_result {
+                        true -> RESUME_ACTION_RETURN_COMPLETE,
+                        false ->
+                            match has_crash {
+                                true -> RESUME_ACTION_RETURN_CRASHED,
+                                false ->
+                                    match unbound_external_demand_count > 0u64 {
+                                        true -> RESUME_ACTION_ERROR_UNBOUND_EXTERNAL,
+                                        false -> RESUME_ACTION_RUN
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decide_operation_step_path(
+    check: OperationStepPrecheck
+) -> u32 {
+    match check.has_pending_reply && !check.pending_reply_site_matches {
+        true -> STEP_DECISION_ERROR_MALFORMED,
+        false -> {
+            let needs_meter_charge: bool = !check.has_pending_reply && !check.has_pending_component && !check.has_pending_effect;
+            match needs_meter_charge && !check.meter_charge_succeeded {
+                true -> STEP_DECISION_METER_EXHAUSTED,
+                false ->
+                    match check.has_compiled_operation && !check.has_call_observations && !check.has_awaiting_effect && !check.has_owned_step {
+                        true -> STEP_DECISION_COMPILED_FAST_PATH,
+                        false -> STEP_DECISION_INTERPRETED_PATH
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_operation_flow_post_action(
+    flow_kind: u32,
+    has_entry_results: bool,
+    operation_has_scalar_result: bool
+) -> FlowPostAction {
+    match flow_kind == FLOW_ADVANCE {
+        true ->
+            FlowPostAction {
+                should_observe_entry_result: has_entry_results && operation_has_scalar_result,
+                should_increment_next_operation: true,
+                should_re_resolve_block: false,
+                should_retire_access_views: false,
+                should_return_yield: false
+            },
+        false ->
+            match flow_kind == FLOW_REDISPATCH {
+                true ->
+                    FlowPostAction {
+                        should_observe_entry_result: false,
+                        should_increment_next_operation: false,
+                        should_re_resolve_block: true,
+                        should_retire_access_views: false,
+                        should_return_yield: false
+                    },
+                false ->
+                    FlowPostAction {
+                        should_observe_entry_result: false,
+                        should_increment_next_operation: false,
+                        should_re_resolve_block: false,
+                        should_retire_access_views: flow_kind == FLOW_YIELD_COMPLETE,
+                        should_return_yield: true
+                    }
+            }
+    }
+}
