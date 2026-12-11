@@ -1,0 +1,239 @@
+// Pure-Omega port of typed-trees type-identity resolution helpers:
+// closed field-owner unwrapping, unique generic data instance selection,
+// specialized member correspondence verification, formal domain restatement
+// checking, and signature lifetime binder attribution.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_identity/typed_trees_methods.rs`
+
+public const INVALID_ID: u32 = 0u32;
+
+// Type wrapper kind codes.
+public const WRAP_LEAF: u8 = 0u8;
+public const WRAP_CONSTRAINED: u8 = 1u8;
+public const WRAP_LAYOUT_STORAGE: u8 = 2u8;
+public const WRAP_REFERENCE: u8 = 3u8;
+
+// Generic instance lookup status.
+public const INST_NONE: u8 = 0u8;
+public const INST_UNIQUE: u8 = 1u8;
+public const INST_AMBIGUOUS: u8 = 2u8;
+
+public data TypeWrapperNode [copy] {
+    kind: u8;
+    inner_index: u64;
+    has_inner: bool;
+    is_closed_data: bool;
+    data_symbol: u32;
+    constraint_domain_symbol: u32;
+    constraint_semantic_id: u32;
+    constraint_is_declared: bool;
+}
+
+public data FieldOwnerResult [copy] {
+    ok: bool;
+    type_index: u64;
+    data_symbol: u32;
+}
+
+public data GenericInstanceRow [copy] {
+    symbol: u32;
+    has_origin: bool;
+    origin_base_symbol: u32;
+    origin_has_lifetimes: bool;
+    origin_identity: u32;
+    lifetime_param_count: u32;
+    type_param_count: u32;
+}
+
+public data GenericInstanceResult [copy] {
+    status: u8;
+    symbol: u32;
+}
+
+public data MemberCoord [copy] {
+    symbol: u32;
+    name_id: u32;
+    identity_id: u32;
+    relevance: u8;
+    package_id: u32;
+    type_valid: bool;
+}
+
+// 1:1 port of `TypedTrees::closed_field_owner`: unwraps Constrained and
+// LayoutStorage wrappers bounded by `nodes.length` steps so cycles fail closed.
+public machine unwrap_closed_field_owner(
+    nodes: @[TypeWrapperNode],
+    start: u64
+) -> FieldOwnerResult
+    reaches none
+{
+    match start < nodes.length {
+        false -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID },
+        true -> walk(nodes, start, nodes.length)
+    }
+
+    machine walk(
+        table: @[TypeWrapperNode],
+        idx: u64,
+        fuel: u64
+    ) -> FieldOwnerResult
+        requires idx < table.length
+        reaches none
+        terminates by fuel
+    {
+        let node: TypeWrapperNode = table[idx];
+        match node.kind == WRAP_CONSTRAINED || node.kind == WRAP_LAYOUT_STORAGE {
+            true ->
+                match fuel == 0u64 {
+                    true -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID },
+                    false ->
+                        match node.has_inner && node.inner_index < table.length {
+                            false -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID },
+                            true -> walk(table, node.inner_index, fuel - 1u64)
+                        }
+                },
+            false ->
+                match node.is_closed_data {
+                    true -> FieldOwnerResult { ok: true, type_index: idx, data_symbol: node.data_symbol },
+                    false -> FieldOwnerResult { ok: false, type_index: 0u64, data_symbol: INVALID_ID }
+                }
+        }
+    }
+}
+
+// 1:1 port of generic-instance selection in `TypedTrees::closed_data_definition`:
+// checks cheap lifetime/base invariants before identity match, fails closed on
+// ambiguity or open type parameters on the selected instance.
+public machine select_unique_generic_instance(
+    rows: @[GenericInstanceRow],
+    base_symbol: u32,
+    owner_lifetime_count: u32,
+    target_identity: u32
+) -> GenericInstanceResult
+    reaches none
+{
+    scan(rows, base_symbol, owner_lifetime_count, target_identity, 0u64, false, INVALID_ID, false)
+
+    machine scan(
+        table: @[GenericInstanceRow],
+        base: u32,
+        owner_lt: u32,
+        target_id: u32,
+        idx: u64,
+        found_one: bool,
+        found_sym: u32,
+        found_closed: bool
+    ) -> GenericInstanceResult
+        requires idx <= table.length
+        reaches none
+        terminates by table.length - idx
+    {
+        match idx < table.length {
+            false ->
+                match found_one && found_closed {
+                    true -> GenericInstanceResult { status: INST_UNIQUE, symbol: found_sym },
+                    false -> GenericInstanceResult { status: INST_NONE, symbol: INVALID_ID }
+                },
+            true -> {
+                let row: GenericInstanceRow = table[idx];
+                let matches_row: bool = row.has_origin && row.origin_base_symbol == base && !row.origin_has_lifetimes && row.lifetime_param_count == owner_lt
+                    && row.origin_identity == target_id;
+                match matches_row {
+                    false -> scan(table, base, owner_lt, target_id, idx + 1u64, found_one, found_sym, found_closed),
+                    true ->
+                        match found_one {
+                            true -> GenericInstanceResult { status: INST_AMBIGUOUS, symbol: INVALID_ID },
+                            false -> scan(table, base, owner_lt, target_id, idx + 1u64, true, row.symbol, row.type_param_count == 0u32)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of field/variant member correspondence verification in
+// `data_constructor_field` and `data_field_declaration_symbol`.
+public machine verify_member_correspondence(
+    original: MemberCoord,
+    selected: MemberCoord
+) -> bool
+    reaches none
+{
+    original.name_id == selected.name_id && original.identity_id == selected.identity_id && original.relevance == selected.relevance && original.package_id == selected.package_id
+        && selected.symbol != INVALID_ID && selected.type_valid
+}
+
+// 1:1 port of the wrapper walk in `TypedTrees::fact_restates_formal_domain`:
+// unwraps Reference and Constrained wrappers to test whether a Declared domain
+// constraint matches `(domain_symbol, semantic_id)`.
+public machine formal_type_restates_domain(
+    nodes: @[TypeWrapperNode],
+    start: u64,
+    domain_symbol: u32,
+    semantic_id: u32
+) -> bool
+    reaches none
+{
+    match start < nodes.length && domain_symbol != INVALID_ID && semantic_id != INVALID_ID {
+        false -> false,
+        true -> walk(nodes, start, domain_symbol, semantic_id, nodes.length)
+    }
+
+    machine walk(
+        table: @[TypeWrapperNode],
+        idx: u64,
+        dom_sym: u32,
+        sem_id: u32,
+        fuel: u64
+    ) -> bool
+        requires idx < table.length
+        reaches none
+        terminates by fuel
+    {
+        let node: TypeWrapperNode = table[idx];
+        match node.kind == WRAP_REFERENCE {
+            true ->
+                match fuel == 0u64 {
+                    true -> false,
+                    false ->
+                        match node.has_inner && node.inner_index < table.length {
+                            false -> false,
+                            true -> walk(table, node.inner_index, dom_sym, sem_id, fuel - 1u64)
+                        }
+                },
+            false ->
+                match node.kind == WRAP_CONSTRAINED {
+                    false -> false,
+                    true ->
+                        match node.constraint_is_declared && node.constraint_domain_symbol == dom_sym && node.constraint_semantic_id == sem_id {
+                            true -> true,
+                            false ->
+                                match fuel == 0u64 {
+                                    true -> false,
+                                    false ->
+                                        match node.has_inner && node.inner_index < table.length {
+                                            false -> false,
+                                            true -> walk(table, node.inner_index, dom_sym, sem_id, fuel - 1u64)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// 1:1 port of lifetime owner attribution in `signature_lifetime_binders`.
+public machine resolve_lifetime_binder_owner(
+    owner: u32,
+    original_owner: u32,
+    declared_on_original: u64,
+    ordinal: u64
+) -> u32
+    reaches none
+{
+    match ordinal < declared_on_original {
+        true -> original_owner,
+        false -> owner
+    }
+}

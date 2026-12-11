@@ -135,12 +135,12 @@ impl TypedTrees {
                         let Some(origin) = data.generic_instance else {
                             return false;
                         };
-                        self.type_reference_table.contains_type_reference(origin)
+                        data.lifetime_parameters == owner.lifetime_parameters
+                            && self.type_reference_table.contains_type_reference(origin)
                             && matches!(self.type_reference_table.type_reference(origin),
                                 TypeReferenceNode::Generic { base_symbol: origin_owner, lifetime_arguments, .. }
                                     if origin_owner == base_symbol && lifetime_arguments.is_empty())
                             && self.normalized_type_identity(origin) == identity
-                            && data.lifetime_parameters == owner.lifetime_parameters
                     });
                     let instance = instances.next()?;
                     if instances.next().is_some() {
@@ -240,8 +240,14 @@ impl TypedTrees {
             return None;
         }
         let source_owner = self.symbols.get(retained).parent;
-        self.data_constructor_definition(reference, source_owner)?;
-        let source = self.unique_data_definition_by_symbol(source_owner)?;
+        if source_owner != authored {
+            self.data_constructor_definition(reference, source_owner)?;
+        }
+        let source = if source_owner == instance.symbol {
+            instance
+        } else {
+            self.unique_data_definition_by_symbol(source_owner)?
+        };
         let (ordinal, original) = self.data_members(source).iter().enumerate().find_map(
             |(ordinal, member)| match member {
                 DataMember::Variant(case) if case.symbol == retained => Some((ordinal, case)),
@@ -287,8 +293,14 @@ impl TypedTrees {
         } else {
             parent
         };
-        self.data_constructor_definition(reference, source_owner)?;
-        let source = self.unique_data_definition_by_symbol(source_owner)?;
+        if source_owner != authored {
+            self.data_constructor_definition(reference, source_owner)?;
+        }
+        let source = if source_owner == instance.symbol {
+            instance
+        } else {
+            self.unique_data_definition_by_symbol(source_owner)?
+        };
         let corresponding_field = |original: &data::DataField, selected: &data::DataField| {
             original.name == selected.name
                 && original.identity == selected.identity
@@ -709,9 +721,7 @@ impl TypedTrees {
             .trait_definition_by_symbol(application.declaring_trait)
             .ok_or("a closed requirement identity lost its declaring trait")?;
         let declared = self
-            .trait_machine_signatures(owner)
-            .iter()
-            .find(|signature| signature.symbol == application.template)
+            .trait_machine_signature_by_symbol(owner, application.template)
             .ok_or("a closed requirement identity lost its original requirement")?;
         if !self
             .expression_table
@@ -1031,6 +1041,9 @@ impl TypedTrees {
             DomainConstraintSubject, TypeConstraintNode, TypeReferenceNode,
         };
         let typed = self;
+        if formals.is_empty() {
+            return false;
+        }
         let ProofFact::Membership(membership) = fact else {
             return false;
         };
@@ -1481,8 +1494,10 @@ impl TypedTrees {
     ) -> NormalizedResultDispatchSet {
         let mut terms = Vec::new();
         collect_result_dispatch_terms(self, type_reference, &mut terms, &mut Vec::new());
-        terms.sort();
-        terms.dedup();
+        if terms.len() > 1 {
+            terms.sort();
+            terms.dedup();
+        }
         NormalizedResultDispatchSet { terms }
     }
 
@@ -1564,13 +1579,22 @@ impl TypedTrees {
         signature: &crate::source_state::signature::StateSignature,
     ) -> Vec<NormalizedTypeIdentity> {
         let owner = scope.declaration;
-        let mut parameters = self.trait_type_parameters(owner).to_vec();
-        parameters.extend(
-            self.state_signature_type_parameters(signature)
+        let trait_params = self.trait_type_parameters(owner);
+        let sig_params = self.state_signature_type_parameters(signature);
+        let combined;
+        let type_parameters = if trait_params.is_empty() {
+            sig_params
+        } else if sig_params.is_empty() {
+            trait_params
+        } else {
+            combined = trait_params
                 .iter()
-                .cloned(),
-        );
-        let binders = callable_type_binders(owner.symbol, (&parameters).into());
+                .chain(sig_params.iter())
+                .cloned()
+                .collect::<Vec<_>>();
+            (&combined).into()
+        };
+        let binders = callable_type_binders(owner.symbol, type_parameters);
         self.state_signature_parameters(signature)
             .iter()
             .map(|formal| {
@@ -1591,12 +1615,21 @@ impl TypedTrees {
         trait_definition: &TraitDefinition,
         requirement: &crate::source_state::signature::StateSignature,
     ) -> callable_identity::CallableIdentityParts {
-        let mut type_parameters = self.trait_type_parameters(trait_definition).to_vec();
-        type_parameters.extend(
-            self.state_signature_type_parameters(requirement)
+        let trait_params = self.trait_type_parameters(trait_definition);
+        let req_params = self.state_signature_type_parameters(requirement);
+        let combined;
+        let type_parameters = if trait_params.is_empty() {
+            req_params
+        } else if req_params.is_empty() {
+            trait_params
+        } else {
+            combined = trait_params
                 .iter()
-                .cloned(),
-        );
+                .chain(req_params.iter())
+                .cloned()
+                .collect::<Vec<_>>();
+            (&combined).into()
+        };
         let mut identity = self.named_callable_identity_parts(
             &format!(
                 "{}::{}",
@@ -1604,7 +1637,7 @@ impl TypedTrees {
                 requirement.name
             ),
             trait_definition.symbol,
-            (&type_parameters).into(),
+            type_parameters,
             &[
                 (
                     trait_definition.symbol,
@@ -1653,17 +1686,19 @@ impl TypedTrees {
         operator: &crate::source_state::operator::OperatorDefinition,
     ) -> Option<callable_identity::CallableIdentityParts> {
         let path = self.operator_path_string(operator.name);
-        let flags = self
-            .operator_parameters(operator)
-            .iter()
-            .map(|parameter| {
-                format!(
-                    "mutable={};const={}",
-                    parameter.is_mutable, parameter.is_const
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+        let operator_params = self.operator_parameters(operator);
+        let mut flags = String::with_capacity(operator_params.len() * 26);
+        for (index, parameter) in operator_params.iter().enumerate() {
+            if index > 0 {
+                flags.push(',');
+            }
+            flags.push_str(match (parameter.is_mutable, parameter.is_const) {
+                (true, true) => "mutable=true;const=true",
+                (true, false) => "mutable=true;const=false",
+                (false, true) => "mutable=false;const=true",
+                (false, false) => "mutable=false;const=false",
+            });
+        }
         Some(callable_identity::CallableIdentityParts {
             path,
             parameters: format!(
@@ -1683,42 +1718,46 @@ impl TypedTrees {
         parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
         return_type: TypeReferenceHandle,
     ) -> callable_identity::CallableIdentityParts {
-        let binders = callable_type_binders(owner_symbol, type_parameters);
-        // Bind enclosing lifetime parameters before encoding callback parameters
-        // to avoid recursively re-entering this callable key.
-        let lifetimes = signature_lifetime_binders(self, lifetime_owners.iter().copied());
-        let context = TypeIdentityContext {
-            binders: &binders,
-            lifetime_binders: &lifetimes,
-            application_owner: lifetime_owners
-                .last()
-                .map_or(owner_symbol, |&(owner, _)| owner),
-            ..TypeIdentityContext::default()
+        let parameters = if parameters.is_empty() {
+            String::new()
+        } else {
+            let binders = callable_type_binders(owner_symbol, type_parameters);
+            // Bind enclosing lifetime parameters before encoding callback parameters
+            // to avoid recursively re-entering this callable key.
+            let lifetimes = signature_lifetime_binders(self, lifetime_owners.iter().copied());
+            let context = TypeIdentityContext {
+                binders: &binders,
+                lifetime_binders: &lifetimes,
+                application_owner: lifetime_owners
+                    .last()
+                    .map_or(owner_symbol, |&(owner, _)| owner),
+                ..TypeIdentityContext::default()
+            };
+            parameters
+                .iter()
+                .map(|parameter| {
+                    compound(
+                        CoordinateTag::Parameter,
+                        [
+                            atom(
+                                CoordinateTag::Mutable,
+                                if parameter.is_mutable { "yes" } else { "no" },
+                            ),
+                            atom(
+                                CoordinateTag::Const,
+                                if parameter.is_const { "yes" } else { "no" },
+                            ),
+                            identity_context::normalize_type_reference(
+                                self,
+                                parameter.type_reference,
+                                &context,
+                            ),
+                        ],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",")
         };
-        let parameters = parameters
-            .iter()
-            .map(|parameter| {
-                compound(
-                    CoordinateTag::Parameter,
-                    [
-                        atom(
-                            CoordinateTag::Mutable,
-                            if parameter.is_mutable { "yes" } else { "no" },
-                        ),
-                        atom(
-                            CoordinateTag::Const,
-                            if parameter.is_const { "yes" } else { "no" },
-                        ),
-                        identity_context::normalize_type_reference(
-                            self,
-                            parameter.type_reference,
-                            &context,
-                        ),
-                    ],
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
         callable_identity::CallableIdentityParts {
             path: TypeIdentityContext::default().qualify_non_binder_name(
                 self,
@@ -1735,23 +1774,30 @@ pub(super) fn signature_lifetime_binders(
     program: &TypedTrees,
     owners: impl IntoIterator<Item = (SymbolHandle, usize)>,
 ) -> Vec<(LifetimeParameterIdentity, usize)> {
-    owners
-        .into_iter()
-        .flat_map(|(owner, count)| {
-            let original = program.lifetime_declaration_owner(owner);
-            let declared = if original == owner {
-                count
-            } else {
-                declaration_lifetime_parameters(program, original).map_or(count, <[_]>::len)
-            };
-            (0..count).map(move |ordinal| LifetimeParameterIdentity {
-                declaration: if ordinal < declared { original } else { owner },
-                ordinal,
-            })
-        })
-        .enumerate()
-        .map(|(slot, lifetime)| (lifetime, slot))
-        .collect()
+    let mut binders = Vec::new();
+    for (owner, count) in owners {
+        if count == 0 {
+            continue;
+        }
+        let original = program.lifetime_declaration_owner(owner);
+        let declared = if original == owner {
+            count
+        } else {
+            declaration_lifetime_parameters(program, original).map_or(count, <[_]>::len)
+        };
+        binders.reserve(count);
+        for ordinal in 0..count {
+            let slot = binders.len();
+            binders.push((
+                LifetimeParameterIdentity {
+                    declaration: if ordinal < declared { original } else { owner },
+                    ordinal,
+                },
+                slot,
+            ));
+        }
+    }
+    binders
 }
 
 pub(super) fn callable_type_binders(
