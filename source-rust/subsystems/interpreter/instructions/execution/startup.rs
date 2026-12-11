@@ -89,17 +89,22 @@ impl<'artifact> TerminalExecution<'artifact> {
             inputs.access_view_establishments,
             inputs.arguments,
         )?;
-        let identity_roots = inputs
-            .arguments
-            .iter()
-            .chain(
-                inputs
-                    .access_view_establishments
-                    .iter()
-                    .map(|establishment| &establishment.referent),
-            )
-            .cloned()
-            .collect::<Vec<_>>();
+        let identity_roots: std::borrow::Cow<'_, [TerminalStructuralValue]> =
+            if inputs.access_view_establishments.is_empty() {
+                std::borrow::Cow::Borrowed(inputs.arguments)
+            } else {
+                let mut roots = Vec::with_capacity(
+                    inputs.arguments.len() + inputs.access_view_establishments.len(),
+                );
+                roots.extend_from_slice(inputs.arguments);
+                roots.extend(
+                    inputs
+                        .access_view_establishments
+                        .iter()
+                        .map(|establishment| establishment.referent.clone()),
+                );
+                std::borrow::Cow::Owned(roots)
+            };
         let mut local_structural_identities = LocalStructuralIdentities::new(
             program
                 .machines()
@@ -267,19 +272,20 @@ impl<'artifact> TerminalExecution<'artifact> {
         root: &TerminalStructuralValue,
         path: &[StructuralPathSegment],
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
+        let types = self.structural_types();
         if !terminal_semantics::projection_stays_in_inline_storage(
-            self.structural_types().values(),
+            types.values(),
             root.structural_type,
             path,
         ) {
             return Err(malformed());
         }
         let structural_type = crate::engine::custody::resolve_structural_path_type(
-            &self.structural_types(),
+            &types,
             root.structural_type,
             path,
         )?;
-        let declaration = self.structural_declaration(structural_type)?;
+        let declaration = types.declaration(&structural_type)?;
         if !matches!(
             &declaration.shape,
             terminal_psi::StructuralTypeShape::Record {
@@ -298,14 +304,16 @@ impl<'artifact> TerminalExecution<'artifact> {
                 &root.projected_qualifications,
                 path,
             );
-        let mut selected = TerminalStructuralValue {
+        let mut full_path = Vec::with_capacity(root.path.len() + path.len());
+        full_path.extend_from_slice(&root.path);
+        full_path.extend_from_slice(path);
+        let selected = TerminalStructuralValue {
             opaque_identity: root.opaque_identity,
             structural_type,
             qualifications,
             projected_qualifications,
-            path: root.path.clone(),
+            path: full_path,
         };
-        selected.path.extend_from_slice(path);
         let described = crate::storage::structural_storage::contents::describe(
             self,
             &selected,
@@ -362,7 +370,11 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         inputs: crate::boundary::structural_inputs::TerminalStructuralInputs<'_>,
     ) -> Result<(), TerminalInterpretError> {
+        if inputs.arguments.is_empty() {
+            return Ok(());
+        }
         let machine = self.program.machine(self.current_machine)?;
+        let types = self.program.structural_types();
         for (index, (parameter, value)) in machine
             .structural_parameters
             .iter()
@@ -373,7 +385,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             if parameter.access != terminal_psi::StructuralAccess::Owned
                 || inputs.zero_initialized_arguments.contains(&index)
                 || crate::boundary::effects::results::requires_materialized_host_custody(
-                    &self.structural_types(),
+                    &types,
                     parameter.structural_type,
                 )
             {
@@ -429,12 +441,11 @@ impl<'artifact> TerminalExecution<'artifact> {
         let scalar = self
             .values
             .get(&value)
-            .cloned()
             .ok_or(TerminalInterpretError::VerifiedValueMissing(value))?;
         if let TerminalScalarValue::Callable {
             contract,
             descriptor,
-        } = scalar
+        } = *scalar
             && (self
                 .program
                 .catalogs
@@ -452,7 +463,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             return Err(malformed());
         }
-        Ok(scalar)
+        Ok(scalar.clone())
     }
 
     pub(crate) fn unsigned_integer_value(
@@ -463,7 +474,10 @@ impl<'artifact> TerminalExecution<'artifact> {
         let TerminalScalarValue::Integer {
             scalar_type,
             value: IntegerValue::Unsigned(value),
-        } = self.scalar_value(value)?
+        } = *self
+            .values
+            .get(&value)
+            .ok_or(TerminalInterpretError::VerifiedValueMissing(value))?
         else {
             return Err(malformed());
         };

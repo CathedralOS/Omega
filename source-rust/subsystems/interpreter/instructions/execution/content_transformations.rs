@@ -54,24 +54,24 @@ impl TerminalExecution<'_> {
             .iter()
             .map(|declaration| (declaration.id, declaration))
             .collect::<Vec<_>>();
-        types.sort_unstable_by_key(|(id, _)| *id);
+        if !types.is_sorted_by_key(|(id, _)| *id) {
+            types.sort_unstable_by_key(|(id, _)| *id);
+        }
         let mut boundaries = module
             .types
             .structural_types
             .iter()
-            .filter_map(|declaration| declaration.owns_linear_claim.then_some(declaration.id))
-            .chain(
-                module
-                    .types
-                    .structural_types
-                    .iter()
-                    .filter_map(|declaration| {
-                        declaration.nominal_cleanup.as_ref().map(|_| declaration.id)
-                    }),
-            )
+            .filter_map(|declaration| {
+                (declaration.owns_linear_claim || declaration.nominal_cleanup.is_some())
+                    .then_some(declaration.id)
+            })
             .collect::<Vec<_>>();
-        boundaries.sort_unstable();
+        if !boundaries.is_sorted() {
+            boundaries.sort_unstable();
+        }
         boundaries.dedup();
+        let structural_types = self.structural_types();
+        let active_cases = self.array_initialization.cases(&self.structural_cases);
         for parent in parents {
             if parent.access != terminal_psi::StructuralAccess::Owned {
                 return Err(invalid());
@@ -111,9 +111,9 @@ impl TerminalExecution<'_> {
                 &accounted,
                 &|path, case| {
                     crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
-                        &self.structural_types(),
+                        &structural_types,
                         root,
-                        &self.array_initialization.cases(&self.structural_cases),
+                        &active_cases,
                         path,
                     ) == Some(case)
                 },
@@ -132,10 +132,6 @@ impl TerminalExecution<'_> {
                 return Err(TerminalInterpretError::AffineFrontierMismatch);
             }
             let (whole, projected) = selected.memberships();
-            let root = self
-                .structural_values
-                .get(&parent.place)
-                .ok_or_else(invalid)?;
             terminal_semantics::content_transformations::validate_parent_memberships(
             &module.types.structural_types,
             &module.types.structural_domains,
@@ -146,13 +142,14 @@ impl TerminalExecution<'_> {
             whole,
             projected,
             &|relative| {
-                let mut path = parent.path.clone();
+                let mut path = Vec::with_capacity(parent.path.len() + relative.len());
+                path.extend_from_slice(&parent.path);
                 for segment in relative {
                     if let terminal_psi::StructuralPathSegment::Case(case) = segment
                         && crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
-                            &self.structural_types(),
+                            &structural_types,
                             root,
-                            &self.array_initialization.cases(&self.structural_cases),
+                            &active_cases,
                             &path,
                         )
                         .is_some_and(|selected| selected != *case)
