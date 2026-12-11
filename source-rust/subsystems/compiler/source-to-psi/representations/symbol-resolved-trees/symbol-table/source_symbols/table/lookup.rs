@@ -874,6 +874,9 @@ impl SymbolTable {
                 candidates.push(symbol);
             }
         });
+        if candidates.is_empty() {
+            return candidates;
+        }
 
         if !reference_is_source_backed {
             if selection == TopLevelSelection::SignatureFree {
@@ -900,19 +903,23 @@ impl SymbolTable {
         if has_namespace_context {
             return self.select_namespace_candidates(&candidates, name, reference);
         }
+        if candidates.len() == 1 {
+            return candidates;
+        }
         if selection == TopLevelSelection::SignatureFree {
-            if !candidates.is_empty()
-                && candidates.iter().any(|symbol| {
-                    self.symbol_provenance_source_span(*symbol)
+            let same_package: Vec<SymbolHandle> = candidates
+                .iter()
+                .copied()
+                .filter(|&symbol| {
+                    self.symbol_provenance_source_span(symbol)
                         .is_some_and(|declaration| self.same_source_package(reference, declaration))
                 })
-            {
-                candidates.retain(|symbol| {
-                    self.symbol_provenance_source_span(*symbol)
-                        .is_some_and(|declaration| self.same_source_package(reference, declaration))
-                });
-            }
-            return candidates;
+                .collect();
+            return if same_package.is_empty() {
+                candidates
+            } else {
+                same_package
+            };
         }
         let chosen = candidates
             .iter()
@@ -1003,16 +1010,12 @@ impl SymbolTable {
         if left_span.source_id == right_span.source_id {
             return false;
         }
-        if self.sources.as_deref().is_some_and(|sources| {
-            sources.same_package(left_span, right_span)
-                && !sources.same_checked_instance(left_span, right_span)
-        }) {
+        let Some(sources) = self.sources.as_deref() else {
             return true;
-        }
-        if let Some(sources) = self.sources.as_deref()
+        };
+        if !sources.same_package(left_span, right_span)
             && sources.file_at(left_span).is_some()
             && sources.file_at(right_span).is_some()
-            && !sources.same_package(left_span, right_span)
         {
             return !(self.prelude_exposes_symbol(left_span.source_id, right)
                 || self.prelude_exposes_symbol(right_span.source_id, left));
@@ -1035,14 +1038,14 @@ impl SymbolTable {
         let Some(sources) = self.sources.as_deref() else {
             return true;
         };
-        if self.get(symbol).kind != SymbolKind::Module && !self.inherited_symbol_is_selected(symbol)
-        {
+        let is_module = self.get(symbol).kind == SymbolKind::Module;
+        if !is_module && !self.inherited_symbol_is_selected(symbol) {
             return false;
         }
         let Some(declaration) = self.provenance_source_span(symbol) else {
             return true;
         };
-        if self.get(symbol).kind == SymbolKind::Module {
+        if is_module {
             return self.module_source_ids(symbol).any(|source| {
                 sources.reference_can_see_declaration(
                     reference,

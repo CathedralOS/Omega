@@ -369,7 +369,12 @@ impl SymbolTable {
         if self.exposed_refinement_path(domain, authored, reference) {
             return true;
         }
-        let domain_module = self.symbol_module(domain);
+        let domain_source = self
+            .symbol_provenance_source_span(domain)
+            .map(|span| span.source_id);
+        let domain_module = domain_source
+            .map(|source| self.source_module(source))
+            .unwrap_or_else(SymbolHandle::invalid);
         if !domain_name.contains("::")
             && let Some((carrier, leaf)) = authored.rsplit_once("::")
         {
@@ -390,9 +395,6 @@ impl SymbolTable {
                 return false;
             };
             if self.get(carrier_symbol).kind != SymbolKind::BuiltinType {
-                let domain_source = self
-                    .symbol_provenance_source_span(domain)
-                    .map(|span| span.source_id);
                 let carrier_source = self
                     .symbol_provenance_source_span(carrier_symbol)
                     .map(|span| span.source_id);
@@ -539,10 +541,13 @@ impl SymbolTable {
         if !self.source_reference_can_see_symbol(reference, domain) {
             return false;
         }
-        let module = self.symbol_module(domain);
-        let local = self
+        let domain_source = self
             .symbol_provenance_source_span(domain)
-            .is_some_and(|span| span.source_id == reference.source_id);
+            .map(|span| span.source_id);
+        let local = domain_source == Some(reference.source_id);
+        let module = domain_source
+            .map(|source| self.source_module(source))
+            .unwrap_or_else(SymbolHandle::invalid);
         local
             || (!module.is_valid() && self.is_ambient_toolchain_symbol(domain))
             || (self.get(domain).kind == SymbolKind::Domain
@@ -567,9 +572,11 @@ impl SymbolTable {
         if !module.is_valid() {
             return true;
         }
-        self.indexed_display_path(symbol) == import
-            || (self.symbol_module(symbol).is_valid()
-                && self.indexed_display_path(self.symbol_module(symbol)) == import)
+        if self.indexed_display_path(symbol) == import {
+            return true;
+        }
+        let symbol_module = self.symbol_module(symbol);
+        symbol_module.is_valid() && self.indexed_display_path(symbol_module) == import
     }
 
     pub fn symbol_module(&self, symbol: SymbolHandle) -> SymbolHandle {
@@ -679,18 +686,18 @@ impl SymbolTable {
         if candidates.is_empty() {
             return Vec::new();
         }
-        let current_module = self.source_module(reference.source_id);
-        let local = candidates
-            .iter()
-            .copied()
-            .filter(|candidate| {
-                self.name(*candidate) == name
-                    && self.symbol_module(*candidate) == current_module
-                    && self
-                        .symbol_provenance_source_span(*candidate)
-                        .is_some_and(|span| span.source_id == reference.source_id)
-            })
-            .collect::<Vec<_>>();
+        let mut local = Vec::new();
+        let mut local_domains = false;
+        for &candidate in candidates {
+            if self.name(candidate) == name
+                && self
+                    .symbol_provenance_source_span(candidate)
+                    .is_some_and(|span| span.source_id == reference.source_id)
+            {
+                local_domains |= self.get(candidate).kind == SymbolKind::Domain;
+                local.push(candidate);
+            }
+        }
         /*
             A module's own declaration outranks an import, except for
             domains: distinct visible domains competing for one spelling
@@ -698,9 +705,6 @@ impl SymbolTable {
             (`wiki/spec/language/modules.md#resolution`). Both stay
             candidates so the lookup reports the ambiguity.
         */
-        let local_domains = local
-            .iter()
-            .any(|candidate| self.get(*candidate).kind == SymbolKind::Domain);
         if !local.is_empty() && !local_domains {
             return local;
         }
@@ -711,17 +715,17 @@ impl SymbolTable {
             candidates
                 .iter()
                 .copied()
-                .filter(|candidate| {
+                .filter(|&candidate| {
                     source_scope.imports.iter().any(|scope| {
                         let binding = &source_scope.bindings[scope.binding_position];
                         let logical = &scope.logical;
-                        if !self.import_owner_matches(binding, *candidate) {
+                        if !self.import_owner_matches(binding, candidate) {
                             return false;
                         }
-                        self.indexed_display_path(*candidate) == logical.as_str()
-                            || (self.name(*candidate) == name
+                        self.indexed_display_path(candidate) == logical.as_str()
+                            || (self.name(candidate) == name
                                 && !self.source_module(binding.declaration_source).is_valid()
-                                && self.symbol_provenance_source_span(*candidate).is_some_and(
+                                && self.symbol_provenance_source_span(candidate).is_some_and(
                                     |span| binding.declaration_source == span.source_id,
                                 ))
                     })
@@ -729,14 +733,12 @@ impl SymbolTable {
                 .collect::<Vec<_>>()
         };
         if local_domains {
-            let mut competing = local;
             for candidate in imported {
-                if self.get(candidate).kind == SymbolKind::Domain && !competing.contains(&candidate)
-                {
-                    competing.push(candidate);
+                if self.get(candidate).kind == SymbolKind::Domain && !local.contains(&candidate) {
+                    local.push(candidate);
                 }
             }
-            return competing;
+            return local;
         }
         if !imported.is_empty() {
             return imported;
@@ -744,10 +746,10 @@ impl SymbolTable {
         candidates
             .iter()
             .copied()
-            .filter(|candidate| {
-                self.name(*candidate) == name
-                    && !self.symbol_module(*candidate).is_valid()
-                    && self.is_ambient_toolchain_symbol(*candidate)
+            .filter(|&candidate| {
+                self.name(candidate) == name
+                    && !self.symbol_module(candidate).is_valid()
+                    && self.is_ambient_toolchain_symbol(candidate)
             })
             .collect()
     }
@@ -797,12 +799,9 @@ impl SymbolTable {
         let needs_candidate_path = qualified || !import_bindings.is_empty();
         let index = self.module_scope_index();
         let mut candidate_pool: Vec<(u32, SymbolHandle)> = Vec::new();
-        let gather = |pool: &mut Vec<(u32, SymbolHandle)>, key: &str| {
-            if let Some(entries) = index.by_name.get(key) {
-                pool.extend_from_slice(entries);
-            }
-        };
-        gather(&mut candidate_pool, name);
+        if let Some(entries) = index.by_name.get(name) {
+            candidate_pool.extend_from_slice(entries);
+        }
         if qualified {
             if let Some(entries) = index.by_path.get(name) {
                 candidate_pool.extend_from_slice(entries);
@@ -816,7 +815,8 @@ impl SymbolTable {
                 let mut key = String::new();
                 for scope in import_bindings {
                     let logical = scope.logical.as_str();
-                    if let Some(short) = logical.rsplit("::").next()
+                    let short = logical.rsplit("::").next();
+                    if let Some(short) = short
                         && let Some(suffix) = name
                             .strip_prefix(short)
                             .and_then(|rest| rest.strip_prefix("::"))
@@ -830,7 +830,10 @@ impl SymbolTable {
                             candidate_pool.extend_from_slice(entries);
                         }
                     }
-                    if let Some(module_leaf) = scope.module_leaf.as_deref()
+                    if let Some(module_leaf) = scope
+                        .module_leaf
+                        .as_deref()
+                        .filter(|&leaf| Some(leaf) != short)
                         && let Some(suffix) = name
                             .strip_prefix(module_leaf)
                             .and_then(|rest| rest.strip_prefix("::"))
@@ -850,10 +853,12 @@ impl SymbolTable {
         if candidate_pool.is_empty() {
             return if qualified { Some(Vec::new()) } else { None };
         }
-        if candidate_pool.len() > 1 {
+        if candidate_pool.len() > 1 && !candidate_pool.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        {
             candidate_pool.sort_unstable_by_key(|(order, _)| *order);
             candidate_pool.dedup_by_key(|(order, _)| *order);
         }
+        let reference_is_source_backed = reference.span.start != reference.span.end;
         let mut matches = Vec::new();
         let mut module_local_matches = Vec::new();
         let mut carrier_domain_matches = Vec::new();
@@ -867,30 +872,31 @@ impl SymbolTable {
                 continue;
             }
             let candidate_path = needs_candidate_path.then(|| self.indexed_display_path(candidate));
-            let same_file = self
-                .symbol_provenance_source_span(candidate)
-                .is_some_and(|span| span.source_id == reference.source_id);
+            let provenance_span = self.symbol_provenance_source_span(candidate);
+            let candidate_module = provenance_span
+                .map(|span| self.source_module(span.source_id))
+                .unwrap_or_else(SymbolHandle::invalid);
+            let same_file =
+                provenance_span.is_some_and(|span| span.source_id == reference.source_id);
+            let candidate_name = self.name(candidate);
             if qualified
                 && same_file
-                && reference.span.start != reference.span.end
+                && reference_is_source_backed
                 && current_module.is_valid()
-                && self.symbol_module(candidate) == current_module
-                && self.name(candidate) == name
+                && candidate_module == current_module
+                && candidate_name == name
             {
                 module_local_matches.push(candidate);
             }
             let direct_path = qualified
                 && (candidate_path.as_deref() == Some(name)
                     || (current_module.is_valid()
-                        && self.symbol_module(candidate) == current_module
-                        && self.name(candidate) == name));
-            let same_package = self
-                .symbol_provenance_source_span(candidate)
-                .is_some_and(|span| self.same_source_package(reference, span));
+                        && candidate_module == current_module
+                        && candidate_name == name));
             let installed_path = qualified
                 && !is_module
-                && !self.symbol_module(candidate).is_valid()
-                && self.name(candidate) == name
+                && !candidate_module.is_valid()
+                && candidate_name == name
                 && self.is_ambient_toolchain_symbol(candidate);
             let imported_path = import_bindings.iter().any(|scope| {
                 let binding = &source_scope.bindings[scope.binding_position];
@@ -901,7 +907,7 @@ impl SymbolTable {
                 if !qualified {
                     return is_module
                         && candidate_path.as_deref() == Some(logical)
-                        && self.name(candidate) == name;
+                        && candidate_name == name;
                 }
                 if candidate_path.as_deref() == Some(name) {
                     return true;
@@ -938,20 +944,22 @@ impl SymbolTable {
                 false
             });
             if qualified
-                && self.get(candidate).kind == SymbolKind::Domain
+                && candidate_kind == SymbolKind::Domain
                 && self.carrier_qualified_domain_reaches(candidate, name, reference)
             {
                 carrier_domain_matches.push(candidate);
             }
+            let same_package =
+                || provenance_span.is_some_and(|span| self.same_source_package(reference, span));
             if installed_path
-                || (qualified && same_file && self.name(candidate) == name)
-                || (direct_path && reference.span.start == reference.span.end && same_package)
+                || (qualified && same_file && candidate_name == name)
+                || (direct_path && !reference_is_source_backed && same_package())
                 || imported_path
                 || (!qualified
                     && is_module
                     && self.get(candidate).parent == self.root
-                    && self.name(candidate) == name
-                    && same_package)
+                    && candidate_name == name
+                    && same_package())
             {
                 matches.push(candidate);
             }

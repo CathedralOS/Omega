@@ -161,3 +161,29 @@ public machine test_supplemental_child_batches_and_validation()
     let cycle_status: u8 = |scb|::validate_supplemental_chains(@batches[..], len3, @parents[..], 2u64, @mutable visited2[..]);
     require_true(cycle_status == |scb|::VALIDATE_CYCLE_OR_SHARED);
 }
+
+public machine test_qualified_pool_and_top_level_fast_paths()
+    satisfies ModulesAndChildBatchesTests::run
+    crashes? Trap
+{
+    let sorted: [u32; 4] = [1u32, 4u32, 9u32, 12u32];
+    let with_dup: [u32; 4] = [1u32, 4u32, 4u32, 12u32];
+    let unsorted: [u32; 3] = [5u32, 2u32, 9u32];
+
+    require_true(|mnr|::pool_is_strictly_sorted(@sorted[..], 4u64));
+    require_true(|mnr|::pool_is_strictly_sorted(@sorted[..], 1u64));
+    require_true(|mnr|::pool_is_strictly_sorted(@sorted[..], 0u64));
+    require_true(!|mnr|::pool_is_strictly_sorted(@with_dup[..], 4u64));
+    require_true(!|mnr|::pool_is_strictly_sorted(@unsorted[..], 3u64));
+
+    require_true(|mnr|::resolve_module_qualified_outcome(true, 1u64, 2u64, 1u64) == |mnr|::QUAL_OUTCOME_LOCAL);
+    require_true(|mnr|::resolve_module_qualified_outcome(true, 0u64, 0u64, 1u64) == |mnr|::QUAL_OUTCOME_CARRIER_DOMAIN);
+    require_true(|mnr|::resolve_module_qualified_outcome(true, 0u64, 0u64, 2u64) == |mnr|::QUAL_OUTCOME_MATCHES);
+    require_true(|mnr|::resolve_module_qualified_outcome(true, 0u64, 1u64, 1u64) == |mnr|::QUAL_OUTCOME_MATCHES);
+    require_true(|mnr|::resolve_module_qualified_outcome(false, 0u64, 0u64, 0u64) == |mnr|::QUAL_OUTCOME_NONE);
+    require_true(|mnr|::resolve_module_qualified_outcome(false, 0u64, 1u64, 0u64) == |mnr|::QUAL_OUTCOME_MATCHES);
+
+    require_true(!|mnr|::top_level_needs_disambiguation(0u64));
+    require_true(!|mnr|::top_level_needs_disambiguation(1u64));
+    require_true(|mnr|::top_level_needs_disambiguation(2u64));
+}
