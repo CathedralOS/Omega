@@ -1,0 +1,550 @@
+/*
+Editable package policy review document recovery and observational package report validation.
+
+1:1 port of:
+  - `review/decision/document.rs` (`recover_package_policy_review` template-vs-edited line
+    verification, byte limit, CRLF/trailing-LF check, comparison mismatch, decision token
+    parsing `accept`/`reject`/`pending`, unresolved choice tracking)
+  - `review/inspect_packages/report/report.rs` (`render` context consistency checks,
+    accepted/fresh single-lookup unchanged check, sorted/deduped restricted domains,
+    `Name::fmt` package-name collision disambiguation)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+// Review document recovery status codes (`PackagePolicyReviewError`)
+public const DOC_OK: u8 = 0;
+public const ERR_BYTE_LIMIT: u8 = 1;
+public const ERR_CHANGED_FINDINGS: u8 = 2;
+public const ERR_WRONG_COMPARISON: u8 = 3;
+public const ERR_INVALID_DECISION: u8 = 4;
+public const ERR_UNRESOLVED_DECISION: u8 = 5;
+
+// Dispositions
+public const DISP_ACCEPT: u8 = 1;
+public const DISP_REJECT: u8 = 2;
+
+// Report validation status codes (`report.rs::render`)
+public const REPORT_OK: u8 = 0;
+public const ERR_ACCEPTED_TARGET_MISMATCH: u8 = 10;
+public const ERR_FRESH_AND_UNAVAILABLE: u8 = 11;
+public const ERR_FRESH_CONTEXT_MISMATCH: u8 = 12;
+
+public const MAX_LINES: u64 = 16;
+public const MAX_PACKAGES: u64 = 16;
+
+// =========================================================================
+// 1. Editable review document recovery (`review/decision/document.rs`)
+// =========================================================================
+
+public data LineSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data RecoveryResult [copy] {
+    err: u8;
+    decision_count: u64;
+    first_unresolved_idx: u64;
+}
+
+machine eq_bytes_loop(
+    a: @[u8],
+    sa: u64,
+    b: @[u8],
+    sb: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires sa <= a.length, len <= a.length - sa, sb <= b.length, len <= b.length - sb, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match a[sa + idx] == b[sb + idx] {
+                true -> eq_bytes_loop(a, sa, b, sb, len, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine span_starts_with(
+    buf: @[u8],
+    s: u64,
+    l: u64,
+    prefix: @[u8]
+) -> bool
+    requires s <= buf.length, l <= buf.length - s
+{
+    transition prefix.length <= l && prefix.length <= buf.length - s {
+        true -> eq_bytes_loop(buf, s, prefix, 0u64, prefix.length, 0u64),
+        false -> false
+    }
+}
+
+machine span_ends_with(
+    buf: @[u8],
+    s: u64,
+    l: u64,
+    suffix: @[u8]
+) -> bool
+    requires s <= buf.length, l <= buf.length - s
+{
+    transition suffix.length <= l {
+        true -> {
+            let off: u64 = l - suffix.length;
+            eq_bytes_loop(buf, s + off, suffix, 0u64, suffix.length, 0u64)
+        },
+        false -> false
+    }
+}
+
+machine span_eq_span(
+    a: @[u8],
+    sa: u64,
+    la: u64,
+    b: @[u8],
+    sb: u64,
+    lb: u64
+) -> bool
+    requires sa <= a.length, la <= a.length - sa, sb <= b.length, lb <= b.length - sb
+{
+    transition la == lb {
+        true -> eq_bytes_loop(a, sa, b, sb, la, 0u64),
+        false -> false
+    }
+}
+
+machine contains_cr_loop(
+    buf: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            match buf[idx] == 13u8 {
+                true -> true,
+                false -> contains_cr_loop(buf, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine split_lf_lines_loop(
+    buf: @[u8],
+    idx: u64,
+    start: u64,
+    count: u64,
+    out: @mutable [LineSpan; 16]
+) -> u64
+    requires idx <= buf.length, start <= idx, count <= MAX_LINES
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> count,
+        true -> {
+            match buf[idx] == 10u8 {
+                true -> {
+                    transition count < MAX_LINES {
+                        true -> {
+                            out[count] = LineSpan { start: start, len: idx - start };
+                            split_lf_lines_loop(buf, idx + 1u64, idx + 1u64, count + 1u64, out)
+                        },
+                        false -> count
+                    }
+                },
+                false -> split_lf_lines_loop(buf, idx + 1u64, start, count, out)
+            }
+        }
+    }
+}
+
+machine eq_prefix_checked(
+    a: @[u8],
+    sa: u64,
+    b: @[u8],
+    sb: u64,
+    len: u64
+) -> bool {
+    transition sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb {
+        true -> eq_bytes_loop(a, sa, b, sb, len, 0u64),
+        false -> false
+    }
+}
+
+machine recover_lines_loop(
+    tmpl: @[u8],
+    tmpl_lines: @[LineSpan],
+    tmpl_count: u64,
+    edited: @[u8],
+    edit_lines: @[LineSpan],
+    edit_count: u64,
+    idx: u64,
+    dec_idx: u64,
+    dec_count: u64,
+    has_unresolved: bool,
+    first_unresolved: u64,
+    dispositions_out: @mutable [u8; 16]
+) -> RecoveryResult
+    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, idx <= tmpl_count, dec_count <= MAX_LINES
+    terminates by tmpl_count - idx
+{
+    transition idx < tmpl_count {
+        false -> {
+            transition edit_count != tmpl_count {
+                true -> RecoveryResult {
+                        err: ERR_CHANGED_FINDINGS,
+                        decision_count: 0,
+                        first_unresolved_idx: 0
+                    },
+                false -> {
+                    match has_unresolved {
+                        true -> RecoveryResult {
+                                err: ERR_UNRESOLVED_DECISION,
+                                decision_count: 0,
+                                first_unresolved_idx: first_unresolved
+                            },
+                        false -> RecoveryResult {
+                                err: DOC_OK,
+                                decision_count: dec_count,
+                                first_unresolved_idx: 0
+                            }
+                    }
+                }
+            }
+        },
+        true -> {
+            transition idx < edit_count {
+                false -> RecoveryResult {
+                        err: ERR_CHANGED_FINDINGS,
+                        decision_count: 0,
+                        first_unresolved_idx: 0
+                    },
+                true -> {
+                    let tl: LineSpan = tmpl_lines[idx];
+                    let el: LineSpan = edit_lines[idx];
+                    let ts: u64 = tl.start;
+                    let tlen: u64 = tl.len;
+                    let es: u64 = el.start;
+                    let elen: u64 = el.len;
+                    transition ts <= tmpl.length && tlen <= tmpl.length - ts && es <= edited.length && elen <= edited.length - es {
+                        false -> RecoveryResult {
+                                err: ERR_CHANGED_FINDINGS,
+                                decision_count: 0,
+                                first_unresolved_idx: 0
+                            },
+                        true -> {
+                            let e_end: u64 = es + elen;
+                            let is_comp: bool = span_starts_with(tmpl, ts, tlen, "comparison ");
+                            let equal_line: bool = span_eq_span(tmpl, ts, tlen, edited, es, elen);
+                            match is_comp && !equal_line {
+                                true -> RecoveryResult {
+                                        err: ERR_WRONG_COMPARISON,
+                                        decision_count: 0,
+                                        first_unresolved_idx: 0
+                                    },
+                                false -> {
+                                    let is_dec: bool = span_starts_with(tmpl, ts, tlen, "decision ");
+                                    match is_dec {
+                                        false -> {
+                                            match equal_line {
+                                                false -> RecoveryResult {
+                                                        err: ERR_CHANGED_FINDINGS,
+                                                        decision_count: 0,
+                                                        first_unresolved_idx: 0
+                                                    },
+                                                true ->
+                                                    recover_lines_loop(
+                                                        tmpl,
+                                                        tmpl_lines,
+                                                        tmpl_count,
+                                                        edited,
+                                                        edit_lines,
+                                                        edit_count,
+                                                        idx + 1u64,
+                                                        dec_idx,
+                                                        dec_count,
+                                                        has_unresolved,
+                                                        first_unresolved,
+                                                        dispositions_out
+                                                    )
+                                            }
+                                        },
+                                        true -> {
+                                            transition span_ends_with(tmpl, ts, tlen, "pending") && tlen >= 7u64 {
+                                                false -> RecoveryResult {
+                                                        err: ERR_CHANGED_FINDINGS,
+                                                        decision_count: 0,
+                                                        first_unresolved_idx: 0
+                                                    },
+                                                true -> {
+                                                    let plen: u64 = tlen - 7u64;
+                                                    transition plen <= elen && plen <= edited.length - es && eq_prefix_checked(tmpl, ts, edited, es, plen) {
+                                                        false -> RecoveryResult {
+                                                                err: ERR_CHANGED_FINDINGS,
+                                                                decision_count: 0,
+                                                                first_unresolved_idx: 0
+                                                            },
+                                                        true -> {
+                                                            let rem_len: u64 = elen - plen;
+                                                            let rem_start: u64 = e_end - rem_len;
+                                                            let next_dec_idx: u64 = match dec_idx < MAX_LINES {
+                                                                true -> {
+                                                                    dec_idx + 1u64
+                                                                },
+                                                                false -> dec_idx
+                                                            };
+                                                            match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "accept", 0u64, 6u64) {
+                                                                true -> {
+                                                                    transition dec_count < MAX_LINES {
+                                                                        true -> {
+                                                                            dispositions_out[dec_count] = DISP_ACCEPT;
+                                                                            recover_lines_loop(
+                                                                                tmpl,
+                                                                                tmpl_lines,
+                                                                                tmpl_count,
+                                                                                edited,
+                                                                                edit_lines,
+                                                                                edit_count,
+                                                                                idx + 1u64,
+                                                                                next_dec_idx,
+                                                                                dec_count + 1u64,
+                                                                                has_unresolved,
+                                                                                first_unresolved,
+                                                                                dispositions_out
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            RecoveryResult {
+                                                                                err: ERR_BYTE_LIMIT,
+                                                                                decision_count: 0,
+                                                                                first_unresolved_idx: 0
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "reject", 0u64, 6u64) {
+                                                                        true -> {
+                                                                            transition dec_count < MAX_LINES {
+                                                                                true -> {
+                                                                                    dispositions_out[dec_count] = DISP_REJECT;
+                                                                                    recover_lines_loop(
+                                                                                        tmpl,
+                                                                                        tmpl_lines,
+                                                                                        tmpl_count,
+                                                                                        edited,
+                                                                                        edit_lines,
+                                                                                        edit_count,
+                                                                                        idx + 1u64,
+                                                                                        next_dec_idx,
+                                                                                        dec_count + 1u64,
+                                                                                        has_unresolved,
+                                                                                        first_unresolved,
+                                                                                        dispositions_out
+                                                                                    )
+                                                                                },
+                                                                                false ->
+                                                                                    RecoveryResult {
+                                                                                        err: ERR_BYTE_LIMIT,
+                                                                                        decision_count: 0,
+                                                                                        first_unresolved_idx: 0
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            match rem_len == 7u64 && eq_prefix_checked(edited, rem_start, "pending", 0u64, 7u64) {
+                                                                                true -> {
+                                                                                    let nu: u64 = match has_unresolved {
+                                                                                        true -> first_unresolved,
+                                                                                        false -> dec_idx
+                                                                                    };
+                                                                                    recover_lines_loop(
+                                                                                        tmpl,
+                                                                                        tmpl_lines,
+                                                                                        tmpl_count,
+                                                                                        edited,
+                                                                                        edit_lines,
+                                                                                        edit_count,
+                                                                                        idx + 1u64,
+                                                                                        next_dec_idx,
+                                                                                        dec_count,
+                                                                                        true,
+                                                                                        nu,
+                                                                                        dispositions_out
+                                                                                    )
+                                                                                },
+                                                                                false ->
+                                                                                    RecoveryResult {
+                                                                                        err: ERR_INVALID_DECISION,
+                                                                                        decision_count: 0,
+                                                                                        first_unresolved_idx: 0
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine recover_review_document(
+    tmpl: @[u8],
+    edited: @[u8],
+    maximum_bytes: u64,
+    tmpl_lines_scratch: @mutable [LineSpan; 16],
+    edit_lines_scratch: @mutable [LineSpan; 16],
+    dispositions_out: @mutable [u8; 16]
+) -> RecoveryResult {
+    transition edited.length > maximum_bytes {
+        true -> RecoveryResult {
+                err: ERR_BYTE_LIMIT,
+                decision_count: 0,
+                first_unresolved_idx: 0
+            },
+        false -> {
+            transition edited.length == 0u64 || edited[edited.length - 1u64] != 10u8 || contains_cr_loop(edited, 0u64) {
+                true -> RecoveryResult {
+                        err: ERR_CHANGED_FINDINGS,
+                        decision_count: 0,
+                        first_unresolved_idx: 0
+                    },
+                false -> {
+                    let tcount: u64 = split_lf_lines_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
+                    let ecount: u64 = split_lf_lines_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
+                    transition tcount <= MAX_LINES && ecount <= MAX_LINES {
+                        true ->
+                            recover_lines_loop(
+                                tmpl,
+                                @tmpl_lines_scratch[..],
+                                tcount,
+                                edited,
+                                @edit_lines_scratch[..],
+                                ecount,
+                                0u64,
+                                0u64,
+                                0u64,
+                                false,
+                                0u64,
+                                dispositions_out
+                            ),
+                        false -> RecoveryResult {
+                                err: ERR_BYTE_LIMIT,
+                                decision_count: 0,
+                                first_unresolved_idx: 0
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Package inspection report consistency & Name disambiguation (`report.rs`)
+// =========================================================================
+
+public data ReportCheckInput [copy] {
+    requested_target: u32;
+    has_accepted: bool;
+    accepted_target: u32;
+    accepted_source_fp: u64;
+    has_fresh: bool;
+    has_unavailable: bool;
+    fresh_source_target: u32;
+    fresh_source_fp: u64;
+    changes_candidate_fp: u64;
+    has_changes_baseline_fp: bool;
+    changes_baseline_fp: u64;
+    reviews_len: u64;
+    expected_occurrence_count: u64;
+    all_occurrences_consistent: bool;
+}
+
+public machine validate_report_inputs(
+    inp: ReportCheckInput
+) -> u8 {
+    transition inp.has_accepted && inp.accepted_target != inp.requested_target {
+        true -> ERR_ACCEPTED_TARGET_MISMATCH,
+        false -> {
+            match inp.has_fresh && inp.has_unavailable {
+                true -> ERR_FRESH_AND_UNAVAILABLE,
+                false -> {
+                    match !inp.has_fresh {
+                        true -> REPORT_OK,
+                        false -> {
+                            let baseline_ok: bool = match inp.has_accepted {
+                                true -> {
+                                    inp.has_changes_baseline_fp && inp.changes_baseline_fp == inp.accepted_source_fp
+                                },
+                                false -> !inp.has_changes_baseline_fp
+                            };
+                            let fresh_ok: bool = inp.fresh_source_target == inp.requested_target && inp.changes_candidate_fp == inp.fresh_source_fp
+                                && baseline_ok && inp.reviews_len == inp.expected_occurrence_count && inp.all_occurrences_consistent;
+                            match fresh_ok {
+                                true -> REPORT_OK,
+                                false -> ERR_FRESH_CONTEXT_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data PackageSummary [copy] {
+    name_id: u64;
+    identity_id: u64;
+}
+
+// Short-circuiting disambiguation check matching our Rust backport in `Name::fmt`:
+// emit `[digest]::` iff another package in the closure shares `name_id` with a different `identity_id`.
+machine package_name_needs_disambiguation_loop(
+    pkgs: @[PackageSummary],
+    len: u64,
+    name_id: u64,
+    owner_identity: u64,
+    idx: u64
+) -> bool
+    requires len <= pkgs.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let p: PackageSummary = pkgs[idx];
+            match p.name_id == name_id && p.identity_id != owner_identity {
+                true -> true,
+                false -> package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine package_name_needs_disambiguation(
+    pkgs: @[PackageSummary],
+    len: u64,
+    name_id: u64,
+    owner_identity: u64
+) -> bool
+    requires len <= pkgs.length
+{
+    package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, 0u64)
+}

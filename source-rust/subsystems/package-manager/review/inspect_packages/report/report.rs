@@ -117,7 +117,7 @@ fn contents(
         let mut occurrences = accepted.occurrences().iter().peekable();
         for package in accepted.source().packages() {
             package_key(output, "\naccepted package", package.key(), Labelled)?;
-            if let Some((_, _, changes)) = fresh {
+            let unchanged = if let Some((_, _, changes)) = fresh {
                 let Some(change) = changes
                     .packages()
                     .iter()
@@ -127,16 +127,10 @@ fn contents(
                         .fail("package inspection is missing an accepted dependency path");
                 };
                 path(output, "accepted dependency-path", change.baseline_path())?;
-            }
-            let unchanged = fresh.is_some_and(|(_, _, changes)| {
-                changes
-                    .packages()
-                    .iter()
-                    .find(|change| change.key() == package.key())
-                    .is_some_and(|change| {
-                        change.rows().is_empty() && !change.occurrence_contexts_changed()
-                    })
-            });
+                change.rows().is_empty() && !change.occurrence_contexts_changed()
+            } else {
+                false
+            };
             while occurrences.peek().is_some_and(|occurrence| {
                 occurrence.acceptance().package() == package.key().identity()
             }) {
@@ -172,6 +166,7 @@ fn contents(
     };
     writeln!(output, "\nfresh compiler findings for current sources")?;
     graph(output, "fresh", source)?;
+    let mut accepted_restricted_domains: Vec<[u8; 32]> = Vec::new();
     for package in source.packages() {
         package_key(output, "\nfresh package", package.key(), Labelled)?;
         let Some(change) = changes
@@ -190,22 +185,32 @@ fn contents(
         writeln!(output, "audit-recommended {}", change.audit_recommended())?;
         for review in reviews.reviews_for(package.key()) {
             checked_context(output, "fresh", review.checked_context())?;
-            let mut accepted_restricted_domains: Vec<[u8; 32]> = accepted
-                .into_iter()
-                .flat_map(|lock| lock.occurrences().iter())
-                .filter(|occurrence| {
-                    occurrence.acceptance().package() == package.key().identity()
-                        && occurrence.context().purpose() == review.checked_context().purpose()
-                })
-                .flat_map(|occurrence| occurrence.acceptance().rows().iter())
-                .filter(|row| {
-                    row.kind() == review_evidence::record::PackagePolicyRowKind::DomainIssuance
-                })
-                .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok())
-                .collect();
-            if accepted_restricted_domains.len() > 1 {
-                accepted_restricted_domains.sort_unstable();
-                accepted_restricted_domains.dedup();
+            accepted_restricted_domains.clear();
+            if let Some(lock) = accepted {
+                let package_id = package.key().identity();
+                let purpose = review.checked_context().purpose();
+                accepted_restricted_domains.extend(
+                    lock.occurrences()
+                        .iter()
+                        .filter(|occurrence| {
+                            occurrence.acceptance().package() == package_id
+                                && occurrence.context().purpose() == purpose
+                        })
+                        .flat_map(|occurrence| occurrence.acceptance().rows().iter())
+                        .filter(|row| {
+                            row.kind()
+                                == review_evidence::record::PackagePolicyRowKind::DomainIssuance
+                        })
+                        .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok()),
+                );
+                if accepted_restricted_domains.len() > 1
+                    && !accepted_restricted_domains
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                {
+                    accepted_restricted_domains.sort_unstable();
+                    accepted_restricted_domains.dedup();
+                }
             }
             policy::render(
                 output,
@@ -425,14 +430,10 @@ impl fmt::Display for Name<'_> {
                     .find(|package| package.key().identity() == owner);
                 if let Some(package) = package {
                     write!(formatter, "{:?}::", package.key().name().as_str())?;
-                    if self
-                        .source
-                        .packages()
-                        .iter()
-                        .filter(|other| other.key().name() == package.key().name())
-                        .count()
-                        > 1
-                    {
+                    if self.source.packages().iter().any(|other| {
+                        other.key().name() == package.key().name()
+                            && other.key().identity() != owner
+                    }) {
                         write!(formatter, "[{}]::", Hex(&owner.digest()))?;
                     }
                 } else {
