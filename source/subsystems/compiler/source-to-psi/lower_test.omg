@@ -228,6 +228,35 @@ machine test_fl_zii(
     s1 && lower_plain(@lt_fl_zii[..], prog, mono, d1, ts, ir) && ir.ok
 }
 
+machine lower_named_fixed_record_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let pos: [u8; 281] = "const COUNT: u64 = 4u64; data Bytes { values: [u8; COUNT]; } data Main { bytes: Bytes; } const WIDTH: u64 = size_of::<Main>(); const OBS: u64 = WIDTH + align_of::<Main>(); machine valid() -> u64 ensures result == 5u64 { OBS } machine invalid() -> u64 ensures result == 0u64 { OBS }";
+    require_true(|index|::scan_file(@pos[..], ts, prog) && prog.fixed_data_layout[2] && prog.fixed_data_layout[3]);
+    require_true(lower_plain(@pos[..], prog, mono, 6, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(lower_plain(@pos[..], prog, mono, 7, ts, ir) && !|chk|::check_machine(prog, ir, @mutable cs));
+    let pending: [u8; 213] = "machine limit() -> u64 { 4u64 } data Bytes { values: [u8; limit()]; } data Main { bytes: Bytes; } const WIDTH: u64 = size_of::<Main>(); machine wrongly_assumes_placeholder() -> u64 ensures result == 1u64 { WIDTH }";
+    require_true(|index|::scan_file(@pending[..], ts, prog) && !prog.fixed_data_layout[2] && !prog.fixed_data_layout[3]);
+    require_true(!lower_plain(@pending[..], prog, mono, 5, ts, ir) || !|chk|::check_machine(prog, ir, @mutable cs));
+    let empty: [u8; 152] = "const NONE: u64 = 0u64; data Empty { bytes: [u8; NONE]; } const WIDTH: u64 = size_of::<Empty>(); machine value() -> u64 ensures result == 0u64 { WIDTH }";
+    require_true(|index|::scan_file(@empty[..], ts, prog) && prog.fixed_data_layout[2]);
+    require_true(lower_plain(@empty[..], prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
+    let files: [u8; 187] = "a.omgb.omgconst COUNT: u64 = 32u64;const COUNT: u64 = 4u64; data Main { bytes: [u8; COUNT]; } const WIDTH: u64 = size_of::<Main>(); machine width() -> u64 ensures result == 4u64 { WIDTH }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@files[..], 0, 5, 10, 25, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 5, 5, 35, 152, ts, prog));
+    require_true(|index|::resolve_layouts(@files[..], prog) && prog.fixed_data_layout[3] && prog.decls[3].byte_size == 4);
+    require_true(lower_plain(@files[..], prog, mono, 5, ts, ir) && |chk|::check_machine(prog, ir, @mutable cs));
+}
+
 machine lower_fixed_layout_contract_projection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
