@@ -205,7 +205,7 @@ fn review_publication_providers(
         {
             continue;
         }
-        let description = inputs.independent_component_descriptions().get(&package)
+        let description = inputs.independent_component_description(package)
             .ok_or_else(|| vec![Diagnostic::error(format!("completed Product for `{}` has no exported provider description for this target", inputs.package_label(package))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)])?;
         let verified = component_description::verify_component(
             description.description(),
@@ -266,7 +266,7 @@ fn review_publication_providers(
             package_compilation::IndependentComponentDescription::new(
                 inputs.root(),
                 subject,
-                direct.into_iter().collect(),
+                direct,
                 bytes,
             )
         }),

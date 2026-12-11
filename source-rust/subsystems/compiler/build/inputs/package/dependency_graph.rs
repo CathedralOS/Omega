@@ -722,7 +722,7 @@ mod selection_authority_tests {
                     vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
                     program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
                 },
-                [supplier].into(),
+                [supplier],
                 Vec::new(),
             )
         };

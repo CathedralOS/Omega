@@ -75,8 +75,7 @@ pub struct PackageCompilationTargetInputs {
     purpose: DependencyPurpose,
     dependency_build_handoffs: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)>,
     accepted_semantic_bindings: Vec<(AcceptedSemanticBindingRole, AcceptedSemanticBinding)>,
-    independent_component_descriptions:
-        BTreeMap<PackageKeyIdentity, IndependentComponentDescription>,
+    independent_component_descriptions: Vec<(PackageKeyIdentity, IndependentComponentDescription)>,
 }
 
 impl Default for PackageCompilationTargetInputs {
@@ -85,7 +84,7 @@ impl Default for PackageCompilationTargetInputs {
             purpose: DependencyPurpose::Product,
             dependency_build_handoffs: Vec::new(),
             accepted_semantic_bindings: Vec::new(),
-            independent_component_descriptions: BTreeMap::new(),
+            independent_component_descriptions: Vec::new(),
         }
     }
 }
@@ -437,7 +436,10 @@ impl PackageCompilationInputs {
             )?;
         }
         inputs = inputs.with_independent_component_descriptions(
-            independent_component_descriptions.into_values().collect(),
+            independent_component_descriptions
+                .into_iter()
+                .map(|(_, description)| description)
+                .collect(),
         )?;
         Ok(inputs)
     }
@@ -518,7 +520,8 @@ impl PackageCompilationInputs {
         descriptions: Vec<IndependentComponentDescription>,
     ) -> Result<Self, Vec<PackageCompilationInputError>> {
         let mut errors = Vec::new();
-        let mut attached = BTreeMap::new();
+        let mut attached: Vec<(PackageKeyIdentity, IndependentComponentDescription)> =
+            Vec::with_capacity(descriptions.len());
         for description in descriptions {
             let package = description.package();
             if package == self.source.root {
@@ -546,12 +549,16 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            if attached.insert(package, description).is_some() {
-                errors.push(
-                    PackageCompilationInputError::DuplicateIndependentComponentDescription {
-                        package,
-                    },
-                );
+            match attached.binary_search_by_key(&package, |(existing, _)| *existing) {
+                Ok(index) => {
+                    attached[index].1 = description;
+                    errors.push(
+                        PackageCompilationInputError::DuplicateIndependentComponentDescription {
+                            package,
+                        },
+                    );
+                }
+                Err(index) => attached.insert(index, (package, description)),
             }
         }
         if errors.is_empty() {
@@ -562,10 +569,24 @@ impl PackageCompilationInputs {
         }
     }
 
+    pub fn independent_component_description(
+        &self,
+        package: PackageKeyIdentity,
+    ) -> Option<&IndependentComponentDescription> {
+        self.target
+            .independent_component_descriptions
+            .binary_search_by_key(&package, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.target.independent_component_descriptions[index].1)
+    }
+
     pub fn independent_component_descriptions(
         &self,
-    ) -> &BTreeMap<PackageKeyIdentity, IndependentComponentDescription> {
-        &self.target.independent_component_descriptions
+    ) -> impl Iterator<Item = &IndependentComponentDescription> {
+        self.target
+            .independent_component_descriptions
+            .iter()
+            .map(|(_, description)| description)
     }
 
     #[doc(hidden)]

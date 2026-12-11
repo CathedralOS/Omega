@@ -1,14 +1,47 @@
 //! Dependency Build entries belong to the acquisition that actually entered them.
 use build_consent::source_acquisition::capture::CapturedSourceTree;
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use source_admission::{RetainedDeclaration, SourceOrigin};
 use source_text::Span;
-use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackageBuildEntries {
-    // Package-relative source, byte commitment, and declaration name span.
-    files: BTreeMap<String, ([u8; 32], Span)>,
+    // Package-relative source, byte commitment, and declaration name span (sorted by name).
+    files: Vec<(String, ([u8; 32], Span))>,
+}
+
+impl Record for PackageBuildEntries {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            output.sequence(self.files.len())?;
+            for (name, entry) in &self.files {
+                name.write(output)?;
+                entry.write(output)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            let length = input.sequence::<(String, ([u8; 32], Span))>()?;
+            let mut files: Vec<(String, ([u8; 32], Span))> = Vec::with_capacity(length);
+            for _ in 0..length {
+                let name = String::read(input)?;
+                let entry = <([u8; 32], Span)>::read(input)?;
+                if files.last().is_none_or(|(last, _)| *last < name) {
+                    files.push((name, entry));
+                } else {
+                    match files.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                        Ok(_) => return Err(input.error("duplicate map key")),
+                        Err(index) => files.insert(index, (name, entry)),
+                    }
+                }
+            }
+            Ok(Self { files })
+        })
+    }
 }
 
 impl PackageBuildEntries {
@@ -39,12 +72,18 @@ impl PackageBuildEntries {
                 crate::digest_encoder::content_identity(source.source.as_bytes()),
                 declaration.span(),
             );
-            if entries
+            match entries
                 .files
-                .insert(file, entry)
-                .is_some_and(|previous| previous != entry)
+                .binary_search_by(|(existing, _)| existing.as_str().cmp(file.as_str()))
             {
-                return Err("Build stages disagree on the selected declaration's source".into());
+                Ok(index) => {
+                    if entries.files[index].1 != entry {
+                        return Err(
+                            "Build stages disagree on the selected declaration's source".into()
+                        );
+                    }
+                }
+                Err(index) => entries.files.insert(index, (file, entry)),
             }
         }
         entries.require_capture(tree)?;
@@ -81,16 +120,20 @@ impl PackageBuildEntries {
     }
 
     pub(crate) fn filenames(&self) -> impl Iterator<Item = &Path> {
-        self.files.keys().map(Path::new)
+        self.files.iter().map(|(name, _)| Path::new(name))
     }
 
     pub(super) fn contains(&self, path: &Path) -> bool {
         path.to_str().is_some_and(|name| {
             if std::path::MAIN_SEPARATOR == '/' {
-                self.files.contains_key(name)
-            } else {
                 self.files
-                    .contains_key(&name.replace(std::path::MAIN_SEPARATOR, "/"))
+                    .binary_search_by(|(existing, _)| existing.as_str().cmp(name))
+                    .is_ok()
+            } else {
+                let normalized = name.replace(std::path::MAIN_SEPARATOR, "/");
+                self.files
+                    .binary_search_by(|(existing, _)| existing.as_str().cmp(normalized.as_str()))
+                    .is_ok()
             }
         })
     }
