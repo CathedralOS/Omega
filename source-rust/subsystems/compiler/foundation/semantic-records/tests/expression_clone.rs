@@ -154,18 +154,21 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
             }
             sum
         };
-        let a = build_add(0);
-        let b = a.clone();
-        let c = build_add(1);
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
-        assert_eq!(a.cmp(&c), std::cmp::Ordering::Less);
-        assert_eq!(c.cmp(&a), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&a), hash_of(&b));
-        drop(a);
-        drop(b);
-        drop(c);
+        let original_sum = build_add(0);
+        let cloned_sum = original_sum.clone();
+        let different_sum = build_add(1);
+        assert_eq!(original_sum, cloned_sum);
+        assert_ne!(original_sum, different_sum);
+        assert_eq!(original_sum.cmp(&cloned_sum), std::cmp::Ordering::Equal);
+        assert_eq!(original_sum.cmp(&different_sum), std::cmp::Ordering::Less);
+        assert_eq!(
+            different_sum.cmp(&original_sum),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_sum), hash_of(&cloned_sum));
+        drop(original_sum);
+        drop(cloned_sum);
+        drop(different_sum);
 
         let root = PlaceId::new(1).unwrap();
         let build_read = |seed: u64| {
@@ -182,18 +185,21 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
             }
             index
         };
-        let r1 = build_read(5);
-        let r2 = r1.clone();
-        let r3 = build_read(6);
-        assert_eq!(r1, r2);
-        assert_ne!(r1, r3);
-        assert_eq!(r1.cmp(&r2), std::cmp::Ordering::Equal);
-        assert_eq!(r1.cmp(&r3), std::cmp::Ordering::Less);
-        assert_eq!(r3.cmp(&r1), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&r1), hash_of(&r2));
-        drop(r1);
-        drop(r2);
-        drop(r3);
+        let original_read = build_read(5);
+        let cloned_read = original_read.clone();
+        let different_read = build_read(6);
+        assert_eq!(original_read, cloned_read);
+        assert_ne!(original_read, different_read);
+        assert_eq!(original_read.cmp(&cloned_read), std::cmp::Ordering::Equal);
+        assert_eq!(original_read.cmp(&different_read), std::cmp::Ordering::Less);
+        assert_eq!(
+            different_read.cmp(&original_read),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_read), hash_of(&cloned_read));
+        drop(original_read);
+        drop(cloned_read);
+        drop(different_read);
     });
 }
 
