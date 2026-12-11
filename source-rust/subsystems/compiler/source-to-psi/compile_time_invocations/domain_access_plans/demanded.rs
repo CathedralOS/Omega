@@ -189,14 +189,14 @@ impl<'a> DomainDemandCollector<'a> {
                 && !program.symbols.is_build_prelude_symbol(domain.symbol)
                 && program.deferred_refusal(domain.symbol).is_none();
             if needs_eval {
-                let idx = candidates.len();
+                let domain_candidate_index = candidates.len();
                 let is_scalar = is_scalar_domain(program, &type_aliases, domain.target_type);
                 candidates.push(CandidateDomain {
                     handle,
                     is_scalar,
                     demanded: false,
                 });
-                candidate_index.push((domain.symbol, idx));
+                candidate_index.push((domain.symbol, domain_candidate_index));
             }
         }
         candidate_index.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
@@ -217,16 +217,16 @@ impl<'a> DomainDemandCollector<'a> {
         let start = self
             .candidate_index
             .partition_point(|(sym, _)| symbol_key(*sym) < target_key);
-        for &(_, idx) in self.candidate_index[start..]
+        for &(_, domain_candidate_index) in self.candidate_index[start..]
             .iter()
             .take_while(|(sym, _)| symbol_key(*sym) == target_key)
         {
-            if !self.candidates[idx].demanded {
-                self.candidates[idx].demanded = true;
+            if !self.candidates[domain_candidate_index].demanded {
+                self.candidates[domain_candidate_index].demanded = true;
                 let domain = self
                     .program
                     .domain_definitions
-                    .get(self.candidates[idx].handle);
+                    .get(self.candidates[domain_candidate_index].handle);
                 self.pending_roots.push(domain.symbol);
                 if let Some(policy) = &domain.access_policy {
                     self.pending_roots
@@ -301,7 +301,9 @@ impl<'a> DomainDemandCollector<'a> {
                                 if self.candidate_index[start..]
                                     .iter()
                                     .take_while(|(sym, _)| symbol_key(*sym) == target_key)
-                                    .any(|&(_, idx)| self.candidates[idx].is_scalar)
+                                    .any(|&(_, domain_candidate_index)| {
+                                        self.candidates[domain_candidate_index].is_scalar
+                                    })
                                 {
                                     self.demand_domain(domain.symbol);
                                 }
@@ -1455,15 +1457,16 @@ pub(super) fn demanded_policy_domains(
                 }
             }
         } else {
-            let k = symbol_key(symbol);
+            let target_symbol_key = symbol_key(symbol);
             if seen_unindexed
-                .binary_search_by_key(&k, |item| symbol_key(*item))
+                .binary_search_by_key(&target_symbol_key, |item| symbol_key(*item))
                 .is_ok()
             {
                 continue;
             }
-            let pos = seen_unindexed.partition_point(|item| symbol_key(*item) < k);
-            seen_unindexed.insert(pos, symbol);
+            let insertion_index =
+                seen_unindexed.partition_point(|item| symbol_key(*item) < target_symbol_key);
+            seen_unindexed.insert(insertion_index, symbol);
         }
 
         // Follow lazily activated selected providers when `symbol` is a reached

@@ -115,12 +115,12 @@ pub(super) fn decode(
     events
         .into_iter()
         .map(|event| {
-            let i = sites
+            let site_index = sites
                 .binary_search_by_key(&(event.call.caller, event.call.site), |row| {
                     (row.call.caller, row.call.site)
                 })
                 .map_err(|_| "unrecognized private layout execution")?;
-            let site = &sites[i];
+            let site = &sites[site_index];
             if site.call != event.call {
                 return Err("private layout execution names another callee or argument".into());
             }
