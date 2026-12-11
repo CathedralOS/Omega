@@ -186,24 +186,24 @@ impl LivePositionsScratch {
         }
     }
 
-    fn grow_occ_table(&mut self, new_cap: usize) {
-        debug_assert!(new_cap.is_power_of_two());
-        let mut new_keys = vec![OCC_EMPTY_KEY; new_cap];
-        let mut new_vals = vec![u32::MAX; new_cap];
-        let mask = new_cap - 1;
-        for (&key, &val) in self.occ_keys.iter().zip(&self.occ_vals) {
+    fn grow_occ_table(&mut self, new_capacity: usize) {
+        debug_assert!(new_capacity.is_power_of_two());
+        let mut new_keys = vec![OCC_EMPTY_KEY; new_capacity];
+        let mut new_occurrence_ids = vec![u32::MAX; new_capacity];
+        let mask = new_capacity - 1;
+        for (&key, &occurrence_id) in self.occ_keys.iter().zip(&self.occ_vals) {
             if key == OCC_EMPTY_KEY {
                 continue;
             }
-            let mut idx = occ_hash(key, mask);
-            while new_keys[idx] != OCC_EMPTY_KEY {
-                idx = (idx + 1) & mask;
+            let mut bucket_index = occ_hash(key, mask);
+            while new_keys[bucket_index] != OCC_EMPTY_KEY {
+                bucket_index = (bucket_index + 1) & mask;
             }
-            new_keys[idx] = key;
-            new_vals[idx] = val;
+            new_keys[bucket_index] = key;
+            new_occurrence_ids[bucket_index] = occurrence_id;
         }
         self.occ_keys = new_keys;
-        self.occ_vals = new_vals;
+        self.occ_vals = new_occurrence_ids;
     }
 
     fn grow_location_table(&mut self, new_capacity: usize) {
@@ -319,8 +319,8 @@ impl LivePositionsScratch {
         }
     }
 
-    fn intern_occ(&mut self, pos_idx: u32, loc_idx: u32) -> u32 {
-        let key = occ_key(pos_idx, loc_idx);
+    fn intern_occ(&mut self, position_index: u32, location_index: u32) -> u32 {
+        let key = occ_key(position_index, location_index);
         if self.occ_keys.is_empty() {
             self.occ_keys = vec![OCC_EMPTY_KEY; OCC_INITIAL_CAPACITY];
             self.occ_vals = vec![u32::MAX; OCC_INITIAL_CAPACITY];
@@ -328,24 +328,24 @@ impl LivePositionsScratch {
             self.grow_occ_table(self.occ_keys.len() * 2);
         }
         let mask = self.occ_keys.len() - 1;
-        let mut idx = occ_hash(key, mask);
+        let mut bucket_index = occ_hash(key, mask);
         loop {
-            let existing = self.occ_keys[idx];
-            if existing == key {
-                return self.occ_vals[idx];
+            let stored_key = self.occ_keys[bucket_index];
+            if stored_key == key {
+                return self.occ_vals[bucket_index];
             }
-            if existing == OCC_EMPTY_KEY {
-                let id = self.occ_pos.len() as u32;
-                self.occ_keys[idx] = key;
-                self.occ_vals[idx] = id;
+            if stored_key == OCC_EMPTY_KEY {
+                let occurrence_id = self.occ_pos.len() as u32;
+                self.occ_keys[bucket_index] = key;
+                self.occ_vals[bucket_index] = occurrence_id;
                 self.occ_count += 1;
-                self.occ_pos.push(pos_idx);
-                self.occ_loc.push(loc_idx);
+                self.occ_pos.push(position_index);
+                self.occ_loc.push(location_index);
                 self.pred_head.push(u32::MAX);
-                self.pending.push(id);
-                return id;
+                self.pending.push(occurrence_id);
+                return occurrence_id;
             }
-            idx = (idx + 1) & mask;
+            bucket_index = (bucket_index + 1) & mask;
         }
     }
 
