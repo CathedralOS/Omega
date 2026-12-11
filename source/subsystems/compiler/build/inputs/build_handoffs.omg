@@ -278,24 +278,45 @@ machine insert_required_instance(
         true -> table.entry_count,
         false -> MAX_HANDOFF_INSTANCES
     };
-    let slot_index: u64 = find_instance_slot(@table.entries[0u64..count], key, 0u64, count);
-    let already_present: bool = match slot_index < count {
-        true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
-        false -> false
+    let append_tail: bool = match count == 0u64 {
+        true -> true,
+        false -> compare_instance_key(table.entries[count - 1u64], key) < 0i8
     };
-    transition already_present {
-        true -> false,
-        _ -> {
+    transition append_tail {
+        true -> {
             transition count >= MAX_HANDOFF_INSTANCES {
                 true -> {
                     table.overflowed = true;
                     false
                 },
                 _ -> {
-                    shift_instances_right(table, slot_index, count);
-                    table.entries[slot_index] = key;
+                    table.entries[count] = key;
                     table.entry_count = count + 1u64;
                     true
+                }
+            }
+        },
+        _ -> {
+            let slot_index: u64 = find_instance_slot(@table.entries[0u64..count], key, 0u64, count);
+            let already_present: bool = match slot_index < count {
+                true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
+                false -> false
+            };
+            transition already_present {
+                true -> false,
+                _ -> {
+                    transition count >= MAX_HANDOFF_INSTANCES {
+                        true -> {
+                            table.overflowed = true;
+                            false
+                        },
+                        _ -> {
+                            shift_instances_right(table, slot_index, count);
+                            table.entries[slot_index] = key;
+                            table.entry_count = count + 1u64;
+                            true
+                        }
+                    }
                 }
             }
         }
