@@ -29,12 +29,12 @@ impl OriginIndex {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(origin) & mask;
-        while let Some((existing, value)) = self.slots[idx] {
+        let mut slot_index = Self::hash_key(origin) & mask;
+        while let Some((existing, value)) = self.slots[slot_index] {
             if existing == origin {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -48,31 +48,31 @@ impl OriginIndex {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(origin) & mask;
-        while let Some((existing, slot)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(origin) & mask;
+        while let Some((existing, slot)) = &mut self.slots[slot_index] {
             if *existing == origin {
                 *slot = None;
                 return;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((origin, Some(handle)));
+        self.slots[slot_index] = Some((origin, Some(handle)));
         self.len += 1;
     }
 
     fn grow(&mut self) {
-        let new_cap = (self.slots.len() * 2).max(8);
-        let mut next: Vec<Option<(ServiceOrigin, Option<Handle<ServiceRecord>>)>> =
-            vec![None; new_cap];
-        let mask = new_cap - 1;
+        let new_capacity = (self.slots.len() * 2).max(8);
+        let mut new_slots: Vec<Option<(ServiceOrigin, Option<Handle<ServiceRecord>>)>> =
+            vec![None; new_capacity];
+        let mask = new_capacity - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(entry.0) & mask;
+            while new_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            new_slots[slot_index] = Some(entry);
         }
-        self.slots = next;
+        self.slots = new_slots;
     }
 }
 

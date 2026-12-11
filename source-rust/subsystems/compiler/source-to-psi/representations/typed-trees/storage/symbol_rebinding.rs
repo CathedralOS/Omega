@@ -7,7 +7,7 @@ type SymbolPairs = [(SymbolHandle, SymbolHandle)];
 #[derive(Debug, Default)]
 struct IndexedPairs {
     pairs: Vec<(SymbolHandle, SymbolHandle)>,
-    /// Open-addressed linear-probing buckets storing `pair_idx as u32` or `u32::MAX` for empty.
+    /// Open-addressed linear-probing buckets storing `pair_index as u32` or `u32::MAX` for empty.
     buckets: Vec<u32>,
 }
 
@@ -24,17 +24,17 @@ impl IndexedPairs {
             return None;
         }
         let mask = self.buckets.len() - 1;
-        let mut idx = Self::hash_symbol(source) & mask;
+        let mut bucket_index = Self::hash_symbol(source) & mask;
         loop {
-            let slot = self.buckets[idx];
-            if slot == Self::EMPTY {
+            let pair_index = self.buckets[bucket_index];
+            if pair_index == Self::EMPTY {
                 return None;
             }
-            let (existing, target) = self.pairs[slot as usize];
+            let (existing, target) = self.pairs[pair_index as usize];
             if existing == source {
                 return Some(target);
             }
-            idx = (idx + 1) & mask;
+            bucket_index = (bucket_index + 1) & mask;
         }
     }
 
@@ -43,35 +43,36 @@ impl IndexedPairs {
             self.grow();
         }
         let mask = self.buckets.len() - 1;
-        let mut idx = Self::hash_symbol(source) & mask;
+        let mut bucket_index = Self::hash_symbol(source) & mask;
         loop {
-            let slot = self.buckets[idx];
-            if slot == Self::EMPTY {
-                let pair_idx = u32::try_from(self.pairs.len()).expect("symbol rebinding overflow");
+            let pair_index = self.buckets[bucket_index];
+            if pair_index == Self::EMPTY {
+                let pair_index =
+                    u32::try_from(self.pairs.len()).expect("symbol rebinding overflow");
                 self.pairs.push((source, target));
-                self.buckets[idx] = pair_idx;
+                self.buckets[bucket_index] = pair_index;
                 return None;
             }
-            let (existing, existing_target) = self.pairs[slot as usize];
+            let (existing, existing_target) = self.pairs[pair_index as usize];
             if existing == source {
                 return Some(existing_target);
             }
-            idx = (idx + 1) & mask;
+            bucket_index = (bucket_index + 1) & mask;
         }
     }
 
     fn grow(&mut self) {
-        let new_cap = (self.buckets.len() * 2).max(8);
-        let mut next = vec![Self::EMPTY; new_cap];
-        let mask = new_cap - 1;
-        for (pair_idx, &(source, _)) in self.pairs.iter().enumerate() {
-            let mut idx = Self::hash_symbol(source) & mask;
-            while next[idx] != Self::EMPTY {
-                idx = (idx + 1) & mask;
+        let new_capacity = (self.buckets.len() * 2).max(8);
+        let mut new_buckets = vec![Self::EMPTY; new_capacity];
+        let mask = new_capacity - 1;
+        for (pair_index, &(source, _)) in self.pairs.iter().enumerate() {
+            let mut bucket_index = Self::hash_symbol(source) & mask;
+            while new_buckets[bucket_index] != Self::EMPTY {
+                bucket_index = (bucket_index + 1) & mask;
             }
-            next[idx] = pair_idx as u32;
+            new_buckets[bucket_index] = pair_index as u32;
         }
-        self.buckets = next;
+        self.buckets = new_buckets;
     }
 }
 
