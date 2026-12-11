@@ -1125,11 +1125,17 @@ machine lower_machine_core(
                 };
                 let embed_ok: bool = embedded_carrier == |psi|::TY_U8 || embedded_carrier == |psi|::TY_U16 || embedded_carrier == |psi|::TY_U32
                     || embedded_carrier == |psi|::TY_U64 || embedded_carrier == |psi|::TY_ADDRESS;
-                transition local_write || opcode == |psi|::OP_RETURN || opcode == |psi|::OP_CONST_INT || opcode == |psi|::OP_READ || opcode == |psi|::OP_DEREF_FIELD_READ
-                        || opcode == |psi|::OP_FIELD_READ || embed_ok || opcode == |psi|::OP_MATH_BINOP || opcode == |psi|::OP_CAST || opcode == |psi|::OP_ASSUME
-                        || opcode == |psi|::OP_ASSERT_REQ {
+                // A noncopy algebra literal returns by moving its anonymous
+                // constructor place. Moving from the subject remains forbidden.
+                let result_place: u64 = instruction.arg0;
+                let result_move: bool = opcode == |psi|::OP_MOVE && instruction.arg1 == |psi|::FIELD_WHOLE && instruction.type_id == body.ret_type
+                    && result_place > 0 && result_place < |psi|::MAX_PLACES && body.places[result_place].kind == |psi|::PLACE_LOCAL && body.places[result_place].name_len == 0
+                    && body.places[result_place].type_id == body.ret_type && (body.place_flags[result_place] & |psi|::PLACE_ERASED) != 0;
+                transition local_write || result_move || opcode == |psi|::OP_RETURN || opcode == |psi|::OP_CONST_INT || opcode == |psi|::OP_READ
+                        || opcode == |psi|::OP_DEREF_FIELD_READ || opcode == |psi|::OP_FIELD_READ || embed_ok || opcode == |psi|::OP_MATH_BINOP
+                        || opcode == |psi|::OP_CAST || opcode == |psi|::OP_ASSUME || opcode == |psi|::OP_ASSERT_REQ {
                     true -> verify_content_instructions(program, body, instruction_index + 1, position),
-                    _ -> |psi|::fail_machine(body, instruction.src_tok)
+                    _ -> |psi|::fail_machine_kind(body, |arena|::CHK_CONTENT_PROJECTION, instruction.src_tok)
                 }
             },
             _ -> |psi|::fail_machine(body, position)
