@@ -145,22 +145,59 @@ pub(crate) fn identity_operation(operation: &OperationKind) -> bool {
     )
 }
 
+fn check_csr_acyclic(
+    positions: &[DescriptorPosition],
+    incoming: &mut [usize],
+    edge_offsets: &[usize],
+    edge_targets: &[usize],
+    entry: DescriptorPosition,
+) -> Result<(), &'static str> {
+    let entry_idx = positions
+        .binary_search(&entry)
+        .map_err(|_| "value identity entry is cyclic or absent")?;
+    if incoming[entry_idx] != 0 {
+        return Err("value identity entry is cyclic or absent");
+    }
+    let mut pending = Vec::with_capacity(positions.len());
+    pending.push(entry_idx);
+    let mut count = 0usize;
+    while let Some(pos_idx) = pending.pop() {
+        count += 1;
+        let start = edge_offsets[pos_idx];
+        let end = edge_offsets[pos_idx + 1];
+        for &target_idx in &edge_targets[start..end] {
+            incoming[target_idx] -= 1;
+            if incoming[target_idx] == 0 {
+                pending.push(target_idx);
+            }
+        }
+    }
+    if count != positions.len() {
+        return Err("value identity crosses cyclic or unavailable incoming flow");
+    }
+    Ok(())
+}
+
 pub(crate) fn require_acyclic_relevant(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     relevant: &payload_reachability::Reachability,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let positions: Vec<DescriptorPosition> = flow
-        .keys()
-        .copied()
-        .filter(|&position| relevant.contains(position))
-        .collect();
-    let mut incoming = vec![0usize; positions.len()];
+    let mut positions = Vec::new();
+    let mut steps: Vec<&DescriptorFlowStep> = Vec::new();
     for (&position, step) in flow {
-        if !relevant.contains(position) {
-            continue;
+        if relevant.contains(position) {
+            positions.push(position);
+            steps.push(step);
         }
-        for (ordinal, edge) in step.successors.iter().enumerate() {
+    }
+    let node_count = positions.len();
+    let mut incoming = vec![0usize; node_count];
+    let mut edge_offsets = Vec::with_capacity(node_count + 1);
+    let mut edge_targets = Vec::new();
+    edge_offsets.push(0);
+    for (pos_idx, &position) in positions.iter().enumerate() {
+        for (ordinal, edge) in steps[pos_idx].successors.iter().enumerate() {
             if !relevant.includes_edge(position, ordinal) {
                 continue;
             }
@@ -168,75 +205,117 @@ pub(crate) fn require_acyclic_relevant(
                 .binary_search(&edge.target)
                 .map_err(|_| "value identity edge has no target")?;
             incoming[target_idx] += 1;
+            edge_targets.push(target_idx);
         }
+        edge_offsets.push(edge_targets.len());
     }
-    let entry_idx = positions
-        .binary_search(&entry)
-        .map_err(|_| "value identity entry is cyclic or absent")?;
-    if incoming[entry_idx] != 0 {
-        return Err("value identity entry is cyclic or absent");
-    }
-    let mut pending = vec![entry_idx];
-    let mut count = 0usize;
-    while let Some(pos_idx) = pending.pop() {
-        count += 1;
-        let position = positions[pos_idx];
-        for (ordinal, edge) in flow[&position].successors.iter().enumerate() {
-            if !relevant.includes_edge(position, ordinal) {
-                continue;
-            }
-            let target_idx = positions
-                .binary_search(&edge.target)
-                .map_err(|_| "value identity edge has no target")?;
-            incoming[target_idx] -= 1;
-            if incoming[target_idx] == 0 {
-                pending.push(target_idx);
-            }
-        }
-    }
-    if count != incoming.len() {
-        return Err("value identity crosses cyclic or unavailable incoming flow");
-    }
-    Ok(())
+    check_csr_acyclic(
+        &positions,
+        &mut incoming,
+        &edge_offsets,
+        &edge_targets,
+        entry,
+    )
 }
 
 pub(crate) fn require_acyclic(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
-    let mut incoming = vec![0usize; positions.len()];
-    for step in flow.values() {
+    let node_count = flow.len();
+    let mut positions = Vec::with_capacity(node_count);
+    let mut steps: Vec<&DescriptorFlowStep> = Vec::with_capacity(node_count);
+    let mut edge_cap = 0usize;
+    for (&position, step) in flow {
+        positions.push(position);
+        steps.push(step);
+        edge_cap += step.successors.len();
+    }
+    let mut incoming = vec![0usize; node_count];
+    let mut edge_offsets = Vec::with_capacity(node_count + 1);
+    let mut edge_targets = Vec::with_capacity(edge_cap);
+    edge_offsets.push(0);
+    for step in steps {
         for edge in &step.successors {
             let target_idx = positions
                 .binary_search(&edge.target)
                 .map_err(|_| "value identity edge has no target")?;
             incoming[target_idx] += 1;
+            edge_targets.push(target_idx);
         }
+        edge_offsets.push(edge_targets.len());
     }
-    let entry_idx = positions
-        .binary_search(&entry)
-        .map_err(|_| "value identity entry is cyclic or absent")?;
-    if incoming[entry_idx] != 0 {
-        return Err("value identity entry is cyclic or absent");
+    check_csr_acyclic(
+        &positions,
+        &mut incoming,
+        &edge_offsets,
+        &edge_targets,
+        entry,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
+    use semantic_vocabulary::BlockId;
+
+    fn pos(block: u64, ord: u32) -> DescriptorPosition {
+        (BlockId::new(block).expect("nonzero block id"), ord)
     }
-    let mut pending = vec![entry_idx];
-    let mut count = 0;
-    while let Some(pos_idx) = pending.pop() {
-        count += 1;
-        let position = positions[pos_idx];
-        for edge in &flow[&position].successors {
-            let target_idx = positions
-                .binary_search(&edge.target)
-                .map_err(|_| "value identity edge has no target")?;
-            incoming[target_idx] -= 1;
-            if incoming[target_idx] == 0 {
-                pending.push(target_idx);
-            }
+
+    fn step_to(targets: &[DescriptorPosition]) -> DescriptorFlowStep {
+        let mut step = DescriptorFlowStep::default();
+        for &target in targets {
+            step.successors.push(DescriptorFlowEdge {
+                edge: None,
+                target,
+                parameters: Vec::new(),
+                bindings: Vec::new(),
+                definitions: Vec::new(),
+                effects: Vec::new(),
+                borrowed_header_ends: Box::new([]),
+            });
         }
+        step
     }
-    if count != flow.len() {
-        return Err("value identity crosses cyclic or unavailable incoming flow");
+
+    #[test]
+    fn csr_require_acyclic_accepts_diamond_and_rejects_cycles_and_missing_targets() {
+        let p0 = pos(1, 0);
+        let p1 = pos(1, 1);
+        let p2 = pos(2, 0);
+        let p3 = pos(3, 0);
+
+        let mut diamond = BTreeMap::new();
+        diamond.insert(p0, step_to(&[p1, p2]));
+        diamond.insert(p1, step_to(&[p3]));
+        diamond.insert(p2, step_to(&[p3]));
+        diamond.insert(p3, step_to(&[]));
+        assert_eq!(require_acyclic(&diamond, p0), Ok(()));
+
+        // Add backedge p3 -> p1: cycle detected.
+        let mut cyclic = diamond.clone();
+        cyclic.insert(p3, step_to(&[p1]));
+        assert_eq!(
+            require_acyclic(&cyclic, p0),
+            Err("value identity crosses cyclic or unavailable incoming flow")
+        );
+
+        // Edge back to entry: entry has nonzero indegree.
+        let mut entry_loop = diamond.clone();
+        entry_loop.insert(p3, step_to(&[p0]));
+        assert_eq!(
+            require_acyclic(&entry_loop, p0),
+            Err("value identity entry is cyclic or absent")
+        );
+
+        // Missing edge target: refused cleanly.
+        let mut missing_target = BTreeMap::new();
+        missing_target.insert(p0, step_to(&[pos(9, 0)]));
+        assert_eq!(
+            require_acyclic(&missing_target, p0),
+            Err("value identity edge has no target")
+        );
     }
-    Ok(())
 }
