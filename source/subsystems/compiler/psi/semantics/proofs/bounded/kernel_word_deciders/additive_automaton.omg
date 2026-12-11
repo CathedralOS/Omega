@@ -1,0 +1,348 @@
+public data AddOpKind [copy] {
+    case Atom;
+    case Literal;
+    case Add;
+    case Subtract;
+}
+
+public data AddTerm [copy] {
+    kind: AddOpKind;
+    arg_a: u64;
+    arg_b: u64;
+    carry_bit: u16;
+}
+
+public data OrderTest [copy] {
+    case Equal;
+    case Strict;
+    case NonStrict;
+}
+
+public data AddComparison [copy] {
+    left: u64;
+    right: u64;
+    bit: u16;
+    test: OrderTest;
+}
+
+public data AdditiveResult [copy] {
+    ok: bool;
+    holds: bool;
+    final_states: u64;
+}
+
+machine compute_literal_bits(
+    literals: @[u64],
+    pos: u8,
+    slot: u64,
+    acc: u64
+) -> u64
+    requires slot <= literals.length && pos < 64u8
+    terminates by literals.length - slot
+{
+    match slot == literals.length || slot >= 64u64 {
+        true -> acc,
+        false -> {
+            let bit_set: bool = ((literals[slot] >> pos) & 1u64) != 0u64;
+            let next_acc: u64 = match bit_set {
+                true -> acc | (1u64 << (slot as u8)),
+                false -> acc
+            };
+            compute_literal_bits(literals, pos, slot + 1u64, next_acc)
+        }
+    }
+}
+
+machine eval_add_terms(
+    terms: @[AddTerm],
+    literal_bits: u64,
+    row: u64,
+    before: u16,
+    values: @mutable [bool],
+    index: u64,
+    after: u16
+) -> u16
+    requires index <= terms.length && terms.length <= values.length
+    terminates by terms.length - index
+{
+    match index == terms.length {
+        true -> after,
+        false -> {
+            let t: AddTerm = terms[index];
+            match t.kind {
+                AddOpKind::Literal -> {
+                    let v: bool = match t.arg_a < 64u64 {
+                        true -> ((literal_bits >>(t.arg_a as u8)) & 1u64) != 0u64,
+                        false -> false
+                    };
+                    values[index] = v;
+                    eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, after)
+                },
+                AddOpKind::Atom -> {
+                    let v: bool = (row & t.arg_a) != 0u64;
+                    values[index] = v;
+                    eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, after)
+                },
+                AddOpKind::Add ->
+                    match t.arg_a >= index || t.arg_b >= index {
+                        true -> after,
+                        false -> {
+                            let a: bool = values[t.arg_a];
+                            let b: bool = values[t.arg_b];
+                            let c: bool = (before & t.carry_bit) != 0u16;
+                            let next_carry: bool = (a && b) || ((a != b) && c);
+                            let next_after: u16 = match next_carry {
+                                true -> after | t.carry_bit,
+                                false -> after
+                            };
+                            values[index] = (a != b) != c;
+                            eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, next_after)
+                        }
+                    },
+                AddOpKind::Subtract ->
+                    match t.arg_a >= index || t.arg_b >= index {
+                        true -> after,
+                        false -> {
+                            let a: bool = values[t.arg_a];
+                            let b: bool = values[t.arg_b];
+                            let c: bool = (before & t.carry_bit) != 0u16;
+                            let na: bool = !a;
+                            let next_carry: bool = (na && b) || ((na != b) && c);
+                            let next_after: u16 = match next_carry {
+                                true -> after | t.carry_bit,
+                                false -> after
+                            };
+                            values[index] = (a != b) != c;
+                            eval_add_terms(terms, literal_bits, row, before, values, index + 1u64, next_after)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine eval_comparisons(
+    comparisons: @[AddComparison],
+    values: @[bool],
+    sign_bit: bool,
+    before: u16,
+    index: u64,
+    after: u16
+) -> u16
+    requires index <= comparisons.length
+    terminates by comparisons.length - index
+{
+    match index == comparisons.length {
+        true -> after,
+        false -> {
+            let cmp: AddComparison = comparisons[index];
+            match cmp.left >= values.length || cmp.right >= values.length {
+                true -> after,
+                false -> {
+                    let a: bool = values[cmp.left] != sign_bit;
+                    let b: bool = values[cmp.right] != sign_bit;
+                    let prev: bool = (before & cmp.bit) != 0u16;
+                    let yes: bool = match cmp.test {
+                        OrderTest::Equal -> prev && a == b,
+                        OrderTest::Strict ->
+                            match a == b {
+                                true -> prev,
+                                false -> b
+                            },
+                        OrderTest::NonStrict ->
+                            match a == b {
+                                true -> prev,
+                                false -> b
+                            }
+                    };
+                    let next_after: u16 = match yes {
+                        true -> after | cmp.bit,
+                        false -> after
+                    };
+                    eval_comparisons(comparisons, values, sign_bit, before, index + 1u64, next_after)
+                }
+            }
+        }
+    }
+}
+
+machine step_rows(
+    terms: @[AddTerm],
+    comparisons: @[AddComparison],
+    literal_bits: u64,
+    sign_bit: bool,
+    before: u16,
+    total_rows: u64,
+    row: u64,
+    values: @mutable [bool],
+    seen: @mutable [u64],
+    next_states: @mutable [u16],
+    next_len: u64
+) -> u64
+    requires row <= total_rows && terms.length <= values.length && next_len <= next_states.length && seen.length == 16u64
+    ensures result <= next_states.length
+    terminates by total_rows - row
+{
+    match row == total_rows {
+        true -> next_len,
+        false -> {
+            let after_terms: u16 = eval_add_terms(terms, literal_bits, row, before, values, 0u64, 0u16);
+            let after: u16 = eval_comparisons(comparisons, values, sign_bit, before, 0u64, after_terms);
+            let after_u64: u64 = after as u64;
+            let word: u64 = after_u64 >> 6u8;
+            let bit: u8 = (after_u64 & 63u64) as u8;
+            let mask: u64 = 1u64 << bit;
+            let updated_len: u64 = match word < 16u64 && (seen[word] & mask) == 0u64 && next_len < next_states.length {
+                true -> {
+                    seen[word] = seen[word] | mask;
+                    next_states[next_len] = after;
+                    next_len + 1u64
+                },
+                false -> next_len
+            };
+            step_rows(terms, comparisons, literal_bits, sign_bit, before, total_rows, row + 1u64, values, seen, next_states, updated_len)
+        }
+    }
+}
+
+machine step_states(
+    terms: @[AddTerm],
+    comparisons: @[AddComparison],
+    literal_bits: u64,
+    sign_bit: bool,
+    total_rows: u64,
+    cur_states: @[u16],
+    cur_len: u64,
+    cur_idx: u64,
+    values: @mutable [bool],
+    seen: @mutable [u64],
+    next_states: @mutable [u16],
+    next_len: u64
+) -> u64
+    requires cur_idx <= cur_len && cur_len <= cur_states.length && terms.length <= values.length && next_len <= next_states.length && seen.length == 16u64
+    ensures result <= next_states.length
+    terminates by cur_len - cur_idx
+{
+    match cur_idx == cur_len {
+        true -> next_len,
+        false -> {
+            let before: u16 = cur_states[cur_idx];
+            let updated: u64 = step_rows(terms, comparisons, literal_bits, sign_bit, before, total_rows, 0u64, values, seen, next_states, next_len);
+            step_states(terms, comparisons, literal_bits, sign_bit, total_rows, cur_states, cur_len, cur_idx + 1u64, values, seen, next_states, updated)
+        }
+    }
+}
+
+machine clear_seen_and_copy(
+    seen: @mutable [u64],
+    dst: @mutable [u16],
+    src: @[u16],
+    count: u64,
+    index: u64
+)
+    requires index <= count && count <= src.length && count <= dst.length && seen.length == 16u64
+    terminates by count - index
+{
+    match index == count {
+        true -> {
+        },
+        false -> {
+            let s: u16 = src[index];
+            let word: u64 = (s as u64) >> 6u8;
+            match word < 16u64 {
+                true -> {
+                    seen[word] = 0u64;
+                },
+                false -> {
+                }
+            };
+            dst[index] = s;
+            clear_seen_and_copy(seen, dst, src, count, index + 1u64)
+        }
+    }
+}
+
+machine run_bit_positions(
+    terms: @[AddTerm],
+    comparisons: @[AddComparison],
+    literals: @[u64],
+    width: u8,
+    is_signed: bool,
+    total_rows: u64,
+    pos: u8,
+    values: @mutable [bool],
+    seen: @mutable [u64],
+    cur_states: @mutable [u16],
+    cur_len: u64,
+    next_states: @mutable [u16]
+) -> u64
+    requires pos <= width
+        && width <= 64u8
+        && terms.length <= values.length
+        && cur_len <= cur_states.length
+        && cur_states.length == next_states.length
+        && seen.length == 16u64
+    ensures result <= cur_states.length
+    terminates by width - pos
+{
+    match pos == width {
+        true -> cur_len,
+        false -> {
+            let sign_bit: bool = is_signed && (pos + 1u8 == width);
+            let literal_bits: u64 = compute_literal_bits(literals, pos, 0u64, 0u64);
+            let next_len: u64 = step_states(terms, comparisons, literal_bits, sign_bit, total_rows, cur_states, cur_len, 0u64, values, seen, next_states, 0u64);
+            clear_seen_and_copy(seen, cur_states, next_states, next_len, 0u64);
+            run_bit_positions(terms, comparisons, literals, width, is_signed, total_rows, pos + 1u8, values, seen, cur_states, next_len, next_states)
+        }
+    }
+}
+
+machine check_final_states(
+    states: @[u16],
+    count: u64,
+    index: u64,
+    required: u16,
+    goal: u16
+) -> bool
+    requires index <= count && count <= states.length
+    terminates by count - index
+{
+    match index == count {
+        true -> true,
+        false -> {
+            let s: u16 = states[index];
+            match (s & required) == required && (s & goal) == 0u16 {
+                true -> false,
+                false -> check_final_states(states, count, index + 1u64, required, goal)
+            }
+        }
+    }
+}
+
+public machine decide_additive_implication(
+    terms: @[AddTerm],
+    comparisons: @[AddComparison],
+    literals: @[u64],
+    atom_count: u8,
+    width: u8,
+    is_signed: bool,
+    initial: u16,
+    required: u16,
+    goal: u16,
+    values: @mutable [bool],
+    seen: @mutable [u64],
+    cur_states: @mutable [u16],
+    next_states: @mutable [u16]
+) -> AdditiveResult {
+    match width == 0u8 || width > 64u8 || atom_count > 6u8 || terms.length > values.length || seen.length != 16u64 || cur_states.length == 0u64
+            || cur_states.length != next_states.length {
+        true -> AdditiveResult { ok: false, holds: false, final_states: 0u64 },
+        false -> {
+            let total_rows: u64 = 1u64 << atom_count;
+            cur_states[0u64] = initial;
+            let final_len: u64 = run_bit_positions(terms, comparisons, literals, width, is_signed, total_rows, 0u8, values, seen, cur_states, 1u64, next_states);
+            let holds: bool = check_final_states(cur_states, final_len, 0u64, required, goal);
+            AdditiveResult { ok: true, holds: holds, final_states: final_len }
+        }
+    }
+}

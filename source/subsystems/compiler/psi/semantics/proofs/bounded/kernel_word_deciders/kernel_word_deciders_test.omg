@@ -1,0 +1,227 @@
+use bitwise_decider.omg as bd;
+use additive_automaton.omg as aa;
+
+public trait KernelWordDecidersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bitwise_relation_identities_and_early_exit()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    // Tape:
+    // 0: Atom 0 (x)
+    // 1: Atom 1 (y)
+    // 2: And(0, 1)  (x & y)
+    // 3: Or(0, 1)   (x | y)
+    // 4: Constant(0x7f)
+    // 5: And(0, 4)  (x & 0x7f)
+    // 6: Constant(0)
+    let tape: [|bd|::BitwiseTapeNode; 7] = [
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::Atom,
+            arg_a: 0u64,
+            arg_b: 0u64,
+            constant_val: 0u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::Atom,
+            arg_a: 1u64,
+            arg_b: 0u64,
+            constant_val: 0u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::And,
+            arg_a: 0u64,
+            arg_b: 1u64,
+            constant_val: 0u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::Or,
+            arg_a: 0u64,
+            arg_b: 1u64,
+            constant_val: 0u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::Constant,
+            arg_a: 0u64,
+            arg_b: 0u64,
+            constant_val: 127u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::And,
+            arg_a: 0u64,
+            arg_b: 4u64,
+            constant_val: 0u64
+        },
+        |bd|::BitwiseTapeNode {
+            kind: |bd|::BitwiseOpKind::Constant,
+            arg_a: 0u64,
+            arg_b: 0u64,
+            constant_val: 0u64
+        }
+    ];
+    mutable values: [u64; 8] = zero_value::<[u64; 8]>();
+
+    // Unsigned u8: (x & y) <= x holds across all 4 rows
+    let r1: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(
+        @tape[..],
+        @mutable values[..],
+        2u64,
+        0u64,
+        2u8,
+        8u8,
+        false,
+        |bd|::BitwiseGoalKind::LessOrEqual
+    );
+    require_true(r1.holds);
+    require_true(r1.rows_evaluated == 4u64);
+
+    // Signed i8: 0 <= (x & 0x7f) holds (sign bit is cleared!)
+    let r2: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(
+        @tape[..],
+        @mutable values[..],
+        6u64,
+        5u64,
+        2u8,
+        8u8,
+        true,
+        |bd|::BitwiseGoalKind::LessOrEqual
+    );
+    require_true(r2.holds);
+
+    // Failing unsigned u8: (x | y) <= x fails early on row 2 (x=0, y=1 -> 1 > 0) before evaluating row 3!
+    let r3: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(
+        @tape[..],
+        @mutable values[..],
+        3u64,
+        0u64,
+        2u8,
+        8u8,
+        false,
+        |bd|::BitwiseGoalKind::LessOrEqual
+    );
+    require_true(!r3.holds);
+    require_true(r3.rows_evaluated == 3u64);
+
+    // Failing strict unsigned u8: (x & y) < x fails on row 0 (0 < 0 is false, must_be_less == 0)!
+    let r4: |bd|::BitwiseDecision = |bd|::decide_bitwise_relation(@tape[..], @mutable values[..], 2u64, 0u64, 2u8, 8u8, false, |bd|::BitwiseGoalKind::LessThan);
+    require_true(!r4.holds);
+    require_true(r4.rows_evaluated == 1u64);
+}
+
+public machine test_additive_automaton_wrapping_implications()
+    satisfies KernelWordDecidersTests::run
+    crashes? Trap
+{
+    // Unsigned u8:
+    // Terms:
+    // 0: Atom x (mask 1)
+    // 1: Literal 1 (slot 0)
+    // 2: Add(0, 1) with carry_bit = 1 (bit 0) -> x +_wrap 1
+    // 3: Literal 254 (slot 1)
+    // Comparisons:
+    // 0: goal: x < (x +_wrap 1), bit = 2 (Strict -> initial 0)
+    // 1: guard: x <= 254, bit = 4 (NonStrict -> initial 4)
+    let terms: [|aa|::AddTerm; 4] = [
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Atom,
+            arg_a: 1u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Literal,
+            arg_a: 0u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Add,
+            arg_a: 0u64,
+            arg_b: 1u64,
+            carry_bit: 1u16
+        },
+        |aa|::AddTerm {
+            kind: |aa|::AddOpKind::Literal,
+            arg_a: 1u64,
+            arg_b: 0u64,
+            carry_bit: 0u16
+        }
+    ];
+    let comparisons: [|aa|::AddComparison; 2] = [
+        |aa|::AddComparison {
+            left: 0u64,
+            right: 2u64,
+            bit: 2u16,
+            test: |aa|::OrderTest::Strict
+        },
+        |aa|::AddComparison {
+            left: 0u64,
+            right: 3u64,
+            bit: 4u16,
+            test: |aa|::OrderTest::NonStrict
+        }
+    ];
+    let literals: [u64; 2] = [1u64, 254u64];
+
+    mutable values: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable seen: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable cur_states: [u16; 64] = zero_value::<[u16; 64]>();
+    mutable next_states: [u16; 64] = zero_value::<[u16; 64]>();
+
+    // Guarded: (x <= 254) => (x < x +_wrap 1) HOLDS on u8!
+    let res_ok: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+        @terms[..],
+        @comparisons[..],
+        @literals[..],
+        1u8,
+        8u8,
+        false,
+        4u16,
+        4u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable cur_states[..],
+        @mutable next_states[..]
+    );
+    require_true(res_ok.ok);
+    require_true(res_ok.holds);
+    require_true(res_ok.final_states > 0u64);
+
+    // Unguarded (required = 0): x < x +_wrap 1 FAILS on u8 (x = 255 wraps to 0)!
+    let res_fail: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+        @terms[..],
+        @comparisons[..],
+        @literals[..],
+        1u8,
+        8u8,
+        false,
+        4u16,
+        0u16,
+        2u16,
+        @mutable values[..],
+        @mutable seen[..],
+        @mutable cur_states[..],
+        @mutable next_states[..]
+    );
+    require_true(res_fail.ok);
+    require_true(!res_fail.holds);
+}

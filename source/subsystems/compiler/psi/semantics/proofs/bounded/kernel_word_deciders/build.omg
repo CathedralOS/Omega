@@ -1,0 +1,8 @@
+use kernel_word_deciders_test.omg as kwdtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_kernel_word_deciders" };
+    _ = builder.tests.group::<|kwdtest|::KernelWordDecidersTests::run>();
+}
