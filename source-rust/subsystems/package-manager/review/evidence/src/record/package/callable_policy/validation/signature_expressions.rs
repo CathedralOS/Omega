@@ -89,13 +89,34 @@ fn expression_in_match(
             if let Some(case) = case {
                 owned_pair(data, case)?;
             }
+            let mut fields_strictly_ascending = true;
+            let mut seen_fields: Option<
+                std::collections::BTreeSet<&crate::record::PackageReviewNominalIdentity>,
+            > = None;
             for (index, field) in fields.iter().enumerate() {
                 owned_pair(data, &field.field)?;
-                if fields[..index]
-                    .iter()
-                    .any(|prior| prior.field == field.field)
-                {
-                    return Err("constructor repeats an exact field");
+                if index > 0 {
+                    let previous_field = &fields[index - 1].field;
+                    if fields_strictly_ascending && previous_field < &field.field {
+                        // Strictly ascending field identities guarantee uniqueness in O(1).
+                    } else if previous_field == &field.field {
+                        return Err("constructor repeats an exact field");
+                    } else {
+                        fields_strictly_ascending = false;
+                        if fields.len() > 16 {
+                            let seen = seen_fields.get_or_insert_with(|| {
+                                fields[..index].iter().map(|prior| &prior.field).collect()
+                            });
+                            if !seen.insert(&field.field) {
+                                return Err("constructor repeats an exact field");
+                            }
+                        } else if fields[..index]
+                            .iter()
+                            .any(|prior| prior.field == field.field)
+                        {
+                            return Err("constructor repeats an exact field");
+                        }
+                    }
                 }
                 expression_in_match(&field.value, scope, match_subjects, nesting + 1)?;
             }
@@ -443,5 +464,72 @@ mod match_validation_tests {
             }],
         };
         assert!(expression(&mismatched, &scope, 0).is_err());
+    }
+
+    #[test]
+    fn constructor_field_uniqueness_handles_sorted_and_large_unsorted_fields() {
+        let scope = test_scope();
+        let data = resolved("pkg::BigRecord");
+        let make_field = |i: usize| crate::record::PackageReviewConstructorField {
+            field: resolved(&format!("pkg::BigRecord::f_{i:02}")),
+            value: PackageReviewContractExpression::Boolean(true),
+        };
+
+        // Sorted >16 fields take the O(1) strictly-ascending fast path.
+        let sorted_fields: Vec<_> = (0..20).map(make_field).collect();
+        let sorted_ctor = PackageReviewContractExpression::Constructor {
+            data: data.clone(),
+            case: None,
+            fields: sorted_fields.clone(),
+        };
+        assert!(expression(&sorted_ctor, &scope, 0).is_ok());
+
+        // Adjacent duplicate in sorted fields is rejected immediately.
+        let mut adj_dup = sorted_fields.clone();
+        adj_dup.insert(5, make_field(5));
+        assert!(
+            expression(
+                &PackageReviewContractExpression::Constructor {
+                    data: data.clone(),
+                    case: None,
+                    fields: adj_dup,
+                },
+                &scope,
+                0,
+            )
+            .is_err()
+        );
+
+        // Unsorted >16 unique fields use the BTreeSet fallback and pass.
+        let mut reversed_fields = sorted_fields;
+        reversed_fields.reverse();
+        assert!(
+            expression(
+                &PackageReviewContractExpression::Constructor {
+                    data: data.clone(),
+                    case: None,
+                    fields: reversed_fields.clone(),
+                },
+                &scope,
+                0,
+            )
+            .is_ok()
+        );
+
+        // Non-adjacent duplicate in >16 unsorted fields is rejected.
+        let mut non_adj_dup = reversed_fields;
+        non_adj_dup.push(make_field(19));
+        assert!(
+            expression(
+                &PackageReviewContractExpression::Constructor {
+                    data,
+                    case: None,
+                    fields: non_adj_dup,
+                },
+                &scope,
+                0,
+            )
+            .is_err()
+        );
     }
 }

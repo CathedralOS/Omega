@@ -145,17 +145,13 @@ public const INST_BITS_RMW_READ: u8 = 128; // Synthetic container read for Layou
 
 public machine is_data_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_DATA_BASE && type_id < TY_DATA_BASE + TY_DATA_SPAN
 }
 
 public machine data_decl_id(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_DATA_BASE && type_id < TY_DATA_BASE + TY_DATA_SPAN {
         true -> (type_id - TY_DATA_BASE) as u64,
         _ -> 0
@@ -164,26 +160,20 @@ public machine data_decl_id(
 
 public machine is_uint_width(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_UINT_BASE && type_id < TY_UINT_BASE + TY_UINT_SPAN
 }
 
 public machine is_sint_width(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_SINT_BASE && type_id < TY_SINT_BASE + TY_SINT_SPAN
 }
 
 public machine width_int_tid(
     is_signed: bool,
     bit_width: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         !is_signed && bit_width == 8 -> TY_U8,
         !is_signed && bit_width == 16 -> TY_U16,
@@ -201,9 +191,7 @@ public machine width_int_tid(
 
 public machine int_bit_width(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id {
         2 -> 1,
         3 -> 8,
@@ -220,9 +208,7 @@ public machine int_bit_width(
     }
     machine width_other(
         type_id: u16
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition {
             type_id > TY_UINT_BASE && type_id < TY_UINT_BASE + TY_UINT_SPAN -> ((type_id - TY_UINT_BASE) as u64),
             type_id > TY_SINT_BASE && type_id < TY_SINT_BASE + TY_SINT_SPAN -> ((type_id - TY_SINT_BASE) as u64),
@@ -233,9 +219,7 @@ public machine int_bit_width(
 
 public machine is_signed_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition type_id {
         13 -> true,
         14 -> true,
@@ -247,9 +231,7 @@ public machine is_signed_type(
 
 public machine is_borrow_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition type_id {
         7 -> true,
         8 -> true,
@@ -260,26 +242,20 @@ public machine is_borrow_type(
 
 public machine is_math_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id >= TY_PROP && type_id <= TY_SQUASH
 }
 
 public machine is_math_num_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id == TY_INT || type_id == TY_NAT || type_id == TY_RAT
 }
 
 public machine is_erased_type(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         type_id >= TY_PROP && type_id <= TY_SQUASH -> true,
         type_id > 0 && (type_id as u64) < |program_arena|::MAX_TYPES -> ((program.types[type_id].flags & |program_arena|::TYF_ERASED) != 0),
@@ -289,33 +265,25 @@ public machine is_erased_type(
 
 public machine is_qual_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_QUAL_BASE && type_id < TY_QUAL_BASE + TY_QUAL_SPAN
 }
 
 public machine is_layout_storage_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_LAYOUT_BASE && type_id < TY_LAYOUT_BASE + TY_LAYOUT_SPAN
 }
 
 public machine is_callable_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_CALLABLE_BASE && type_id < TY_CALLABLE_BASE + TY_CALLABLE_SPAN
 }
 
 public machine callable_decl_id(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_CALLABLE_BASE && type_id < TY_CALLABLE_BASE + TY_CALLABLE_SPAN {
         true -> (type_id - TY_CALLABLE_BASE) as u64,
         _ -> 0
@@ -324,17 +292,13 @@ public machine callable_decl_id(
 
 public machine is_witness_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_WITNESS_BASE && type_id < TY_WITNESS_BASE + TY_WITNESS_SPAN
 }
 
 public machine witness_open_id(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_WITNESS_BASE && type_id < TY_WITNESS_BASE + TY_WITNESS_SPAN {
         true -> (type_id - TY_WITNESS_BASE) as u64,
         _ -> 0
@@ -343,33 +307,25 @@ public machine witness_open_id(
 
 public machine is_reflect_desc_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id >= TY_FIELD_INFO && type_id <= TY_CODE_LAYOUT
 }
 
 public machine is_ptr_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_PTR_BASE && (type_id - TY_PTR_BASE) < TY_PTR_SPAN
 }
 
 public machine is_opaque_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_OPAQUE_BASE && type_id < TY_OPAQUE_BASE + TY_OPAQUE_SPAN
 }
 
 public machine opaque_slot_id(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_OPAQUE_BASE && type_id < TY_OPAQUE_BASE + TY_OPAQUE_SPAN {
         true -> (type_id - TY_OPAQUE_BASE) as u64,
         _ -> 0
@@ -378,17 +334,13 @@ public machine opaque_slot_id(
 
 public machine is_atomic_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_ATOMIC_BASE && type_id < TY_ATOMIC_BASE + TY_ATOMIC_SPAN
 }
 
 public machine atomic_type_tid(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_ATOMIC_BASE && type_id < TY_ATOMIC_BASE + TY_ATOMIC_SPAN {
         true -> (type_id - TY_ATOMIC_BASE) as u64,
         _ -> 0
@@ -398,9 +350,7 @@ public machine atomic_type_tid(
 public machine atomic_resident_ty(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     let type_slot: u64 = atomic_type_tid(type_id);
     transition type_slot > 0 && type_slot < |program_arena|::MAX_TYPES {
         true -> read_element_type(program, type_slot),
@@ -411,7 +361,6 @@ public machine atomic_resident_ty(
         type_slot: u64
     ) -> u16
         requires type_slot < |program_arena|::MAX_TYPES
-        terminates?
     {
         program.types[type_slot].elem_ty
     }
@@ -419,9 +368,7 @@ public machine atomic_resident_ty(
 
 public machine layout_storage_tid(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_LAYOUT_BASE && type_id < TY_LAYOUT_BASE + TY_LAYOUT_SPAN {
         true -> (type_id - TY_LAYOUT_BASE) as u64,
         _ -> 0
@@ -430,17 +377,13 @@ public machine layout_storage_tid(
 
 public machine is_accessor_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_ACCESSOR_BASE && type_id < TY_ACCESSOR_BASE + TY_ACCESSOR_SPAN
 }
 
 public machine accessor_tid(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_ACCESSOR_BASE && type_id < TY_ACCESSOR_BASE + TY_ACCESSOR_SPAN {
         true -> (type_id - TY_ACCESSOR_BASE) as u64,
         _ -> 0
@@ -449,34 +392,26 @@ public machine accessor_tid(
 
 public machine is_float_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id == TY_F32 || type_id == TY_F64
 }
 
 public machine is_float_type_p(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     is_float_type(strip_domains(program, type_id))
 }
 
 public machine is_simd_type(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     type_id > TY_SIMD_BASE && type_id < TY_SIMD_BASE + TY_SIMD_SPAN
 }
 
 public machine simd_tid(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition type_id > TY_SIMD_BASE && type_id < TY_SIMD_BASE + TY_SIMD_SPAN {
         true -> (type_id - TY_SIMD_BASE) as u64,
         _ -> 0
@@ -485,9 +420,7 @@ public machine simd_tid(
 
 public machine simd_elem_code(
     type_id: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition type_id {
         3 -> 1, // u8
         13 -> 2, // i8
@@ -505,9 +438,7 @@ public machine simd_elem_code(
 
 public machine simd_code_to_elem(
     element_code: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition element_code {
         1 -> TY_U8,
         2 -> TY_I8,
@@ -525,9 +456,7 @@ public machine simd_code_to_elem(
 
 public machine simd_elem_ty_of(
     type_id: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     let encoded_simd: u64 = simd_tid(type_id);
     transition encoded_simd >= 8 && encoded_simd < |program_arena|::MAX_TYPES {
         true -> simd_code_to_elem(encoded_simd >> 3),
@@ -537,9 +466,7 @@ public machine simd_elem_ty_of(
 
 public machine simd_lane_count_of(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let encoded_simd: u64 = simd_tid(type_id);
     transition encoded_simd >= 8 && encoded_simd < |program_arena|::MAX_TYPES {
         true ->
@@ -557,9 +484,7 @@ public machine simd_lane_count_of(
 public machine simd_elem_ty(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     let _type_count: u64 = program.type_count;
     simd_elem_ty_of(type_id)
 }
@@ -567,9 +492,7 @@ public machine simd_elem_ty(
 public machine simd_lane_count(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let _type_count: u64 = program.type_count;
     simd_lane_count_of(type_id)
 }
@@ -577,9 +500,7 @@ public machine simd_lane_count(
 public machine simd_byte_size(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let _type_count: u64 = program.type_count;
     let element_type: u16 = simd_elem_ty_of(type_id);
     let lane_count: u64 = simd_lane_count_of(type_id);
@@ -592,9 +513,7 @@ public machine simd_byte_size(
 
 public machine is_simd_scalar_elem(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     simd_elem_code(type_id) != 0
 }
 
@@ -603,9 +522,7 @@ public machine intern_simd_type(
     program: @mutable |program_ops|::ProgramArena,
     element_type: u16,
     lane_count: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     let element_code: u16 = simd_elem_code(element_type);
     let lane_code: u16 = match lane_count {
         2 -> 1,
@@ -629,7 +546,6 @@ public machine intern_simd_type(
         lane_code: u16
     ) -> u16
         requires element_bytes >= 1, element_bytes <= 8, lane_count >= 2, lane_count <= 16, lane_count * element_bytes <= 16, element_code >= 1, element_code <= 10, lane_code >= 1, lane_code <= 4
-        terminates?
     {
         let total_bytes: u64 = lane_count * element_bytes;
         let bit_width: u64 = total_bytes * 8;
@@ -659,9 +575,7 @@ public machine intern_simd_type(
 public machine strip_domains(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         type_id == TY_U32_WRAP -> TY_U32,
         type_id == TY_U64_WRAP -> TY_U64,
@@ -673,7 +587,6 @@ public machine strip_domains(
         qual_slot: u64
     ) -> u16
         requires qual_slot < |program_arena|::MAX_QUAL_TYPES
-        terminates?
     {
         program.qual_types[qual_slot].base_ty
     }
@@ -682,9 +595,7 @@ public machine strip_domains(
 public machine type_domain_mask(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         type_id == TY_U32_WRAP || type_id == TY_U64_WRAP -> |program_arena|::DOM_MASK_WRAPPING,
         type_id > TY_QUAL_BASE && type_id < TY_QUAL_BASE + TY_QUAL_SPAN -> read_domain_mask(program, (type_id - TY_QUAL_BASE) as u64),
@@ -695,7 +606,6 @@ public machine type_domain_mask(
         qual_slot: u64
     ) -> u64
         requires qual_slot < |program_arena|::MAX_QUAL_TYPES
-        terminates?
     {
         program.qual_types[qual_slot].domain_mask
     }
@@ -704,9 +614,7 @@ public machine type_domain_mask(
 public machine type_cleanup_decl(
     program: @|program_ops|::ProgramArena,
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         type_id > TY_QUAL_BASE && type_id < TY_QUAL_BASE + TY_QUAL_SPAN -> read_qualified_cleanup(program, (type_id - TY_QUAL_BASE) as u64),
         is_data_type(type_id) -> read_data_cleanup(program, data_decl_id(type_id)),
@@ -717,16 +625,13 @@ public machine type_cleanup_decl(
         qual_slot: u64
     ) -> u64
         requires qual_slot < |program_arena|::MAX_QUAL_TYPES
-        terminates?
     {
         program.qual_types[qual_slot].cleanup_decl
     }
     machine read_data_cleanup(
         program: @|program_ops|::ProgramArena,
         decl_id: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition decl_id > 0 && decl_id < |program_arena|::MAX_DECLS {
             true -> read_decl_cleanup(program, decl_id),
             _ -> 0
@@ -737,7 +642,6 @@ public machine type_cleanup_decl(
         decl_id: u64
     ) -> u64
         requires decl_id < |program_arena|::MAX_DECLS
-        terminates?
     {
         program.decls[decl_id].const_val
     }
@@ -745,9 +649,7 @@ public machine type_cleanup_decl(
 
 public machine policy_mode_from_mask(
     domain_mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let policy_bits: u64 = domain_mask & |program_arena|::DOM_MASK_NUMERIC_POLICY;
     transition {
         policy_bits == |program_arena|::DOM_MASK_WRAPPING -> ARITH_WRAP,
@@ -763,9 +665,7 @@ public machine resolve_mask_cleanup(
     program: @|program_ops|::ProgramArena,
     base_type: u16,
     domain_mask: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let base_cleanup: u64 = match is_data_type(base_type) {
         true -> type_cleanup_decl(program, base_type),
         _ -> 0
@@ -780,7 +680,8 @@ public machine resolve_mask_cleanup(
         domain_bit: u64,
         current_cleanup: u64
     ) -> u64
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_domain_cleanup(program, domain_mask, domain_bit, current_cleanup),
@@ -794,7 +695,7 @@ public machine resolve_mask_cleanup(
         current_cleanup: u64
     ) -> u64
         requires domain_bit >= 4, domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         let bit_mask: u64 = |program_arena|::bit_u64(domain_bit as u8);
         let domain_cleanup: u64 = match (domain_mask & bit_mask) != 0 {
@@ -812,9 +713,7 @@ public machine resolve_mask_cleanup(
 public machine mask_has_cleanup_domain(
     program: @|program_ops|::ProgramArena,
     domain_mask: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (domain_mask & (~7u64)) == 0 {
         true -> false,
         _ -> scan_domain_bits(program, domain_mask, 4)
@@ -824,7 +723,8 @@ public machine mask_has_cleanup_domain(
         domain_mask: u64,
         domain_bit: u64
     ) -> bool
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_domain_cleanup(program, domain_mask, domain_bit),
@@ -837,7 +737,7 @@ public machine mask_has_cleanup_domain(
         domain_bit: u64
     ) -> bool
         requires domain_bit >= 4, domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         let bit_mask: u64 = |program_arena|::bit_u64(domain_bit as u8);
         transition (domain_mask & bit_mask) != 0 && program.domains[domain_bit].cleanup_decl != 0 {
@@ -852,9 +752,7 @@ public machine has_orphaned_child(
     program: @|program_ops|::ProgramArena,
     surviving_mask: u64,
     removed_mask: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (surviving_mask & (~7u64)) == 0 || removed_mask == 0 {
         true -> false,
         _ -> scan_domain_bits(program, surviving_mask, removed_mask, 4)
@@ -865,7 +763,8 @@ public machine has_orphaned_child(
         removed_mask: u64,
         domain_bit: u64
     ) -> bool
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit >= 4 && domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_ancestors(program, surviving_mask, removed_mask, domain_bit),
@@ -879,7 +778,7 @@ public machine has_orphaned_child(
         domain_bit: u64
     ) -> bool
         requires domain_bit >= 4, domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         let bit_mask: u64 = |program_arena|::bit_u64(domain_bit as u8);
         let ancestor_mask: u64 = program.domains[domain_bit].ancestor_mask;
@@ -897,9 +796,7 @@ public machine intern_qual_type(
     base_type: u16,
     domain_mask: u64,
     cleanup_decl: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         domain_mask == 0 -> base_type,
         base_type == TY_U32 && domain_mask == |program_arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
@@ -913,7 +810,8 @@ public machine intern_qual_type(
         cleanup_decl: u64,
         qual_index: u64
     ) -> u16
-        terminates?
+        requires qual_index <= |program_arena|::MAX_QUAL_TYPES
+        terminates by 2 * (|program_arena|::MAX_QUAL_TYPES - qual_index) + 1
     {
         transition qual_index <= program.qual_type_count && qual_index < |program_arena|::MAX_QUAL_TYPES {
             true -> check_qual_entry(program, base_type, domain_mask, cleanup_decl, qual_index),
@@ -928,7 +826,7 @@ public machine intern_qual_type(
         qual_index: u64
     ) -> u16
         requires qual_index < |program_arena|::MAX_QUAL_TYPES
-        terminates?
+        terminates by 2 * (|program_arena|::MAX_QUAL_TYPES - qual_index)
     {
         let qual_entry: |program_tables|::QualTypeEntry = program.qual_types[qual_index];
         transition qual_entry.base_ty == base_type && qual_entry.domain_mask == domain_mask {
@@ -941,9 +839,7 @@ public machine intern_qual_type(
         base_type: u16,
         domain_mask: u64,
         cleanup_decl: u64
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         transition program.qual_type_count < |program_arena|::MAX_QUAL_TYPES - 1 {
             true -> write_qual_entry(program, base_type, domain_mask, cleanup_decl),
             _ -> TY_NONE
@@ -956,7 +852,6 @@ public machine intern_qual_type(
         cleanup_decl: u64
     ) -> u16
         requires program.qual_type_count < |program_arena|::MAX_QUAL_TYPES - 1
-        terminates?
     {
         let next_index: u64 = program.qual_type_count + 1;
         program.qual_types[next_index] = |program_tables|::QualTypeEntry {
@@ -974,9 +869,7 @@ public machine lookup_qual_type(
     program: @|program_ops|::ProgramArena,
     base_type: u16,
     domain_mask: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         domain_mask == 0 -> base_type,
         base_type == TY_U32 && domain_mask == |program_arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
@@ -989,7 +882,8 @@ public machine lookup_qual_type(
         domain_mask: u64,
         qual_index: u64
     ) -> u16
-        terminates?
+        requires qual_index <= |program_arena|::MAX_QUAL_TYPES
+        terminates by 2 * (|program_arena|::MAX_QUAL_TYPES - qual_index) + 1
     {
         transition qual_index <= program.qual_type_count && qual_index < |program_arena|::MAX_QUAL_TYPES {
             true -> check_qual_entry(program, base_type, domain_mask, qual_index),
@@ -1003,7 +897,7 @@ public machine lookup_qual_type(
         qual_index: u64
     ) -> u16
         requires qual_index < |program_arena|::MAX_QUAL_TYPES
-        terminates?
+        terminates by 2 * (|program_arena|::MAX_QUAL_TYPES - qual_index)
     {
         let qual_entry: |program_tables|::QualTypeEntry = program.qual_types[qual_index];
         transition qual_entry.base_ty == base_type && qual_entry.domain_mask == domain_mask {
@@ -1018,9 +912,7 @@ public machine find_in_kw_offset(
     source_bytes: @[u8],
     span_start: u64,
     span_length: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition span_length >= 6 && span_start <= source_bytes.length && span_length <= source_bytes.length - span_start {
         true -> scan_bytes(source_bytes, span_start, span_start + span_length, span_start, 0),
         _ -> 0
@@ -1032,11 +924,26 @@ public machine find_in_kw_offset(
         byte_index: u64,
         nesting_depth: u64
     ) -> u64
-        requires span_start <= span_end, span_end <= source_bytes.length
-        terminates?
+        requires span_start <= byte_index, byte_index <= span_end, span_end <= source_bytes.length
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
-            true -> inspect_byte(source_bytes, span_start, span_end, byte_index, nesting_depth),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                let is_in_keyword: bool = match (byte_value == 32 || byte_value == 9) && nesting_depth == 0 && byte_index > span_start && byte_index < 1000000000
+                        && byte_index + 3 < span_end {
+                    true -> matches_in_keyword(source_bytes, byte_index, span_end),
+                    _ -> false
+                };
+                match {
+                    is_in_keyword -> (byte_index + 1),
+                    (byte_value == 91 || byte_value == 60 || byte_value == 40) && nesting_depth < 16 ->
+                        scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth + 1),
+                    (byte_value == 93 || byte_value == 62 || byte_value == 41) && nesting_depth > 0 ->
+                        scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth - 1),
+                    _ -> scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth)
+                }
+            },
             _ -> 0
         }
     }
@@ -1046,34 +953,8 @@ public machine find_in_kw_offset(
         span_end: u64
     ) -> bool
         requires span_end <= source_bytes.length, byte_index < 1000000000, byte_index + 3 < span_end
-        terminates?
     {
         source_bytes[byte_index + 1] == 105 && source_bytes[byte_index + 2] == 110 && (source_bytes[byte_index + 3] == 32 || source_bytes[byte_index + 3] == 9)
-    }
-    machine inspect_byte(
-        source_bytes: @[u8],
-        span_start: u64,
-        span_end: u64,
-        byte_index: u64,
-        nesting_depth: u64
-    ) -> u64
-        requires span_start <= span_end, span_end <= source_bytes.length, byte_index < span_end
-        terminates?
-    {
-        let byte_value: u8 = source_bytes[byte_index];
-        let is_in_keyword: bool = match (byte_value == 32 || byte_value == 9) && nesting_depth == 0 && byte_index > span_start && byte_index < 1000000000
-                && byte_index + 3 < span_end {
-            true -> matches_in_keyword(source_bytes, byte_index, span_end),
-            _ -> false
-        };
-        transition {
-            is_in_keyword -> (byte_index + 1),
-            (byte_value == 91 || byte_value == 60 || byte_value == 40) && nesting_depth < 16 ->
-                scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth + 1),
-            (byte_value == 93 || byte_value == 62 || byte_value == 41) && nesting_depth > 0 ->
-                scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth - 1),
-            _ -> scan_bytes(source_bytes, span_start, span_end, byte_index + 1, nesting_depth)
-        }
     }
 }
 
@@ -1084,9 +965,7 @@ public machine resolve_domain_list_mask(
     base_type: u16,
     span_start: u64,
     span_end: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     resolve_domain_list_mask_in_file(source_bytes, program, base_type, span_start, span_end, 0)
 }
 
@@ -1100,7 +979,6 @@ machine domain_bit_visible(
     domain_bit: u8
 ) -> u8
     requires owner_file < |program_arena|::MAX_FILES, target_file < |program_arena|::MAX_FILES, domain_bit < 64
-    terminates?
 {
     let domain_entry: |program_tables|::DomainEntry = program.domains[domain_bit as u64];
     let decl_id: u64 = domain_entry.decl_id;
@@ -1121,7 +999,6 @@ machine declared_domain_bit(
     owner_file: u64
 ) -> u8
     requires owner_file > 0, owner_file < |program_arena|::MAX_FILES
-    terminates?
 {
     let qualified_name: |program_tables|::QualNameSpan = |program_arena|::split_file_qual_span(source_bytes, span_start, span_length);
     let target_file: u64 = match qualified_name.is_qual {
@@ -1142,9 +1019,7 @@ machine declared_domain_bit(
         program: @|program_ops|::ProgramArena,
         owner_file: u64,
         qualified_name: |program_tables|::QualNameSpan
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let wrapping_literal: [u8; 8] = "Wrapping";
         let saturating_literal: [u8; 10] = "Saturating";
         let trapping_literal: [u8; 8] = "Trapping";
@@ -1169,9 +1044,7 @@ machine declared_domain_bit(
         owner_file: u64,
         alias_start: u64,
         alias_length: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let import_index: u64 = |program_arena|::find_file_import(source_bytes, program, owner_file, alias_start, alias_length);
         transition import_index > 0 && import_index < |program_arena|::MAX_IMPORTS {
             true -> check_numeric_policy_path(source_bytes, program, import_index),
@@ -1183,7 +1056,6 @@ machine declared_domain_bit(
             import_index: u64
         ) -> bool
             requires import_index < |program_arena|::MAX_IMPORTS
-            terminates?
         {
             let root_start: u64 = program.mods.imp_root_start[import_index];
             let root_length: u64 = program.mods.imp_root_len[import_index];
@@ -1214,9 +1086,7 @@ public machine lookup_domain_bit_checked(
     span_start: u64,
     span_length: u64,
     owner_file: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         owner_file > 0 && owner_file < |program_arena|::MAX_FILES ->
             declared_domain_bit(source_bytes, program, carrier_type, span_start, span_length, owner_file),
@@ -1232,9 +1102,7 @@ public machine resolve_domain_list_mask_in_file(
     span_start: u64,
     span_end: u64,
     owner_file: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition span_start <= span_end && span_end <= source_bytes.length {
         true -> scan_domain_list(source_bytes, program, base_type, span_start, span_end, 0, owner_file),
         _ -> 0
@@ -1245,25 +1113,18 @@ public machine resolve_domain_list_mask_in_file(
         span_end: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= byte_index && result <= span_end
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
-            true -> step_whitespace(source_bytes, byte_index, span_end),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                match byte_value == 32 || byte_value == 9 || byte_value == 13 || byte_value == 10 {
+                    true -> skip_whitespace(source_bytes, byte_index + 1, span_end),
+                    _ -> byte_index
+                }
+            },
             _ -> byte_index
-        }
-        machine step_whitespace(
-            source_bytes: @[u8],
-            byte_index: u64,
-            span_end: u64
-        ) -> u64
-            requires byte_index < span_end, span_end <= source_bytes.length
-            terminates?
-        {
-            let byte_value: u8 = source_bytes[byte_index];
-            transition byte_value == 32 || byte_value == 9 || byte_value == 13 || byte_value == 10 {
-                true -> skip_whitespace(source_bytes, byte_index + 1, span_end),
-                _ -> byte_index
-            }
         }
     }
     machine scan_separator(
@@ -1273,30 +1134,22 @@ public machine resolve_domain_list_mask_in_file(
         nesting_depth: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= byte_index && result <= span_end
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
-            true -> step_separator(source_bytes, byte_index, span_end, nesting_depth),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                match {
+                    (byte_value == 44 || byte_value == 38) && nesting_depth == 0 -> byte_index,
+                    (byte_value == 60 || byte_value == 40 || byte_value == 91) && nesting_depth < 16 ->
+                        scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth + 1),
+                    (byte_value == 62 || byte_value == 41 || byte_value == 93) && nesting_depth > 0 ->
+                        scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth - 1),
+                    _ -> scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth)
+                }
+            },
             _ -> byte_index
-        }
-        machine step_separator(
-            source_bytes: @[u8],
-            byte_index: u64,
-            span_end: u64,
-            nesting_depth: u64
-        ) -> u64
-            requires byte_index < span_end, span_end <= source_bytes.length
-            terminates?
-        {
-            let byte_value: u8 = source_bytes[byte_index];
-            transition {
-                (byte_value == 44 || byte_value == 38) && nesting_depth == 0 -> byte_index,
-                (byte_value == 60 || byte_value == 40 || byte_value == 91) && nesting_depth < 16 ->
-                    scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth + 1),
-                (byte_value == 62 || byte_value == 41 || byte_value == 93) && nesting_depth > 0 ->
-                    scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth - 1),
-                _ -> scan_separator(source_bytes, byte_index + 1, span_end, nesting_depth)
-            }
         }
     }
     machine trim_trailing_whitespace(
@@ -1305,25 +1158,18 @@ public machine resolve_domain_list_mask_in_file(
         span_end: u64
     ) -> u64
         requires span_start <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= span_start && result <= span_end
+        terminates by span_end - span_start
     {
         transition span_end > span_start {
-            true -> step_trim_end(source_bytes, span_start, span_end),
+            true -> {
+                let byte_value: u8 = source_bytes[span_end - 1];
+                match byte_value == 32 || byte_value == 9 || byte_value == 13 || byte_value == 10 {
+                    true -> trim_trailing_whitespace(source_bytes, span_start, span_end - 1),
+                    _ -> span_end
+                }
+            },
             _ -> span_end
-        }
-        machine step_trim_end(
-            source_bytes: @[u8],
-            span_start: u64,
-            span_end: u64
-        ) -> u64
-            requires span_start < span_end, span_end <= source_bytes.length
-            terminates?
-        {
-            let byte_value: u8 = source_bytes[span_end - 1];
-            transition byte_value == 32 || byte_value == 9 || byte_value == 13 || byte_value == 10 {
-                true -> trim_trailing_whitespace(source_bytes, span_start, span_end - 1),
-                _ -> span_end
-            }
         }
     }
     machine scan_domain_list(
@@ -1336,72 +1182,48 @@ public machine resolve_domain_list_mask_in_file(
         owner_file: u64
     ) -> u64
         requires cursor <= span_end, span_end <= source_bytes.length
-        terminates?
+        terminates by span_end - cursor
     {
-        let raw_item_start: u64 = skip_whitespace(source_bytes, cursor, span_end);
-        let item_start: u64 = match raw_item_start <= span_end {
-            true -> raw_item_start,
-            _ -> span_end
-        };
+        let item_start: u64 = skip_whitespace(source_bytes, cursor, span_end);
         transition item_start < span_end {
-            true -> parse_one_domain(source_bytes, program, base_type, item_start, span_end, accumulated_mask, owner_file),
-            _ -> accumulated_mask
-        }
-    }
-    machine parse_one_domain(
-        source_bytes: @[u8],
-        program: @|program_ops|::ProgramArena,
-        base_type: u16,
-        item_start: u64,
-        span_end: u64,
-        accumulated_mask: u64,
-        owner_file: u64
-    ) -> u64
-        requires item_start < span_end, span_end <= source_bytes.length
-        terminates?
-    {
-        let raw_separator: u64 = scan_separator(source_bytes, item_start, span_end, 0);
-        let separator_pos: u64 = match raw_separator >= item_start && raw_separator <= span_end {
-            true -> raw_separator,
-            _ -> span_end
-        };
-        let raw_trimmed_end: u64 = trim_trailing_whitespace(source_bytes, item_start, separator_pos);
-        let trimmed_end: u64 = match raw_trimmed_end >= item_start && raw_trimmed_end <= separator_pos {
-            true -> raw_trimmed_end,
-            _ -> item_start
-        };
-        let raw_bit: u8 = match trimmed_end <= item_start {
-            true -> 0,
-            _ -> lookup_domain_bit_checked(source_bytes, program, base_type, item_start, trimmed_end - item_start, owner_file)
-        };
-        let resolved_bit: u8 = resolve_const_dom_readonly(source_bytes, program, raw_bit, item_start, trimmed_end);
-        let added_mask: u64 = match resolved_bit == |program_arena|::DOM_BIT_FINITE {
-            true ->
-                match is_float_type(base_type) {
-                    true -> |program_arena|::DOM_MASK_FINITE,
-                    _ -> 0
-                },
-            _ ->
-                match resolved_bit > 0 && (resolved_bit as u64) < 64 {
+            true -> {
+                let separator_pos: u64 = scan_separator(source_bytes, item_start, span_end, 0);
+                let trimmed_end: u64 = trim_trailing_whitespace(source_bytes, item_start, separator_pos);
+                let raw_bit: u8 = match trimmed_end <= item_start {
+                    true -> 0,
+                    _ -> lookup_domain_bit_checked(source_bytes, program, base_type, item_start, trimmed_end - item_start, owner_file)
+                };
+                let resolved_bit: u8 = resolve_const_dom_readonly(source_bytes, program, raw_bit, item_start, trimmed_end);
+                let added_mask: u64 = match resolved_bit == |program_arena|::DOM_BIT_FINITE {
                     true ->
-                        match domain_carrier_matches(program, program.domains[resolved_bit as u64].carrier_ty, base_type) {
-                            true ->
-                                match program.domains[resolved_bit as u64].ancestor_mask != 0 {
-                                    true -> program.domains[resolved_bit as u64].ancestor_mask,
-                                    _ -> (1u64 << (resolved_bit as u64))
-                                },
+                        match is_float_type(base_type) {
+                            true -> |program_arena|::DOM_MASK_FINITE,
                             _ -> 0
                         },
+                    _ ->
+                        match resolved_bit > 0 && (resolved_bit as u64) < 64 {
+                            true ->
+                                match domain_carrier_matches(program, program.domains[resolved_bit as u64].carrier_ty, base_type) {
+                                    true ->
+                                        match program.domains[resolved_bit as u64].ancestor_mask != 0 {
+                                            true -> program.domains[resolved_bit as u64].ancestor_mask,
+                                            _ -> (1u64 << (resolved_bit as u64))
+                                        },
+                                    _ -> 0
+                                },
+                            _ -> 0
+                        }
+                };
+                let next_cursor: u64 = match separator_pos < span_end {
+                    true -> separator_pos + 1,
+                    _ -> span_end
+                };
+                match added_mask != 0 && next_cursor <= span_end {
+                    true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask, owner_file),
                     _ -> 0
                 }
-        };
-        let next_cursor: u64 = match separator_pos < span_end {
-            true -> separator_pos + 1,
-            _ -> span_end
-        };
-        transition added_mask != 0 && next_cursor <= span_end {
-            true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask, owner_file),
-            _ -> 0
+            },
+            _ -> accumulated_mask
         }
     }
 }
@@ -1410,9 +1232,7 @@ public machine find_instantiated_domain(
     program: @|program_ops|::ProgramArena,
     template_bit: u8,
     const_value: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition template_bit >= 4 && template_bit < 64 && program.domain_count >= 4 {
         true -> scan_domains(program, template_bit, const_value, 4),
         _ -> 0
@@ -1423,7 +1243,8 @@ public machine find_instantiated_domain(
         const_value: u64,
         domain_bit: u64
     ) -> u8
-        terminates?
+        requires domain_bit <= 64
+        terminates by 2 * (64 - domain_bit) + 1
     {
         transition domain_bit <= program.domain_count && domain_bit < 64 {
             true -> check_domain_slot(program, template_bit, const_value, domain_bit),
@@ -1437,7 +1258,7 @@ public machine find_instantiated_domain(
         domain_bit: u64
     ) -> u8
         requires domain_bit < 64
-        terminates?
+        terminates by 2 * (64 - domain_bit)
     {
         transition program.dom_tpl_bit[domain_bit] == template_bit && program.dom_has_const[domain_bit] != 0 && program.dom_const_val[domain_bit] == const_value {
             true -> (domain_bit as u8),
@@ -1450,9 +1271,7 @@ public machine intern_instantiated_domain(
     program: @mutable |program_ops|::ProgramArena,
     template_bit: u8,
     const_value: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let existing_bit: u8 = find_instantiated_domain(program, template_bit, const_value);
     transition {
         existing_bit != 0 -> existing_bit,
@@ -1465,7 +1284,6 @@ public machine intern_instantiated_domain(
         const_value: u64
     ) -> u8
         requires template_bit < 64, program.domain_count < 63
-        terminates?
     {
         let next_slot: u64 = program.domain_count + 1;
         let template_entry: |program_tables|::DomainEntry = program.domains[template_bit as u64];
@@ -1503,7 +1321,6 @@ public machine intern_instantiated_domain(
         target_bit: u64
     )
         requires source_bit < 64, target_bit < 64
-        terminates?
     {
         program.access_policies.has_policy[target_bit] = program.access_policies.has_policy[source_bit];
         program.access_policies.issuance_kind[target_bit] = program.access_policies.issuance_kind[source_bit];
@@ -1524,9 +1341,7 @@ public machine intern_instantiated_domain(
 public machine dom_decl_has_const_gparam(
     program: @|program_ops|::ProgramArena,
     domain_bit: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition domain_bit >= 4 && (domain_bit as u64) < 64 {
         true -> check_domain_decl(program, program.domains[domain_bit as u64].decl_id),
         _ -> false
@@ -1534,9 +1349,7 @@ public machine dom_decl_has_const_gparam(
     machine check_domain_decl(
         program: @|program_ops|::ProgramArena,
         decl_id: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition decl_id > 0 && decl_id < |program_arena|::MAX_DECLS {
             true -> scan_generic_params(program, program.decls[decl_id].first_gparam, program.decls[decl_id].gparam_count, 0),
             _ -> false
@@ -1548,7 +1361,8 @@ public machine dom_decl_has_const_gparam(
         param_count: u64,
         param_index: u64
     ) -> bool
-        terminates?
+        requires param_index <= |program_arena|::MAX_GPARAMS
+        terminates by 2 * (|program_arena|::MAX_GPARAMS - param_index) + 1
     {
         transition param_index < param_count && first_param < |program_arena|::MAX_GPARAMS && param_index < |program_arena|::MAX_GPARAMS && first_param + param_index < |program_arena|::MAX_GPARAMS {
             true -> check_generic_param(program, first_param, param_count, param_index),
@@ -1562,7 +1376,7 @@ public machine dom_decl_has_const_gparam(
         param_index: u64
     ) -> bool
         requires first_param < |program_arena|::MAX_GPARAMS, param_index < |program_arena|::MAX_GPARAMS, first_param + param_index < |program_arena|::MAX_GPARAMS
-        terminates?
+        terminates by 2 * (|program_arena|::MAX_GPARAMS - param_index)
     {
         transition program.gparams[first_param + param_index].kind == |program_arena|::GPARAM_CONST {
             true -> true,
@@ -1576,9 +1390,7 @@ public machine parse_dom_const_arg(
     program: @|program_ops|::ProgramArena,
     span_start: u64,
     span_end: u64
-) -> |psi_domains|::DomainConstArgResult
-    terminates?
-{
+) -> |psi_domains|::DomainConstArgResult {
     |psi_domains|::parse_domain_const_argument(source_bytes, program, span_start, span_end)
 }
 
@@ -1588,9 +1400,7 @@ machine resolve_const_dom_readonly(
     raw_bit: u8,
     span_start: u64,
     span_end: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
         true -> find_const_instantiation(source_bytes, program, raw_bit, span_start, span_end),
         _ -> raw_bit
@@ -1601,9 +1411,7 @@ machine resolve_const_dom_readonly(
         raw_bit: u8,
         span_start: u64,
         span_end: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
         transition parsed.ok {
             true -> find_instantiated_domain(program, raw_bit, parsed.value),
@@ -1618,9 +1426,7 @@ public machine resolve_domain_list_mask_mut(
     base_type: u16,
     span_start: u64,
     span_end: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition span_start <= span_end && span_end <= source_bytes.length {
         true -> scan_domain_list(source_bytes, program, base_type, span_start, span_end, 0),
         _ -> 0
@@ -1631,7 +1437,8 @@ public machine resolve_domain_list_mask_mut(
         span_end: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= byte_index && result <= span_end
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
             true ->
@@ -1649,30 +1456,22 @@ public machine resolve_domain_list_mask_mut(
         nesting_depth: u64
     ) -> u64
         requires byte_index <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= byte_index && result <= span_end
+        terminates by span_end - byte_index
     {
         transition byte_index < span_end {
-            true -> step_comma(source_bytes, byte_index, span_end, nesting_depth),
+            true -> {
+                let byte_value: u8 = source_bytes[byte_index];
+                match {
+                    byte_value == 44 && nesting_depth == 0 -> byte_index,
+                    (byte_value == 60 || byte_value == 40 || byte_value == 91) && nesting_depth < 16 ->
+                        scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth + 1),
+                    (byte_value == 62 || byte_value == 41 || byte_value == 93) && nesting_depth > 0 ->
+                        scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth - 1),
+                    _ -> scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth)
+                }
+            },
             _ -> byte_index
-        }
-        machine step_comma(
-            source_bytes: @[u8],
-            byte_index: u64,
-            span_end: u64,
-            nesting_depth: u64
-        ) -> u64
-            requires byte_index < span_end, span_end <= source_bytes.length
-            terminates?
-        {
-            let byte_value: u8 = source_bytes[byte_index];
-            transition {
-                byte_value == 44 && nesting_depth == 0 -> byte_index,
-                (byte_value == 60 || byte_value == 40 || byte_value == 91) && nesting_depth < 16 ->
-                    scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth + 1),
-                (byte_value == 62 || byte_value == 41 || byte_value == 93) && nesting_depth > 0 ->
-                    scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth - 1),
-                _ -> scan_comma(source_bytes, byte_index + 1, span_end, nesting_depth)
-            }
         }
     }
     machine trim_trailing_whitespace(
@@ -1681,7 +1480,8 @@ public machine resolve_domain_list_mask_mut(
         span_end: u64
     ) -> u64
         requires span_start <= span_end, span_end <= source_bytes.length
-        terminates?
+        ensures result >= span_start && result <= span_end
+        terminates by span_end - span_start
     {
         transition span_end > span_start {
             true ->
@@ -1701,70 +1501,47 @@ public machine resolve_domain_list_mask_mut(
         accumulated_mask: u64
     ) -> u64
         requires cursor <= span_end, span_end <= source_bytes.length
-        terminates?
+        terminates by span_end - cursor
     {
-        let raw_item_start: u64 = skip_whitespace(source_bytes, cursor, span_end);
-        let item_start: u64 = match raw_item_start <= span_end {
-            true -> raw_item_start,
-            _ -> span_end
-        };
+        let item_start: u64 = skip_whitespace(source_bytes, cursor, span_end);
         transition item_start < span_end {
-            true -> parse_one_domain(source_bytes, program, base_type, item_start, span_end, accumulated_mask),
-            _ -> accumulated_mask
-        }
-    }
-    machine parse_one_domain(
-        source_bytes: @[u8],
-        program: @mutable |program_ops|::ProgramArena,
-        base_type: u16,
-        item_start: u64,
-        span_end: u64,
-        accumulated_mask: u64
-    ) -> u64
-        requires item_start < span_end, span_end <= source_bytes.length
-        terminates?
-    {
-        let raw_comma: u64 = scan_comma(source_bytes, item_start, span_end, 0);
-        let comma_pos: u64 = match raw_comma >= item_start && raw_comma <= span_end {
-            true -> raw_comma,
-            _ -> span_end
-        };
-        let raw_trimmed_end: u64 = trim_trailing_whitespace(source_bytes, item_start, comma_pos);
-        let trimmed_end: u64 = match raw_trimmed_end >= item_start && raw_trimmed_end <= comma_pos {
-            true -> raw_trimmed_end,
-            _ -> item_start
-        };
-        let raw_bit: u8 = match trimmed_end > item_start {
-            true -> lookup_domain_bit(source_bytes, program, base_type, item_start, trimmed_end - item_start),
-            _ -> 0
-        };
-        let resolved_bit: u8 = match raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
-            true -> intern_const_domain(source_bytes, program, raw_bit, item_start, trimmed_end),
-            _ -> raw_bit
-        };
-        let added_mask: u64 = match resolved_bit == |program_arena|::DOM_BIT_FINITE {
-            true ->
-                match is_float_type(base_type) {
-                    true -> |program_arena|::DOM_MASK_FINITE,
+            true -> {
+                let comma_pos: u64 = scan_comma(source_bytes, item_start, span_end, 0);
+                let trimmed_end: u64 = trim_trailing_whitespace(source_bytes, item_start, comma_pos);
+                let raw_bit: u8 = match trimmed_end > item_start {
+                    true -> lookup_domain_bit(source_bytes, program, base_type, item_start, trimmed_end - item_start),
                     _ -> 0
-                },
-            _ ->
-                match resolved_bit > 0 && (resolved_bit as u64) < 64 {
+                };
+                let resolved_bit: u8 = match raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
+                    true -> intern_const_domain(source_bytes, program, raw_bit, item_start, trimmed_end),
+                    _ -> raw_bit
+                };
+                let added_mask: u64 = match resolved_bit == |program_arena|::DOM_BIT_FINITE {
                     true ->
-                        match domain_carrier_matches(program, program.domains[resolved_bit as u64].carrier_ty, base_type) {
-                            true -> program.domains[resolved_bit as u64].ancestor_mask,
+                        match is_float_type(base_type) {
+                            true -> |program_arena|::DOM_MASK_FINITE,
                             _ -> 0
                         },
+                    _ ->
+                        match resolved_bit > 0 && (resolved_bit as u64) < 64 {
+                            true ->
+                                match domain_carrier_matches(program, program.domains[resolved_bit as u64].carrier_ty, base_type) {
+                                    true -> program.domains[resolved_bit as u64].ancestor_mask,
+                                    _ -> 0
+                                },
+                            _ -> 0
+                        }
+                };
+                let next_cursor: u64 = match comma_pos < span_end {
+                    true -> comma_pos + 1,
+                    _ -> span_end
+                };
+                match added_mask != 0 && next_cursor <= span_end {
+                    true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask),
                     _ -> 0
                 }
-        };
-        let next_cursor: u64 = match comma_pos < span_end {
-            true -> comma_pos + 1,
-            _ -> span_end
-        };
-        transition added_mask != 0 && next_cursor <= span_end {
-            true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask),
-            _ -> 0
+            },
+            _ -> accumulated_mask
         }
     }
     machine intern_const_domain(
@@ -1773,9 +1550,7 @@ public machine resolve_domain_list_mask_mut(
         raw_bit: u8,
         span_start: u64,
         span_end: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
         transition parsed.ok {
             true -> intern_instantiated_domain(program, raw_bit, parsed.value),
@@ -1790,9 +1565,7 @@ public machine resolve_domain_bit_mut(
     base_type: u16,
     span_start: u64,
     span_end: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition span_start < span_end && span_end <= source_bytes.length {
         true -> lookup_and_intern(source_bytes, program, base_type, span_start, span_end),
         _ -> 0
@@ -1805,7 +1578,6 @@ public machine resolve_domain_bit_mut(
         span_end: u64
     ) -> u8
         requires span_start < span_end, span_end <= source_bytes.length
-        terminates?
     {
         let raw_bit: u8 = lookup_domain_bit(source_bytes, program, base_type, span_start, span_end - span_start);
         transition raw_bit >= 4 && dom_decl_has_const_gparam(program, raw_bit) {
@@ -1819,9 +1591,7 @@ public machine resolve_domain_bit_mut(
         raw_bit: u8,
         span_start: u64,
         span_end: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let parsed: |psi_domains|::DomainConstArgResult = parse_dom_const_arg(source_bytes, program, span_start, span_end);
         transition parsed.ok {
             true -> intern_instantiated_domain(program, raw_bit, parsed.value),
@@ -1832,18 +1602,14 @@ public machine resolve_domain_bit_mut(
 
 public machine scalar_byte_size(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     scalar_byte_size_for(type_id, 8)
 }
 
 public machine scalar_byte_size_for(
     type_id: u16,
     address_bytes: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let pointer_bytes: u64 = match address_bytes == 4 {
         true -> 4,
         _ -> 8
@@ -1877,9 +1643,7 @@ public machine scalar_byte_size_for(
     machine byte_size_other(
         type_id: u16,
         pointer_bytes: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let bit_width: u64 = int_bit_width(type_id);
         transition {
             is_callable_type(type_id) ->
@@ -1896,27 +1660,21 @@ public machine scalar_byte_size_for(
 
 public machine scalar_align(
     type_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     scalar_byte_size_for(type_id, 8)
 }
 
 public machine scalar_align_for(
     type_id: u16,
     address_bytes: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     scalar_byte_size_for(type_id, address_bytes)
 }
 
 public machine align_up(
     offset: u64,
     alignment: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition alignment > 1 && alignment <= 64 && offset <= 1000000 {
         true -> (((offset + (alignment - 1)) / alignment) * alignment),
         _ -> offset
@@ -2138,9 +1896,7 @@ public const BITOP_ROR_IMM: u64 = 3; // rotate right by imm >> 8 (1..63 on u64, 
 public machine is_valid_int_bit_op(
     ty: u16,
     imm: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_64: bool = ty == TY_U64 || ty == TY_U64_WRAP;
     let is_32: bool = ty == TY_U32 || ty == TY_U32_WRAP;
     let kind: u64 = imm & 255;
@@ -2210,9 +1966,7 @@ public const ASM_OP_INLINE_RET: u64 = 94; // Forbidden in inline asm
 // Port I/O operations require PortIo authority; rdtsc (25) is unprivileged (`reaches none`).
 public machine asm_op_needs_port_io(
     op_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     op_id == ASM_OP_IN_PORT || op_id == ASM_OP_OUT_PORT || op_id == ASM_OP_INW_PORT || op_id == ASM_OP_OUTW_PORT || op_id == ASM_OP_INL_PORT || op_id == ASM_OP_OUTL_PORT
 }
 
@@ -2510,9 +2264,7 @@ public const SIMD_PK_HMAX_F64X2: u64 = 183;
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(
     pk: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition pk {
         8 -> 1,
         16 -> 1,
@@ -2675,9 +2427,7 @@ public machine simd_pk_shape(
 
 public machine simd_pk_is_mem(
     pk: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     pk >= 46 && pk <= 50
 }
 
@@ -2970,17 +2720,13 @@ public data TerminalMachine {
 public machine set_machine_address_bytes(
     body: @mutable TerminalMachine,
     address_bytes: u8
-)
-    terminates?
-{
+) {
     body.addr_bytes = address_bytes;
 }
 
 public machine machine_address_bytes(
     body: @TerminalMachine
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.addr_bytes == 4 {
         true -> 4,
         _ -> 8
@@ -2993,9 +2739,7 @@ machine spans_equal(
     left_length: u64,
     right_start: u64,
     right_length: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     |psi_domains|::spans_equal(source_bytes, left_start, left_length, right_start, right_length)
 }
 
@@ -3004,9 +2748,7 @@ machine span_equals_literal(
     span_start: u64,
     span_length: u64,
     literal_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     |psi_domains|::span_equals_literal(source_bytes, span_start, span_length, literal_bytes)
 }
 
@@ -3014,9 +2756,7 @@ public machine domain_carrier_matches(
     program: @|program_ops|::ProgramArena,
     domain_carrier: u16,
     base_type: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     |psi_domains|::domain_carrier_matches(program, domain_carrier, base_type)
 }
 
@@ -3026,9 +2766,7 @@ public machine lookup_domain_bit(
     carrier_type: u16,
     name_start: u64,
     name_length: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     |psi_domains|::lookup_domain_bit(source_bytes, program, carrier_type, name_start, name_length)
 }
 
@@ -3039,9 +2777,7 @@ public machine lookup_domain_bit_in_file(
     name_start: u64,
     name_length: u64,
     file_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     |psi_domains|::lookup_domain_bit_in_file(source_bytes, program, carrier_type, name_start, name_length, file_id)
 }
 
@@ -3051,9 +2787,7 @@ machine place_matches_name(
     place_id: u64,
     name_start: u64,
     name_length: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition place_id > 0 && place_id <= body.place_count && place_id < 128 {
         true -> compare_place_name(source_bytes, body, place_id, name_start, name_length),
         _ -> false
@@ -3066,7 +2800,6 @@ machine place_matches_name(
         name_length: u64
     ) -> bool
         requires place_id < 128
-        terminates?
     {
         let place: Place = body.places[place_id];
         spans_equal(source_bytes, place.name_start, place.name_len, name_start, name_length)
@@ -3077,9 +2810,7 @@ public machine index_place(
     source_bytes: @[u8],
     body: @mutable TerminalMachine,
     place_id: u64
-)
-    terminates?
-{
+) {
     transition place_id > 0 && place_id <= body.place_count && place_id < MAX_PLACES {
         true -> start_insert(source_bytes, body, place_id),
         _ -> {
@@ -3091,7 +2822,6 @@ public machine index_place(
         place_id: u64
     )
         requires place_id < MAX_PLACES
-        terminates?
     {
         let place: Place = body.places[place_id];
         transition place.name_len > 0 {
@@ -3106,8 +2836,8 @@ public machine index_place(
         bucket_slot: u64,
         probe_steps: u64
     )
-        requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP
-        terminates?
+        requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP, probe_steps <= PLACE_BUCKET_CAP
+        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps) + 1
     {
         transition probe_steps < PLACE_BUCKET_CAP {
             true -> check_bucket(body, place_id, bucket_slot, probe_steps),
@@ -3122,7 +2852,7 @@ public machine index_place(
         probe_steps: u64
     )
         requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP, probe_steps < PLACE_BUCKET_CAP
-        terminates?
+        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps)
     {
         transition body.place_buckets[bucket_slot] == 0 {
             true -> record_bucket(body, place_id, bucket_slot),
@@ -3135,7 +2865,6 @@ public machine index_place(
         bucket_slot: u64
     )
         requires place_id < MAX_PLACES, bucket_slot < PLACE_BUCKET_CAP
-        terminates?
     {
         body.place_buckets[bucket_slot] = place_id as u16;
         let dirty_count: u64 = body.dirty_bucket_count;
@@ -3155,9 +2884,7 @@ public machine lookup_place_bucket(
     body: @TerminalMachine,
     name_start: u64,
     name_length: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition name_length > 0 {
         true ->
             probe_buckets(
@@ -3178,8 +2905,8 @@ public machine lookup_place_bucket(
         bucket_slot: u64,
         probe_steps: u64
     ) -> u64
-        requires bucket_slot < PLACE_BUCKET_CAP
-        terminates?
+        requires bucket_slot < PLACE_BUCKET_CAP, probe_steps <= PLACE_BUCKET_CAP
+        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps) + 1
     {
         transition probe_steps < PLACE_BUCKET_CAP {
             true -> inspect_bucket(source_bytes, body, name_start, name_length, bucket_slot, probe_steps),
@@ -3195,7 +2922,7 @@ public machine lookup_place_bucket(
         probe_steps: u64
     ) -> u64
         requires bucket_slot < PLACE_BUCKET_CAP, probe_steps < PLACE_BUCKET_CAP
-        terminates?
+        terminates by 2 * (PLACE_BUCKET_CAP - probe_steps)
     {
         let candidate_place: u64 = body.place_buckets[bucket_slot] as u64;
         transition {
@@ -3209,9 +2936,7 @@ public machine lookup_place_bucket(
 
 public machine reset_terminal_machine(
     body: @mutable TerminalMachine
-)
-    terminates?
-{
+) {
     let dirty_bucket_count: u64 = body.dirty_bucket_count;
     body.place_count = 0;
     body.dirty_bucket_count = 0;
@@ -3260,7 +2985,8 @@ public machine reset_terminal_machine(
         dirty_index: u64,
         dirty_limit: u64
     )
-        terminates?
+        requires dirty_index <= MAX_PLACES
+        terminates by 2 * (MAX_PLACES - dirty_index) + 1
     {
         transition dirty_index < dirty_limit && dirty_index < MAX_PLACES {
             true -> clear_bucket_at(body, dirty_index, dirty_limit),
@@ -3274,7 +3000,7 @@ public machine reset_terminal_machine(
         dirty_limit: u64
     )
         requires dirty_index < MAX_PLACES
-        terminates?
+        terminates by 2 * (MAX_PLACES - dirty_index)
     {
         let bucket_slot: u64 = body.dirty_buckets[dirty_index] as u64;
         body.place_buckets[bucket_slot] = 0;
@@ -3287,9 +3013,7 @@ public machine reset_terminal_machine(
 public machine fail_machine(
     body: @mutable TerminalMachine,
     error_pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     body.ok = false;
     match body.err_diag == 0 {
         true -> {
@@ -3305,9 +3029,7 @@ public machine fail_machine_diagnostic(
     body: @mutable TerminalMachine,
     diagnostic_code: u8,
     error_pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     body.ok = false;
     match body.err_diag == 0 {
         true -> {
@@ -3324,9 +3046,7 @@ public machine fail_machine_kind(
     body: @mutable TerminalMachine,
     error_kind: u8,
     error_pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     body.ok = false;
     body.err_kind = error_kind;
     body.err_pos = error_pos;
@@ -3337,9 +3057,7 @@ public machine push_contract_conjunct(
     body: @mutable TerminalMachine,
     start_inst: u64,
     end_inst: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let conjunct_index: u64 = body.contract_conjunct_count as u64;
     transition conjunct_index < 128 && start_inst > 0 && start_inst < end_inst && end_inst <= MAX_INSTS {
         true -> {
@@ -3356,9 +3074,7 @@ public machine finalize_contract_group(
     first_conjunct: u64,
     start_inst: u64,
     is_assert: bool
-)
-    terminates?
-{
+) {
     let total_conjuncts: u64 = body.contract_conjunct_count as u64;
     let instruction_count: u64 = body.inst_count;
     let end_inst: u64 = match instruction_count < MAX_INSTS {
@@ -3400,9 +3116,7 @@ public machine finalize_contract_group(
 
 public machine is_reference_descriptor(
     type_id: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     is_borrow_type(type_id) || type_id == TY_SLICE
 }
 
@@ -3411,7 +3125,6 @@ public machine can_reassign_binding(
     place_id: u64
 ) -> bool
     requires place_id < MAX_PLACES
-    terminates?
 {
     match is_reference_descriptor(body.places[place_id].type_id) {
         true -> (body.place_flags[place_id] & PLACE_WRITABLE_BINDING) != 0,
@@ -3425,9 +3138,7 @@ public machine record_descriptor_binding(
     body: @mutable TerminalMachine,
     place_id: u64,
     writable: u8
-)
-    terminates?
-{
+) {
     match writable == 1 && place_id > 0 && place_id < MAX_PLACES && is_reference_descriptor(body.places[place_id].type_id) {
         true -> {
             body.place_flags[place_id] = body.place_flags[place_id] | PLACE_WRITABLE_BINDING;
@@ -3443,9 +3154,7 @@ public machine push_place_sized(
     byte_size: u64,
     alignment: u64,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let effective_fields: u64 = match place.field_count == 0 {
         true -> 1,
         _ -> place.field_count
@@ -3488,7 +3197,6 @@ public machine push_place_sized(
         error_pos: u64
     ) -> u64
         requires body.place_count < MAX_PLACES - 1, body.check_slots < MAX_PLACES - 1, check_slot_count <= MAX_PLACES - 1, body.check_slots <= (MAX_PLACES - 1) - check_slot_count
-        terminates?
     {
         transition end_offset > 0 && end_offset <= 16777216 {
             true -> store_place(body, place, field_count, check_slot_count, collapse_slots, end_offset),
@@ -3504,7 +3212,6 @@ public machine push_place_sized(
         end_offset: u64
     ) -> u64
         requires body.place_count < MAX_PLACES - 1, body.check_slots < MAX_PLACES - 1, check_slot_count <= MAX_PLACES - 1, body.check_slots <= (MAX_PLACES - 1) - check_slot_count
-        terminates?
     {
         let next_place: u64 = body.place_count + 1;
         let start_check_slot: u64 = body.check_slots + 1;
@@ -3545,9 +3252,7 @@ public machine push_place_sized(
     machine fail_place_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 103, error_pos);
         0
     }
@@ -3560,9 +3265,7 @@ public machine push_place_sized_anon(
     byte_size: u64,
     alignment: u64,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let effective_fields: u64 = match place.field_count == 0 {
         true -> 1,
         _ -> place.field_count
@@ -3593,7 +3296,6 @@ public machine push_place_sized_anon(
         error_pos: u64
     ) -> u64
         requires body.place_count < MAX_PLACES - 1, body.check_slots < MAX_PLACES - 1
-        terminates?
     {
         transition end_offset > 0 && end_offset <= 16777216 {
             true -> store_place(body, place, field_count, end_offset),
@@ -3607,7 +3309,6 @@ public machine push_place_sized_anon(
         end_offset: u64
     ) -> u64
         requires body.place_count < MAX_PLACES - 1, body.check_slots < MAX_PLACES - 1
-        terminates?
     {
         let next_place: u64 = body.place_count + 1;
         let start_check_slot: u64 = body.check_slots + 1;
@@ -3645,9 +3346,7 @@ public machine push_place_sized_anon(
     machine fail_place_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 103, error_pos);
         0
     }
@@ -3658,9 +3357,7 @@ public machine push_place_erased(
     body: @mutable TerminalMachine,
     place: Place,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let effective_fields: u64 = match place.field_count == 0 {
         true -> 1,
         _ -> place.field_count
@@ -3680,7 +3377,6 @@ public machine push_place_erased(
         check_slot_count: u64
     ) -> u64
         requires body.place_count < MAX_PLACES - 1, body.check_slots < MAX_PLACES - 1, check_slot_count <= MAX_PLACES - 1, body.check_slots <= (MAX_PLACES - 1) - check_slot_count
-        terminates?
     {
         let next_place: u64 = body.place_count + 1;
         let start_check_slot: u64 = body.check_slots + 1;
@@ -3715,9 +3411,7 @@ public machine push_place_erased(
     machine fail_erased_place(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 103, error_pos);
         0
     }
@@ -3729,9 +3423,7 @@ public machine push_prop(
     aux: u16,
     left_arg: u32,
     right_arg: u32
-) -> u16
-    terminates?
-{
+) -> u16 {
     let current_count: u64 = body.proof.prop_count as u64;
     transition current_count < MAX_PROPS - 1 {
         true -> store_proposition(body, kind, aux, left_arg, right_arg, current_count),
@@ -3746,7 +3438,6 @@ public machine push_prop(
         current_count: u64
     ) -> u16
         requires current_count < MAX_PROPS - 1
-        terminates?
     {
         let next_prop: u64 = current_count + 1;
         body.proof.prop_kind[next_prop] = kind;
@@ -3762,9 +3453,7 @@ public machine push_place(
     body: @mutable TerminalMachine,
     place: Place,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     push_place_for_carrier(body, place, place.type_id, error_pos)
 }
 
@@ -3773,9 +3462,7 @@ public machine push_place_for_carrier(
     place: Place,
     carrier_type: u16,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let address_bytes: u64 = machine_address_bytes(body);
     let field_count: u64 = match place.field_count == 0 {
         true -> 1,
@@ -3805,9 +3492,7 @@ public machine push_val(
     body: @mutable TerminalMachine,
     value: Val,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.val_count < MAX_VALS - 1 {
         true -> store_value(body, value),
         _ -> fail_value_capacity(body, error_pos)
@@ -3817,7 +3502,6 @@ public machine push_val(
         value: Val
     ) -> u64
         requires body.val_count < MAX_VALS - 1
-        terminates?
     {
         let next_value: u64 = body.val_count + 1;
         body.vals[next_value] = value;
@@ -3832,9 +3516,7 @@ public machine push_val(
     machine fail_value_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 102, error_pos);
         0
     }
@@ -3844,9 +3526,7 @@ public machine push_inst(
     body: @mutable TerminalMachine,
     instruction: Inst,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.inst_count < MAX_INSTS - 1 {
         true -> store_instruction(body, instruction),
         _ -> fail_instruction_capacity(body, error_pos)
@@ -3856,7 +3536,6 @@ public machine push_inst(
         instruction: Inst
     ) -> u64
         requires body.inst_count < MAX_INSTS - 1
-        terminates?
     {
         let next_inst: u64 = body.inst_count + 1;
         body.insts[next_inst] = instruction;
@@ -4002,7 +3681,6 @@ public machine push_inst(
         type_id: u16
     )
         requires place_id < MAX_PLACES
-        terminates?
     {
         let is_plain_scalar: bool = type_id == TY_BOOL || type_id == TY_U8 || type_id == TY_U16 || type_id == TY_U32 || type_id == TY_U64 || type_id == TY_I8
             || type_id == TY_I16 || type_id == TY_I32 || type_id == TY_I64 || type_id == TY_U32_WRAP || type_id == TY_U64_WRAP || type_id == TY_F32
@@ -4022,9 +3700,7 @@ public machine push_inst(
     machine fail_instruction_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 101, error_pos);
         0
     }
@@ -4033,9 +3709,7 @@ public machine push_inst(
 public machine push_crossing(
     body: @mutable TerminalMachine,
     crossing: SuspensionCrossing
-) -> u64
-    terminates?
-{
+) -> u64 {
     let current_count: u64 = body.crossing_count as u64;
     transition current_count < 15 {
         true -> store_crossing(body, crossing, current_count),
@@ -4047,7 +3721,6 @@ public machine push_crossing(
         current_count: u64
     ) -> u64
         requires current_count < 15
-        terminates?
     {
         let next_crossing: u64 = current_count + 1;
         body.crossings[next_crossing] = crossing;
@@ -4060,9 +3733,7 @@ public machine push_block(
     body: @mutable TerminalMachine,
     block: Block,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.block_count < MAX_BLOCKS - 1 {
         true -> store_block(body, block),
         _ -> fail_block_capacity(body, error_pos)
@@ -4072,7 +3743,6 @@ public machine push_block(
         block: Block
     ) -> u64
         requires body.block_count < MAX_BLOCKS - 1
-        terminates?
     {
         let next_block: u64 = body.block_count + 1;
         body.blocks[next_block] = block;
@@ -4083,9 +3753,7 @@ public machine push_block(
     machine fail_block_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 104, error_pos);
         0
     }
@@ -4095,9 +3763,7 @@ public machine push_call_arg(
     body: @mutable TerminalMachine,
     value_id: u64,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.call_arg_count < MAX_CALL_ARGS - 1 {
         true -> store_call_arg(body, value_id),
         _ -> fail_call_arg_capacity(body, error_pos)
@@ -4107,7 +3773,6 @@ public machine push_call_arg(
         value_id: u64
     ) -> u64
         requires body.call_arg_count < MAX_CALL_ARGS - 1
-        terminates?
     {
         let next_arg: u64 = body.call_arg_count + 1;
         body.call_args[next_arg] = value_id;
@@ -4120,9 +3785,7 @@ public machine push_call_arg(
     machine fail_call_arg_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 105, error_pos);
         0
     }
@@ -4133,9 +3796,7 @@ public machine push_call_arg_with_off(
     value_id: u64,
     byte_offset: u64,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition body.call_arg_count < MAX_CALL_ARGS - 1 {
         true -> store_call_arg(body, value_id, byte_offset),
         _ -> fail_call_arg_capacity(body, error_pos)
@@ -4146,7 +3807,6 @@ public machine push_call_arg_with_off(
         byte_offset: u64
     ) -> u64
         requires body.call_arg_count < MAX_CALL_ARGS - 1
-        terminates?
     {
         let next_arg: u64 = body.call_arg_count + 1;
         body.call_args[next_arg] = value_id;
@@ -4159,9 +3819,7 @@ public machine push_call_arg_with_off(
     machine fail_call_arg_capacity(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 105, error_pos);
         0
     }
@@ -4172,9 +3830,7 @@ public machine push_call_arg_with_off(
 public machine open_block(
     body: @mutable TerminalMachine,
     error_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let instruction_count: u64 = body.inst_count;
     transition instruction_count < 1024 {
         true -> allocate_block(body, instruction_count + 1, error_pos),
@@ -4184,9 +3840,7 @@ public machine open_block(
         body: @mutable TerminalMachine,
         first_inst: u64,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let block_id: u64 = push_block(body, Block { first_inst: first_inst, inst_count: 0, term_inst: 0 }, error_pos);
         transition block_id > 0 {
             true -> set_active_block(body, block_id, first_inst),
@@ -4197,9 +3851,7 @@ public machine open_block(
         body: @mutable TerminalMachine,
         block_id: u64,
         first_inst: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         body.cur_blk = block_id;
         body.cur_blk_start = first_inst;
         block_id
@@ -4207,9 +3859,7 @@ public machine open_block(
     machine fail_open_block(
         body: @mutable TerminalMachine,
         error_pos: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         _ = fail_machine_diagnostic(body, 104, error_pos);
         0
     }
@@ -4219,9 +3869,7 @@ public machine close_block(
     body: @mutable TerminalMachine,
     term_inst: u64,
     error_pos: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let block_id: u64 = body.cur_blk;
     let first_inst: u64 = body.cur_blk_start;
     transition block_id > 0 && block_id <= body.block_count && block_id < 512 && term_inst >= first_inst && term_inst <= body.inst_count && term_inst < 1024 {
@@ -4235,7 +3883,6 @@ public machine close_block(
         term_inst: u64
     ) -> bool
         requires block_id < 512, term_inst >= first_inst, term_inst < 1024
-        terminates?
     {
         body.blocks[block_id] = Block {
             first_inst: first_inst,
@@ -4252,9 +3899,7 @@ public machine patch_jump(
     body: @mutable TerminalMachine,
     inst_id: u64,
     target_block: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
         true -> write_jump_target(body, inst_id, target_block),
         _ -> false
@@ -4265,7 +3910,6 @@ public machine patch_jump(
         target_block: u64
     ) -> bool
         requires inst_id < 1024
-        terminates?
     {
         body.insts[inst_id].arg0 = target_block;
         true
@@ -4276,9 +3920,7 @@ public machine patch_branch_true(
     body: @mutable TerminalMachine,
     inst_id: u64,
     target_block: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
         true -> write_true_target(body, inst_id, target_block),
         _ -> false
@@ -4289,7 +3931,6 @@ public machine patch_branch_true(
         target_block: u64
     ) -> bool
         requires inst_id < 1024
-        terminates?
     {
         body.insts[inst_id].arg1 = target_block;
         true
@@ -4300,9 +3941,7 @@ public machine patch_branch_false(
     body: @mutable TerminalMachine,
     inst_id: u64,
     target_block: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition inst_id > 0 && inst_id <= body.inst_count && inst_id < 1024 && target_block > 0 && target_block < 512 {
         true -> write_false_target(body, inst_id, target_block),
         _ -> false
@@ -4313,7 +3952,6 @@ public machine patch_branch_false(
         target_block: u64
     ) -> bool
         requires inst_id < 1024
-        terminates?
     {
         body.insts[inst_id].imm = target_block;
         true
@@ -4326,37 +3964,41 @@ public machine observed_place_unchanged(
     body: @TerminalMachine,
     first_index: u64,
     end_index: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         first_index == end_index -> true,
-        first_index < end_index && first_index < 1024 -> check_instruction(body, first_index, end_index),
+        first_index < end_index && first_index < 1024 -> walk(body, first_index, end_index),
         _ -> false
     }
-    machine check_instruction(
+    machine walk(
         body: @TerminalMachine,
         instruction_index: u64,
         end_index: u64
     ) -> bool
-        requires instruction_index < 1024
-        terminates?
+        requires instruction_index <= 1024
+        terminates by 1024 - instruction_index
     {
-        let opcode: u8 = body.insts[instruction_index].op;
-        let erased_snapshot: bool = opcode == OP_STORE && (body.inst_flags[instruction_index] & INST_ERASED) != 0 && body.insts[instruction_index].dst < 128
-            && (body.place_flags[body.insts[instruction_index].dst] & PLACE_ERASED) != 0;
-        let is_read_only: bool = erased_snapshot || opcode == OP_READ || opcode == OP_FIELD_READ || opcode == OP_DEREF_READ || opcode == OP_DEREF_FIELD_READ
-            || opcode == OP_INDEX_READ || opcode == OP_SLICE_READ || opcode == OP_SLICE_LEN || opcode == OP_MAKE_SLICE || opcode == OP_MAKE_SUBSLICE
-            || opcode == OP_BYTE_OBS || opcode == OP_MATH_APP || opcode == OP_BORROW || opcode == OP_BORROW_FIELD || opcode == OP_REBORROW || opcode == OP_DOMAIN_ASSERT
-            || opcode == OP_PROOF_ASSUME || opcode == OP_PROOF_ASSERT || opcode == OP_ADMIT_DOMAIN || opcode == OP_STRIP_DOMAIN || opcode == OP_ASSUME
-            || opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS;
-        let is_pure_scalar: bool = opcode == OP_CONST_INT || opcode == OP_CMP_LT || opcode == OP_CMP_LE || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ
-            || opcode == OP_LOG_AND || opcode == OP_LOG_OR || opcode == OP_LOG_NOT || opcode == OP_CAST || opcode == OP_BIT_AND || opcode == OP_BIT_OR
-            || opcode == OP_BIT_XOR || opcode == OP_SHL || opcode == OP_SHR || opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_MUL_TRAP
-            || opcode == OP_DIV_TRAP || opcode == OP_MOD_TRAP || opcode == OP_ADD_WRAP || opcode == OP_SUB_WRAP;
-        transition is_read_only || is_pure_scalar {
-            true -> observed_place_unchanged(body, instruction_index + 1, end_index),
-            false -> false
+        transition {
+            instruction_index == end_index -> true,
+            instruction_index < end_index && instruction_index < 1024 -> {
+                let opcode: u8 = body.insts[instruction_index].op;
+                let erased_snapshot: bool = opcode == OP_STORE && (body.inst_flags[instruction_index] & INST_ERASED) != 0 && body.insts[instruction_index].dst < 128
+                    && (body.place_flags[body.insts[instruction_index].dst] & PLACE_ERASED) != 0;
+                let is_read_only: bool = erased_snapshot || opcode == OP_READ || opcode == OP_FIELD_READ || opcode == OP_DEREF_READ || opcode == OP_DEREF_FIELD_READ
+                    || opcode == OP_INDEX_READ || opcode == OP_SLICE_READ || opcode == OP_SLICE_LEN || opcode == OP_MAKE_SLICE || opcode == OP_MAKE_SUBSLICE
+                    || opcode == OP_BYTE_OBS || opcode == OP_MATH_APP || opcode == OP_BORROW || opcode == OP_BORROW_FIELD || opcode == OP_REBORROW
+                    || opcode == OP_DOMAIN_ASSERT || opcode == OP_PROOF_ASSUME || opcode == OP_PROOF_ASSERT || opcode == OP_ADMIT_DOMAIN || opcode == OP_STRIP_DOMAIN
+                    || opcode == OP_ASSUME || opcode == OP_ASSERT_REQ || opcode == OP_ASSERT_ENS;
+                let is_pure_scalar: bool = opcode == OP_CONST_INT || opcode == OP_CMP_LT || opcode == OP_CMP_LE || opcode == OP_CMP_EQ || opcode == OP_CMP_NEQ
+                    || opcode == OP_LOG_AND || opcode == OP_LOG_OR || opcode == OP_LOG_NOT || opcode == OP_CAST || opcode == OP_BIT_AND || opcode == OP_BIT_OR
+                    || opcode == OP_BIT_XOR || opcode == OP_SHL || opcode == OP_SHR || opcode == OP_ADD_TRAP || opcode == OP_SUB_TRAP || opcode == OP_MUL_TRAP
+                    || opcode == OP_DIV_TRAP || opcode == OP_MOD_TRAP || opcode == OP_ADD_WRAP || opcode == OP_SUB_WRAP;
+                match is_read_only || is_pure_scalar {
+                    true -> walk(body, instruction_index + 1, end_index),
+                    false -> false
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -4365,25 +4007,28 @@ public machine block_start(
     body: @TerminalMachine,
     at_instruction: u64,
     block_index: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition block_index > 0 && block_index <= body.block_count && block_index < 512 {
-        true -> inspect_block(body, at_instruction, block_index),
+        true -> walk(body, at_instruction, block_index),
         _ -> 0
     }
-    machine inspect_block(
+    machine walk(
         body: @TerminalMachine,
         at_instruction: u64,
         block_index: u64
     ) -> u64
-        requires block_index < 512
-        terminates?
+        requires block_index <= 512
+        terminates by 512 - block_index
     {
-        let block: Block = body.blocks[block_index];
-        transition block.first_inst > 0 && block.first_inst <= at_instruction && at_instruction <= block.term_inst {
-            true -> block.first_inst,
-            _ -> block_start(body, at_instruction, block_index + 1)
+        transition block_index > 0 && block_index <= body.block_count && block_index < 512 {
+            true -> {
+                let block: Block = body.blocks[block_index];
+                match block.first_inst > 0 && block.first_inst <= at_instruction && at_instruction <= block.term_inst {
+                    true -> block.first_inst,
+                    _ -> walk(body, at_instruction, block_index + 1)
+                }
+            },
+            _ -> 0
         }
     }
 }
@@ -4393,7 +4038,7 @@ public machine defining_inst(
     value_id: u64,
     before_index: u64
 ) -> u64
-    terminates?
+    ensures result == 0 || (result < before_index && result < MAX_INSTS)
 {
     let defining_index: u64 = match value_id > 0 && value_id <= body.val_count && value_id < MAX_VALS {
         true -> body.vals[value_id].def_inst,
@@ -4412,28 +4057,32 @@ public machine local_view_binding(
     place_id: u64,
     block_first_inst: u64,
     before_index: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition place_id > 0 && place_id <= body.place_count && place_id < MAX_PLACES && body.places[place_id].kind == PLACE_LOCAL && body.places[place_id].type_id == TY_SLICE
             && block_first_inst > 0 && before_index > block_first_inst && before_index <= MAX_INSTS {
-        true -> inspect_instruction(body, place_id, block_first_inst, before_index - 1),
+        true -> walk(body, place_id, block_first_inst, before_index),
         _ -> 0
     }
-    machine inspect_instruction(
+    machine walk(
         body: @TerminalMachine,
         place_id: u64,
         block_first_inst: u64,
-        instruction_index: u64
+        before_index: u64
     ) -> u64
-        requires instruction_index < MAX_INSTS
-        terminates?
+        requires before_index <= MAX_INSTS
+        terminates by before_index
     {
-        let instruction: Inst = body.insts[instruction_index];
-        transition {
-            instruction.op == OP_STORE && instruction.dst == place_id -> instruction.arg0,
-            observed_place_unchanged(body, instruction_index, instruction_index + 1) || instruction.op == OP_NOP ->
-                local_view_binding(body, place_id, block_first_inst, instruction_index),
+        transition block_first_inst > 0 && before_index > block_first_inst {
+            true -> {
+                let instruction_index: u64 = before_index - 1;
+                let instruction: Inst = body.insts[instruction_index];
+                match {
+                    instruction.op == OP_STORE && instruction.dst == place_id -> instruction.arg0,
+                    observed_place_unchanged(body, instruction_index, instruction_index + 1) || instruction.op == OP_NOP ->
+                        walk(body, place_id, block_first_inst, instruction_index),
+                    _ -> 0
+                }
+            },
             _ -> 0
         }
     }
@@ -4445,28 +4094,22 @@ public machine view_producer(
     block_first_inst: u64,
     before_index: u64
 ) -> u64
-    terminates?
+    terminates by before_index
 {
     let defining_index: u64 = defining_inst(body, value_id, before_index);
     transition block_first_inst > 0 && defining_index >= block_first_inst && defining_index < MAX_INSTS {
-        true -> inspect_producer(body, block_first_inst, defining_index, body.insts[defining_index]),
+        true -> {
+            let instruction: Inst = body.insts[defining_index];
+            match {
+                instruction.op == OP_MAKE_SLICE || instruction.op == OP_MAKE_SUBSLICE -> defining_index,
+                instruction.op == OP_READ ->
+                    view_producer(body, local_view_binding(body, instruction.arg0, block_first_inst, defining_index), block_first_inst, defining_index),
+                instruction.op == OP_ADMIT_DOMAIN || instruction.op == OP_STRIP_DOMAIN ->
+                    view_producer(body, instruction.arg0, block_first_inst, defining_index),
+                _ -> 0
+            }
+        },
         _ -> 0
-    }
-    machine inspect_producer(
-        body: @TerminalMachine,
-        block_first_inst: u64,
-        instruction_index: u64,
-        instruction: Inst
-    ) -> u64
-        terminates?
-    {
-        transition {
-            instruction.op == OP_MAKE_SLICE || instruction.op == OP_MAKE_SUBSLICE -> instruction_index,
-            instruction.op == OP_READ ->
-                view_producer(body, local_view_binding(body, instruction.arg0, block_first_inst, instruction_index), block_first_inst, instruction_index),
-            instruction.op == OP_ADMIT_DOMAIN || instruction.op == OP_STRIP_DOMAIN -> view_producer(body, instruction.arg0, block_first_inst, instruction_index),
-            _ -> 0
-        }
     }
 }
 
@@ -4477,7 +4120,6 @@ public machine byte_contents_unchanged(
     instruction_index: u64
 ) -> bool
     requires instruction_index < MAX_INSTS
-    terminates?
 {
     let instruction: Inst = body.insts[instruction_index];
     let is_unrelated_descriptor: bool = instruction.op == OP_STORE && instruction.dst > 0 && instruction.dst < MAX_PLACES && instruction.dst != backing_place
@@ -4489,8 +4131,6 @@ public machine eval_int_bit_op(
     type_id: u16,
     bit_operation: u64,
     raw_value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi_domains|::eval_int_bit_op(type_id, bit_operation, raw_value)
 }
