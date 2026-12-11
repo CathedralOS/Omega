@@ -649,3 +649,60 @@ fn shared_values_preserve_identity_across_inline_to_map_spill() {
     assert_eq!(identity_after_reset, 1);
     assert!(is_first_after_reset);
 }
+
+#[test]
+fn bulk_primitive_slices_and_arrays_roundtrip_and_reject_malformed() {
+    #[derive(Debug, PartialEq, Record)]
+    struct PrimitiveBundle {
+        u32s: Vec<u32>,
+        u64s: Vec<u64>,
+        i8s: Vec<i8>,
+        flags: Vec<bool>,
+        fixed_u32: [u32; 4],
+        fixed_u64: [u64; 3],
+        fixed_flags: [bool; 5],
+        fixed_i8: [i8; 4],
+        floats: Vec<f64>,
+    }
+
+    let limits = RecordLimits::default();
+    let bundle = PrimitiveBundle {
+        u32s: vec![0, 1, 0x1234_5678, u32::MAX],
+        u64s: vec![0, 42, 0x0123_4567_89ab_cdef, u64::MAX],
+        i8s: vec![i8::MIN, -1, 0, 1, i8::MAX],
+        flags: vec![true, false, true, true, false, false, true],
+        fixed_u32: [10, 20, 30, 40],
+        fixed_u64: [100, 200, 300],
+        fixed_flags: [false, true, false, true, true],
+        fixed_i8: [-128, -1, 0, 127],
+        floats: vec![0.0, -1.5, 3.25],
+    };
+
+    let encoded = encode(&bundle, limits).unwrap();
+    let restored: PrimitiveBundle = decode(&encoded, limits).unwrap();
+    assert_eq!(restored, bundle);
+
+    // Byte limit is enforced cleanly on bulk write_slice.
+    let tight = RecordLimits { bytes: 8, ..limits };
+    assert!(encode(&bundle.u64s, tight).is_err());
+
+    // Truncated u32 vec & array fail cleanly.
+    let encoded_u32s = encode(&bundle.u32s, limits).unwrap();
+    for len in 0..encoded_u32s.len() {
+        assert!(decode::<Vec<u32>>(&encoded_u32s[..len], limits).is_err());
+    }
+    let encoded_fixed = encode(&bundle.fixed_u32, limits).unwrap();
+    for len in 0..encoded_fixed.len() {
+        assert!(decode::<[u32; 4]>(&encoded_fixed[..len], limits).is_err());
+    }
+
+    // Invalid boolean byte inside Vec<bool> and [bool; 5] reports exact position.
+    let mut bad_flags = encode(&bundle.flags, limits).unwrap();
+    bad_flags[3] = 2;
+    let err = decode::<Vec<bool>>(&bad_flags, limits).unwrap_err();
+    assert_eq!(err.position, 4);
+    let mut bad_fixed_flags = encode(&bundle.fixed_flags, limits).unwrap();
+    bad_fixed_flags[4] = 9;
+    let err = decode::<[bool; 5]>(&bad_fixed_flags, limits).unwrap_err();
+    assert_eq!(err.position, 5);
+}
