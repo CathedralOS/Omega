@@ -3565,9 +3565,10 @@ public machine check_index_write_inst(
         let exact_index: bool = direct_array && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[idx_v] == cs.val_hi[idx_v]
             && cs.val_lo[idx_v] < 64;
         let element_index: u64 = cs.val_lo[idx_v];
+        // Whole owned arrays use bit zero even when their element index is known.
         let write_mask: u64 = match {
-            exact_index -> |cown|::field_bit(element_index),
-            direct_array -> |cown|::all_fields_mask(ir, pid),
+            exact_index -> 1u64 | |cown|::field_bit(element_index),
+            direct_array -> ~0u64,
             _ -> 1
         };
         transition {
