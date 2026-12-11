@@ -1,0 +1,473 @@
+use rigid.omg as r;
+use signatures.omg as s;
+
+public trait Stage05CallRigidAndSignaturesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+public machine test_rigid_invocation_and_callable_params()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw: |r|::RawCallSite = |r|::RawCallSite {
+        form: |r|::call_form_expression(),
+        target_symbol: 10u64,
+        static_machine_parameter: 0u64,
+        authored_machine_application: 77u64,
+        authored_arg_count: 2u64,
+        authored_arg_hash: 999u64,
+        runtime_arg_count: 1u64,
+        has_selection: true,
+        has_binding: false,
+        has_runtime_call: false,
+        has_build_selection: false,
+        has_quotient_op: false,
+        has_private_layout_op: false,
+        has_installed_interrupt_op: false,
+        is_static_interrupt_install: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        has_static_req_dispatch: false,
+        has_req_application: false,
+        has_exact_coercion: false,
+        has_reflected_field_origin: false,
+        has_evidence_arguments: false,
+        receiver_valid: false,
+        receiver_symbol: 55u64,
+        receiver_has_root_or_path: false
+    };
+    let inv: |r|::StaticInvocation = |r|::normalize_static_invocation(raw);
+    // Receiver was marked invalid, so receiver resolution must be gated off.
+    match !inv.receiver_valid && (inv.receiver == 0u64) && !inv.conflicting_metadata {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    mutable params: [|r|::StaticParamDecl; 8];
+    params[0u64] = |r|::StaticParamDecl { symbol: 201u64, kind: |r|::param_kind_type(), type_ref: 0u64 };
+    params[1u64] = |r|::StaticParamDecl {
+        symbol: 202u64,
+        kind: |r|::param_kind_const(),
+        type_ref: 5u64
+    };
+    mutable bindings: [|r|::StaticAppBinding; 8];
+    bindings[0u64] = |r|::StaticAppBinding {
+        parameter: 201u64,
+        value_kind: |r|::binding_val_type(),
+        value_ref: 301u64
+    };
+    bindings[1u64] = |r|::StaticAppBinding {
+        parameter: 202u64,
+        value_kind: |r|::binding_val_const(),
+        value_ref: 42u64
+    };
+    let app: |r|::StaticApplication = |r|::StaticApplication {
+        handle: 77u64,
+        valid: true,
+        binding_declaration: 500u64,
+        has_selected_machine_args: false,
+        has_input_selections: false,
+        has_lifetime_bindings: false,
+        has_conformance_selection: false,
+        has_callable_contract_source: false,
+        arg_count: 2u64,
+        arg_hash: 999u64
+    };
+    mutable metas: [|r|::SymbolMeta; 16];
+    metas[0u64] = |r|::SymbolMeta {
+        symbol: 10u64,
+        kind: |r|::sym_kind_static_machine_param(),
+        parent: 11u64,
+        static_param_pos_valid: false,
+        static_param_pos: 0u64
+    };
+    metas[1u64] = |r|::SymbolMeta {
+        symbol: 11u64,
+        kind: |r|::sym_kind_static_machine_param(),
+        parent: 0u64,
+        static_param_pos_valid: true,
+        static_param_pos: 3u64
+    };
+    let ctx: |r|::RigidLookupContext = |r|::RigidLookupContext {
+        has_record_req: false,
+        record_callee_id: 0u64,
+        receiver_is_conformance_param: false,
+        evidence_bound_ok: false,
+        evidence_callee_id: 0u64,
+        has_declared_req: false,
+        declared_req_error: false,
+        declared_callee_id: 0u64,
+        in_owner_static_param: true,
+        retained_static_param: true,
+        static_param_callee_id: 88u64,
+        requirement_symbol: 500u64,
+        default_value_arg_count: 0u64
+    };
+    mutable scope: [|r|::ScopeEntry; 16];
+    scope[0u64] = |r|::ScopeEntry { binder: 900u64, value_type: 901u64 };
+    mutable scope_count: u64 = 1u64;
+
+    let res: |r|::RigidCallResult = |r|::evaluate_rigid_call(inv, ctx, @params, 2u64, app, @bindings, 2u64, @metas, 2u64, @mutable scope, @mutable scope_count);
+    match (res.status == |r|::status_ok()) && (res.source_kind == |r|::rigid_source_static_param()) && (res.callee_id == 88u64) && res.has_static_reach_binding
+            && (res.static_reach_binding == 3u64) && (res.scope_depth_restored == 1u64) && (res.supplied_type_count == 1u64) && (res.value_arg_count == 1u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Out-of-scope static machine parameter must fail closed with ForeignIdentity.
+    let ctx_oob: |r|::RigidLookupContext = |r|::RigidLookupContext {
+        has_record_req: false,
+        record_callee_id: 0u64,
+        receiver_is_conformance_param: false,
+        evidence_bound_ok: false,
+        evidence_callee_id: 0u64,
+        has_declared_req: false,
+        declared_req_error: false,
+        declared_callee_id: 0u64,
+        in_owner_static_param: false,
+        retained_static_param: true,
+        static_param_callee_id: 88u64,
+        requirement_symbol: 500u64,
+        default_value_arg_count: 0u64
+    };
+    let oob_res: |r|::RigidCallResult = |r|::evaluate_rigid_call(
+        inv,
+        ctx_oob,
+        @params,
+        2u64,
+        app,
+        @bindings,
+        2u64,
+        @metas,
+        2u64,
+        @mutable scope,
+        @mutable scope_count
+    );
+    match oob_res.status == |r|::status_foreign_identity() {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_visibility_rules()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Public declaration succeeds even without files.
+    let v_pub: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
+        is_public: true,
+        has_selection: false,
+        selection_exposure: |s|::exposure_internal(),
+        caller_has_file: false,
+        caller_origin: 0u64,
+        caller_pkg: 0u64,
+        callee_has_file: false,
+        callee_origin: 0u64,
+        callee_pkg: 0u64
+    });
+    match v_pub == |s|::vis_ok() {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Public interface cannot select a private machine.
+    let v_iface: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
+        is_public: false,
+        has_selection: true,
+        selection_exposure: |s|::exposure_public_interface(),
+        caller_has_file: true,
+        caller_origin: 1u64,
+        caller_pkg: 1u64,
+        callee_has_file: true,
+        callee_origin: 1u64,
+        callee_pkg: 1u64
+    });
+    match v_iface == |s|::vis_violation_public_interface() {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Private call within the same package succeeds; cross-package is refused.
+    let v_same: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
+        is_public: false,
+        has_selection: false,
+        selection_exposure: |s|::exposure_internal(),
+        caller_has_file: true,
+        caller_origin: 2u64,
+        caller_pkg: 9u64,
+        callee_has_file: true,
+        callee_origin: 2u64,
+        callee_pkg: 9u64
+    });
+    let v_cross: u64 = |s|::check_visible_declaration(|s|::VisibilityInput {
+        is_public: false,
+        has_selection: false,
+        selection_exposure: |s|::exposure_internal(),
+        caller_has_file: true,
+        caller_origin: 2u64,
+        caller_pkg: 9u64,
+        callee_has_file: true,
+        callee_origin: 2u64,
+        callee_pkg: 10u64
+    });
+    match (v_same == |s|::vis_ok()) && (v_cross == |s|::vis_violation_cross_package()) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_signature_fast_path_and_lifetime_unification()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Non-lifetime-generic fast path: zero substitutions and zero unifications.
+    mutable formals: [|s|::CallFormal; 8];
+    formals[0u64] = |s|::CallFormal {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_erased: false,
+        borrow_access: |s|::access_shared(),
+        borrow_region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_covariant_record: true,
+        has_callback_param_region: false,
+        callback_param_region: |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    };
+    formals[1u64] = |s|::CallFormal {
+        type_tag: 2u64,
+        region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_erased: true,
+        borrow_access: |s|::access_none(),
+        borrow_region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_covariant_record: true,
+        has_callback_param_region: false,
+        callback_param_region: |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    };
+    mutable actuals: [|s|::CallActual; 8];
+    actuals[0u64] = |s|::CallActual {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        loan_region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_borrow: true
+    };
+    actuals[1u64] = |s|::CallActual {
+        type_tag: 2u64,
+        region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        loan_region: |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        is_borrow: false
+    };
+    mutable free: [u64; 8];
+    mutable init_bound: [|s|::RegionBinding; 8];
+    mutable rec_lifetimes: [|s|::RegionBinding; 8];
+
+    let fast_res: |s|::CallCheckResult = |s|::call_with_signature_values(
+        @formals,
+        2u64,
+        @actuals,
+        2u64,
+        0u64,
+        @free,
+        0u64,
+        @init_bound,
+        0u64,
+        @rec_lifetimes,
+        0u64,
+        true,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    );
+    match (fast_res.status == |s|::call_ok()) && (fast_res.runtime_actual_count == 1u64) && (fast_res.lender_count == 1u64) && (fast_res.substitution_calls == 0u64)
+            && (fast_res.unify_calls == 0u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 2. Lifetime-generic covariant shared intersection vs invariant mutable refusal.
+    free[0u64] = 10u64;
+    free[1u64] = 20u64;
+    formals[0u64] = |s|::CallFormal {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_erased: false,
+        borrow_access: |s|::access_shared(),
+        borrow_region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_covariant_record: true,
+        has_callback_param_region: false,
+        callback_param_region: |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    };
+    formals[1u64] = |s|::CallFormal {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_erased: false,
+        borrow_access: |s|::access_shared(),
+        borrow_region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_covariant_record: true,
+        has_callback_param_region: false,
+        callback_param_region: |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    };
+    actuals[0u64] = |s|::CallActual {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_param(), id: 3u64 },
+        loan_region: |s|::Region { kind: |s|::region_param(), id: 3u64 },
+        is_borrow: true
+    };
+    actuals[1u64] = |s|::CallActual {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_param(), id: 7u64 },
+        loan_region: |s|::Region { kind: |s|::region_param(), id: 7u64 },
+        is_borrow: true
+    };
+    // Result uses caller-chosen lifetime 20u64 (unbound by formals -> fresh var 1000u64).
+    let cov_res: |s|::CallCheckResult = |s|::call_with_signature_values(
+        @formals,
+        2u64,
+        @actuals,
+        2u64,
+        0u64,
+        @free,
+        2u64,
+        @init_bound,
+        0u64,
+        @rec_lifetimes,
+        0u64,
+        true,
+        |s|::Region { kind: |s|::region_param(), id: 20u64 },
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    );
+    match (cov_res.status == |s|::call_ok()) && (cov_res.bound_count == 2u64) && (cov_res.result_region.kind == |s|::region_var()) && (cov_res.result_region.id == 1000u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Making formal[0] mutable pins lifetime 10u64 -> conflicting regions 3 vs 7 must be rejected.
+    formals[0u64] = |s|::CallFormal {
+        type_tag: 1u64,
+        region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_erased: false,
+        borrow_access: |s|::access_mutable(),
+        borrow_region: |s|::Region { kind: |s|::region_param(), id: 10u64 },
+        is_covariant_record: true,
+        has_callback_param_region: false,
+        callback_param_region: |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    };
+    let inv_res: |s|::CallCheckResult = |s|::call_with_signature_values(
+        @formals,
+        2u64,
+        @actuals,
+        2u64,
+        0u64,
+        @free,
+        1u64,
+        @init_bound,
+        0u64,
+        @rec_lifetimes,
+        0u64,
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 },
+        false,
+        |s|::Region { kind: |s|::region_none(), id: 0u64 }
+    );
+    match (inv_res.status == |s|::call_reject_two_regions()) && (inv_res.fixed_count == 1u64) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_const_array_extent_agreement()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable const_formals: [u64; 8];
+    const_formals[0u64] = 50u64;
+    const_formals[1u64] = 60u64;
+    mutable const_values: [|s|::ConstValueArg; 8];
+    const_values[0u64] = |s|::ConstValueArg {
+        is_slot: true,
+        slot_symbol: 700u64,
+        is_unsigned_lit: false,
+        literal_value: 0u64
+    };
+    const_values[1u64] = |s|::ConstValueArg {
+        is_slot: false,
+        slot_symbol: 0u64,
+        is_unsigned_lit: true,
+        literal_value: 16u64
+    };
+    mutable const_scope: [|s|::ConstScopeInput; 8];
+    const_scope[0u64] = |s|::ConstScopeInput { owner: 1u64, value: 9u64, symbol: 700u64 };
+
+    let param_ok: bool = |s|::const_array_extent_agrees(
+        1u64,
+        2u64,
+        |s|::ArrayExtent { kind: |s|::extent_param(), owner: 1u64, value: 9u64 },
+        |s|::ArrayExtent { kind: |s|::extent_param(), owner: 2u64, value: 50u64 },
+        @const_formals,
+        @const_values,
+        2u64,
+        @const_scope,
+        1u64
+    );
+    let lit_ok: bool = |s|::const_array_extent_agrees(
+        1u64,
+        2u64,
+        |s|::ArrayExtent { kind: |s|::extent_literal(), owner: 0u64, value: 16u64 },
+        |s|::ArrayExtent { kind: |s|::extent_param(), owner: 2u64, value: 60u64 },
+        @const_formals,
+        @const_values,
+        2u64,
+        @const_scope,
+        1u64
+    );
+    let lit_bad: bool = |s|::const_array_extent_agrees(
+        1u64,
+        2u64,
+        |s|::ArrayExtent { kind: |s|::extent_literal(), owner: 0u64, value: 32u64 },
+        |s|::ArrayExtent { kind: |s|::extent_param(), owner: 2u64, value: 60u64 },
+        @const_formals,
+        @const_values,
+        2u64,
+        @const_scope,
+        1u64
+    );
+    match param_ok && lit_ok && !lit_bad {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}

@@ -1,0 +1,856 @@
+// Stage 05 rigid static call dispatch and generic callable parameter argument binding.
+// Port of `read/invocations/calls/static_arguments/rigid.rs` with flat arenas,
+// explicit receiver validity gating, and tiny single-function iterative loops.
+
+public machine invalid_handle(
+) -> u64 {
+    0u64
+}
+
+// Call form kinds
+public machine call_form_expression(
+) -> u64 {
+    1u64
+}
+
+public machine call_form_statement(
+) -> u64 {
+    2u64
+}
+
+// Symbol kinds
+public machine sym_kind_machine(
+) -> u64 {
+    1u64
+}
+
+public machine sym_kind_conformance_param(
+) -> u64 {
+    2u64
+}
+
+public machine sym_kind_static_machine_param(
+) -> u64 {
+    3u64
+}
+
+public machine sym_kind_other(
+) -> u64 {
+    4u64
+}
+
+// Type parameter / static binding value kinds
+public machine param_kind_type(
+) -> u64 {
+    1u64
+}
+
+public machine param_kind_const(
+) -> u64 {
+    2u64
+}
+
+public machine param_kind_value(
+) -> u64 {
+    3u64
+}
+
+public machine param_kind_other(
+) -> u64 {
+    4u64
+}
+
+public machine binding_val_type(
+) -> u64 {
+    1u64
+}
+
+public machine binding_val_const(
+) -> u64 {
+    2u64
+}
+
+public machine binding_val_other(
+) -> u64 {
+    3u64
+}
+
+// Outcome status codes
+public machine status_ok(
+) -> u64 {
+    0u64
+}
+
+public machine status_none(
+) -> u64 {
+    1u64
+}
+
+public machine status_foreign_identity(
+) -> u64 {
+    2u64
+}
+
+public machine status_unserved(
+) -> u64 {
+    3u64
+}
+
+public machine status_reject(
+) -> u64 {
+    4u64
+}
+
+// Rigid resolution source kinds
+public machine rigid_source_none(
+) -> u64 {
+    0u64
+}
+
+public machine rigid_source_record_req(
+) -> u64 {
+    1u64
+}
+
+public machine rigid_source_evidence(
+) -> u64 {
+    2u64
+}
+
+public machine rigid_source_declared_req(
+) -> u64 {
+    3u64
+}
+
+public machine rigid_source_static_param(
+) -> u64 {
+    4u64
+}
+
+public data RawCallSite [copy] {
+    form: u64;
+    target_symbol: u64;
+    static_machine_parameter: u64;
+    authored_machine_application: u64;
+    authored_arg_count: u64;
+    authored_arg_hash: u64;
+    runtime_arg_count: u64;
+    has_selection: bool;
+    has_binding: bool;
+    has_runtime_call: bool;
+    has_build_selection: bool;
+    has_quotient_op: bool;
+    has_private_layout_op: bool;
+    has_installed_interrupt_op: bool;
+    is_static_interrupt_install: bool;
+    has_layout_query: bool;
+    has_native_code_layout: bool;
+    has_static_req_dispatch: bool;
+    has_req_application: bool;
+    has_exact_coercion: bool;
+    has_reflected_field_origin: bool;
+    has_evidence_arguments: bool;
+    receiver_valid: bool;
+    receiver_symbol: u64;
+    receiver_has_root_or_path: bool;
+}
+
+public data StaticInvocation [copy] {
+    target: u64;
+    binder: u64;
+    receiver_valid: bool;
+    receiver: u64;
+    application: u64;
+    authored_arg_count: u64;
+    authored_arg_hash: u64;
+    runtime_arg_count: u64;
+    has_selection: bool;
+    has_binding: bool;
+    unsupported: bool;
+    conflicting_metadata: bool;
+    has_evidence_arguments: bool;
+    runtime_receiver: bool;
+}
+
+public data SymbolMeta [copy] {
+    symbol: u64;
+    kind: u64;
+    parent: u64;
+    static_param_pos_valid: bool;
+    static_param_pos: u64;
+}
+
+public data StaticParamDecl [copy] {
+    symbol: u64;
+    kind: u64;
+    type_ref: u64;
+}
+
+public data StaticAppBinding [copy] {
+    parameter: u64;
+    value_kind: u64;
+    value_ref: u64;
+}
+
+public data StaticApplication [copy] {
+    handle: u64;
+    valid: bool;
+    binding_declaration: u64;
+    has_selected_machine_args: bool;
+    has_input_selections: bool;
+    has_lifetime_bindings: bool;
+    has_conformance_selection: bool;
+    has_callable_contract_source: bool;
+    arg_count: u64;
+    arg_hash: u64;
+}
+
+public data ScopeEntry [copy] {
+    binder: u64;
+    value_type: u64;
+}
+
+public data CallableParamArgsResult [copy] {
+    status: u64;
+    error_code: u64;
+    supplied_type_count: u64;
+    value_arg_count: u64;
+}
+
+public data RigidCallResult [copy] {
+    status: u64;
+    error_code: u64;
+    source_kind: u64;
+    callee_id: u64;
+    has_static_reach_binding: bool;
+    static_reach_binding: u64;
+    scope_depth_restored: u64;
+    supplied_type_count: u64;
+    value_arg_count: u64;
+}
+
+public machine normalize_static_invocation(
+    raw: RawCallSite
+) -> StaticInvocation {
+    let interrupt_conflict: bool = raw.has_installed_interrupt_op && !raw.is_static_interrupt_install;
+    let conflicting_metadata: bool = match raw.form == call_form_expression() {
+        true ->
+            raw.has_runtime_call || raw.has_build_selection || raw.has_quotient_op || raw.has_private_layout_op || interrupt_conflict || raw.has_layout_query
+                || raw.has_native_code_layout || raw.has_static_req_dispatch || raw.has_req_application || raw.has_exact_coercion || (raw.static_machine_parameter != invalid_handle()),
+        false ->
+            raw.has_runtime_call || interrupt_conflict || raw.has_static_req_dispatch || raw.has_reflected_field_origin || (raw.static_machine_parameter != invalid_handle())
+    };
+    let unsupported: bool = conflicting_metadata || raw.has_evidence_arguments;
+    let runtime_receiver: bool = match raw.form == call_form_expression() {
+        true -> raw.receiver_valid,
+        false -> raw.receiver_has_root_or_path || (raw.receiver_symbol != invalid_handle())
+    };
+    // Gate expression receiver resolution on `receiver_valid` instead of probing invalid handles.
+    let resolved_receiver_valid: bool = match raw.form == call_form_expression() {
+        true -> raw.receiver_valid && (raw.receiver_symbol != invalid_handle()),
+        false -> raw.receiver_symbol != invalid_handle()
+    };
+    let resolved_receiver: u64 = match resolved_receiver_valid {
+        true -> raw.receiver_symbol,
+        false -> invalid_handle()
+    };
+    let has_binding: bool = match raw.form == call_form_expression() {
+        true -> raw.has_binding,
+        false -> false
+    };
+    StaticInvocation {
+        target: raw.target_symbol,
+        binder: raw.static_machine_parameter,
+        receiver_valid: resolved_receiver_valid,
+        receiver: resolved_receiver,
+        application: raw.authored_machine_application,
+        authored_arg_count: raw.authored_arg_count,
+        authored_arg_hash: raw.authored_arg_hash,
+        runtime_arg_count: raw.runtime_arg_count,
+        has_selection: raw.has_selection,
+        has_binding: has_binding,
+        unsupported: unsupported,
+        conflicting_metadata: conflicting_metadata,
+        has_evidence_arguments: raw.has_evidence_arguments,
+        runtime_receiver: runtime_receiver
+    }
+}
+
+public machine scope_contains_binder_loop(
+    scope: @[ScopeEntry; 16],
+    count: u64,
+    index: u64,
+    binder: u64
+) -> bool
+    terminates?
+{
+    match index >= count || index >= 16u64 {
+        true -> false,
+        false ->
+            match scope[index].binder == binder {
+                true -> true,
+                false -> scope_contains_binder_loop(scope, count, index + 1u64, binder)
+            }
+    }
+}
+
+public machine has_unbound_type_param_loop(
+    params: @[StaticParamDecl; 8],
+    param_count: u64,
+    index: u64,
+    scope: @[ScopeEntry; 16],
+    scope_count: u64
+) -> bool
+    terminates?
+{
+    match index >= param_count || index >= 8u64 {
+        true -> false,
+        false -> {
+            let p: StaticParamDecl = params[index];
+            let unbound: bool = (p.kind == param_kind_type()) && !scope_contains_binder_loop(scope, scope_count, 0u64, p.symbol);
+            match unbound {
+                true -> true,
+                false -> has_unbound_type_param_loop(params, param_count, index + 1u64, scope, scope_count)
+            }
+        }
+    }
+}
+
+public data BindingMatch [copy] {
+    count: u64;
+    matched_idx: u64;
+}
+
+public machine count_matching_bindings_loop(
+    bindings: @[StaticAppBinding; 8],
+    binding_count: u64,
+    index: u64,
+    param_symbol: u64,
+    found_count: u64,
+    matched_idx: u64
+) -> BindingMatch
+    terminates?
+{
+    match index >= binding_count || index >= 8u64 {
+        true -> BindingMatch { count: found_count, matched_idx: matched_idx },
+        false ->
+            match bindings[index].parameter == param_symbol {
+                true -> {
+                    let next_count: u64 = match found_count < 16u64 {
+                        true -> found_count + 1u64,
+                        false -> found_count
+                    };
+                    count_matching_bindings_loop(bindings, binding_count, index + 1u64, param_symbol, next_count, index)
+                },
+                false -> count_matching_bindings_loop(bindings, binding_count, index + 1u64, param_symbol, found_count, matched_idx)
+            }
+    }
+}
+
+public machine step_callable_param_binding(
+    param: StaticParamDecl,
+    bindings: @[StaticAppBinding; 8],
+    binding_count: u64,
+    supplied_types: @mutable [ScopeEntry; 8],
+    supplied_type_count: @mutable u64,
+    value_args: @mutable [u64; 8],
+    value_arg_count: @mutable u64
+) -> u64
+    terminates?
+{
+    // Returns 0 = ok, 201 = missing/duplicate binder, 202 = kind mismatch, 301 = unserved param kind.
+    let found: BindingMatch = count_matching_bindings_loop(bindings, binding_count, 0u64, param.symbol, 0u64, 0u64);
+    match found.count == 1u64 && found.matched_idx < 8u64 {
+        false -> 201u64,
+        true -> {
+            let b: StaticAppBinding = bindings[found.matched_idx];
+            match param.kind == param_kind_type() {
+                true ->
+                    match b.value_kind == binding_val_type() {
+                        true -> {
+                            let cur: u64 = $supplied_type_count;
+                            match cur < 8u64 {
+                                true -> {
+                                    supplied_types[cur] = ScopeEntry { binder: param.symbol, value_type: b.value_ref };
+                                    $supplied_type_count = cur + 1u64;
+                                    0u64
+                                },
+                                false -> 301u64
+                            }
+                        },
+                        false -> 202u64
+                    },
+                false ->
+                    match param.kind == param_kind_const() || param.kind == param_kind_value() {
+                        true ->
+                            match b.value_kind == binding_val_const() {
+                                true -> {
+                                    let cur: u64 = $value_arg_count;
+                                    match cur < 8u64 {
+                                        true -> {
+                                            value_args[cur] = b.value_ref;
+                                            $value_arg_count = cur + 1u64;
+                                            0u64
+                                        },
+                                        false -> 301u64
+                                    }
+                                },
+                                false -> 202u64
+                            },
+                        false -> 301u64
+                    }
+            }
+        }
+    }
+}
+
+public machine bind_callable_params_loop(
+    params: @[StaticParamDecl; 8],
+    param_count: u64,
+    index: u64,
+    bindings: @[StaticAppBinding; 8],
+    binding_count: u64,
+    supplied_types: @mutable [ScopeEntry; 8],
+    supplied_type_count: @mutable u64,
+    value_args: @mutable [u64; 8],
+    value_arg_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match index >= param_count || index >= 8u64 {
+        true -> 0u64,
+        false -> {
+            let step: u64 = step_callable_param_binding(
+                params[index],
+                bindings,
+                binding_count,
+                supplied_types,
+                supplied_type_count,
+                value_args,
+                value_arg_count
+            );
+            match step == 0u64 {
+                true ->
+                    bind_callable_params_loop(
+                        params,
+                        param_count,
+                        index + 1u64,
+                        bindings,
+                        binding_count,
+                        supplied_types,
+                        supplied_type_count,
+                        value_args,
+                        value_arg_count
+                    ),
+                false -> step
+            }
+        }
+    }
+}
+
+public machine read_callable_parameter_arguments(
+    requirement_symbol: u64,
+    params: @[StaticParamDecl; 8],
+    param_count: u64,
+    app: StaticApplication,
+    bindings: @[StaticAppBinding; 8],
+    binding_count: u64,
+    authored_arg_count: u64,
+    authored_arg_hash: u64,
+    supplied_types: @mutable [ScopeEntry; 8],
+    value_args: @mutable [u64; 8]
+) -> CallableParamArgsResult
+    terminates?
+{
+    match app.handle == invalid_handle() {
+        true -> CallableParamArgsResult {
+                status: status_reject(),
+                error_code: 10u64,
+                supplied_type_count: 0u64,
+                value_arg_count: 0u64
+            },
+        false ->
+            match !app.valid {
+                true -> CallableParamArgsResult {
+                        status: status_foreign_identity(),
+                        error_code: 11u64,
+                        supplied_type_count: 0u64,
+                        value_arg_count: 0u64
+                    },
+                false -> {
+                    let has_unserved_feature: bool = app.has_selected_machine_args || app.has_input_selections || app.has_lifetime_bindings || app.has_conformance_selection
+                        || app.has_callable_contract_source;
+                    match has_unserved_feature {
+                        true -> CallableParamArgsResult {
+                                status: status_unserved(),
+                                error_code: 12u64,
+                                supplied_type_count: 0u64,
+                                value_arg_count: 0u64
+                            },
+                        false -> {
+                            let authored_mismatch: bool = (authored_arg_count > 0u64) && ((authored_arg_count != app.arg_count) || (authored_arg_hash != app.arg_hash));
+                            match authored_mismatch {
+                                true ->
+                                    CallableParamArgsResult {
+                                        status: status_foreign_identity(),
+                                        error_code: 13u64,
+                                        supplied_type_count: 0u64,
+                                        value_arg_count: 0u64
+                                    },
+                                false ->
+                                    match app.arg_count != param_count {
+                                        true ->
+                                            CallableParamArgsResult {
+                                                status: status_reject(),
+                                                error_code: 14u64,
+                                                supplied_type_count: 0u64,
+                                                value_arg_count: 0u64
+                                            },
+                                        false ->
+                                            match (binding_count != param_count) || (app.binding_declaration != requirement_symbol) {
+                                                true ->
+                                                    CallableParamArgsResult {
+                                                        status: status_foreign_identity(),
+                                                        error_code: 15u64,
+                                                        supplied_type_count: 0u64,
+                                                        value_arg_count: 0u64
+                                                    },
+                                                false -> {
+                                                    mutable supplied_type_count: u64 = 0u64;
+                                                    mutable value_arg_count: u64 = 0u64;
+                                                    let rc: u64 = bind_callable_params_loop(
+                                                        params,
+                                                        param_count,
+                                                        0u64,
+                                                        bindings,
+                                                        binding_count,
+                                                        supplied_types,
+                                                        @mutable supplied_type_count,
+                                                        value_args,
+                                                        @mutable value_arg_count
+                                                    );
+                                                    match rc == 0u64 {
+                                                        true ->
+                                                            CallableParamArgsResult {
+                                                                status: status_ok(),
+                                                                error_code: 0u64,
+                                                                supplied_type_count: supplied_type_count,
+                                                                value_arg_count: value_arg_count
+                                                            },
+                                                        false ->
+                                                            match rc == 301u64 {
+                                                                true ->
+                                                                    CallableParamArgsResult {
+                                                                        status: status_unserved(),
+                                                                        error_code: rc,
+                                                                        supplied_type_count: supplied_type_count,
+                                                                        value_arg_count: value_arg_count
+                                                                    },
+                                                                false ->
+                                                                    CallableParamArgsResult {
+                                                                        status: status_foreign_identity(),
+                                                                        error_code: rc,
+                                                                        supplied_type_count: supplied_type_count,
+                                                                        value_arg_count: value_arg_count
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine find_symbol_meta_loop(
+    metas: @[SymbolMeta; 16],
+    meta_count: u64,
+    index: u64,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    // Returns index, or 16 if not found.
+    match index >= meta_count || index >= 16u64 {
+        true -> 16u64,
+        false ->
+            match metas[index].symbol == symbol {
+                true -> index,
+                false -> find_symbol_meta_loop(metas, meta_count, index + 1u64, symbol)
+            }
+    }
+}
+
+public data ReachResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine find_static_reach_owner_loop(
+    metas: @[SymbolMeta; 16],
+    meta_count: u64,
+    current: u64,
+    fuel: u64
+) -> ReachResult
+    terminates?
+{
+    match current == invalid_handle() || fuel == 0u64 {
+        true -> ReachResult { found: false, position: 0u64 },
+        false -> {
+            let idx: u64 = find_symbol_meta_loop(metas, meta_count, 0u64, current);
+            match idx >= 16u64 {
+                true -> ReachResult { found: false, position: 0u64 },
+                false -> {
+                    let meta: SymbolMeta = metas[idx];
+                    match meta.static_param_pos_valid {
+                        true -> ReachResult { found: true, position: meta.static_param_pos },
+                        false -> find_static_reach_owner_loop(metas, meta_count, meta.parent, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extend_scope_loop(
+    scope: @mutable [ScopeEntry; 16],
+    scope_count: @mutable u64,
+    entries: @[ScopeEntry; 8],
+    entry_count: u64,
+    index: u64
+) -> bool
+    terminates?
+{
+    match index >= entry_count || index >= 8u64 {
+        true -> true,
+        false -> {
+            let cur: u64 = $scope_count;
+            match cur < 16u64 {
+                true -> {
+                    scope[cur] = entries[index];
+                    $scope_count = cur + 1u64;
+                    extend_scope_loop(scope, scope_count, entries, entry_count, index + 1u64)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public data RigidLookupContext [copy] {
+    has_record_req: bool;
+    record_callee_id: u64;
+    receiver_is_conformance_param: bool;
+    evidence_bound_ok: bool;
+    evidence_callee_id: u64;
+    has_declared_req: bool;
+    declared_req_error: bool;
+    declared_callee_id: u64;
+    in_owner_static_param: bool;
+    retained_static_param: bool;
+    static_param_callee_id: u64;
+    requirement_symbol: u64;
+    default_value_arg_count: u64;
+}
+
+public machine evaluate_rigid_call(
+    inv: StaticInvocation,
+    ctx: RigidLookupContext,
+    params: @[StaticParamDecl; 8],
+    param_count: u64,
+    app: StaticApplication,
+    bindings: @[StaticAppBinding; 8],
+    binding_count: u64,
+    metas: @[SymbolMeta; 16],
+    meta_count: u64,
+    scope: @mutable [ScopeEntry; 16],
+    scope_count: @mutable u64
+) -> RigidCallResult
+    terminates?
+{
+    let source_kind: u64 = match ctx.has_record_req {
+        true -> rigid_source_record_req(),
+        false ->
+            match inv.receiver_valid && ctx.receiver_is_conformance_param {
+                true ->
+                    match ctx.evidence_bound_ok {
+                        true -> rigid_source_evidence(),
+                        false -> 99u64
+                    },
+                false ->
+                    match ctx.declared_req_error {
+                        true -> 98u64,
+                        false ->
+                            match ctx.has_declared_req {
+                                true -> rigid_source_declared_req(),
+                                false ->
+                                    match ctx.in_owner_static_param {
+                                        true -> rigid_source_static_param(),
+                                        false ->
+                                            match ctx.retained_static_param {
+                                                true -> 97u64,
+                                                false -> rigid_source_none()
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    match source_kind == 99u64 || source_kind == 98u64 || source_kind == 97u64 {
+        true ->
+            RigidCallResult {
+                status: status_foreign_identity(),
+                error_code: source_kind,
+                source_kind: rigid_source_none(),
+                callee_id: 0u64,
+                has_static_reach_binding: false,
+                static_reach_binding: 0u64,
+                scope_depth_restored: $scope_count,
+                supplied_type_count: 0u64,
+                value_arg_count: 0u64
+            },
+        false ->
+            match source_kind == rigid_source_none() {
+                true ->
+                    RigidCallResult {
+                        status: status_none(),
+                        error_code: 0u64,
+                        source_kind: rigid_source_none(),
+                        callee_id: 0u64,
+                        has_static_reach_binding: false,
+                        static_reach_binding: 0u64,
+                        scope_depth_restored: $scope_count,
+                        supplied_type_count: 0u64,
+                        value_arg_count: 0u64
+                    },
+                false ->
+                    match inv.conflicting_metadata {
+                        true ->
+                            RigidCallResult {
+                                status: status_foreign_identity(),
+                                error_code: 1u64,
+                                source_kind: source_kind,
+                                callee_id: 0u64,
+                                has_static_reach_binding: false,
+                                static_reach_binding: 0u64,
+                                scope_depth_restored: $scope_count,
+                                supplied_type_count: 0u64,
+                                value_arg_count: 0u64
+                            },
+                        false ->
+                            match inv.has_evidence_arguments {
+                                true ->
+                                    RigidCallResult {
+                                        status: status_unserved(),
+                                        error_code: 2u64,
+                                        source_kind: source_kind,
+                                        callee_id: 0u64,
+                                        has_static_reach_binding: false,
+                                        static_reach_binding: 0u64,
+                                        scope_depth_restored: $scope_count,
+                                        supplied_type_count: 0u64,
+                                        value_arg_count: 0u64
+                                    },
+                                false ->
+                                    match !inv.has_selection && !inv.has_binding {
+                                        true ->
+                                            RigidCallResult {
+                                                status: status_foreign_identity(),
+                                                error_code: 3u64,
+                                                source_kind: source_kind,
+                                                callee_id: 0u64,
+                                                has_static_reach_binding: false,
+                                                static_reach_binding: 0u64,
+                                                scope_depth_restored: $scope_count,
+                                                supplied_type_count: 0u64,
+                                                value_arg_count: 0u64
+                                            },
+                                        false -> {
+                                            mutable supplied_types: [ScopeEntry; 8];
+                                            mutable value_args: [u64; 8];
+                                            let unbound: bool = has_unbound_type_param_loop(params, param_count, 0u64, @$scope, $scope_count);
+                                            let arg_res: CallableParamArgsResult = match unbound {
+                                                true ->
+                                                    read_callable_parameter_arguments(
+                                                        ctx.requirement_symbol,
+                                                        params,
+                                                        param_count,
+                                                        app,
+                                                        bindings,
+                                                        binding_count,
+                                                        inv.authored_arg_count,
+                                                        inv.authored_arg_hash,
+                                                        @mutable supplied_types,
+                                                        @mutable value_args
+                                                    ),
+                                                false ->
+                                                    CallableParamArgsResult {
+                                                        status: status_ok(),
+                                                        error_code: 0u64,
+                                                        supplied_type_count: 0u64,
+                                                        value_arg_count: ctx.default_value_arg_count
+                                                    }
+                                            };
+                                            match arg_res.status != status_ok() {
+                                                true ->
+                                                    RigidCallResult {
+                                                        status: arg_res.status,
+                                                        error_code: arg_res.error_code,
+                                                        source_kind: source_kind,
+                                                        callee_id: 0u64,
+                                                        has_static_reach_binding: false,
+                                                        static_reach_binding: 0u64,
+                                                        scope_depth_restored: $scope_count,
+                                                        supplied_type_count: 0u64,
+                                                        value_arg_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let saved_scope: u64 = $scope_count;
+                                                    // Extend scope only when supplied types are non-empty, then restore via truncate.
+                                                    let _extended: bool = match arg_res.supplied_type_count > 0u64 {
+                                                        true -> extend_scope_loop(scope, scope_count, @supplied_types, arg_res.supplied_type_count, 0u64),
+                                                        false -> true
+                                                    };
+                                                    let callee_id: u64 = match source_kind == rigid_source_record_req() {
+                                                        true -> ctx.record_callee_id,
+                                                        false ->
+                                                            match source_kind == rigid_source_evidence() {
+                                                                true -> ctx.evidence_callee_id,
+                                                                false ->
+                                                                    match source_kind == rigid_source_static_param() {
+                                                                        true -> ctx.static_param_callee_id,
+                                                                        false -> ctx.declared_callee_id
+                                                                    }
+                                                            }
+                                                    };
+                                                    // Truncate scope back to saved_scope (no scope cloning!).
+                                                    $scope_count = saved_scope;
+                                                    let reach_start: u64 = match inv.receiver_valid {
+                                                        true -> inv.receiver,
+                                                        false -> inv.target
+                                                    };
+                                                    let reach: ReachResult = find_static_reach_owner_loop(metas, meta_count, reach_start, 16u64);
+                                                    RigidCallResult {
+                                                        status: status_ok(),
+                                                        error_code: 0u64,
+                                                        source_kind: source_kind,
+                                                        callee_id: callee_id,
+                                                        has_static_reach_binding: reach.found,
+                                                        static_reach_binding: reach.position,
+                                                        scope_depth_restored: $scope_count,
+                                                        supplied_type_count: arg_res.supplied_type_count,
+                                                        value_arg_count: arg_res.value_arg_count
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
