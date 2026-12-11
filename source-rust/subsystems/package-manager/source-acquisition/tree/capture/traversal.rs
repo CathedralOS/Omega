@@ -371,7 +371,8 @@ pub(super) fn verify_captured_tree(
         dir_paths.dedup();
     }
 
-    let mut child_rows: Vec<(&Path, &CapturedDirectoryObservation)> = Vec::new();
+    let mut child_rows: Vec<(&Path, &CapturedDirectoryObservation)> =
+        Vec::with_capacity(observations.directories.len());
     let mut roots: Vec<&CapturedDirectoryObservation> = Vec::new();
     for record in &observations.directories {
         if record.relative_path.as_os_str().is_empty() {
@@ -504,24 +505,33 @@ fn process_verify_task<'a, 'b>(
                 .verify_entry(&record.metadata, &closing_metadata, &display_path)?;
 
             if let Some(listed_names) = &record.listed_names {
-                let mut closed_names: Vec<OsString> = Vec::with_capacity(listed_names.len());
-                for entry in directory.entries().at(&display_path)? {
-                    let name = entry.at(&display_path)?.file_name();
-                    if !excluded_from_capture(context.policy, &record.relative_path, &name) {
-                        if closed_names.len() == listed_names.len() {
+                if listed_names.is_empty() {
+                    for entry in directory.entries().at(&display_path)? {
+                        let name = entry.at(&display_path)?.file_name();
+                        if !excluded_from_capture(context.policy, &record.relative_path, &name) {
                             return Err(local_source_changed(&display_path));
                         }
-                        closed_names.push(name);
                     }
-                }
-                if closed_names.len() != listed_names.len() {
-                    return Err(local_source_changed(&display_path));
-                }
-                if !closed_names.is_sorted() {
-                    closed_names.sort_unstable();
-                }
-                if closed_names != *listed_names {
-                    return Err(local_source_changed(&display_path));
+                } else {
+                    let mut closed_names: Vec<OsString> = Vec::with_capacity(listed_names.len());
+                    for entry in directory.entries().at(&display_path)? {
+                        let name = entry.at(&display_path)?.file_name();
+                        if !excluded_from_capture(context.policy, &record.relative_path, &name) {
+                            if closed_names.len() == listed_names.len() {
+                                return Err(local_source_changed(&display_path));
+                            }
+                            closed_names.push(name);
+                        }
+                    }
+                    if closed_names.len() != listed_names.len() {
+                        return Err(local_source_changed(&display_path));
+                    }
+                    if !closed_names.is_sorted() {
+                        closed_names.sort_unstable();
+                    }
+                    if closed_names != *listed_names {
+                        return Err(local_source_changed(&display_path));
+                    }
                 }
             }
 
@@ -624,30 +634,26 @@ pub(super) fn read_and_validate_symlink_target(
             target: target_display,
         }
     })?;
-    if policy == SourceTreePolicy::LocalPackage
-        && (relative_target
-            .components()
-            .any(|component| component.as_os_str() == ".git")
-            || relative_target
-                .components()
-                .next()
-                .is_some_and(|component| is_root_control_file(component.as_os_str())))
-    {
-        return Err(SourceResolveError::SymlinkTargetsExcludedMetadata {
-            link: link.to_path_buf(),
-            target: root.join(&relative_target),
-        });
-    }
-    if policy == SourceTreePolicy::LocalPackage
-        && relative_target
-            .components()
-            .next()
-            .is_some_and(|component| component.as_os_str() == DEFAULT_BUILD_OUTPUT_DIRECTORY)
-    {
-        return Err(SourceResolveError::SymlinkTargetsExcludedBuildOutput {
-            link: link.to_path_buf(),
-            target: root.join(&relative_target),
-        });
+    if policy == SourceTreePolicy::LocalPackage {
+        let mut first_is_build_output = false;
+        for (component_index, component) in relative_target.components().enumerate() {
+            let name = component.as_os_str();
+            if name == ".git" || (component_index == 0 && is_root_control_file(name)) {
+                return Err(SourceResolveError::SymlinkTargetsExcludedMetadata {
+                    link: link.to_path_buf(),
+                    target: root.join(&relative_target),
+                });
+            }
+            if component_index == 0 && name == DEFAULT_BUILD_OUTPUT_DIRECTORY {
+                first_is_build_output = true;
+            }
+        }
+        if first_is_build_output {
+            return Err(SourceResolveError::SymlinkTargetsExcludedBuildOutput {
+                link: link.to_path_buf(),
+                target: root.join(&relative_target),
+            });
+        }
     }
     Ok(raw_target)
 }
@@ -659,6 +665,7 @@ fn is_root_control_file(name: &OsStr) -> bool {
 pub(super) fn push_entry(
     entries: &mut Vec<SourceEntry>,
     relative: PathBuf,
+    relative_bytes: Vec<u8>,
     kind: SourceEntryKind,
     limits: LocalSourceLimits,
 ) -> Result<(), SourceResolveError> {
@@ -666,7 +673,7 @@ pub(super) fn push_entry(
         return Err(too_many_files(limits.max_entries));
     }
     entries.push(SourceEntry {
-        relative_bytes: canonical_relative_path_bytes(&relative),
+        relative_bytes,
         relative_path: relative,
         kind,
     });

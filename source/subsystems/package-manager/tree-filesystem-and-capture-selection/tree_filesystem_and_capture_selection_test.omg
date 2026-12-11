@@ -390,4 +390,29 @@ public machine test_shared_budget_and_worker_batching()
     assert_eq_u64(|tfcs|::batch_count_for_leaves(8u64), 1u64);
     assert_eq_u64(|tfcs|::batch_count_for_leaves(9u64), 2u64);
     assert_eq_u64(|tfcs|::batch_count_for_leaves(16u64), 2u64);
+
+    // Single-pass zero-allocation path exclusion classification mirrors Rust `path_is_excluded`
+    // and `read_and_validate_symlink_target` error precedence.
+    let path_normal: [u8; 12] = "src/main.omg";
+    assert_true(!|tfcs|::relative_path_is_excluded(|tfcs|::POLICY_LOCAL_PACKAGE, @path_normal[..]));
+
+    let path_nested_git: [u8; 13] = "sub/.git/HEAD";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_nested_git[..]), |tfcs|::EXCLUDE_METADATA);
+    assert_true(!|tfcs|::relative_path_is_excluded(|tfcs|::POLICY_EXACT_MATERIALIZED, @path_nested_git[..]));
+
+    let path_root_lock: [u8; 10] = "OMEGA.LOCK";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_root_lock[..]), |tfcs|::EXCLUDE_METADATA);
+
+    let path_nested_lock: [u8; 14] = "sub/omega.lock";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_nested_lock[..]), |tfcs|::EXCLUDE_NONE);
+
+    let path_root_build: [u8; 11] = "build/a.out";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_root_build[..]), |tfcs|::EXCLUDE_BUILD_OUTPUT);
+
+    let path_nested_build: [u8; 15] = "src/build/a.out";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_nested_build[..]), |tfcs|::EXCLUDE_NONE);
+
+    // Metadata (`.git` anywhere) takes precedence over root `build` output directory.
+    let path_build_git: [u8; 10] = "build/.git";
+    assert_eq_u64(|tfcs|::classify_relative_path_exclusion(|tfcs|::POLICY_LOCAL_PACKAGE, @path_build_git[..]), |tfcs|::EXCLUDE_METADATA);
 }

@@ -166,7 +166,7 @@ machine verify_sorted_names_loop(
 }
 
 // Mirrors `traversal.rs::process_verify_task` directory membership comparison
-// (length mismatch short-circuits before sorting/comparing names).
+// (empty-list fast path + length mismatch short-circuit before comparing names).
 public machine verify_directory_member_names(
     listed: @[u64; 8],
     listed_len: u64,
@@ -176,8 +176,13 @@ public machine verify_directory_member_names(
     transition (listed_len != closed_len) {
         true -> ERR_SOURCE_CHANGED,
         false -> {
-            let capped: u64 = min_u64(listed_len, 8u64);
-            verify_sorted_names_loop(listed, closed, capped, 0u64, capped)
+            transition (listed_len == 0u64) {
+                true -> STATUS_OK,
+                false -> {
+                    let capped: u64 = min_u64(listed_len, 8u64);
+                    verify_sorted_names_loop(listed, closed, capped, 0u64, capped)
+                }
+            }
         }
     }
 }
