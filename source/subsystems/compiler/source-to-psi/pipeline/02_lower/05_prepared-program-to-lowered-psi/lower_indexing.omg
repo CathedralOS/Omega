@@ -2816,9 +2816,10 @@ machine lower_contract_plain_leaf(
             true -> const_param_slot(src, prog, template, pos, len),
             _ -> 0
         };
+        let owns_const_binding: bool = local_cid > 0 && local_cid < |arena|::MAX_DECLS && prog.decls[local_cid].parent_decl == owner_did;
         transition {
             slot > 0 && template < |arena|::MAX_DECLS && rval_sub.template_decl == template -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
-            slot > 0 && origin > 0 && local_cid > 0 && local_cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
+            slot > 0 && origin > 0 && local_cid < |arena|::MAX_DECLS && owns_const_binding -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
             slot > 0 && origin > 0 && origin < |arena|::MAX_DECLS -> lower_retained_const_argument(src, prog, i, pos, owner_did, origin, slot, exp_ty, ir),
             slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
             cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
@@ -4509,7 +4510,18 @@ public machine lower_slice_arg(
         requires arr_pid < |psi|::MAX_PLACES
         terminates?
     {
-        let hi_res: |lcor|::ExprResult = lower_idx_expr(src, prog, ts, hi_i, base, ir);
+        let hi_res: |lcor|::ExprResult = match |lcor|::tok_kind(ts, hi_i) == |lex|::TOK_RBRACKET {
+            true -> {
+                let backing: |psi|::Place = ir.places[arr_pid];
+                let upper_value: u64 = match backing.type_id {
+                    |psi|::TY_SLICE -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, arr_pid, 0, 0, pos, ir),
+                    |psi|::TY_ARRAY -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, backing.field_count, pos, ir),
+                    _ -> 0
+                };
+                |lcor|::ExprResult { val_id: upper_value, type_id: |psi|::TY_U64, next_tok: hi_i }
+            },
+            _ -> lower_idx_expr(src, prog, ts, hi_i, base, ir)
+        };
         finish_checked_subslice(ts, hi_res, lo_v, arr_pid, want_elem, want_mut, pos, ir)
     }
     machine emit_ms(

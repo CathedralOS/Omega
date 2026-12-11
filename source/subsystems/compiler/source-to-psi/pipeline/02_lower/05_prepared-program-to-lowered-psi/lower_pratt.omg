@@ -318,7 +318,7 @@ public machine lower_call(
         terminates?
     {
         transition (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && |mono|::count_non_lt_gparams(prog, callee_id) > 0 {
-            true -> |lcal|::lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
+            true -> |lcal|::lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, 0, pos, base, expected_ty, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)
         }
     }
@@ -3236,7 +3236,7 @@ public machine lower_qualified_atom(
         terminates?
     {
         transition (prog.decls[callee_id].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && |mono|::count_non_lt_gparams(prog, callee_id) > 0 {
-            true -> |lcal|::lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
+            true -> |lcal|::lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee_id, 0, pos, base, expected_ty, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)
         }
     }

@@ -826,8 +826,14 @@ machine infer_array_shape(
     terminates?
 {
     let def: u64 = |psi|::defining_inst(ir, value, |psi|::MAX_INSTS);
-    transition def > 0 && def < |psi|::MAX_INSTS {
-        true -> array_place_shape(prog, ir, ir.insts[def]),
+    transition def > 0 && def < |psi|::MAX_INSTS && value > 0 && value < |psi|::MAX_VALS {
+        true -> {
+            let instruction: |psi|::Inst = ir.insts[def];
+            match instruction.op == |psi|::OP_BORROW_FIELD || (instruction.op == |psi|::OP_REBORROW && instruction.arg1 != |psi|::FIELD_WHOLE) {
+                true -> resolved_array_shape(prog, |psi|::strip_domains(prog, ir.val_elem_types[value]) as u64),
+                _ -> array_place_shape(prog, ir, instruction)
+            }
+        },
         _ -> 0
     }
     machine array_place_shape(
@@ -865,6 +871,15 @@ machine indexed_field_array_shape(
         true -> prog.members[member].type_id as u64,
         _ -> 0
     };
+    resolved_array_shape(prog, tid)
+}
+
+machine resolved_array_shape(
+    prog: @|pops|::ProgramArena,
+    tid: u64
+) -> u64
+    terminates?
+{
     transition tid > 0 && tid <= prog.type_count && tid < |arena|::MAX_TYPES {
         true -> {
             let array: |ptab|::TypeEntry = prog.types[tid];
@@ -5499,6 +5514,7 @@ public machine lower_inferred_generic_call(
     ts: @|lex|::TokenStream,
     arg_i: u64,
     callee_id: u64,
+    contract_id: u64,
     pos: u64,
     base: u64,
     expected_ty: u16,
@@ -5511,7 +5527,7 @@ public machine lower_inferred_generic_call(
     mutable arg_vals: [u64; 32];
     let p_cnt: u64 = prog.decls[callee_id].param_count;
     transition p_cnt <= 8 {
-        true -> walk_inf(src, prog, mono, prov, ts, arg_i, callee_id, p_cnt, 0, @mutable arg_tys, @mutable arg_vals, pos, base, expected_ty, ir),
+        true -> walk_inf(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, p_cnt, 0, @mutable arg_tys, @mutable arg_vals, pos, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 143, pos)
     }
 
@@ -5523,6 +5539,7 @@ public machine lower_inferred_generic_call(
         ts: @|lex|::TokenStream,
         cur: u64,
         callee_id: u64,
+        contract_id: u64,
         p_cnt: u64,
         idx: u64,
         arg_tys: @mutable [|mono|::CallInferenceArg; 8],
@@ -5537,8 +5554,9 @@ public machine lower_inferred_generic_call(
     {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST && idx == p_cnt ->
-                infer_and_emit(src, prog, mono, cur + 1, callee_id, p_cnt, arg_tys, arg_vals, pos, expected_ty, ir),
-            idx < p_cnt && idx < 8 -> step_inf(src, prog, mono, prov, ts, cur, callee_id, p_cnt, idx, arg_tys, arg_vals, pos, base, expected_ty, ir),
+                infer_and_emit(src, prog, mono, cur + 1, callee_id, contract_id, p_cnt, arg_tys, arg_vals, pos, expected_ty, ir),
+            idx < p_cnt && idx < 8 ->
+                step_inf(src, prog, mono, prov, ts, cur, callee_id, contract_id, p_cnt, idx, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
     }
@@ -5551,6 +5569,7 @@ public machine lower_inferred_generic_call(
         ts: @|lex|::TokenStream,
         cur: u64,
         callee_id: u64,
+        contract_id: u64,
         p_cnt: u64,
         idx: u64,
         arg_tys: @mutable [|mono|::CallInferenceArg; 8],
@@ -5615,10 +5634,11 @@ public machine lower_inferred_generic_call(
             _ -> a.next_tok
         };
         let shape: u64 = infer_array_shape(prog, ir, a.val_id);
+        let borrowed: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, a.type_id));
         let inf_ty: u16 = match is_unsuf_int && (p_cnt > 1 || expected_ty != |psi|::TY_NONE) {
             true -> |psi|::TY_NONE,
             _ ->
-                match |psi|::is_borrow_type(a.type_id) {
+                match borrowed {
                     true ->
                         match shape > 0 {
                             true -> |psi|::TY_ARRAY,
@@ -5629,7 +5649,7 @@ public machine lower_inferred_generic_call(
         };
         arg_tys[idx] = |mono|::CallInferenceArg {
             type_id: inf_ty,
-            borrowed: |psi|::is_borrow_type(|psi|::strip_domains(prog, a.type_id)),
+            borrowed: borrowed,
             array_shape: match inf_ty == |psi|::TY_ARRAY {
                 true -> shape,
                 _ -> 0
@@ -5637,7 +5657,7 @@ public machine lower_inferred_generic_call(
         };
         arg_vals[idx] = |lcst|::remember_record_argument(src, prog, callee_id, a, pos, ir);
         transition arg_vals[idx] > 0 && next_i > cur {
-            true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
+            true -> walk_inf(src, prog, mono, prov, ts, next_i, callee_id, contract_id, p_cnt, idx + 1, arg_tys, arg_vals, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
     }
@@ -5740,6 +5760,7 @@ public machine lower_inferred_generic_call(
         mono: @mutable |mcor|::MonoTable,
         next_i: u64,
         callee_id: u64,
+        contract_id: u64,
         p_cnt: u64,
         arg_tys: @[|mono|::CallInferenceArg; 8],
         arg_vals: @[u64; 32],
@@ -5762,7 +5783,7 @@ public machine lower_inferred_generic_call(
             _ -> 0
         };
         transition cdid > 0 && cdid < |arena|::MAX_DECLS {
-            true -> finish_inf(src, prog, mono, next_i, cdid, @sub, p_cnt, arg_vals, pos, expected_ty, ir),
+            true -> finish_inf(src, prog, mono, next_i, cdid, contract_id, @sub, p_cnt, arg_vals, pos, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 143, pos)
         }
     }
@@ -5773,6 +5794,7 @@ public machine lower_inferred_generic_call(
         mono: @mutable |mcor|::MonoTable,
         next_i: u64,
         cdid: u64,
+        contract_id: u64,
         sub: @|mcor|::TypeSubst,
         p_cnt: u64,
         arg_vals: @[u64; 32],
@@ -5805,7 +5827,7 @@ public machine lower_inferred_generic_call(
                     mono,
                     next_i,
                     cdid,
-                    0,
+                    contract_id,
                     arg_vals,
                     p_cnt,
                     rty,
