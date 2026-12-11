@@ -47,13 +47,16 @@ impl Program<'_> {
         // closed application header, keyed by its own applied symbol) when the
         // primary form has no schema for it.
         if !self.rigid && !self.boundaries.rows.is_empty() {
-            let reviewed: std::collections::HashSet<_, arena::BuildIndexHasher> = signatures
+            let mut reviewed: Vec<(u32, u32)> = signatures
                 .iter()
-                .map(|&(declaration, _, _)| declaration)
+                .map(|&(declaration, _, _)| (declaration.arena_index(), declaration.generation()))
                 .collect();
+            reviewed.sort_unstable();
+            reviewed.dedup();
             signatures.extend(self.boundaries.rows.iter().filter_map(|(_, boundary)| {
+                let key = (boundary.source.arena_index(), boundary.source.generation());
                 (boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-                    && !reviewed.contains(&boundary.source))
+                    && reviewed.binary_search(&key).is_err())
                 .then_some((boundary.source, &boundary.signature, None))
             }));
         }

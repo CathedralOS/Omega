@@ -148,11 +148,9 @@ impl<'source> Program<'source> {
                 row.machine,
             )
         };
-        let mut supplied_keys = self
-            .supplied
-            .iter()
-            .map(supply_key)
-            .collect::<std::collections::BTreeSet<_>>();
+        let mut supplied_keys: Vec<_> = self.supplied.iter().map(supply_key).collect();
+        supplied_keys.sort_unstable();
+        supplied_keys.dedup();
         for selected in selected.choices {
             if matches!(&selected.use_as, ProviderUse::Selection { target, .. } if target.is_empty())
                 || !typed.symbols.symbols().nodes().is_valid(selected.provider)
@@ -392,7 +390,9 @@ impl<'source> Program<'source> {
                         requirement: slot_symbol,
                         machine,
                     };
-                    if supplied_keys.insert(supply_key(&row)) {
+                    let key = supply_key(&row);
+                    if let Err(insert_at) = supplied_keys.binary_search(&key) {
+                        supplied_keys.insert(insert_at, key);
                         self.supplied.push(row);
                     }
                     prepared.rows.push(SourceProviderSelection {
@@ -507,7 +507,9 @@ impl<'source> Program<'source> {
                     requirement,
                     machine,
                 };
-                if supplied_keys.insert(supply_key(&row)) {
+                let key = supply_key(&row);
+                if let Err(insert_at) = supplied_keys.binary_search(&key) {
+                    supplied_keys.insert(insert_at, key);
                     self.supplied.push(row);
                 }
                 if matches!(selected.use_as, ProviderUse::Export) {

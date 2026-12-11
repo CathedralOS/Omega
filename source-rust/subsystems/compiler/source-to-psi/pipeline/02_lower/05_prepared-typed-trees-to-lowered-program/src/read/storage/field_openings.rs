@@ -6,7 +6,6 @@ use crate::body::{Regions, ValueType};
 use crate::source_state::SourceNode;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::package_openings::PackageOpeningHandle;
-use arena::HandleKeyMap;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
@@ -17,10 +16,16 @@ pub(crate) struct FieldOpening {
     pub witnesses: Vec<StructuralTypeId>,
 }
 
+type FieldOpeningKey = (MachineId, u32, u32);
+
 #[derive(Debug, Clone, Default)]
-pub(crate) struct FieldOpenings(HandleKeyMap<(MachineId, ExpressionHandle), FieldOpening>);
+pub(crate) struct FieldOpenings(Vec<(FieldOpeningKey, FieldOpening)>);
 
 impl FieldOpenings {
+    fn key(member: MachineId, expression: ExpressionHandle) -> FieldOpeningKey {
+        (member, expression.arena_index(), expression.generation())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -29,7 +34,27 @@ impl FieldOpenings {
         let (_, SourceNode::Expression(expression)) = source.node()? else {
             return None;
         };
-        self.0.get(&(source.source_member()?, expression))
+        let key = Self::key(source.source_member()?, expression);
+        self.0
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
+    fn insert(
+        &mut self,
+        member: MachineId,
+        expression: ExpressionHandle,
+        opening: FieldOpening,
+    ) -> Option<FieldOpening> {
+        let key = Self::key(member, expression);
+        match self.0.binary_search_by_key(&key, |(existing, _)| *existing) {
+            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, opening)),
+            Err(index) => {
+                self.0.insert(index, (key, opening));
+                None
+            }
+        }
     }
 }
 
@@ -84,8 +109,7 @@ impl crate::read::Program<'_> {
         })?;
         if self
             .field_openings
-            .0
-            .insert((member, expression), prepared.clone())
+            .insert(member, expression, prepared.clone())
             .is_some_and(|previous| previous != prepared)
         {
             return Err(crate::reject(

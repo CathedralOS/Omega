@@ -148,13 +148,17 @@ impl Program<'_> {
         let inputs = self.machine_context(callee).map(|row| &row.const_scope)?;
         let mut pending = vec![(source.reference, source.scope.clone())];
         let mut used = Vec::new();
-        let mut visited = std::collections::BTreeSet::new();
+        let mut visited = Vec::new();
         while let Some((reference, scope)) = pending.pop() {
             let supplied = scope.supplied_type_reference(self.typed, reference).ok()?;
             let identity = supplied.type_identity(self.typed);
-            if !identity.is_valid() || !visited.insert(identity) {
+            if !identity.is_valid() {
                 continue;
             }
+            let Err(insert_at) = visited.binary_search(&identity) else {
+                continue;
+            };
+            visited.insert(insert_at, identity);
             let scope = supplied.scope;
             let mut child = |reference| pending.push((reference, scope.clone()));
             match self
@@ -601,7 +605,7 @@ impl Program<'_> {
             sources.sort_unstable_by_key(|(key, _)| *key);
             use terminal_psi::CallSite;
 
-            let targets = module
+            let mut targets = module
                 .machines
                 .iter()
                 .flat_map(|machine| {
@@ -620,7 +624,12 @@ impl Program<'_> {
                         .filter_map(|call| Some(((machine.id, call.site), call.tail_callee?)));
                     operations.chain(tails)
                 })
-                .collect::<std::collections::BTreeMap<_, _>>();
+                .collect::<Vec<_>>();
+            targets.sort_by_key(|(key, _)| *key);
+            // Keep the last target for any duplicate (machine, site).
+            targets.reverse();
+            targets.dedup_by_key(|(key, _)| *key);
+            targets.reverse();
             let operations = calls.iter().map(|call| {
                 let site = match call.site {
                     semantic_vocabulary::InvocationSite::Operation(id) => {
@@ -652,13 +661,16 @@ impl Program<'_> {
                         Unserved::Call("nominal const call lost its emitted coordinate"),
                     )
                 })?;
-                let &callee = targets.get(&(machine, site)).ok_or_else(|| {
-                    identity_at(
-                        machine,
-                        site.into(),
-                        "nominal call lost its declared invocation",
-                    )
-                })?;
+                let callee = targets
+                    .binary_search_by_key(&(machine, site), |(existing, _)| *existing)
+                    .map(|index| targets[index].1)
+                    .map_err(|_| {
+                        identity_at(
+                            machine,
+                            site.into(),
+                            "nominal call lost its declared invocation",
+                        )
+                    })?;
                 for (_, (position, source)) in &sources[first..last] {
                     if source.types.iter().all(|input| input.callee == callee) {
                         consumed[*position] = true;
@@ -692,7 +704,7 @@ impl Program<'_> {
                 };
                 let matching_sites: Vec<CallSite> = targets
                     .iter()
-                    .filter_map(|(&(caller, site), &callee)| {
+                    .filter_map(|&((caller, site), callee)| {
                         (caller == source.caller && callee == first_callee).then_some(site)
                     })
                     .collect();

@@ -78,17 +78,21 @@ fn implementation_members<'program, 'row>(
     let receivers =
         crate::source_state::service_declarations::projection::inherited_scopes(typed, application)
             .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
-    let mut requirements = arena::HandleKeyMap::default();
+    let mut requirements = Vec::new();
     for receiver in &receivers {
         for signature in typed.trait_machine_signatures(receiver.declaration) {
-            if requirements
-                .insert(signature.symbol, (receiver, signature))
-                .is_some()
-            {
-                return Err(foreign(
-                    context,
-                    "two declarations claim the same implementation requirement",
-                ));
+            let key = (
+                signature.symbol.arena_index(),
+                signature.symbol.generation(),
+            );
+            match requirements.binary_search_by_key(&key, |(existing, _)| *existing) {
+                Ok(_) => {
+                    return Err(foreign(
+                        context,
+                        "two declarations claim the same implementation requirement",
+                    ));
+                }
+                Err(index) => requirements.insert(index, (key, Some((receiver, signature)))),
             }
         }
     }
@@ -102,8 +106,11 @@ fn implementation_members<'program, 'row>(
         .rows
         .iter()
         .map(|row| {
+            let key = (row.requirement.arena_index(), row.requirement.generation());
             let (receiver, requirement) = requirements
-                .remove(&row.requirement)
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+                .ok()
+                .and_then(|index| requirements[index].1.take())
                 .filter(|(owner, _)| owner.declaration.symbol == row.declaring_trait)
                 .ok_or_else(|| {
                     foreign(

@@ -26,12 +26,9 @@ impl Program<'_> {
         let table = &self.typed.expression_table;
         let captures = table.match_captures(*matched);
         let mut subjects = Vec::with_capacity(captures.len());
-        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
-            captures.len(),
-            arena::BuildIndexHasher,
-        );
+        let mut seen = Vec::with_capacity(captures.len());
         for &capture in captures {
-            if !seen.insert(capture)
+            if seen.contains(&capture)
                 || !table.contains_value_capture(capture)
                 || table.value_capture(capture).owner != ValueCaptureOwner::Match
                 || table.value_capture(capture).definition != expression
@@ -41,6 +38,7 @@ impl Program<'_> {
                     "match without its exact completed subject capture",
                 ));
             }
+            seen.push(capture);
             let authored = table.value_capture(capture).subject;
             let value = self.expression(id, slots, authored, None)?;
             let saved = Expression {
@@ -95,7 +93,7 @@ impl Program<'_> {
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
-        let mut full_cases = std::collections::BTreeMap::new();
+        let mut full_cases: Vec<(usize, source_text::SourceSpan)> = Vec::new();
         for row in rows {
             let patterns = table.match_patterns(row.patterns);
             if !patterns.is_empty() && patterns.len() != subjects.len() {
@@ -231,9 +229,14 @@ impl Program<'_> {
             let value = self.arm_value(id, slots, row.value, &mut result)?;
             self.label_match_row(id, &value, patterns, row.guard);
             let case = selector.as_ref().and_then(Selector::case);
-            if let Some(earlier) =
-                wildcard.or_else(|| case.and_then(|index| full_cases.get(&index).copied()))
-            {
+            if let Some(earlier) = wildcard.or_else(|| {
+                case.and_then(|index| {
+                    full_cases
+                        .binary_search_by_key(&index, |(existing, _)| *existing)
+                        .ok()
+                        .map(|position| full_cases[position].1)
+                })
+            }) {
                 if let Some(names) = self.machine_names_mut(id) {
                     names.shadowed_patterns.push((row.source_span, earlier));
                 }
@@ -243,7 +246,10 @@ impl Program<'_> {
                 if let Selector::Case(case) = &selector
                     && case.condition.is_none()
                 {
-                    full_cases.insert(case.case, row.source_span);
+                    match full_cases.binary_search_by_key(&case.case, |(existing, _)| *existing) {
+                        Ok(position) => full_cases[position].1 = row.source_span,
+                        Err(position) => full_cases.insert(position, (case.case, row.source_span)),
+                    }
                 }
                 arms.push((selector, value));
             } else {

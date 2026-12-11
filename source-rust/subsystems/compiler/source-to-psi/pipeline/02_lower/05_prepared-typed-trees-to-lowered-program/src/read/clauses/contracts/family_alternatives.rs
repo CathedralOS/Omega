@@ -504,26 +504,38 @@ impl Program<'_> {
                 (0..parameters.len()).map(Some).collect::<Vec<_>>(),
                 None::<usize>,
             )];
-            let mut visited = arena::HandleKeyMap::<SymbolHandle, Vec<usize>>::default();
-            visited.insert(symbol, vec![0]);
-            let mut active = arena::HandleKeyMap::<SymbolHandle, usize>::default();
+            let symbol_key = |handle: SymbolHandle| (handle.arena_index(), handle.generation());
+            let mut visited: Vec<((u32, u32), Vec<usize>)> = vec![(symbol_key(symbol), vec![0])];
+            let mut active: Vec<((u32, u32), usize)> = Vec::new();
             let mut pending_instances = vec![(0, true)];
             let mut selected = None;
             while let Some((instance, entering)) = pending_instances.pop() {
                 let (owner, mapping, parent) = &instances[instance];
                 let owner = *owner;
+                let owner_key = symbol_key(owner);
                 if !entering {
-                    active.remove(&owner);
+                    if let Ok(index) = active.binary_search_by_key(&owner_key, |(k, _)| *k) {
+                        active.remove(index);
+                    }
                     continue;
                 }
                 debug_assert!(
                     parent.is_none_or(|parent| {
-                        parent < instance && active.get(&instances[parent].0) == Some(&parent)
+                        let parent_key = symbol_key(instances[parent].0);
+                        parent < instance
+                            && active
+                                .binary_search_by_key(&parent_key, |(k, _)| *k)
+                                .ok()
+                                .map(|index| active[index].1)
+                                == Some(parent)
                     }),
                     "LIFO DFS stack keeps each introducing caller active below its child"
                 );
                 let mapping = mapping.clone();
-                active.insert(owner, instance);
+                match active.binary_search_by_key(&owner_key, |(k, _)| *k) {
+                    Ok(index) => active[index].1 = instance,
+                    Err(index) => active.insert(index, (owner_key, instance)),
+                }
                 pending_instances.push((instance, false));
                 let (current, state) = self.declaration(id, owner)?;
                 let current_parameters = self.typed.machine_type_parameters(current);
@@ -694,11 +706,13 @@ impl Program<'_> {
                     if forwarded.iter().all(Option::is_none) {
                         continue;
                     }
-                    if visited.get(&callee).is_some_and(|known| {
-                        known
+                    let callee_key = symbol_key(callee);
+                    if let Ok(index) = visited.binary_search_by_key(&callee_key, |(k, _)| *k)
+                        && visited[index]
+                            .1
                             .iter()
                             .any(|instance| instances[*instance].1 == forwarded)
-                    }) {
+                    {
                         continue;
                     }
                     // Keep the body's existing expansion boundary: exact
@@ -706,14 +720,20 @@ impl Program<'_> {
                     // re-enter a template on its introducing ancestry.
                     // The scoped index makes this check independent of
                     // the number of unrelated declarations already seen.
-                    if active.contains_key(&callee) {
+                    if active
+                        .binary_search_by_key(&callee_key, |(k, _)| *k)
+                        .is_ok()
+                    {
                         return unserved(
                             "recursive static partition forwarding changes its arguments",
                         );
                     }
                     let next = instances.len();
                     instances.push((callee, forwarded, Some(instance)));
-                    visited.entry(callee).or_default().push(next);
+                    match visited.binary_search_by_key(&callee_key, |(k, _)| *k) {
+                        Ok(index) => visited[index].1.push(next),
+                        Err(index) => visited.insert(index, (callee_key, vec![next])),
+                    }
                     pending_instances.push((next, true));
                 }
             }
