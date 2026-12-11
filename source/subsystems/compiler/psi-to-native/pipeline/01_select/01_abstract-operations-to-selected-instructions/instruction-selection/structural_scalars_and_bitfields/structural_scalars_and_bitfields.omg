@@ -1,0 +1,213 @@
+public data TargetArchKind {
+    case Aarch64;
+    case X86_64;
+    case Wasm32;
+    case Wasm64;
+}
+
+public data LowBitMaskStrategy {
+    case Identity64;
+    case ZeroExtendU8;
+    case ZeroExtendU16;
+    case ZeroExtendU32;
+    case ImmediateMask;
+    case MaterializeAndMask;
+    case Invalid;
+}
+
+public data BitFragmentSpec {
+    container_byte_offset: u64;
+    container_width_bits: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data ContainerValidation {
+    valid: bool;
+    width_bytes: u64;
+}
+
+public data ScalarAccessRoute {
+    case DirectMemory;
+    case EncodedCodec;
+    case Invalid;
+}
+
+public data AtomicObservationKind {
+    case Observing;
+    case NonObserving;
+}
+
+public machine low_bit_mask_u64(
+    width: u64
+) -> u64 {
+    match width == 0u64 || width > 64u64 {
+        true -> 0u64,
+        false ->
+            match width == 64u64 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << width) - 1u64
+            }
+    }
+}
+
+public machine classify_low_bit_mask(
+    arch: TargetArchKind,
+    width: u64
+) -> LowBitMaskStrategy {
+    match width == 0u64 || width > 64u64 {
+        true -> LowBitMaskStrategy::Invalid,
+        false ->
+            match width == 64u64 {
+                true -> LowBitMaskStrategy::Identity64,
+                false ->
+                    match width == 8u64 {
+                        true -> LowBitMaskStrategy::ZeroExtendU8,
+                        false ->
+                            match width == 16u64 {
+                                true -> LowBitMaskStrategy::ZeroExtendU16,
+                                false ->
+                                    match width == 32u64 {
+                                        true -> LowBitMaskStrategy::ZeroExtendU32,
+                                        false -> {
+                                            let max_imm: u64 = match arch {
+                                                TargetArchKind::Aarch64 -> 63u64,
+                                                TargetArchKind::X86_64 -> 31u64,
+                                                TargetArchKind::Wasm32 -> 0u64,
+                                                TargetArchKind::Wasm64 -> 0u64
+                                            };
+                                            match width <= max_imm {
+                                                true -> LowBitMaskStrategy::ImmediateMask,
+                                                false -> LowBitMaskStrategy::MaterializeAndMask
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_bit_fragment(
+    container_width_bits: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+) -> ContainerValidation {
+    let width_ok: bool = container_width_bits >= 8u64 && container_width_bits <= 64u64 && (container_width_bits % 8u64) == 0u64;
+    let frag_ok: bool = width >= 1u64 && width <= 64u64;
+    let dst_ok: bool = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
+    let src_ok: bool = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
+    match width_ok && frag_ok && dst_ok && src_ok {
+        true -> ContainerValidation { valid: true, width_bytes: container_width_bits / 8u64 },
+        false -> ContainerValidation { valid: false, width_bytes: 0u64 }
+    }
+}
+
+machine wrapping_shl_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+    terminates by shift
+{
+    match shift == 0u64 {
+        true -> value,
+        false -> {
+            let low63: u64 = value & 9223372036854775807u64;
+            wrapping_shl_u64(low63 * 2u64, shift - 1u64)
+        }
+    }
+}
+
+public machine extract_fragment_bits(
+    container_word: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+) -> u64
+    requires destination_lsb < 64u64
+    requires source_lsb < 64u64
+    requires width >= 1u64
+    requires width <= 64u64
+{
+    let shifted: u64 = container_word >> destination_lsb;
+    let masked: u64 = shifted & low_bit_mask_u64(width);
+    wrapping_shl_u64(masked, source_lsb)
+}
+
+public machine insert_fragment_bits(
+    container_word: u64,
+    value_word: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+) -> u64
+    requires destination_lsb < 64u64
+    requires source_lsb < 64u64
+    requires width >= 1u64
+    requires width <= 64u64
+{
+    let source_mask: u64 = low_bit_mask_u64(width);
+    let destination_mask: u64 = wrapping_shl_u64(source_mask, destination_lsb);
+    let preserved: u64 = container_word & (destination_mask ^ 18446744073709551615u64);
+    let payload_bits: u64 = (value_word >> source_lsb) & source_mask;
+    let payload: u64 = wrapping_shl_u64(payload_bits, destination_lsb);
+    preserved | payload
+}
+
+public machine classify_scalar_access_route(
+    codec_byte_size: u64,
+    declared_byte_size: u64,
+    codec_matches_canonical: bool
+) -> ScalarAccessRoute {
+    match codec_byte_size != declared_byte_size || codec_byte_size == 0u64 || codec_byte_size > 8u64 {
+        true -> ScalarAccessRoute::Invalid,
+        false -> {
+            let odd_width: bool = codec_byte_size == 3u64 || codec_byte_size == 5u64 || codec_byte_size == 6u64 || codec_byte_size == 7u64;
+            match !codec_matches_canonical || odd_width {
+                true -> ScalarAccessRoute::EncodedCodec,
+                false -> ScalarAccessRoute::DirectMemory
+            }
+        }
+    }
+}
+
+public machine scalar_store_types_compatible(
+    storage_scalar_tag: u64,
+    value_scalar_tag: u64,
+    storage_is_callable: bool,
+    value_is_callable: bool
+) -> bool {
+    storage_scalar_tag == value_scalar_tag || (storage_is_callable && value_is_callable)
+}
+
+public machine select_atomic_outcome_value(
+    observation: AtomicObservationKind,
+    prior: u64,
+    proposed: u64,
+    tag: u64
+) -> u64 {
+    match observation {
+        AtomicObservationKind::Observing -> prior,
+        AtomicObservationKind::NonObserving -> {
+            let committed_mask: u64 = match tag == 1u64 {
+                true -> 18446744073709551615u64,
+                false -> 0u64
+            };
+            let selected: u64 = (prior ^ proposed) & committed_mask;
+            proposed ^ selected
+        }
+    }
+}
+
+public machine validate_float_classify_result(
+    is_unrestricted_plain: bool,
+    qualification_count: u64,
+    layout_matches: bool,
+    format_matches: bool,
+    slot_already_exists: bool
+) -> bool {
+    is_unrestricted_plain && qualification_count == 0u64 && layout_matches && format_matches && !slot_already_exists
+}

@@ -254,7 +254,7 @@ pub(crate) fn load_container(
             "scalar container exceeds its register carrier",
         ));
     }
-    let mut container = constant(builder, row, target.place, 0)?;
+    let mut container: Option<VirtualRegisterId> = None;
     for position in 0..width {
         let byte_offset = offset.checked_add(position).ok_or_else(invalid)?;
         let (address, displacement) = super::super::memory_pointer(
@@ -290,16 +290,22 @@ pub(crate) fn load_container(
             u64::from(position) * 8,
             true,
         )?;
-        container = binary(
-            builder,
-            row,
-            target.place,
-            SelectedInstructionKind::BitwiseOrI64,
-            container,
-            byte,
-        )?;
+        container = Some(match container {
+            None => byte,
+            Some(existing) => binary(
+                builder,
+                row,
+                target.place,
+                SelectedInstructionKind::BitwiseOrI64,
+                existing,
+                byte,
+            )?,
+        });
     }
-    Ok(container)
+    match container {
+        Some(container) => Ok(container),
+        None => constant(builder, row, target.place, 0),
+    }
 }
 
 pub(crate) fn read(
@@ -340,7 +346,7 @@ pub(crate) fn read_register(
     fragments: &AuthoredBitFragments,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let prefix = prefix_offset(envelope_offset, fragments)?;
-    let mut value = constant(builder, row, target.place, 0)?;
+    let mut value: Option<VirtualRegisterId> = None;
     for fragment in fragments.fragments() {
         let width = container_width(fragment)?;
         let offset = container_offset(prefix, fragment)?;
@@ -362,16 +368,22 @@ pub(crate) fn read_register(
             fragment.source_lsb,
             true,
         )?;
-        value = binary(
-            builder,
-            row,
-            target.place,
-            SelectedInstructionKind::BitwiseOrI64,
-            value,
-            payload,
-        )?;
+        value = Some(match value {
+            None => payload,
+            Some(existing) => binary(
+                builder,
+                row,
+                target.place,
+                SelectedInstructionKind::BitwiseOrI64,
+                existing,
+                payload,
+            )?,
+        });
     }
-    Ok(value)
+    match value {
+        Some(value) => Ok(value),
+        None => constant(builder, row, target.place, 0),
+    }
 }
 
 pub(crate) fn write(
@@ -436,15 +448,7 @@ pub(crate) fn write_register(
             fragment.source_lsb,
             false,
         )?;
-        let source_mask = constant(builder, row, target.place, source_mask_bits)?;
-        let payload = binary(
-            builder,
-            row,
-            target.place,
-            SelectedInstructionKind::BitwiseAndI64,
-            payload,
-            source_mask,
-        )?;
+        let payload = mask_low_bits(builder, row, target.place, payload, fragment.width)?;
         let payload = shift(
             builder,
             row,
