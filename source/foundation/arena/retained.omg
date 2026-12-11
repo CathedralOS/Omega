@@ -571,3 +571,70 @@ public machine validate_retained_pages(
         }
     }
 }
+
+// Mirrors `RetainedArena::shared_prefix_end`: returns the slot offset past all
+// leading shared retained pages plus any cross-boundary shared append page so
+// `eq_shared` skips them even when page split boundaries diverge.
+public machine shared_page_prefix_end(
+    left_pages: @[RetainedPageMeta],
+    left_count: u64,
+    left_start: u64,
+    left_appended_id: u64,
+    right_pages: @[RetainedPageMeta],
+    right_count: u64,
+    right_start: u64,
+    right_appended_id: u64
+) -> u64 {
+    match left_count <= left_pages.length && right_count <= right_pages.length {
+        false -> 0u64,
+        true -> {
+            let base: u64 = scan_shared(left_pages, left_count, right_pages, right_count, 0u64, 0u64);
+            match base == left_start && left_count < right_count {
+                true -> {
+                    let rp: RetainedPageMeta = right_pages[left_count];
+                    match rp.start == base && rp.page_identity != 0u64 && rp.page_identity == left_appended_id && rp.len <= U32_MAX_U64 && base <= U32_MAX_U64 {
+                        true -> base + rp.len,
+                        false -> base
+                    }
+                },
+                false ->
+                    match base == right_start && right_count < left_count {
+                        true -> {
+                            let lp: RetainedPageMeta = left_pages[right_count];
+                            match lp.start == base && lp.page_identity != 0u64 && lp.page_identity == right_appended_id && lp.len <= U32_MAX_U64
+                                    && base <= U32_MAX_U64 {
+                                true -> base + lp.len,
+                                false -> base
+                            }
+                        },
+                        false -> base
+                    }
+            }
+        }
+    }
+
+    machine scan_shared(
+        lp: @[RetainedPageMeta],
+        lc: u64,
+        rp: @[RetainedPageMeta],
+        rc: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= lc && lc <= lp.length && rc <= rp.length && acc <= U32_MAX_U64
+        ensures result <= U32_MAX_U64
+        terminates by lc - idx
+    {
+        transition idx < lc && idx < rc {
+            false -> acc,
+            true -> {
+                let a: RetainedPageMeta = lp[idx];
+                let b: RetainedPageMeta = rp[idx];
+                match a.start == acc && b.start == acc && a.len == b.len && a.page_identity != 0u64 && a.page_identity == b.page_identity && a.len <= U32_MAX_U64 - acc {
+                    true -> scan_shared(lp, lc, rp, rc, idx + 1u64, acc + a.len),
+                    false -> acc
+                }
+            }
+        }
+    }
+}

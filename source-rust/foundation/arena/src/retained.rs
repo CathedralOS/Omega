@@ -301,10 +301,12 @@ impl<T: Default> RetainedArena<T> {
         self.start = end;
     }
 
+    #[inline]
     fn storage_len(&self) -> usize {
         self.start + self.appended.storage_slice().len()
     }
 
+    #[inline]
     fn page_position(&self, slot: usize) -> Option<usize> {
         self.directory
             .page_by_slot
@@ -322,6 +324,7 @@ impl<T: Default> RetainedArena<T> {
         }
     }
 
+    #[inline]
     fn local(handle: Handle<T>, start: usize) -> Handle<T> {
         Handle::from_parts(
             handle
@@ -331,6 +334,7 @@ impl<T: Default> RetainedArena<T> {
         )
     }
 
+    #[inline]
     fn absolute(handle: Handle<T>, start: usize) -> Handle<T> {
         if !handle.is_valid() {
             return handle;
@@ -344,14 +348,17 @@ impl<T: Default> RetainedArena<T> {
         )
     }
 
+    #[inline]
     fn absolute_span(span: HandleSpan<T>, start: usize) -> HandleSpan<T> {
         HandleSpan::from_parts(Self::absolute(span.start(), start), span.count())
     }
 
+    #[inline]
     fn local_span(span: HandleSpan<T>, start: usize) -> HandleSpan<T> {
         HandleSpan::from_parts(Self::local(span.start(), start), span.count())
     }
 
+    #[inline]
     fn page(&self, handle: Handle<T>) -> Option<(usize, &Arena<T>)> {
         let slot = usize::try_from(handle.arena_index().checked_sub(1)?).ok()?;
         if slot >= self.start {
@@ -361,6 +368,7 @@ impl<T: Default> RetainedArena<T> {
         Some((page.start, &page.rows))
     }
 
+    #[inline]
     pub fn revision(&self) -> u64 {
         self.revision.get()
     }
@@ -415,11 +423,13 @@ impl<T: Default> RetainedArena<T> {
             .map(|span| Self::absolute_span(span, self.start))
     }
 
+    #[inline]
     pub fn try_get(&self, handle: Handle<T>) -> Option<&T> {
         let (start, page) = self.page(handle)?;
         page.try_get(Self::local(handle, start))
     }
 
+    #[inline]
     #[track_caller]
     pub fn get(&self, handle: Handle<T>) -> &T {
         if !handle.is_valid() {
@@ -431,6 +441,7 @@ impl<T: Default> RetainedArena<T> {
         }
     }
 
+    #[inline]
     pub fn is_valid(&self, handle: Handle<T>) -> bool {
         self.try_get(handle).is_some()
     }
@@ -451,6 +462,7 @@ impl<T: Default> RetainedArena<T> {
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.storage_len() - self.retired
     }
@@ -496,6 +508,7 @@ impl<T: Default> RetainedArena<T> {
                 .all(|page| page_matches(&page.rows))
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -555,6 +568,58 @@ impl<T: Default> RetainedArena<T> {
             .flat_map(Self::page_stored_rows)
     }
 
+    fn stored_rows_from(&self, slot: usize) -> impl Iterator<Item = (&T, u32, bool)> {
+        let first_page = self.first_page_index(slot);
+        self.directory.pages[first_page..]
+            .iter()
+            .map(|page| (page.start, page.rows.as_ref()))
+            .chain(std::iter::once((self.start, self.appended.as_ref())))
+            .filter(move |(start, page)| *start + page.storage_slice().len() > slot)
+            .flat_map(move |(start, page)| {
+                let skip = slot.saturating_sub(start);
+                let storage = page.storage_view();
+                storage.items[skip..]
+                    .iter()
+                    .enumerate()
+                    .map(move |(offset, row)| {
+                        let index = skip + offset;
+                        let generation = storage
+                            .slots
+                            .map_or(storage.fresh_generation, |slots| slots.generations[index]);
+                        let occupied = storage.slots.is_none_or(|slots| slots.occupied[index]);
+                        (row, generation, occupied)
+                    })
+            })
+    }
+
+    fn shared_prefix_end(&self, other: &Self) -> usize {
+        let mut shared_end = 0usize;
+        for (left, right) in self.directory.pages.iter().zip(&other.directory.pages) {
+            if left.start == shared_end
+                && right.start == shared_end
+                && Arc::ptr_eq(&left.rows, &right.rows)
+            {
+                shared_end += left.rows.storage_slice().len();
+            } else {
+                return shared_end;
+            }
+        }
+        if shared_end == self.start
+            && let Some(right) = other.directory.pages.get(self.directory.pages.len())
+            && right.start == shared_end
+            && Arc::ptr_eq(&self.appended, &right.rows)
+        {
+            shared_end += right.rows.storage_slice().len();
+        } else if shared_end == other.start
+            && let Some(left) = self.directory.pages.get(other.directory.pages.len())
+            && left.start == shared_end
+            && Arc::ptr_eq(&other.appended, &left.rows)
+        {
+            shared_end += left.rows.storage_slice().len();
+        }
+        shared_end
+    }
+
     fn page_stored_rows_eq(left: &Arena<T>, right: &Arena<T>) -> bool
     where
         T: PartialEq,
@@ -612,7 +677,12 @@ impl<T: Default> RetainedArena<T> {
                     || Self::page_stored_rows_eq(&self.appended, &other.appended);
             }
         }
-        self.stored_rows().eq(other.stored_rows())
+        let shared_end = self.shared_prefix_end(other);
+        if shared_end == self.storage_len() {
+            return true;
+        }
+        self.stored_rows_from(shared_end)
+            .eq(other.stored_rows_from(shared_end))
     }
 }
 
@@ -735,6 +805,9 @@ impl<T: Default + Clone> RetainedArena<T> {
     }
 
     pub fn copy_span_pair(&mut self, first: HandleSpan<T>, second: HandleSpan<T>) -> HandleSpan<T> {
+        if first.is_empty() && second.is_empty() {
+            return HandleSpan::empty();
+        }
         let first_rows = self.span_or_empty(first);
         let second_rows = self.span_or_empty(second);
         let mut values = Vec::with_capacity(first_rows.len() + second_rows.len());
@@ -746,7 +819,21 @@ impl<T: Default + Clone> RetainedArena<T> {
     pub fn append_to_span(&mut self, span: &mut HandleSpan<T>, value: T) -> Handle<T> {
         self.prepare_append();
         if !span.is_empty() && span.start().arena_index() as usize <= self.start {
-            *span = self.copy_span_pair(*span, HandleSpan::empty());
+            let existing_rows = span
+                .start()
+                .arena_index()
+                .checked_sub(1)
+                .and_then(|slot| self.directory.page_by_slot.get(slot as usize).copied())
+                .and_then(|position| self.directory.pages.get(position as usize))
+                .and_then(|page| page.rows.span(Self::local_span(*span, page.start)))
+                .unwrap_or_else(|| refuse_unresolved_span("append_to_span", *span));
+            let local_span = Arc::get_mut(&mut self.appended)
+                .expect("private append page")
+                .insert_many(existing_rows.iter().cloned().chain(std::iter::once(value)));
+            self.revision.invalidate();
+            let absolute = Self::absolute_span(local_span, self.start);
+            *span = absolute;
+            return absolute.handle_at(absolute.count() - 1);
         }
         let mut local = Self::local_span(*span, self.start);
         let handle = Arc::get_mut(&mut self.appended)
