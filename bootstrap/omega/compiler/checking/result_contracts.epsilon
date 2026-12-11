@@ -47,7 +47,7 @@ machine OmegaScalarCompiler::scan_signed_bound_literal(
 // can be emitted.
 machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[u8], state_index: i32, expression: i32) {
     let kind: i32 = self.state_types[state_index];
-    transition ((kind == 8) || (kind == 32) || (kind == 64) || (kind == 33) || (kind == 65)) &&
+    transition ((kind == 8) || (kind == 32) || (kind == 64) || (omega_signed_width(kind) > 0)) &&
         (state_index >= 0) && (state_index < 16384) {
         true -> authored(kind)
         _ -> return
@@ -293,7 +293,7 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(@mutable self, source
         }
     }
     machine dispatch_kind(kind: i32, row: OmegaBinaryExpressionSyntax) {
-        transition (kind == 33) || (kind == 65) {
+        transition omega_signed_width(kind) > 0 {
             true -> signed_rhs(kind, row)
             _ -> unsigned_rhs(kind, row)
         }
@@ -432,7 +432,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine bound(row: OmegaBinaryExpressionSyntax, right: OmegaExpressionSyntax, kind: i32,
         is_result: i32, root: i32, off: i32, ext: i32, field: i32) {
-        transition (is_result == 1) && ((kind == 33) || (kind == 65)) {
+        transition (is_result == 1) && (omega_signed_width(kind) > 0) {
             true -> signed_literal(row, kind)
             _ -> unsigned_bound(row, right, kind, is_result, root, off, ext, field)
         }

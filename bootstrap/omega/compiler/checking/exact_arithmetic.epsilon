@@ -1137,6 +1137,8 @@ machine OmegaScalarCompiler::expr_u64_upper(
         transition inner_kind {
             65 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(-1, 2147483647))
             33 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(2147483647, 0))
+            17 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(32767, 0))
+            9 -> return omega_word_upper_min(carrier, OmegaWordUpper::AtMost(127, 0))
             _ -> return carrier
         }
     }

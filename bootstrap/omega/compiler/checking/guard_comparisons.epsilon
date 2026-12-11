@@ -323,7 +323,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((depth > 0) &&
                     (self.slice_length_operand(other, slice) == 1) &&
-                    (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1))
+                    (self.transitive_guard_lower_ordered(index, subject, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
+                ((depth > 0) && (strict == 1) &&
+                    (self.guard_successor_subject(index, subject) == 1) &&
+                    (self.transitive_guard_ordered(other, slice, 8, strength, 0, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
             return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
@@ -1366,5 +1369,34 @@ machine OmegaScalarCompiler::match_offset_pair(
         let kr: i32 = self.interval_literal(row.left);
         return ((kl >= 0) && (kl <= limit) && (self.same_unsigned_value(row.left, sub_base) == 1)) ||
             ((kr >= 0) && (kr <= limit) && (self.same_unsigned_value(row.right, sub_base) == 1));
+    }
+}
+
+// Match an exact unsigned successor `subject + 1` or `1 + subject`, requiring
+// immutable addends when unwrapping a `let` snapshot.
+machine OmegaScalarCompiler::guard_successor_subject(@mutable self, index: i32, subject: i32) -> i32 {
+    let sum: i32 = self.immutable_value_source(index);
+    transition self.value_kinds[sum] {
+        OmegaCheckedValueKind::ExactAddition -> check_add(sum, self.parser.binary_expressions[self.value_payloads[sum]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> word_add(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> word_add(sum, self.parser.binary_expressions[self.parser.expressions[sum].payload0])
+        _ -> return 0
+    }
+    machine word_add(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(origin, row)
+            _ -> return 0
+        }
+    }
+    machine check_add(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (origin == index) ||
+            ((self.stable_predicate(self.value_states[origin], row.left) == 1) &&
+             (self.stable_predicate(self.value_states[origin], row.right) == 1)) {
+            true -> return ((self.interval_literal(row.right) == 1) &&
+                ((self.same_unsigned_value(row.left, subject) == 1) || (self.same_scalar_place(row.left, subject) == 1))) ||
+                ((self.interval_literal(row.left) == 1) &&
+                 ((self.same_unsigned_value(row.right, subject) == 1) || (self.same_scalar_place(row.right, subject) == 1)))
+            _ -> return 0
+        }
     }
 }

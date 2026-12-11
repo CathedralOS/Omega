@@ -7140,6 +7140,247 @@ machine main() -> u8 { mutable arr: [u8; 2]; bad(@arr[0..2], 1u64, 5u64) }
     )
 
 
+def nested_value_match_i8_i16_and_successor_slice_cases():
+    pos_nested = rb"""
+data Pair [copy] { tag: u8; val: u64; }
+machine make_val(x: u64) -> u64 { x }
+machine f1(a: bool, b: u8, x: u64) -> Pair {
+    let out: Pair = match a {
+        false -> Pair { tag: 0u8, val: 0u64 },
+        true ->
+            match b == 0u8 {
+                true -> Pair { tag: 1u8, val: 10u64 },
+                false ->
+                    match b == 1u8 {
+                        true -> {
+                            let v: u64 = make_val(x);
+                            Pair { tag: 2u8, val: v }
+                        },
+                        false -> Pair { tag: 3u8, val: 99u64 }
+                    }
+            }
+    };
+    out
+}
+machine f2(a: bool, b: u8, x: u64) -> Pair {
+    let out: Pair = match a {
+        false -> Pair { tag: 0u8, val: 0u64 },
+        true ->
+            match b == 0u8 {
+                true -> {
+                    let v: u64 = make_val(x);
+                    Pair { tag: 4u8, val: v }
+                },
+                false ->
+                    match b == 1u8 {
+                        true -> {
+                            let v: u64 = make_val(x);
+                            Pair { tag: 5u8, val: v }
+                        },
+                        false -> Pair { tag: 6u8, val: 0u64 }
+                    }
+            }
+    };
+    out
+}
+machine pure_nested(s: @[u8], a: bool, b: bool) -> u8 requires s.length >= 4u64 {
+    let idx: u64 = match a {
+        true -> match b { true -> 1u64, false -> 2u64 },
+        false -> 3u64
+    };
+    s[idx]
+}
+machine main() -> u8 terminates? {
+    mutable arr: [u8; 4];
+    arr[2] = 7u8;
+    let r1: Pair = f1(true, 1u8, 42u64);
+    let r2: Pair = f2(true, 0u8, 11u64);
+    let r3: Pair = f2(true, 1u8, 22u64);
+    let p: u8 = pure_nested(@arr[0..4], true, false);
+    match (r1.tag == 2u8) && (r1.val == 42u64) && (r2.tag == 4u8) && (r2.val == 11u64) &&
+        (r3.tag == 5u8) && (r3.val == 22u64) && (p == 7u8) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_i8_i16_succ = rb"""
+const NEG_I8: i8 = -128i8;
+const POS_I8: i8 = 127i8;
+const NEG_I16: i16 = -32768i16;
+const POS_I16: i16 = 32767i16;
+
+machine cmp_i8(a: u8, b: u8) -> i8
+    ensures result >= -1i8 && result <= 1i8
+{
+    match a < b {
+        true -> -1i8,
+        false -> match a > b { true -> 1i8, false -> 0i8 }
+    }
+}
+machine widen(x: i8, y: i16) -> i64 {
+    let a: i32 = x as i32;
+    let b: i64 = y as i64;
+    match a < 0i32 { true -> b, false -> 0i64 }
+}
+machine pick_a(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
+    match idx < last { true -> s[idx + 1u64], false -> 0u8 }
+}
+machine pick_b(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
+    match idx < last { true -> s[1u64 + idx], false -> 0u8 }
+}
+machine main() -> u8 terminates? {
+    mutable arr: [u8; 4];
+    arr[2] = 20u8;
+    arr[3] = 22u8;
+    let c1: i8 = cmp_i8(1u8, 2u8);
+    let c2: i8 = cmp_i8(2u8, 2u8);
+    let c3: i8 = cmp_i8(3u8, 2u8);
+    let w: i64 = widen(-1i8, -32768i16);
+    let pa: u8 = pick_a(@arr[0..4], 3u64, 1u64);
+    let pb: u8 = pick_b(@arr[0..4], 3u64, 2u64);
+    match (c1 == -1i8) && (c1 < 0i8) && (c2 == 0i8) && (c3 == 1i8) &&
+        (NEG_I8 < POS_I8) && (NEG_I16 < POS_I16) && (w == -32768i64) &&
+        (pa == 20u8) && (pb == 22u8) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    neg_nested_outer_add = rb"""
+machine main() -> u8 {
+    let x: u64 = 1u64 + match true {
+        true -> match true {
+            true -> { let t: u64 = 1u64; t },
+            false -> 2u64
+        },
+        false -> 3u64
+    };
+    0u8
+}
+"""
+    neg_nested_inner_add = rb"""
+machine main() -> u8 {
+    let x: u64 = match true {
+        true -> 1u64 + match true {
+            true -> { let t: u64 = 1u64; t },
+            false -> 2u64
+        },
+        false -> 3u64
+    };
+    0u8
+}
+"""
+    neg_nested_call_arg = rb"""
+machine id(x: u64) -> u64 { x }
+machine main() -> u8 {
+    let x: u64 = id(match true {
+        true -> match true {
+            true -> { let t: u64 = 1u64; t },
+            false -> 2u64
+        },
+        false -> 3u64
+    });
+    0u8
+}
+"""
+    neg_nested_bad_type = rb"""
+machine main() -> u8 {
+    let x: u64 = match true {
+        false -> 0u64,
+        true -> match true {
+            true -> { let t: bool = true; t },
+            false -> 1u64
+        }
+    };
+    0u8
+}
+"""
+    neg_i8_pos_ovf = b"machine main() -> u8 { let _x: i8 = 128i8; 0u8 }\n"
+    neg_i8_neg_ovf = b"machine main() -> u8 { let _x: i8 = -129i8; 0u8 }\n"
+    neg_i16_pos_ovf = b"machine main() -> u8 { let _x: i16 = 32768i16; 0u8 }\n"
+    neg_i16_neg_ovf = b"machine main() -> u8 { let _x: i16 = -32769i16; 0u8 }\n"
+    neg_i8_exit_bad = rb"""
+machine bad() -> i8 ensures result >= 0i8 { -1i8 }
+machine main() -> u8 { let _x: i8 = bad(); 0u8 }
+"""
+    neg_i8_add_unsup = rb"""
+machine bad(a: i8, b: i8) -> i8 { a + b }
+machine main() -> u8 { let _x: i8 = bad(1i8, 2i8); 0u8 }
+"""
+    neg_succ_nonstrict = rb"""
+machine bad(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
+    match idx <= last { true -> s[idx + 1u64], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64, 2u64) }
+"""
+    neg_succ_weak_outer = rb"""
+machine bad(s: @[u8], last: u64, idx: u64) -> u8 requires last <= s.length {
+    match idx < last { true -> s[idx + 1u64], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 3u64, 2u64) }
+"""
+    neg_succ_plus2 = rb"""
+machine bad(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
+    match idx < last { true -> s[idx + 2u64], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64, 1u64) }
+"""
+    neg_succ_mut_snap = rb"""
+machine bad(s: @[u8], last: u64) -> u8 requires last < s.length {
+    mutable idx: u64;
+    idx = 10u64;
+    match idx < 100u64 {
+        false -> 0u8,
+        true -> {
+            let nxt: u64 = idx + 1u64;
+            idx = 0u64;
+            match idx < last { true -> s[nxt], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64) }
+"""
+    return (
+        [
+            ("nested-block-armed-value-match-in-let",
+             encode([("app", 0)], [], [(0, pos_nested)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("i8-i16-carriers-and-successor-transitive-slice",
+             encode([("app", 0)], [], [(0, pos_i8_i16_succ)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("nested-value-match-outer-add-refused",
+             encode([("app", 0)], [], [(0, neg_nested_outer_add)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nested-value-match-inner-add-refused",
+             encode([("app", 0)], [], [(0, neg_nested_inner_add)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nested-value-match-call-arg-refused",
+             encode([("app", 0)], [], [(0, neg_nested_call_arg)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nested-value-match-bad-arm-type-refused",
+             encode([("app", 0)], [], [(0, neg_nested_bad_type)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("i8-pos-literal-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_i8_pos_ovf)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("i8-neg-literal-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_i8_neg_ovf)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("i16-pos-literal-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_i16_pos_ovf)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("i16-neg-literal-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_i16_neg_ovf)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("i8-exit-contract-violated-refused",
+             encode([("app", 0)], [], [(0, neg_i8_exit_bad)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("i8-add-unsupported-refused",
+             encode([("app", 0)], [], [(0, neg_i8_add_unsup)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("succ-trans-slice-nonstrict-inner-refused",
+             encode([("app", 0)], [], [(0, neg_succ_nonstrict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("succ-trans-slice-weak-outer-refused",
+             encode([("app", 0)], [], [(0, neg_succ_weak_outer)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("succ-trans-slice-plus2-refused",
+             encode([("app", 0)], [], [(0, neg_succ_plus2)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("succ-trans-slice-mut-snapshot-refused",
+             encode([("app", 0)], [], [(0, neg_succ_mut_snap)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -7302,4 +7543,7 @@ if __name__ == "__main__":
     tf_pos, tf_neg = transitive_floor_diff_index_lower_order_sum_diff_and_shift_snapshot_cases()
     programs.extend(tf_pos)
     refusals.extend(tf_neg)
+    nv_pos, nv_neg = nested_value_match_i8_i16_and_successor_slice_cases()
+    programs.extend(nv_pos)
+    refusals.extend(nv_neg)
     run_cases(__doc__, programs, refusals)
