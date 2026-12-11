@@ -45,6 +45,11 @@ public machine seed_places(
     {
         // Parameters arrive initialized (within type bounds); ZII scalar arrays start zeroed; other locals start uninitialized.
         let p: |fir|::Place = ir.places[pid];
+        // A projection can read an erased place without an intervening OP_READ.
+        cs.any_erased = match (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 {
+            true -> 1,
+            _ -> cs.any_erased
+        };
         let is_zii_arr: bool = p.kind == |fir|::PLACE_LOCAL && p.type_id == |fir|::TY_ARRAY && p.elem_type > 0 && p.elem_type <= |fir|::TY_F64;
         transition {
             p.kind == |fir|::PLACE_PARAM -> mark_param(prog, ir, cs, pid),
@@ -2677,10 +2682,10 @@ machine inherit_prior_pure_call(
     requires callee_id < |arena|::MAX_DECLS, first_a < 512, dst < |fir|::MAX_VALS
     terminates?
 {
-    let pure_c: bool = prog.effects.decl_reaches[callee_id] == 0 && prog.effects.decl_crashes[callee_id] == 0;
-    let ret_sc: bool = |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_float_type(ty) || ty == |fir|::TY_BOOL;
+    let pure_c: bool = prog.effects.decl_reaches[callee_id] == 0 && prog.effects.decl_crashes[callee_id] == 0 && prog.effects.decl_invokes[callee_id] == 0
+        && prog.effects.decl_op_flags[callee_id] == 0;
     let a0: u64 = ir.call_args[first_a];
-    transition pure_c && ret_sc && a0 > 0 && a0 < |fir|::MAX_VALS {
+    transition pure_c && a0 > 0 && a0 < |fir|::MAX_VALS {
         true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, a0, dst, ty, cs),
         _ -> {
         }
@@ -2701,11 +2706,14 @@ machine inherit_prior_pure_call_arg(
     terminates?
 {
     let aty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
-    let arg_sc: bool = |fir|::is_uint_width(aty) || |fir|::is_sint_width(aty) || |fir|::is_float_type(aty) || aty == |fir|::TY_BOOL || aty == |fir|::TY_BORROW;
-    transition arg_sc {
+    let arg_sc: bool = |fir|::is_uint_width(aty) || |fir|::is_sint_width(aty) || |fir|::is_float_type(ir.vals[a0].type_id) || aty == |fir|::TY_BOOL
+        || aty == |fir|::TY_BORROW;
+    let ret_sc: bool = |fir|::is_uint_width(ty) || |fir|::is_sint_width(ty) || |fir|::is_float_type(ty) || ty == |fir|::TY_BOOL || (|fir|::is_float_type(ir.vals[a0].type_id)
+        && |fir|::int_bit_width(ty) > 1);
+    transition arg_sc && ret_sc {
         true -> {
             let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, a0);
-            match prev > 0 && prev < |fir|::MAX_VALS && prev != dst {
+            match prev > 0 && prev < |fir|::MAX_VALS && prev != dst && ir.vals[prev].type_id == ty {
                 true -> apply_prev_pure_call(dst, prev, ty, cs),
                 _ -> {
                 }
@@ -2781,7 +2789,40 @@ machine same_pure_call_arg(
 {
     let same_k: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
     let same_c: bool = |cint|::is_const_int_val(ir, cs, a) && |cint|::is_const_int_val(ir, cs, b) && cs.val_lo_neg[a] == cs.val_lo_neg[b] && cs.val_lo[a] == cs.val_lo[b];
-    a == b || same_k || same_c
+    let ty: u16 = ir.vals[a].type_id;
+    transition {
+        a == b -> true,
+        ty != ir.vals[b].type_id -> false,
+        |fir|::is_float_type(ty) -> same_float_call_arg(ir, cs, a, b),
+        _ -> (same_k || same_c)
+    }
+}
+
+// Float equality alone cannot establish the sign of zero or NaN payload bits.
+machine same_float_call_arg(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    a: u64,
+    b: u64
+) -> bool
+    requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+    terminates?
+{
+    let da: u64 = |fir|::defining_inst(ir, a, |fir|::MAX_INSTS);
+    let db: u64 = |fir|::defining_inst(ir, b, |fir|::MAX_INSTS);
+    let pa: u64 = match da > 0 && da < |fir|::MAX_INSTS && ir.insts[da].op == |fir|::OP_READ {
+        true -> ir.insts[da].arg0,
+        _ -> 0
+    };
+    let pb: u64 = match db > 0 && db < |fir|::MAX_INSTS && ir.insts[db].op == |fir|::OP_READ {
+        true -> ir.insts[db].arg0,
+        _ -> 0
+    };
+    let exact: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1 && (cs.val_flt_flags[a] & |cst|::FLT_KNOWN_CONST) != 0 && (cs.val_flt_flags[b] & |cst|::FLT_KNOWN_CONST) != 0
+        && cs.val_lo_neg[a] == 0 && cs.val_hi_neg[a] == 0 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0 && cs.val_lo[a] == cs.val_hi[a] && cs.val_lo[b] == cs.val_hi[b]
+        && cs.val_lo[a] == cs.val_lo[b];
+    exact || (pa > 0 && pa == pb && pa < |fir|::MAX_PLACES && ir.places[pa].kind == |fir|::PLACE_PARAM && ir.places[pa].mutable_flag == 0 && ir.places[pa].type_id == ir.vals[a].type_id
+        && cs.place_ver[pa] == 0)
 }
 
 machine match_pure_call_at(
@@ -2795,7 +2836,9 @@ machine match_pure_call_at(
     terminates?
 {
     let ins: |fir|::Inst = ir.insts[j];
-    transition ins.op == |fir|::OP_CALL && ins.arg0 == callee_id && ins.imm == 1 && ins.arg1 > 0 && ins.arg1 < 512 && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+    let contract: u64 = ir.inst_contract[j];
+    transition ins.op == |fir|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 1 && ins.arg1 > 0 && ins.arg1 < 512
+            && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
         true ->
             match cs.val_known[ins.dst] == 1 {
                 true -> {
