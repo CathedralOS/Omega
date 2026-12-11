@@ -1,0 +1,301 @@
+// Psi and native tests for Native Stage 03 installation binding and installed handlers.
+
+use installation_binding.omg as ib;
+use installed_handlers.omg as ih;
+
+public trait Stage03InstallationBindingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_row(
+    machine_id: u64,
+    op_id: u64,
+    placement: u64,
+    has_arrival: bool,
+    body_bytes: u64,
+    alignment: u64
+) -> |ib|::HandlerRow {
+    |ib|::HandlerRow {
+        installation_machine: machine_id,
+        operation: op_id,
+        placement_index: placement,
+        has_arrival: has_arrival,
+        has_finite_own_bytes: true,
+        body_bytes: body_bytes,
+        bridge_bytes: 64u64,
+        call_stack_bias: 8u64,
+        alignment: alignment,
+        psi_id: 11u64,
+        target_id: 1u64,
+        entry_machine: 99u64,
+        fault_exclusion_id: 500u64
+    }
+}
+
+// 1. Retained handler catalog sorts by HandlerKey, matches guard ignoring arrival,
+//    and returns an uncomposed measurement.
+machine test_retained_handler_catalog_and_guard_matching()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    let inputs: [|ib|::HandlerRow; 3] = [
+        mk_row(5u64, 2u64, 1u64, false, 256u64, 16u64),
+        mk_row(2u64, 9u64, 0u64, false, 128u64, 16u64),
+        mk_row(5u64, 2u64, 0u64, false, 192u64, 32u64)
+    ];
+    mutable catalog: [|ib|::HandlerRow; 3] = [
+        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64),
+        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64),
+        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64)
+    ];
+    let built: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@inputs[..], @mutable catalog[..]);
+    assert_true(built.status == |ib|::BIND_OK);
+    assert_true(built.count == 3u64);
+    // Sorted order: (2,9,0), (5,2,0), (5,2,1).
+    assert_true(catalog[0u64].installation_machine == 2u64);
+    assert_true(catalog[1u64].placement_index == 0u64 && catalog[1u64].body_bytes == 192u64);
+    assert_true(catalog[2u64].placement_index == 1u64 && catalog[2u64].body_bytes == 256u64);
+
+    // Guard with arrival=true matches retained row and returns has_arrival=false.
+    let guard_ok: |ib|::HandlerRow = mk_row(5u64, 2u64, 0u64, true, 192u64, 32u64);
+    let matched: |ib|::GuardMatchResult = |ib|::measure_guard(@catalog[..], 3u64, guard_ok);
+    assert_true(matched.status == |ib|::BIND_OK);
+    assert_true(matched.matched_index == 1u64);
+    assert_true(!matched.row.has_arrival);
+    assert_true(matched.row.body_bytes == 192u64);
+
+    // Guard with modified body_bytes is rejected with ERR_GUARD_MISMATCH.
+    let guard_drift: |ib|::HandlerRow = mk_row(5u64, 2u64, 0u64, true, 999u64, 32u64);
+    let drifted: |ib|::GuardMatchResult = |ib|::measure_guard(@catalog[..], 3u64, guard_drift);
+    assert_true(drifted.status == |ib|::ERR_GUARD_MISMATCH);
+
+    // Missing handler key rejected with ERR_MISSING_HANDLER.
+    let guard_missing: |ib|::HandlerRow = mk_row(9u64, 1u64, 0u64, false, 128u64, 16u64);
+    let missing: |ib|::GuardMatchResult = |ib|::measure_guard(@catalog[..], 3u64, guard_missing);
+    assert_true(missing.status == |ib|::ERR_MISSING_HANDLER);
+}
+
+// 2. Catalog rejects arrival-composed rows, non-power-of-two alignments, and duplicate keys;
+//    fixed-activation binding dedup preserves first-seen order.
+machine test_catalog_rejections_and_fixed_activation_dedup()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    let with_arrival: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, true, 128u64, 16u64)];
+    let bad_align: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, false, 128u64, 24u64)];
+    let dup_keys: [|ib|::HandlerRow; 2] = [
+        mk_row(3u64, 4u64, 1u64, false, 128u64, 16u64),
+        mk_row(3u64, 4u64, 1u64, false, 256u64, 16u64)
+    ];
+    mutable scratch: [|ib|::HandlerRow; 2] = [
+        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64),
+        mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64)
+    ];
+
+    assert_true(|ib|::build_retained_handler_measurements(@with_arrival[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
+    assert_true(|ib|::build_retained_handler_measurements(@bad_align[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
+    assert_true(|ib|::build_retained_handler_measurements(@dup_keys[..], @mutable scratch[..]).status == |ib|::ERR_DUPLICATE_HANDLER);
+
+    let has_fixed: [bool; 5] = [true, false, true, true, true];
+    let binding_ids: [u64; 5] = [40u64, 99u64, 20u64, 40u64, 30u64];
+    mutable deduped: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n: u64 = |ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable deduped[..]);
+    assert_true(n == 3u64);
+    assert_true(deduped[0u64] == 40u64 && deduped[1u64] == 20u64 && deduped[2u64] == 30u64);
+}
+
+// 3. Measuring an installed handler with closed fault-exclusion analysis (relative branch
+//    and discharged RAM/stack architectural fault ops admitted).
+machine test_measure_installed_handler_and_fault_exclusion()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    let req: |ih|::InstalledHandlerRequest = |ih|::InstalledHandlerRequest {
+        has_execution_domain: true,
+        has_placement_index: true,
+        placement_index: 2u64,
+        identity_matches_thunk: true,
+        execution_matches_body: true,
+        facts_match_body: true,
+        cpu_matches_body: true,
+        has_arrival_bridge: true,
+        has_finite_body_bytes: true,
+        body_bytes: 512u64,
+        bridge_bytes: 64u64,
+        call_stack_bias: 8u64,
+        body_alignment: 16u64,
+        internal_alignment: 32u64,
+        installation_machine: 7u64,
+        operation: 3u64,
+        psi_id: 11u64,
+        target_id: 1u64,
+        entry_machine: 20u64,
+        physical_program_identity: 888u64
+    };
+    let fault_spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
+        has_fatal_entries: true,
+        has_delivery_assumption: true,
+        has_foreign_calls: false,
+        identities_match: true,
+        ram_valid: true,
+        without_floating_state: true,
+        physical_program_identity: 888u64
+    };
+    let selected_machines: [u64; 2] = [21u64, 20u64];
+    let physical_machines: [u64; 2] = [20u64, 21u64];
+    let insts: [|ih|::CorrelatedInstRow; 3] = [
+        // Static call inside closed roster (target 21), Trap::NeverV1.
+        |ih|::CorrelatedInstRow {
+            physical_machine: 20u64,
+            source_machine: 20u64,
+            inst_id: 1u64,
+            call_kind: |ih|::CALL_STATIC_MACHINE,
+            call_target_machine: 21u64,
+            trap_behavior: |ih|::TRAP_NEVER_V1,
+            is_relative_branch: false,
+            discharged_fault_op: false
+        },
+        // Relative branch with MayArchitecturalFaultV1 -> admitted.
+        |ih|::CorrelatedInstRow {
+            physical_machine: 20u64,
+            source_machine: 20u64,
+            inst_id: 2u64,
+            call_kind: |ih|::CALL_NONE,
+            call_target_machine: 0u64,
+            trap_behavior: |ih|::TRAP_MAY_ARCH_FAULT_V1,
+            is_relative_branch: true,
+            discharged_fault_op: false
+        },
+        // Discharged RAM/stack fault op with MayArchitecturalFaultV1 -> admitted.
+        |ih|::CorrelatedInstRow {
+            physical_machine: 21u64,
+            source_machine: 21u64,
+            inst_id: 3u64,
+            call_kind: |ih|::CALL_NONE,
+            call_target_machine: 0u64,
+            trap_behavior: |ih|::TRAP_MAY_ARCH_FAULT_V1,
+            is_relative_branch: false,
+            discharged_fault_op: true
+        }
+    ];
+    mutable sc_sel: [u64; 2] = [0u64, 0u64];
+    mutable sc_phy: [u64; 2] = [0u64, 0u64];
+    let measured: |ih|::MeasuredHandlerResult = |ih|::measure_installed_handler(
+        req,
+        fault_spec,
+        @selected_machines[..],
+        @physical_machines[..],
+        @insts[..],
+        @mutable sc_sel[..],
+        @mutable sc_phy[..]
+    );
+    assert_true(measured.status == |ih|::HANDLER_OK);
+    assert_true(measured.required_bytes == 584u64);
+    assert_true(measured.alignment == 32u64);
+    assert_true(measured.has_fault_premises);
+    assert_true(measured.row.fault_exclusion_id == 888u64);
+}
+
+// 4. Fault-exclusion rejections: dynamic call, out-of-closure static callee,
+//    undischarged architectural fault, floating-state use, and roster drift.
+machine test_fault_exclusion_rejections()
+    satisfies Stage03InstallationBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    let spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
+        has_fatal_entries: true,
+        has_delivery_assumption: true,
+        has_foreign_calls: false,
+        identities_match: true,
+        ram_valid: true,
+        without_floating_state: true,
+        physical_program_identity: 888u64
+    };
+    let fp_spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
+        has_fatal_entries: true,
+        has_delivery_assumption: true,
+        has_foreign_calls: false,
+        identities_match: true,
+        ram_valid: true,
+        without_floating_state: false,
+        physical_program_identity: 888u64
+    };
+    let machines: [u64; 2] = [20u64, 21u64];
+    let drifted_machines: [u64; 2] = [20u64, 22u64];
+    let dynamic_call: [|ih|::CorrelatedInstRow; 1] = [|ih|::CorrelatedInstRow { physical_machine: 20u64, source_machine: 20u64, inst_id: 5u64, call_kind: |ih|::CALL_DYNAMIC, call_target_machine: 0u64, trap_behavior: |ih|::TRAP_NEVER_V1, is_relative_branch: false, discharged_fault_op: false }];
+    let external_call: [|ih|::CorrelatedInstRow; 1] = [|ih|::CorrelatedInstRow { physical_machine: 20u64, source_machine: 20u64, inst_id: 6u64, call_kind: |ih|::CALL_STATIC_MACHINE, call_target_machine: 99u64, trap_behavior: |ih|::TRAP_NEVER_V1, is_relative_branch: false, discharged_fault_op: false }];
+    let undischarged_fault: [|ih|::CorrelatedInstRow; 1] = [|ih|::CorrelatedInstRow { physical_machine: 20u64, source_machine: 20u64, inst_id: 7u64, call_kind: |ih|::CALL_NONE, call_target_machine: 0u64, trap_behavior: |ih|::TRAP_MAY_ARCH_FAULT_V1, is_relative_branch: false, discharged_fault_op: false }];
+    mutable sc_a: [u64; 2] = [0u64, 0u64];
+    mutable sc_b: [u64; 2] = [0u64, 0u64];
+
+    let r_dyn: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @machines[..],
+        @dynamic_call[..],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(r_dyn.status == |ih|::ERR_FAULT_SURFACE && r_dyn.failing_inst == 5u64);
+
+    let r_ext: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @machines[..],
+        @external_call[..],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(r_ext.status == |ih|::ERR_FAULT_SURFACE && r_ext.failing_inst == 6u64);
+
+    let r_fault: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @machines[..],
+        @undischarged_fault[..],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(r_fault.status == |ih|::ERR_FAULT_SURFACE && r_fault.failing_inst == 7u64);
+
+    let r_fp: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(
+        fp_spec,
+        @machines[..],
+        @machines[..],
+        @dynamic_call[0u64..0u64],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(r_fp.status == |ih|::ERR_FLOATING_STATE);
+
+    let r_drift: |ih|::FaultExclusionResult = |ih|::plan_fault_exclusion(
+        spec,
+        @machines[..],
+        @drifted_machines[..],
+        @dynamic_call[0u64..0u64],
+        @mutable sc_a[..],
+        @mutable sc_b[..]
+    );
+    assert_true(r_drift.status == |ih|::ERR_MISMATCH);
+}

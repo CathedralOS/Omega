@@ -1,0 +1,10 @@
+// Build plan for Native Stage 03 installation binding and installed handler measurement.
+
+use installation_binding_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_installation_binding" };
+    _ = builder.tests.group::<|test_mod|::Stage03InstallationBindingTests::run>();
+}

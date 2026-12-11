@@ -1,0 +1,331 @@
+// Native Stage 03 installation binding: retained handler measurement catalog,
+// guard matching, and fixed-activation call deduplication.
+// 1:1 port of `entry-planning/src/installation_binding/installation_binding.rs`.
+
+public const BIND_OK: u64 = 0u64;
+public const ERR_INVALID_MEASUREMENT: u64 = 1u64;
+public const ERR_DUPLICATE_HANDLER: u64 = 2u64;
+public const ERR_MISSING_HANDLER: u64 = 3u64;
+public const ERR_GUARD_MISMATCH: u64 = 4u64;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data HandlerRow [copy] {
+    installation_machine: u64;
+    operation: u64;
+    placement_index: u64;
+    has_arrival: bool;
+    has_finite_own_bytes: bool;
+    body_bytes: u64;
+    bridge_bytes: u64;
+    call_stack_bias: u64;
+    alignment: u64;
+    psi_id: u64;
+    target_id: u64;
+    entry_machine: u64;
+    fault_exclusion_id: u64;
+}
+
+public data BuildCatalogResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public data GuardMatchResult [copy] {
+    status: u64;
+    matched_index: u64;
+    row: HandlerRow;
+}
+
+public data CheckedSum [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedSum {
+    match a <= U64_MAX - b {
+        true -> CheckedSum { ok: true, value: a + b },
+        false -> CheckedSum { ok: false, value: 0u64 }
+    }
+}
+
+public machine is_power_of_two(
+    v: u64
+) -> bool {
+    v > 0u64 && (v & (v - 1u64)) == 0u64
+}
+
+public machine handler_key_lt(
+    a: HandlerRow,
+    b: HandlerRow
+) -> bool {
+    a.installation_machine < b.installation_machine || (a.installation_machine == b.installation_machine && a.operation < b.operation) || (a.installation_machine == b.installation_machine
+        && a.operation == b.operation && a.placement_index < b.placement_index)
+}
+
+public machine handler_key_eq(
+    a: HandlerRow,
+    b: HandlerRow
+) -> bool {
+    a.installation_machine == b.installation_machine && a.operation == b.operation && a.placement_index == b.placement_index
+}
+
+machine non_arrival_eq(
+    a: HandlerRow,
+    b: HandlerRow
+) -> bool {
+    handler_key_eq(a, b) && a.has_finite_own_bytes == b.has_finite_own_bytes && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes
+        && a.call_stack_bias == b.call_stack_bias && a.alignment == b.alignment && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine == b.entry_machine
+        && a.fault_exclusion_id == b.fault_exclusion_id
+}
+
+machine insert_sorted_step(
+    out_rows: @mutable [HandlerRow],
+    pos: u64,
+    item: HandlerRow
+)
+    requires pos < out_rows.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            out_rows[0u64] = item;
+        },
+        false -> {
+            let prev: HandlerRow = out_rows[pos - 1u64];
+            match handler_key_lt(item, prev) {
+                true -> {
+                    out_rows[pos] = prev;
+                    insert_sorted_step(out_rows, pos - 1u64, item)
+                },
+                false -> {
+                    out_rows[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine collect_and_sort_step(
+    input_rows: @[HandlerRow],
+    out_rows: @mutable [HandlerRow],
+    idx: u64,
+    written: u64
+) -> BuildCatalogResult
+    terminates?
+{
+    match idx < input_rows.length {
+        false -> BuildCatalogResult { status: BIND_OK, count: written },
+        true -> {
+            let row: HandlerRow = input_rows[idx];
+            match row.has_arrival || !row.has_finite_own_bytes || !is_power_of_two(row.alignment) {
+                true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
+                false ->
+                    match written < out_rows.length {
+                        false -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
+                        true -> {
+                            insert_sorted_step(out_rows, written, row);
+                            collect_and_sort_step(input_rows, out_rows, idx + 1u64, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_no_duplicates_step(
+    rows: @[HandlerRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    terminates?
+{
+    match idx < count && idx < rows.length {
+        false -> true,
+        true ->
+            match handler_key_eq(rows[idx - 1u64], rows[idx]) {
+                true -> false,
+                false -> check_no_duplicates_step(rows, count, idx + 1u64)
+            }
+    }
+}
+
+// Validate finite uncomposed measurements, sort by HandlerKey, and reject duplicates.
+public machine build_retained_handler_measurements(
+    input_rows: @[HandlerRow],
+    out_rows: @mutable [HandlerRow]
+) -> BuildCatalogResult
+    terminates?
+{
+    let built: BuildCatalogResult = collect_and_sort_step(input_rows, out_rows, 0u64, 0u64);
+    match built.status != BIND_OK {
+        true -> built,
+        false ->
+            match check_no_duplicates_step(out_rows, built.count, 1u64) {
+                false -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
+                true -> built
+            }
+    }
+}
+
+machine binary_search_handler_step(
+    rows: @[HandlerRow],
+    guard: HandlerRow,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires hi <= rows.length
+    terminates?
+{
+    match lo < hi {
+        false -> rows.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: HandlerRow = rows[mid];
+            match handler_key_eq(cur, guard) {
+                true -> mid,
+                false ->
+                    match handler_key_lt(cur, guard) {
+                        true -> binary_search_handler_step(rows, guard, mid + 1u64, hi),
+                        false -> binary_search_handler_step(rows, guard, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+machine empty_row(
+) -> HandlerRow {
+    HandlerRow {
+        installation_machine: 0u64,
+        operation: 0u64,
+        placement_index: 0u64,
+        has_arrival: false,
+        has_finite_own_bytes: false,
+        body_bytes: 0u64,
+        bridge_bytes: 0u64,
+        call_stack_bias: 0u64,
+        alignment: 0u64,
+        psi_id: 0u64,
+        target_id: 0u64,
+        entry_machine: 0u64,
+        fault_exclusion_id: 0u64
+    }
+}
+
+// Binary search the sorted catalog for `guard`, verify all non-arrival fields,
+// and return the uncomposed retained measurement (`has_arrival = false`).
+public machine measure_guard(
+    catalog: @[HandlerRow],
+    catalog_count: u64,
+    guard: HandlerRow
+) -> GuardMatchResult
+    requires catalog_count <= catalog.length
+    terminates?
+{
+    let idx: u64 = binary_search_handler_step(catalog, guard, 0u64, catalog_count);
+    match idx < catalog_count {
+        false -> GuardMatchResult {
+                status: ERR_MISSING_HANDLER,
+                matched_index: 0u64,
+                row: empty_row()
+            },
+        true -> {
+            let measured: HandlerRow = catalog[idx];
+            match non_arrival_eq(measured, guard) {
+                false -> GuardMatchResult {
+                        status: ERR_GUARD_MISMATCH,
+                        matched_index: idx,
+                        row: empty_row()
+                    },
+                true ->
+                    GuardMatchResult {
+                        status: BIND_OK,
+                        matched_index: idx,
+                        row: HandlerRow {
+                            installation_machine: measured.installation_machine,
+                            operation: measured.operation,
+                            placement_index: measured.placement_index,
+                            has_arrival: false,
+                            has_finite_own_bytes: measured.has_finite_own_bytes,
+                            body_bytes: measured.body_bytes,
+                            bridge_bytes: measured.bridge_bytes,
+                            call_stack_bias: measured.call_stack_bias,
+                            alignment: measured.alignment,
+                            psi_id: measured.psi_id,
+                            target_id: measured.target_id,
+                            entry_machine: measured.entry_machine,
+                            fault_exclusion_id: measured.fault_exclusion_id
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine contains_u64_step(
+    buf: @[u64],
+    count: u64,
+    value: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < buf.length {
+        false -> false,
+        true ->
+            match buf[idx] == value {
+                true -> true,
+                false -> contains_u64_step(buf, count, value, idx + 1u64)
+            }
+    }
+}
+
+machine dedup_fixed_activations_step(
+    call_has_fixed: @[bool],
+    call_binding_ids: @[u64],
+    out_bindings: @mutable [u64],
+    idx: u64,
+    written: u64
+) -> u64
+    terminates?
+{
+    match idx < call_has_fixed.length && idx < call_binding_ids.length {
+        false -> written,
+        true -> {
+            let next_written: u64 = match call_has_fixed[idx] {
+                false -> written,
+                true -> {
+                    let bid: u64 = call_binding_ids[idx];
+                    match contains_u64_step(out_bindings, written, bid, 0u64) {
+                        true -> written,
+                        false ->
+                            match written < out_bindings.length {
+                                true -> {
+                                    out_bindings[written] = bid;
+                                    written + 1u64
+                                },
+                                false -> written
+                            }
+                    }
+                }
+            };
+            dedup_fixed_activations_step(call_has_fixed, call_binding_ids, out_bindings, idx + 1u64, next_written)
+        }
+    }
+}
+
+// Deduplicate fixed-activation call bindings in first-seen order.
+public machine dedup_fixed_activation_bindings(
+    call_has_fixed: @[bool],
+    call_binding_ids: @[u64],
+    out_bindings: @mutable [u64]
+) -> u64
+    terminates?
+{
+    dedup_fixed_activations_step(call_has_fixed, call_binding_ids, out_bindings, 0u64, 0u64)
+}
