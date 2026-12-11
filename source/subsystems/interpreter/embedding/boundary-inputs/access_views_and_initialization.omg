@@ -1,0 +1,576 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_inputs/access_views.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_inputs/initialization.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_inputs/contents.rs
+//
+// Access-view establishment coverage and aliasing checks, structural entry
+// initializer overlap validation, and single-pass contents leaf partitioning.
+
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const ACCESS_VIEW_STATUS_OK: u8 = 0u8;
+public const ACCESS_VIEW_STATUS_UNEXPECTED: u8 = 1u8;
+public const ACCESS_VIEW_STATUS_DUPLICATE: u8 = 2u8;
+public const ACCESS_VIEW_STATUS_MISSING_CUSTODY: u8 = 3u8;
+public const ACCESS_VIEW_STATUS_ALIASING: u8 = 4u8;
+
+public const INIT_STATUS_OK: u8 = 0u8;
+public const INIT_STATUS_ERASED_FIELD_INVALID: u8 = 1u8;
+public const INIT_STATUS_ZERO_INITIALIZED_INVALID: u8 = 2u8;
+public const INIT_STATUS_CONTENTS_OVERLAP_OR_MISSING: u8 = 3u8;
+
+public const LEAF_KIND_SCALAR: u8 = 0u8;
+public const LEAF_KIND_CASE: u8 = 1u8;
+public const LEAF_KIND_BYTE_FIELD: u8 = 2u8;
+public const LEAF_KIND_OPAQUE: u8 = 3u8;
+public const LEAF_KIND_BYTE_ARRAY: u8 = 4u8;
+public const LEAF_KIND_EMPTY_SCALAR_ARRAY: u8 = 5u8;
+
+public machine access_is_exclusive_borrow(
+    access: u8
+) -> bool {
+    access == STRUCTURAL_ACCESS_MUTABLE_BORROW || access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine access_view_source_covers_target(
+    source_access: u8,
+    target_access: u8
+) -> bool {
+    match source_access == STRUCTURAL_ACCESS_MUTABLE_BORROW {
+        true ->
+            target_access == STRUCTURAL_ACCESS_SHARED_BORROW || target_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || target_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
+        false -> source_access == target_access
+    }
+}
+
+public data PathSliceRange [copy] {
+    opaque_identity: u64;
+    segment_start_index: u64;
+    segment_length: u64;
+}
+
+machine segments_equal_prefix_loop(
+    segments: @[u32],
+    left_index: u64,
+    left_end_index: u64,
+    right_index: u64,
+    right_end_index: u64
+) -> bool
+    requires left_end_index <= segments.length
+    requires left_index <= left_end_index
+    requires right_end_index <= segments.length
+    requires right_index <= right_end_index
+    terminates?
+{
+    match left_index < left_end_index && right_index < right_end_index {
+        false -> true,
+        true ->
+            match segments[left_index] == segments[right_index] {
+                false -> false,
+                true -> segments_equal_prefix_loop(segments, left_index + 1u64, left_end_index, right_index + 1u64, right_end_index)
+            }
+    }
+}
+
+public machine places_overlap_without_cloning(
+    segments: @[u32],
+    left_place: PathSliceRange,
+    right_place: PathSliceRange
+) -> bool
+    terminates?
+{
+    match left_place.opaque_identity != right_place.opaque_identity {
+        true -> false,
+        false ->
+            match left_place.segment_start_index <= segments.length && right_place.segment_start_index <= segments.length {
+                false -> true,
+                true -> {
+                    let left_available: u64 = segments.length - left_place.segment_start_index;
+                    let right_available: u64 = segments.length - right_place.segment_start_index;
+                    match left_place.segment_length <= left_available && right_place.segment_length <= right_available {
+                        false -> true,
+                        true ->
+                            segments_equal_prefix_loop(
+                                segments,
+                                left_place.segment_start_index,
+                                left_place.segment_start_index + left_place.segment_length,
+                                right_place.segment_start_index,
+                                right_place.segment_start_index + right_place.segment_length
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine places_are_identical(
+    segments: @[u32],
+    left_place: PathSliceRange,
+    right_place: PathSliceRange
+) -> bool
+    terminates?
+{
+    match left_place.opaque_identity != right_place.opaque_identity || left_place.segment_length != right_place.segment_length {
+        true -> false,
+        false ->
+            match left_place.segment_start_index <= segments.length && right_place.segment_start_index <= segments.length {
+                false -> false,
+                true -> {
+                    let left_available: u64 = segments.length - left_place.segment_start_index;
+                    let right_available: u64 = segments.length - right_place.segment_start_index;
+                    match left_place.segment_length <= left_available && right_place.segment_length <= right_available {
+                        false -> false,
+                        true ->
+                            segments_equal_prefix_loop(
+                                segments,
+                                left_place.segment_start_index,
+                                left_place.segment_start_index + left_place.segment_length,
+                                right_place.segment_start_index,
+                                right_place.segment_start_index + right_place.segment_length
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public data AccessViewEstablishmentRow [copy] {
+    input_key: u64;
+    access: u8;
+    view_place: PathSliceRange;
+    referent_place: PathSliceRange;
+    metadata_fingerprint: u64;
+}
+
+machine binary_search_u64_index_loop(
+    sorted_keys: @[u64],
+    target_key: u64,
+    low_index: u64,
+    high_index: u64
+) -> u64
+    requires high_index <= sorted_keys.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> high_index,
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_key: u64 = sorted_keys[middle_index];
+            match middle_key == target_key {
+                true -> middle_index,
+                false ->
+                    match middle_key < target_key {
+                        true -> binary_search_u64_index_loop(sorted_keys, target_key, middle_index + 1u64, high_index),
+                        false -> binary_search_u64_index_loop(sorted_keys, target_key, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_establishment_keys_loop(
+    sorted_expected_keys: @[u64],
+    expected_count: u64,
+    establishments: @[AccessViewEstablishmentRow],
+    establishment_count: u64,
+    establishment_index: u64,
+    seen_flags: @mutable [bool],
+    seen_count: u64
+) -> u8
+    requires expected_count <= sorted_expected_keys.length
+    requires expected_count <= seen_flags.length
+    requires establishment_count <= establishments.length
+    requires establishment_index <= establishment_count
+    requires seen_count <= expected_count
+    terminates?
+{
+    match establishment_index < establishment_count {
+        false ->
+            match seen_count == expected_count {
+                true -> ACCESS_VIEW_STATUS_OK,
+                false -> ACCESS_VIEW_STATUS_MISSING_CUSTODY
+            },
+        true -> {
+            let row: AccessViewEstablishmentRow = establishments[establishment_index];
+            let matched_index: u64 = binary_search_u64_index_loop(sorted_expected_keys, row.input_key, 0u64, expected_count);
+            match matched_index < expected_count {
+                false -> ACCESS_VIEW_STATUS_UNEXPECTED,
+                true ->
+                    match seen_flags[matched_index] {
+                        true -> ACCESS_VIEW_STATUS_DUPLICATE,
+                        false -> {
+                            seen_flags[matched_index] = true;
+                            match seen_count < expected_count {
+                                true ->
+                                    validate_establishment_keys_loop(
+                                        sorted_expected_keys,
+                                        expected_count,
+                                        establishments,
+                                        establishment_count,
+                                        establishment_index + 1u64,
+                                        seen_flags,
+                                        seen_count + 1u64
+                                    ),
+                                false -> ACCESS_VIEW_STATUS_DUPLICATE
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_establishment_aliasing_inner_loop(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    outer_index: u64,
+    inner_index: u64
+) -> u8
+    requires outer_index < establishments.length
+    requires inner_index <= outer_index
+    terminates?
+{
+    match inner_index < outer_index {
+        false -> ACCESS_VIEW_STATUS_OK,
+        true -> {
+            let current: AccessViewEstablishmentRow = establishments[outer_index];
+            let previous: AccessViewEstablishmentRow = establishments[inner_index];
+            let exclusive_conflict: bool = (access_is_exclusive_borrow(current.access) || access_is_exclusive_borrow(previous.access)) && places_overlap_without_cloning(
+                segments,
+                current.referent_place,
+                previous.referent_place
+            );
+            let same_view_conflict: bool = places_are_identical(segments, current.view_place, previous.view_place) && (!places_are_identical(
+                segments,
+                current.referent_place,
+                previous.referent_place
+            ) || current.metadata_fingerprint != previous.metadata_fingerprint);
+            match exclusive_conflict || same_view_conflict {
+                true -> ACCESS_VIEW_STATUS_ALIASING,
+                false -> check_establishment_aliasing_inner_loop(segments, establishments, outer_index, inner_index + 1u64)
+            }
+        }
+    }
+}
+
+machine check_establishment_aliasing_outer_loop(
+    segments: @[u32],
+    establishments: @[AccessViewEstablishmentRow],
+    establishment_count: u64,
+    outer_index: u64
+) -> u8
+    requires establishment_count <= establishments.length
+    requires outer_index <= establishment_count
+    terminates?
+{
+    match outer_index < establishment_count {
+        false -> ACCESS_VIEW_STATUS_OK,
+        true -> {
+            let status: u8 = check_establishment_aliasing_inner_loop(segments, establishments, outer_index, 0u64);
+            match status == ACCESS_VIEW_STATUS_OK {
+                false -> status,
+                true -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, outer_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_access_view_establishments(
+    segments: @[u32],
+    sorted_expected_keys: @[u64],
+    expected_count: u64,
+    establishments: @[AccessViewEstablishmentRow],
+    establishment_count: u64,
+    seen_flags: @mutable [bool]
+) -> u8
+    requires expected_count <= sorted_expected_keys.length
+    requires expected_count <= seen_flags.length
+    requires establishment_count <= establishments.length
+    terminates?
+{
+    let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, seen_flags, 0u64);
+    match key_status == ACCESS_VIEW_STATUS_OK {
+        false -> key_status,
+        true -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, 0u64)
+    }
+}
+
+// Entry initializer overlap validation (mirrors `initialization.rs`).
+
+public data InitializerEntry [copy] {
+    argument_index: u64;
+    is_zero_initialized: bool;
+}
+
+public data ErasedFieldEntry [copy] {
+    argument_index: u64;
+    path_segment_count: u64;
+    carrier_name_length: u64;
+}
+
+machine u64_slice_contains_loop(
+    values: @[u64],
+    value_count: u64,
+    value_index: u64,
+    target_value: u64
+) -> bool
+    requires value_count <= values.length
+    requires value_index <= value_count
+    terminates?
+{
+    match value_index < value_count {
+        false -> false,
+        true ->
+            match values[value_index] == target_value {
+                true -> true,
+                false -> u64_slice_contains_loop(values, value_count, value_index + 1u64, target_value)
+            }
+    }
+}
+
+machine validate_erased_fields_loop(
+    erased_fields: @[ErasedFieldEntry],
+    erased_count: u64,
+    erased_index: u64,
+    zero_initialized_arguments: @[u64],
+    zero_count: u64
+) -> u8
+    requires erased_count <= erased_fields.length
+    requires erased_index <= erased_count
+    requires zero_count <= zero_initialized_arguments.length
+    terminates?
+{
+    match erased_index < erased_count {
+        false -> INIT_STATUS_OK,
+        true -> {
+            let field: ErasedFieldEntry = erased_fields[erased_index];
+            match field.path_segment_count == 0u64 || field.carrier_name_length == 0u64 || !u64_slice_contains_loop(
+                    zero_initialized_arguments,
+                    zero_count,
+                    0u64,
+                    field.argument_index
+                ) {
+                true -> INIT_STATUS_ERASED_FIELD_INVALID,
+                false -> validate_erased_fields_loop(erased_fields, erased_count, erased_index + 1u64, zero_initialized_arguments, zero_count)
+            }
+        }
+    }
+}
+
+machine root_overlaps_any_place_loop(
+    segments: @[u32],
+    root_place: PathSliceRange,
+    other_places: @[PathSliceRange],
+    other_count: u64,
+    other_index: u64
+) -> bool
+    requires other_count <= other_places.length
+    requires other_index <= other_count
+    terminates?
+{
+    match other_index < other_count {
+        false -> false,
+        true ->
+            match places_overlap_without_cloning(segments, root_place, other_places[other_index]) {
+                true -> true,
+                false -> root_overlaps_any_place_loop(segments, root_place, other_places, other_count, other_index + 1u64)
+            }
+    }
+}
+
+machine root_overlaps_prior_initializer_loop(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    initializers: @[InitializerEntry],
+    stop_index: u64,
+    prior_index: u64,
+    root_place: PathSliceRange
+) -> bool
+    requires argument_count <= argument_places.length
+    requires stop_index <= initializers.length
+    requires prior_index <= stop_index
+    terminates?
+{
+    match prior_index < stop_index {
+        false -> false,
+        true -> {
+            let prior: InitializerEntry = initializers[prior_index];
+            match prior.argument_index < argument_count {
+                false ->
+                    root_overlaps_prior_initializer_loop(segments, argument_places, argument_count, initializers, stop_index, prior_index + 1u64, root_place),
+                true ->
+                    match places_overlap_without_cloning(segments, root_place, argument_places[prior.argument_index]) {
+                        true -> true,
+                        false ->
+                            root_overlaps_prior_initializer_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                stop_index,
+                                prior_index + 1u64,
+                                root_place
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine validate_initializers_loop(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    initializers: @[InitializerEntry],
+    initializer_count: u64,
+    initializer_index: u64,
+    other_input_places: @[PathSliceRange],
+    other_input_count: u64
+) -> u8
+    requires argument_count <= argument_places.length
+    requires initializer_count <= initializers.length
+    requires initializer_index <= initializer_count
+    requires other_input_count <= other_input_places.length
+    terminates?
+{
+    match initializer_index < initializer_count {
+        false -> INIT_STATUS_OK,
+        true -> {
+            let entry: InitializerEntry = initializers[initializer_index];
+            let failure_status: u8 = match entry.is_zero_initialized {
+                true -> INIT_STATUS_ZERO_INITIALIZED_INVALID,
+                false -> INIT_STATUS_CONTENTS_OVERLAP_OR_MISSING
+            };
+            match entry.argument_index < argument_count {
+                false -> failure_status,
+                true -> {
+                    let root_place: PathSliceRange = argument_places[entry.argument_index];
+                    match root_overlaps_prior_initializer_loop(segments, argument_places, argument_count, initializers, initializer_index, 0u64, root_place)
+                            || root_overlaps_any_place_loop(segments, root_place, other_input_places, other_input_count, 0u64) {
+                        true -> failure_status,
+                        false ->
+                            validate_initializers_loop(
+                                segments,
+                                argument_places,
+                                argument_count,
+                                initializers,
+                                initializer_count,
+                                initializer_index + 1u64,
+                                other_input_places,
+                                other_input_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_structural_input_initialization(
+    segments: @[u32],
+    argument_places: @[PathSliceRange],
+    argument_count: u64,
+    zero_initialized_arguments: @[u64],
+    zero_count: u64,
+    erased_fields: @[ErasedFieldEntry],
+    erased_count: u64,
+    initializers: @[InitializerEntry],
+    initializer_count: u64,
+    other_input_places: @[PathSliceRange],
+    other_input_count: u64
+) -> u8
+    requires argument_count <= argument_places.length
+    requires zero_count <= zero_initialized_arguments.length
+    requires erased_count <= erased_fields.length
+    requires initializer_count <= initializers.length
+    requires other_input_count <= other_input_places.length
+    terminates?
+{
+    let erased_status: u8 = validate_erased_fields_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count);
+    match erased_status == INIT_STATUS_OK {
+        false -> erased_status,
+        true ->
+            validate_initializers_loop(segments, argument_places, argument_count, initializers, initializer_count, 0u64, other_input_places, other_input_count)
+    }
+}
+
+// Single-pass contents leaf partitioning (mirrors `contents.rs`).
+
+public data LeafPartitionSummary [copy] {
+    visible_leaf_count: u64;
+    byte_array_count: u64;
+    deferred_array_count: u64;
+    has_opaque_or_byte_field: bool;
+}
+
+machine partition_contents_leaves_single_pass_loop(
+    leaf_kinds: @[u8],
+    leaf_count: u64,
+    leaf_index: u64,
+    visible_leaf_count: u64,
+    byte_array_count: u64,
+    deferred_array_count: u64,
+    has_opaque_or_byte_field: bool
+) -> LeafPartitionSummary
+    requires leaf_count <= leaf_kinds.length
+    requires leaf_index <= leaf_count
+    requires visible_leaf_count <= leaf_index
+    requires byte_array_count <= leaf_index
+    requires deferred_array_count <= leaf_index
+    terminates?
+{
+    match leaf_index < leaf_count {
+        false ->
+            LeafPartitionSummary {
+                visible_leaf_count: visible_leaf_count,
+                byte_array_count: byte_array_count,
+                deferred_array_count: deferred_array_count,
+                has_opaque_or_byte_field: has_opaque_or_byte_field
+            },
+        true -> {
+            let kind: u8 = leaf_kinds[leaf_index];
+            let is_visible: bool = kind == LEAF_KIND_SCALAR || kind == LEAF_KIND_CASE || kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;
+            let is_byte_array: bool = kind == LEAF_KIND_BYTE_ARRAY;
+            let is_deferred: bool = is_byte_array || kind == LEAF_KIND_EMPTY_SCALAR_ARRAY;
+            let is_opaque_or_byte: bool = kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;
+            let next_visible: u64 = match is_visible {
+                true -> visible_leaf_count + 1u64,
+                false -> visible_leaf_count
+            };
+            let next_byte_arrays: u64 = match is_byte_array {
+                true -> byte_array_count + 1u64,
+                false -> byte_array_count
+            };
+            let next_deferred: u64 = match is_deferred {
+                true -> deferred_array_count + 1u64,
+                false -> deferred_array_count
+            };
+            partition_contents_leaves_single_pass_loop(
+                leaf_kinds,
+                leaf_count,
+                leaf_index + 1u64,
+                next_visible,
+                next_byte_arrays,
+                next_deferred,
+                has_opaque_or_byte_field || is_opaque_or_byte
+            )
+        }
+    }
+}
+
+public machine partition_contents_leaves_single_pass(
+    leaf_kinds: @[u8],
+    leaf_count: u64
+) -> LeafPartitionSummary
+    requires leaf_count <= leaf_kinds.length
+    terminates?
+{
+    partition_contents_leaves_single_pass_loop(leaf_kinds, leaf_count, 0u64, 0u64, 0u64, 0u64, false)
+}
