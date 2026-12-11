@@ -1,4 +1,55 @@
-//! Runs the accepted Build entry and keeps its original activation until sources resolve.
+//! Run accepted Build entries, retain their activations until sources settle, and
+//! produce `PlannedProduct` / `SettledDependency` handoffs for compilation.
+
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+In Omega, `build.omg` is a normal checked Omega program evaluated on the Psi
+interpreter against a bounded host service trait (`PlanningServices`). While a
+Build activation runs, it can:
+  - declare source roots, provider bindings, and explicit `Unsafe` admissions,
+  - query or prepare dependency Products (`PlanningServices::query_dependencies`,
+    `prepare_dependency`, `provider_product`),
+  - return a `PreparedSuccessor` chaining into a subsequent Build entry (preserving
+    earlier stages' files, observations, and advisories in `BuildPreparations`).
+
+When a dependency Build finishes, `SettledDependency` retains both its
+`EvaluatedBuild` and its live `PlanningSource` so `open_product` / `open_pending`
+can open the Product against the same acquired source graph (`require_own_graph`).
+`open_pending` schedules any owed full-package Build recheck on a background
+worker while the caller prepares its handoff, settling the Product only after
+the recheck passes.
+*/
+
+/*
+Scope Boundary
+
+This crate owns Build-script evaluation, multi-stage Build chaining, dependency
+handoff custody, and `PlannedProduct` / `RegisteredTestPlan` construction. It
+does not acquire remote packages or write lockfiles (`package-manager`), and it
+delegates actual source/native compilation to `compiler`.
+*/
+
+/*
+Why `PreparedSuccessor::capture_for` and `SettledDependency::require_own_graph`
+bind handoffs to their issuing acquisition:
+
+A Build entry may only supply source trees and directory mappings that belong to
+the same captured source acquisition that invoked it. Checking `self.issuer` and
+`inputs.source_inputs()` prevents a stale or cross-graph dependency handoff from
+smuggling unreviewed files into a Product compilation.
+*/
+
+/*
+Lifecycle (evaluate a dependency Build and open its Product):
+
+  // 1. Prepare and run the Build stage with a `PlanningServices` implementation.
+  // 2. Retain the resulting `SettledDependency`.
+  // 3. Call `settled.open_product(inputs)` (or `open_pending` + `.settle()` to
+  //    overlap the owed Build recheck with handoff construction).
+  //    Passing `inputs` from a different acquired source graph is refused by
+  //    `require_own_graph`.
+*/
 
 #[path = "evaluation/result/result.rs"]
 pub mod build_evaluation_result;

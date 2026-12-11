@@ -1,14 +1,41 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/instructions/vm.rs.
-// Pre-compiled flat VM dispatch, dense/overflow machine ID table,
-// lazy structural-retirement analysis, and fast-path op/edge execution.
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+Anchor for pre-compiled flat Psi VM dispatch:
+  - `MachineIndexTable`: maps machine IDs in `O(1)` via a dense array (`dense[id]`
+    for small IDs) with a bounded linear-scanned `overflow` table for sparse IDs,
+    using `MISSING_INDEX` (`u64::MAX`) as the empty-slot sentinel.
+  - `MachineEligibility`: classifies whether a machine qualifies for the flat
+    scalar register-slot fast path (no structural parameters, no entry/content/
+    block affine claims, scalar or unit result, dense parameter indices).
+  - `StructuralRetirementPlan`: computes per-block structural retirement flags
+    lazily, skipping dominator work when every structural block already retires
+    via local structural operations (`all_have_ops`).
+  - `FastEdgePlan` & `VmFrameSlots`: pre-resolves branch edge argument-to-parameter
+    slot copies, staging through `StagedArgs` only when `has_self_rebind` is true
+    so parallel block-parameter updates cannot clobber a still-live source slot.
+*/
+/*
+Scope Boundary
+
+This module owns the fixed-capacity VM indexing, eligibility classification,
+structural retirement planning, and scalar fast-path step transitions only.
+Full structural storage allocation, borrow custody, and host boundary effects
+live in sibling interpreter packages (`structural-storage/`, `storage-access/`).
+*/
+/*
+Provenance
+
+1:1 Omega port of `source-rust/subsystems/interpreter/instructions/vm.rs`.
+Verified by `vm_and_processor_test.omg` in the same package.
+*/
 
 public const MAX_DENSE_MACHINES: u64 = 8u64;
 public const MAX_OVERFLOW_MACHINES: u64 = 8u64;
 public const MAX_VM_BLOCKS: u64 = 8u64;
 public const MAX_VM_SLOTS: u64 = 8u64;
 public const MAX_EDGE_ARGS: u64 = 8u64;
-public const MISSING_INDEX: u64 = 18446744073709551615u64;
+public const MISSING_INDEX: u64 = 18446744073709551615u64; // Sentinel for absent dense/overflow entries (`u64::MAX`).
 
 public const BINOP_EXACT_ADD: u64 = 1u64;
 public const BINOP_WRAP_ADD: u64 = 2u64;
@@ -22,10 +49,10 @@ public const CMP_EQ: u64 = 1u64;
 public const CMP_LT: u64 = 2u64;
 public const CMP_LE: u64 = 3u64;
 
-public const FLOW_FALLBACK: u64 = 0u64;
-public const FLOW_ADVANCE: u64 = 1u64;
-public const FLOW_OBLIGATION_VIOLATED: u64 = 2u64;
-public const FLOW_MALFORMED: u64 = 3u64;
+public const FLOW_FALLBACK: u64 = 0u64; // Fast path cannot handle this op/edge; defer to general interpreter.
+public const FLOW_ADVANCE: u64 = 1u64; // Fast path stepped cleanly and updated `VmFrameSlots`.
+public const FLOW_OBLIGATION_VIOLATED: u64 = 2u64; // Checked arithmetic/domain obligation failed at runtime.
+public const FLOW_MALFORMED: u64 = 3u64; // Slot/operand index out of range or unset.
 
 public data OverflowMachineEntry [copy] {
     machine_id: u64;
@@ -33,19 +60,19 @@ public data OverflowMachineEntry [copy] {
 }
 
 public data MachineIndexTable [copy] {
-    dense: [u64; 8];
-    dense_len: u64;
-    overflow: [OverflowMachineEntry; 8];
-    overflow_len: u64;
+    dense: [u64; 8]; // Direct index for `machine_id < dense_len`; `MISSING_INDEX` if absent.
+    dense_len: u64; // Active prefix length of `dense` (`<= MAX_DENSE_MACHINES`).
+    overflow: [OverflowMachineEntry; 8]; // Fallback table for `machine_id >= dense_len`.
+    overflow_len: u64; // Active prefix length of `overflow` (`<= MAX_OVERFLOW_MACHINES`).
 }
 
 public data MachineEligibility [copy] {
-    has_structural_params: bool;
-    has_entry_claims: bool;
-    has_content_claims: bool;
-    has_block_claims: bool;
-    result_is_scalar_or_unit: bool;
-    all_params_dense: bool;
+    has_structural_params: bool; // Any parameter carries structural storage (disqualifies scalar fast path).
+    has_entry_claims: bool; // Entry acquires affine claims that must track custody.
+    has_content_claims: bool; // Body manipulates content claims.
+    has_block_claims: bool; // Block edges transfer affine claims.
+    result_is_scalar_or_unit: bool; // Return value fits in a scalar slot or unit.
+    all_params_dense: bool; // Parameter slot indices fit contiguously inside `0..MAX_VM_SLOTS`.
 }
 
 public data BlockStructuralSummary [copy] {
@@ -55,22 +82,22 @@ public data BlockStructuralSummary [copy] {
 }
 
 public data StructuralRetirementPlan [copy] {
-    retires: [bool; 8];
-    block_count: u64;
-    computed_dominators: bool;
+    retires: [bool; 8]; // Per-block flag: true if entering/leaving block may retire structural storage.
+    block_count: u64; // Active prefix length of `retires` (`<= MAX_VM_BLOCKS`).
+    computed_dominators: bool; // False when local `all_have_ops` fast path skipped dominator computation.
 }
 
 public data FastEdgePlan [copy] {
-    target_block: u64;
-    arg_slots: [u64; 8];
-    param_slots: [u64; 8];
-    arg_count: u64;
-    has_self_rebind: bool;
+    target_block: u64; // Destination block index.
+    arg_slots: [u64; 8]; // Source slot indices (`0..arg_count`).
+    param_slots: [u64; 8]; // Destination parameter slot indices (`0..arg_count`).
+    arg_count: u64; // Number of parallel edge bindings (`<= MAX_EDGE_ARGS`).
+    has_self_rebind: bool; // True if any `param_slots[j]` aliases an `arg_slots[i]` (forces `StagedArgs` copy).
 }
 
 public data VmFrameSlots [copy] {
-    present: [bool; 8];
-    values: [u64; 8];
+    present: [bool; 8]; // Initialization bit per slot; reading an unset slot returns `FLOW_MALFORMED`.
+    values: [u64; 8]; // Raw 64-bit scalar payload per slot.
 }
 
 public data VmStepResult [copy] {

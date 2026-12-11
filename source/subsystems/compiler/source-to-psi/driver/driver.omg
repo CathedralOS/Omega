@@ -1,5 +1,42 @@
-// Check source from one file or an already indexed project. Run and build use
-// the same body selection, lowering and checks before consuming the result.
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+This file is the anchor driver for the Omega-written target-neutral
+`source-to-psi` pipeline. It orchestrates the four numbered phase buckets over
+caller-owned arenas (`ProgramArena`, `BodyAst`, `TerminalMachine`, `CheckState`)
+and disjoint additive side-tables (`BodySymbols`, `BodyTypes`, `BodyPrepared`):
+  - `00_ingest`: pull-stream lexing (`00`), declaration indexing (`01`), and
+    symbol resolution (`02`) via `ingest_source_with_stats` /
+    `resolve_body_with_view_stats`.
+  - `01_analyze`: body type checking (`03`) and monomorphic specialization
+    preparation (`04`).
+  - `02_lower`: lowering prepared bodies into `TerminalMachine` (`05`) via
+    `analyze_and_lower_body_with_stats`, immediately dropping frontend scratch
+    tables once the body is lowered.
+  - `03_check`: lowered-form proof/ownership/progress checking (`06`), optional
+    checked Psi optimization (`07`, bypassed when `disable_opt = true`), and
+    canonical Psi publication (`08`).
+
+Both single-file runs (`check_source*`) and multi-file loaded projects
+(`check_loaded_program*`) execute the same body selection, lowering, and stage
+06 checking path before handing `TerminalMachine` + `CheckState` to the backend
+or interpreter.
+*/
+/*
+Scope Boundary
+
+This driver owns target-neutral source compilation through checked and published
+Psi only. It never emits target machine code, allocates hardware registers, or
+reads host files (the hosted project loader supplies `src` bytes and
+`ProgramArena` / `ProviderTable` inputs; backend lowering lives in
+`source/subsystems/compiler/psi-to-native/driver/driver.omg`).
+*/
+/*
+Provenance
+
+1:1 Omega-written counterpart to `source-rust/subsystems/compiler/source-to-psi/driver/driver.rs`,
+following `wiki/drafts/designs/compiler_pipeline_architecture.md`.
+*/
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;

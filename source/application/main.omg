@@ -1,5 +1,27 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+Application entry point for the Omega-written `omega` CLI executable.
+
+`entry_start` declares the complete host authority envelope required by CLI
+dispatch (virtual memory, process exit, stdio, OS argv, filesystem read/write/
+metadata/enumeration, wall clock, and foreign code execution), then chooses
+between two invocation modes:
+  1. Direct OS argv (`av.argc > 0`): delegates straight to `cli/live_runner::run_os_argv`.
+  2. Interactive / piped stdin (`av.argc == 0`): reads the first line into a
+     512-byte stack buffer (`Console::read_line`) and hands it to
+     `cli/live_runner::run_cli_loop`, exiting with status `64` (`EX_USAGE`) if
+     neither arguments nor non-empty stdin arrived.
+*/
+/*
+Scope Boundary
+
+This file owns only process bootstrap and the argv-vs-stdin branch. Argument
+grammar lives in `cli/command_spec.omg`, live command dispatch lives in
+`cli/live_runner.omg`, and standalone project loading lives in
+`cli/project_loader.omg` and `cli/standalone.omg`.
+*/
 use {omega}/language/core/memory/unsafe.omg as foreign_authority;
-// Application entry point for the Omega compiler CLI.
 
 use cli/live_runner.omg as cli_live;
 use cli/command_spec.omg as cli_spec;

@@ -2,6 +2,64 @@
 
 #![forbid(unsafe_code)]
 
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+This file is the public facade spanning Omega's two compiler pipelines:
+  - `source-to-psi` (`source_compiler`): target-neutral source ingestion,
+    resolution, typing, lowering, lowered-form checking, and Psi publication.
+  - `psi-to-native` (`native_compiler`): target-specific provider realization,
+    admission, ABI planning, instruction selection, and ELF/Mach-O/PE/Wasm emission.
+
+Every compilation enters through `compile` / `compile_with_timings` with one of
+three `CompileRequest` stopping points:
+  1. `CompileRequest::Psi(StageSource)` — stops at portable `PublishedPsi`.
+  2. `CompileRequest::Runtime { program, entry_memory }` — admits providers and
+     builds runtime provisions for the Psi interpreter without emitting native code.
+  3. `CompileRequest::Native { program, entry_memory }` — runs full native
+     emission and any requested independent stage validators before releasing
+     a `CompletedProduct`.
+
+Separate package review enters through `review_package_source` (source-checked
+declarations + target publication) followed by `review_package_providers` /
+`review_checked_package` (verifying transitive `IndependentComponentDescription`
+schemas before handing only direct suppliers to `native_compiler::review_source_providers`).
+*/
+
+/*
+Scope Boundary
+
+This crate owns cross-pipeline orchestration, host producer authorization of
+in-process `PublishedPsi` (`authorize_current_compilation`), and package-review
+handoff between the two pipelines. It owns no parsing, proof checking, wire
+encoding, or machine-code generation; callers needing Build-script execution
+start at `project-build` (`build/project_build.rs`), and CLI dispatch lives in
+`application/src/main.rs`.
+*/
+
+/*
+Why `Program` separates `Psi` from `ContainedPsi` and `review_package` splits
+source review from provider review:
+
+`Program::Psi` carries a host-authorized `AuthorizedTerminalArtifact` that may
+cross into native optimization and emission, whereas `Program::ContainedPsi`
+carries an artifact admitted only for contained interpretation and is rejected
+outside `CompileRequest::Runtime`. Splitting `review_package_source` from
+`review_package_providers` lets callers check a package's source declarations
+once and re-run native provider review under different accepted binding sets
+without re-running stages 00–07.
+*/
+
+/*
+Lifecycle (compile one settled Build stage to native output):
+
+  // 1. Construct `StageSource` + `SourceNativeTarget` from Build planning.
+  // 2. Call `compile(CompileRequest::Native { program: Program::Source { .. }, entry_memory }, opts)`.
+  // 3. Inspect `CompileOutput { artifact: Artifact::Native(product), validations }`.
+  //    Passing `Program::ContainedPsi` to `CompileRequest::Native` is refused;
+  //    contained artifacts only run under `CompileRequest::Runtime`.
+*/
+
 mod request_outcome;
 mod runtime_consent;
 pub use provider_correspondence::trust::selected_provider_grants;

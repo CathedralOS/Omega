@@ -1,6 +1,39 @@
-// Emit each checked body with the target's calling convention through the
-// four backend pipeline phases (`00_admit`, `01_select`, `02_allocate`,
-// `03_emit`). Both x86-64 and ARM64 route through caller-owned `RegAllocPlan`.
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+This file is the anchor driver for the Omega-written `psi-to-native` backend.
+For every checked `TerminalMachine` + `CheckState`, `emit_body_pipeline_with_stats`
+runs the four numbered backend phase buckets in strict linear order:
+  - `00_admit/00`: validate target compatibility and construct `TargetProgramHeader`.
+  - `01_select/01` (+ optional `01_select/02`): target operation selection and
+    correspondence-checked optimization (`corresp_ok`).
+  - `02_allocate/03` (+ optional `02_allocate/04`): physical frame layout and
+    register allocation into caller-owned `RegAllocPlan`, verifying fixed-frame
+    invariants (`fixed_frame_ok`).
+  - `03_emit/05`: machine code emission into `OutputBuffer` consuming the
+    immutable `@RegAllocPlan`, dispatching target IDs to the six hosted ABIs:
+      1 = Linux x86-64 (SysV64)   2 = Linux ARM64 (AAPCS64)
+      3 = macOS ARM64             4 = Windows x86-64 (Win64)
+      5 = Windows ARM64           6 = macOS x86-64
+    Once all bodies are emitted, `finish_program` patches internal call fixups
+    (`patch_calls`) and appends x86-64 code-layout metadata.
+
+Wasm targets bypass x86-64/ARM64 `01_select` and `02_allocate` and route instead
+through `wasm/lower_wasm.omg`, `wasm/codec.omg`, and `wasm/validate_wasm.omg`.
+*/
+/*
+Scope Boundary
+
+This driver owns target-side realization from already-checked `TerminalMachine`
+bodies to target code and verified images. It performs no source parsing or
+proof checking and assumes `CheckState` came from `source-to-psi` stage 06.
+*/
+/*
+Provenance
+
+Omega-written counterpart to `source-rust/subsystems/compiler/psi-to-native/driver/driver.rs`,
+following `wiki/drafts/designs/compiler_pipeline_architecture.md`.
+*/
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;

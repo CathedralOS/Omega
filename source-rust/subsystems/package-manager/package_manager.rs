@@ -1,7 +1,47 @@
-//! Prepare package sources and admit project decisions. Build executes the requested
-//! compilations and returns their evidence to the transaction that requested it.
+//! Acquire package sources, resolve dependency graphs, verify lockfiles and
+//! reviews, and commit package transactions.
 
 #![forbid(unsafe_code)]
+
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+This crate is the anchor for Omega's package subsystem, split into five
+orthogonal modules:
+  - `dependencies`: package graph resolution, local project preparation, and
+    compilation scopes (`PackageCompilationScope`).
+  - `lockfile`: canonical lockfile encoding, pinning, and digest verification.
+  - `project`: workspace/project manifest loading and layout rules.
+  - `review`: package authority/declaration review and `PackageBuildSession`,
+    which invokes `project-build` / `compiler` to gather checked evidence for
+    a reviewable change before acceptance.
+  - `transaction`: staged prepare -> review -> admit/discard command lifecycle
+    (`PackageCommandTransaction`, `PreparedPackageCommand`, `discard_package_review`).
+
+All caller-supplied resource ceilings are clamped via `bounded_limits!` against
+hard defaults, and allocation requests use `reserve!` (`try_reserve_exact`) so
+untrusted manifests or lockfiles return `AllocationFailed` instead of aborting
+the process on OOM.
+*/
+
+/*
+Scope Boundary
+
+This crate owns package acquisition, lockfile/graph integrity, review staging,
+and transactional state updates. It does not compile Omega source directly or
+own CLI argument parsing — Build executes requested compilations and returns
+checked evidence to the active transaction, and `application/src/commands/packages`
+drives user interaction.
+*/
+
+/*
+Lifecycle (transactional package command with review gate):
+
+  // 1. Prepare a `PackageCommand` into a `PreparedPackageCommand` / transaction,
+  //    acquiring sources and computing review evidence without mutating lockfiles.
+  // 2. Present `PackageCommandReview` to the user (or `accept_all` policy).
+  // 3. Commit on admission, or clean up staged state via `discard_package_review`.
+*/
 
 pub mod dependencies;
 mod framing;
