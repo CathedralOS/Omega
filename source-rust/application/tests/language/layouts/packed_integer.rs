@@ -8964,10 +8964,10 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
         let build_path = scratch.path().join("build.omg");
         let build = fs::read_to_string(&build_path).unwrap().replacen(
             "    Build::bind(",
-            &format!("    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind("),
+            &format!("    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    Build::bind("),
             1,
         );
-        fs::write(build_path, build).unwrap();
+        fs::write(&build_path, &build).unwrap();
         let (output, report) = observations::run(
             &scratch,
             &["build", "--target", "linux_x86_64"],
@@ -8998,6 +8998,12 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
                     && execution.stderr.is_empty(),
                 "{deployment}: {execution:?}"
             );
+            let comparison_build = build.replacen(
+                "    Build::bind(",
+                "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
+                1,
+            );
+            fs::write(&build_path, comparison_build).unwrap();
             let (output, report) = observations::run(
                 &scratch,
                 &["build", "--target", "linux_x86_64", "--compare-tests"],
@@ -9009,6 +9015,7 @@ fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
             );
         }
         if wide_dot {
+            fs::write(&build_path, &build).unwrap();
             let (output, report) = observations::run(
                 &scratch,
                 &["build", "--target", "windows_x86_64"],
