@@ -1,0 +1,8 @@
+use signature_families_and_functions_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_signature_families_and_functions" };
+    _ = builder.tests.group::<|tests|::Stage05SignatureFamiliesAndFunctionsTests::run>();
+}

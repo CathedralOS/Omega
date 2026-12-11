@@ -1,0 +1,306 @@
+use indexed_families.omg as ifam;
+use functions.omg as fns;
+
+public trait Stage05SignatureFamiliesAndFunctionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_sample_family(
+) -> |ifam|::FamilyRecordSpec {
+    mutable indices: [|ifam|::FamilyValueSpec; 4];
+    indices[0] = |ifam|::FamilyValueSpec {
+        domain_kind: |ifam|::fam_domain_integer(),
+        record_id: 0u64,
+        is_unsigned: true,
+        has_field: false,
+        field_id: 0u64
+    };
+    indices[1] = |ifam|::FamilyValueSpec {
+        domain_kind: |ifam|::fam_domain_data(),
+        record_id: 90u64,
+        is_unsigned: false,
+        has_field: false,
+        field_id: 0u64
+    };
+    mutable cases: [|ifam|::FamilyCaseSpec; 4];
+    mutable c0_payload: [|ifam|::FamilyValueSpec; 4];
+    mutable c0_children: [u64; 4];
+    cases[0] = |ifam|::FamilyCaseSpec {
+        case_id: 0u64,
+        payload_count: 0u64,
+        payload: c0_payload,
+        child_count: 0u64,
+        child_terms: c0_children,
+        requires_clause_matches: 1u64,
+        requires_non_case_parts: 1u64
+    };
+    mutable c1_payload: [|ifam|::FamilyValueSpec; 4];
+    c1_payload[0] = |ifam|::FamilyValueSpec {
+        domain_kind: |ifam|::fam_domain_integer(),
+        record_id: 0u64,
+        is_unsigned: true,
+        has_field: true,
+        field_id: 11u64
+    };
+    mutable c1_children: [u64; 4];
+    c1_children[0] = 2u64;
+    cases[1] = |ifam|::FamilyCaseSpec {
+        case_id: 1u64,
+        payload_count: 1u64,
+        payload: c1_payload,
+        child_count: 1u64,
+        child_terms: c1_children,
+        requires_clause_matches: 1u64,
+        requires_non_case_parts: 2u64
+    };
+    |ifam|::FamilyRecordSpec {
+        record_id: 42u64,
+        declaration_id: 100u64,
+        requires_is_case_disjunction: true,
+        index_count: 2u64,
+        indices: indices,
+        case_count: 2u64,
+        cases: cases
+    }
+}
+
+machine make_sample_terms(
+) -> [|ifam|::FamilyTermNode; 16] {
+    mutable terms: [|ifam|::FamilyTermNode; 16];
+    terms[0] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_index(), arg0: 0u64, arg1: 0u64 };
+    terms[1] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_literal(), arg0: 1u64, arg1: 0u64 };
+    terms[2] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_binary(), arg0: 0u64, arg1: 1u64 };
+    terms[3] = |ifam|::FamilyTermNode { kind: |ifam|::term_kind_name(), arg0: 0u64, arg1: 0u64 };
+    terms
+}
+
+machine make_base_machine(
+    id: u64
+) -> |fns|::MachineFunctionSpec {
+    mutable formals: [|fns|::MachineParamRecord; 4];
+    mutable arms: [|fns|::DispatchArmSpec; 4];
+    mutable callees: [u64; 4];
+    |fns|::MachineFunctionSpec {
+        machine_id: id,
+        has_result: true,
+        has_structural_guarantees: false,
+        formal_count: 2u64,
+        formals: formals,
+        callable_param_count: 0u64,
+        premise_count: 0u64,
+        is_template: false,
+        template_lowered: false,
+        template_has_value: false,
+        ranking_kind: |fns|::ranking_none(),
+        ranking_slot: 0u64,
+        body_shape: |fns|::body_single_dispatch(),
+        dispatch_subject_slot: 0u64,
+        subject_is_mutual: false,
+        subject_case_count: 2u64,
+        arm_count: 2u64,
+        arms: arms,
+        ensures_count: 1u64,
+        satisfies_requirement: false,
+        is_helper: false,
+        callee_count: 0u64,
+        callees: callees
+    }
+}
+
+public machine test_indexed_family_declaration_and_constraints()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let family: |ifam|::FamilyRecordSpec = make_sample_family();
+    let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
+    let ok_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms, 4u64, 7u64);
+    assert_true(ok_res.status == |ifam|::fam_ok());
+    assert_true(ok_res.declared.valid);
+    assert_true(ok_res.declared.family_index == 7u64);
+    assert_true(ok_res.declared.case_count == 2u64);
+    assert_true(ok_res.data_inputs_count == 1u64);
+
+    // Reject a case with a Name child index term.
+    mutable bad_term_family: |ifam|::FamilyRecordSpec = make_sample_family();
+    bad_term_family.cases[1].child_terms[0] = 3u64;
+    let bad_term_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@bad_term_family, @terms, 4u64, 7u64);
+    assert_true(bad_term_res.status == |ifam|::fam_err_invalid_child_term());
+
+    // Reject a case with zero non-case constraint parts.
+    mutable empty_c_family: |ifam|::FamilyRecordSpec = make_sample_family();
+    empty_c_family.cases[0].requires_non_case_parts = 0u64;
+    let empty_c_res: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@empty_c_family, @terms, 4u64, 7u64);
+    assert_true(empty_c_res.status == |ifam|::fam_err_empty_case_constraints());
+}
+
+public machine test_evidence_and_family_theorem_laws()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let family: |ifam|::FamilyRecordSpec = make_sample_family();
+    let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
+    let dec: |ifam|::FamilyDeclareResult = |ifam|::declare_indexed_family(@family, @terms, 4u64, 0u64);
+    assert_true(dec.status == |ifam|::fam_ok());
+
+    mutable declared_list: [|ifam|::FamilyDeclared; 4];
+    declared_list[0] = dec.declared;
+
+    mutable constructions: [|ifam|::EvidenceConstructionSpec; 4];
+    constructions[0] = |ifam|::EvidenceConstructionSpec {
+        record_id: 42u64,
+        case_index: 0u64,
+        at_count: 2u64,
+        payload_count: 0u64
+    };
+    constructions[1] = |ifam|::EvidenceConstructionSpec {
+        record_id: 42u64,
+        case_index: 1u64,
+        at_count: 2u64,
+        payload_count: 1u64
+    };
+    let used: |ifam|::EvidenceUseSpec = |ifam|::EvidenceUseSpec {
+        parameter_count: 2u64,
+        require_count: 3u64,
+        valid_require_count: 2u64,
+        construction_count: 2u64,
+        constructions: constructions,
+        index_equality_count: 1u64
+    };
+    let ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list, 1u64, @used);
+    assert_true(ev.status == |ifam|::fam_ok());
+    assert_true(ev.emitted_laws == 4u64);
+    assert_true(ev.formal_name_builds == 1u64);
+
+    mutable bad_used: |ifam|::EvidenceUseSpec = used;
+    bad_used.constructions[1].payload_count = 0u64;
+    let bad_ev: |ifam|::EvidenceLawResult = |ifam|::collect_evidence_laws(@declared_list, 1u64, @bad_used);
+    assert_true(bad_ev.status == |ifam|::fam_err_arity_mismatch());
+
+    // Family theorem: vocab loaded once across unsigned bounds and cited children.
+    mutable thm_cases: [|ifam|::TheoremCaseRead; 4];
+    mutable cited1: [bool; 4];
+    cited1[0] = true;
+    thm_cases[1] = |ifam|::TheoremCaseRead { require_count: 1u64, cited: cited1 };
+    mutable ens_ok: [bool; 4];
+    ens_ok[0] = true;
+    ens_ok[1] = true;
+    let thm: |ifam|::FamilyTheoremSpec = |ifam|::FamilyTheoremSpec {
+        record_id: 42u64,
+        rank_kind: |ifam|::rank_index(),
+        rank_index: 0u64,
+        case_count: 2u64,
+        cases: thm_cases,
+        ensures_count: 2u64,
+        ensures_has_components: ens_ok
+    };
+    let fl: |ifam|::FamilyLawResult = |ifam|::lower_family_laws(@declared_list, 1u64, @family, @thm);
+    assert_true(fl.status == |ifam|::fam_ok());
+    assert_true(fl.emitted_laws == 2u64);
+    assert_true(fl.natural_bound_count == 3u64);
+    assert_true(fl.descent_bound_count == 1u64);
+    assert_true(fl.vocab_loads == 1u64);
+}
+
+public machine test_function_strategy_and_by_cases_validation()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable spec: |fns|::MachineFunctionSpec = make_base_machine(1u64);
+    spec.arms[0] = |fns|::DispatchArmSpec { case_id: 0u64, is_value_target: true, has_condition: false };
+    spec.arms[1] = |fns|::DispatchArmSpec { case_id: 1u64, is_value_target: true, has_condition: false };
+    let structural: |fns|::StrategyResult = |fns|::select_function_strategy(@spec);
+    assert_true(structural.status == |fns|::fn_ok_structural());
+    assert_true(structural.other_formals_count == 1u64);
+    assert_true(structural.skipped_premise_work);
+
+    // Conditioned arm fails structural when unranked, but falls back to fuel when ranked.
+    spec.arms[1].has_condition = true;
+    let refused_cond: |fns|::StrategyResult = |fns|::select_function_strategy(@spec);
+    assert_true(refused_cond.status == |fns|::fn_err_field_condition());
+
+    spec.ranking_kind = |fns|::ranking_single_formal();
+    spec.ranking_slot = 0u64;
+    let fuel: |fns|::StrategyResult = |fns|::select_function_strategy(@spec);
+    assert_true(fuel.status == |fns|::fn_ok_fuel());
+
+    // Out-of-bounds ranking slot is refused.
+    spec.ranking_slot = 2u64;
+    let bad_rank: |fns|::StrategyResult = |fns|::select_function_strategy(@spec);
+    assert_true(bad_rank.status == |fns|::fn_err_bad_ranking());
+}
+
+public machine test_mutual_member_group_and_laws()
+    satisfies Stage05SignatureFamiliesAndFunctionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable machines: [|fns|::MachineFunctionSpec; 8];
+
+    mutable m10: |fns|::MachineFunctionSpec = make_base_machine(10u64);
+    m10.formal_count = 2u64;
+    m10.dispatch_subject_slot = 1u64;
+    m10.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 99u64 };
+    m10.formals[1] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 50u64 };
+    m10.callee_count = 1u64;
+    m10.callees[0] = 20u64;
+
+    mutable m20: |fns|::MachineFunctionSpec = make_base_machine(20u64);
+    m20.body_shape = |fns|::body_straight_line();
+    m20.is_helper = true;
+    m20.ensures_count = 0u64;
+    m20.callee_count = 1u64;
+    m20.callees[0] = 30u64;
+
+    mutable m30: |fns|::MachineFunctionSpec = make_base_machine(30u64);
+    m30.formal_count = 1u64;
+    m30.dispatch_subject_slot = 0u64;
+    m30.formals[0] = |fns|::MachineParamRecord { is_self_containing_record: true, data_entry: 51u64 };
+    m30.callee_count = 1u64;
+    m30.callees[0] = 10u64;
+
+    machines[0] = m10;
+    machines[1] = m20;
+    machines[2] = m30;
+
+    let mem10: |fns|::MutualMemberResult = |fns|::find_mutual_member(@m10, 50u64, 2u64);
+    assert_true(mem10.found);
+    assert_true(mem10.member_offset == 0u64);
+    assert_true(mem10.subject_slot == 1u64);
+    assert_true(mem10.data_lookups == 1u64);
+
+    let grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines, 3u64, 10u64, 50u64, 2u64);
+    assert_true(grp.status == |fns|::fn_ok_mutual());
+    assert_true(grp.member_count == 2u64);
+    assert_true(grp.data_lookups == 2u64);
+
+    let laws: |fns|::MutualLawsResult = |fns|::validate_mutual_laws(@machines, 3u64, 10u64, 50u64, 2u64);
+    assert_true(laws.status == |fns|::fn_ok_mutual());
+    assert_true(laws.assigned_count == 2u64);
+    assert_true(laws.member_machines[0] == 10u64);
+    assert_true(laws.member_machines[1] == 30u64);
+
+    // Duplicate member dispatch in the same cycle must be refused.
+    machines[2].formals[0].data_entry = 50u64;
+    let dup_grp: |fns|::MutualGroupResult = |fns|::compute_mutual_group(@machines, 3u64, 10u64, 50u64, 2u64);
+    assert_true(dup_grp.status == |fns|::fn_err_mutual_dup_member());
+}

@@ -1,0 +1,1054 @@
+// Stage 05 mathematical function definition strategies, case validation, and mutual recursion groups.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/definitions/functions.rs.
+
+public machine ranking_none(
+) -> u64 {
+    0u64
+}
+public machine ranking_single_formal(
+) -> u64 {
+    1u64
+}
+public machine ranking_invalid(
+) -> u64 {
+    2u64
+}
+
+public machine body_single_dispatch(
+) -> u64 {
+    1u64
+}
+public machine body_straight_line(
+) -> u64 {
+    2u64
+}
+
+public machine fn_ok_template(
+) -> u64 {
+    0u64
+}
+public machine fn_ok_structural(
+) -> u64 {
+    1u64
+}
+public machine fn_ok_mutual(
+) -> u64 {
+    2u64
+}
+public machine fn_ok_fuel(
+) -> u64 {
+    3u64
+}
+public machine fn_ok_body_value(
+) -> u64 {
+    4u64
+}
+public machine fn_err_structural_guarantee(
+) -> u64 {
+    5u64
+}
+public machine fn_err_no_result(
+) -> u64 {
+    6u64
+}
+public machine fn_err_template_no_value(
+) -> u64 {
+    7u64
+}
+public machine fn_err_bad_ranking(
+) -> u64 {
+    8u64
+}
+public machine fn_err_bad_arms(
+) -> u64 {
+    9u64
+}
+public machine fn_err_field_condition(
+) -> u64 {
+    10u64
+}
+public machine fn_err_mutual_generic(
+) -> u64 {
+    11u64
+}
+public machine fn_err_mutual_dup_member(
+) -> u64 {
+    12u64
+}
+public machine fn_err_mutual_origin_missing(
+) -> u64 {
+    13u64
+}
+public machine fn_err_mutual_bad_law(
+) -> u64 {
+    14u64
+}
+
+public data DispatchArmSpec [copy] {
+    case_id: u64;
+    is_value_target: bool;
+    has_condition: bool;
+}
+
+public data MachineParamRecord [copy] {
+    is_self_containing_record: bool;
+    data_entry: u64;
+}
+
+public data MachineFunctionSpec [copy] {
+    machine_id: u64;
+    has_result: bool;
+    has_structural_guarantees: bool;
+    formal_count: u64;
+    formals: [MachineParamRecord; 4];
+    callable_param_count: u64;
+    premise_count: u64;
+    is_template: bool;
+    template_lowered: bool;
+    template_has_value: bool;
+    ranking_kind: u64;
+    ranking_slot: u64;
+    body_shape: u64;
+    dispatch_subject_slot: u64;
+    subject_is_mutual: bool;
+    subject_case_count: u64;
+    arm_count: u64;
+    arms: [DispatchArmSpec; 4];
+    ensures_count: u64;
+    satisfies_requirement: bool;
+    is_helper: bool;
+    callee_count: u64;
+    callees: [u64; 4];
+}
+
+public data StrategyResult [copy] {
+    status: u64;
+    subject_slot: u64;
+    other_formals_count: u64;
+    skipped_premise_work: bool;
+}
+
+public data MutualMemberResult [copy] {
+    found: bool;
+    member_offset: u64;
+    subject_slot: u64;
+    data_lookups: u64;
+}
+
+public data MutualGroupEntry [copy] {
+    machine_id: u64;
+    member_offset: u64;
+    subject_slot: u64;
+}
+
+public data MutualGroupResult [copy] {
+    status: u64;
+    member_count: u64;
+    entries: [MutualGroupEntry; 8];
+    data_lookups: u64;
+}
+
+public data MutualLawsResult [copy] {
+    status: u64;
+    assigned_count: u64;
+    member_machines: [u64; 4];
+}
+
+machine scan_arms_for_case_loop(
+    arms: @[DispatchArmSpec; 4],
+    arm_count: u64,
+    target_case: u64,
+    matches_found: @mutable u64,
+    bad_target: @mutable bool,
+    has_cond: @mutable bool,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < arm_count && idx < 4u64 {
+        true -> {
+            let a: DispatchArmSpec = arms[idx];
+            match a.case_id == target_case {
+                true -> {
+                    let m: u64 = $matches_found;
+                    match m < 100u64 {
+                        true -> {
+                            $matches_found = m + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    match a.is_value_target {
+                        false -> {
+                            $bad_target = true;
+                        },
+                        true -> {
+                        }
+                    };
+                    match a.has_condition {
+                        true -> {
+                            $has_cond = true;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scan_arms_for_case_loop(arms, arm_count, target_case, matches_found, bad_target, has_cond, idx + 1u64)
+        },
+        false -> true
+    }
+}
+
+machine check_single_case_arm(
+    arms: @[DispatchArmSpec; 4],
+    arm_count: u64,
+    target_case: u64
+) -> u64
+    terminates?
+{
+    mutable matches_found: u64 = 0u64;
+    mutable bad_target: bool = false;
+    mutable has_cond: bool = false;
+    _ = scan_arms_for_case_loop(arms, arm_count, target_case, @mutable matches_found, @mutable bad_target, @mutable has_cond, 0u64);
+    match matches_found == 1u64 && !bad_target {
+        false -> fn_err_bad_arms(),
+        true ->
+            match has_cond {
+                true -> fn_err_field_condition(),
+                false -> fn_ok_structural()
+            }
+    }
+}
+
+machine validate_dispatch_cases_loop(
+    arms: @[DispatchArmSpec; 4],
+    arm_count: u64,
+    expected_cases: u64,
+    case_idx: u64
+) -> u64
+    terminates?
+{
+    match case_idx < expected_cases && case_idx < 4u64 {
+        true -> {
+            let st: u64 = check_single_case_arm(arms, arm_count, case_idx);
+            match st == fn_ok_structural() {
+                true -> validate_dispatch_cases_loop(arms, arm_count, expected_cases, case_idx + 1u64),
+                false -> st
+            }
+        },
+        false -> fn_ok_structural()
+    }
+}
+
+public machine validate_dispatch_arms(
+    arms: @[DispatchArmSpec; 4],
+    arm_count: u64,
+    expected_cases: u64
+) -> u64
+    terminates?
+{
+    match arm_count == expected_cases && expected_cases <= 4u64 {
+        true -> validate_dispatch_cases_loop(arms, arm_count, expected_cases, 0u64),
+        false -> fn_err_bad_arms()
+    }
+}
+
+machine select_non_template_strategy(
+    spec: @MachineFunctionSpec,
+    has_ranked: bool,
+    skipped_premises: bool
+) -> StrategyResult
+    terminates?
+{
+    let others: u64 = match spec.formal_count > 0u64 {
+        true -> spec.formal_count - 1u64,
+        false -> 0u64
+    };
+    let can_by_cases: bool = spec.body_shape == body_single_dispatch() && spec.dispatch_subject_slot < spec.formal_count && (!has_ranked || spec.ranking_slot == spec.dispatch_subject_slot);
+    match can_by_cases {
+        true ->
+            match spec.subject_is_mutual {
+                true ->
+                    StrategyResult {
+                        status: fn_ok_mutual(),
+                        subject_slot: spec.dispatch_subject_slot,
+                        other_formals_count: others,
+                        skipped_premise_work: skipped_premises
+                    },
+                false -> {
+                    let arm_status: u64 = validate_dispatch_arms(@spec.arms, spec.arm_count, spec.subject_case_count);
+                    match arm_status == fn_ok_structural() {
+                        true ->
+                            StrategyResult {
+                                status: fn_ok_structural(),
+                                subject_slot: spec.dispatch_subject_slot,
+                                other_formals_count: others,
+                                skipped_premise_work: skipped_premises
+                            },
+                        false ->
+                            match has_ranked {
+                                true ->
+                                    StrategyResult {
+                                        status: fn_ok_fuel(),
+                                        subject_slot: spec.ranking_slot,
+                                        other_formals_count: others,
+                                        skipped_premise_work: skipped_premises
+                                    },
+                                false ->
+                                    StrategyResult {
+                                        status: arm_status,
+                                        subject_slot: spec.dispatch_subject_slot,
+                                        other_formals_count: others,
+                                        skipped_premise_work: skipped_premises
+                                    }
+                            }
+                    }
+                }
+            },
+        false ->
+            match has_ranked {
+                true ->
+                    StrategyResult {
+                        status: fn_ok_fuel(),
+                        subject_slot: spec.ranking_slot,
+                        other_formals_count: others,
+                        skipped_premise_work: skipped_premises
+                    },
+                false ->
+                    StrategyResult {
+                        status: fn_ok_body_value(),
+                        subject_slot: 0u64,
+                        other_formals_count: spec.formal_count,
+                        skipped_premise_work: skipped_premises
+                    }
+            }
+    }
+}
+
+// Selects the function lowering strategy (template, structural by_cases, mutual,
+// fuel recursion, or straight-line body_value) mirroring `read_function` in functions.rs.
+public machine select_function_strategy(
+    spec: @MachineFunctionSpec
+) -> StrategyResult
+    terminates?
+{
+    match spec.has_structural_guarantees {
+        true -> StrategyResult {
+                status: fn_err_structural_guarantee(),
+                subject_slot: 0u64,
+                other_formals_count: 0u64,
+                skipped_premise_work: true
+            },
+        false ->
+            match spec.has_result {
+                false -> StrategyResult {
+                        status: fn_err_no_result(),
+                        subject_slot: 0u64,
+                        other_formals_count: 0u64,
+                        skipped_premise_work: true
+                    },
+                true -> {
+                    let skipped_premises: bool = spec.premise_count == 0u64;
+                    match spec.is_template && !spec.template_lowered {
+                        true ->
+                            match spec.template_has_value {
+                                true ->
+                                    StrategyResult {
+                                        status: fn_ok_template(),
+                                        subject_slot: 0u64,
+                                        other_formals_count: spec.formal_count,
+                                        skipped_premise_work: skipped_premises
+                                    },
+                                false ->
+                                    StrategyResult {
+                                        status: fn_err_template_no_value(),
+                                        subject_slot: 0u64,
+                                        other_formals_count: 0u64,
+                                        skipped_premise_work: skipped_premises
+                                    }
+                            },
+                        false ->
+                            match spec.ranking_kind == ranking_none() {
+                                true -> select_non_template_strategy(spec, false, skipped_premises),
+                                false ->
+                                    match spec.ranking_kind == ranking_single_formal() && spec.ranking_slot < spec.formal_count {
+                                        true -> select_non_template_strategy(spec, true, skipped_premises),
+                                        false ->
+                                            StrategyResult {
+                                                status: fn_err_bad_ranking(),
+                                                subject_slot: 0u64,
+                                                other_formals_count: 0u64,
+                                                skipped_premise_work: skipped_premises
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Dispatched-slot-first mutual_member check: inspects only the dispatched formal
+// instead of calling `data()` on every self-containing record parameter.
+public machine find_mutual_member(
+    spec: @MachineFunctionSpec,
+    block_first: u64,
+    block_members: u64
+) -> MutualMemberResult {
+    let slot: u64 = spec.dispatch_subject_slot;
+    match spec.body_shape == body_single_dispatch() && slot < spec.formal_count && slot < 4u64 {
+        false -> MutualMemberResult {
+                found: false,
+                member_offset: 0u64,
+                subject_slot: 0u64,
+                data_lookups: 0u64
+            },
+        true -> {
+            let param: MachineParamRecord = spec.formals[slot];
+            match param.is_self_containing_record {
+                false -> MutualMemberResult {
+                        found: false,
+                        member_offset: 0u64,
+                        subject_slot: 0u64,
+                        data_lookups: 0u64
+                    },
+                true -> {
+                    let end_entry: u64 = match block_first < 1000000u64 && block_members < 1000000u64 {
+                        true -> block_first + block_members,
+                        false -> 1000000u64
+                    };
+                    match param.data_entry >= block_first && param.data_entry < end_entry {
+                        true -> MutualMemberResult {
+                                found: true,
+                                member_offset: param.data_entry - block_first,
+                                subject_slot: slot,
+                                data_lookups: 1u64
+                            },
+                        false -> MutualMemberResult {
+                                found: false,
+                                member_offset: 0u64,
+                                subject_slot: 0u64,
+                                data_lookups: 1u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_machine_index_loop(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    machine_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < machine_count && idx < 8u64 {
+        true ->
+            match machines[idx].machine_id == machine_id {
+                true -> idx,
+                false -> find_machine_index_loop(machines, machine_count, machine_id, idx + 1u64)
+            },
+        false -> 8u64
+    }
+}
+
+machine u64_in_slice8_loop(
+    items: @[u64; 8],
+    count: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> u64_in_slice8_loop(items, count, target, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine enqueue_callees_loop(
+    spec: @MachineFunctionSpec,
+    queue: @mutable [u64; 8],
+    queue_len: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < spec.callee_count && idx < 4u64 {
+        true -> {
+            let qlen: u64 = $queue_len;
+            let callee: u64 = spec.callees[idx];
+            match qlen < 8u64 && !u64_in_slice8_loop(@$queue, qlen, callee, 0u64) {
+                true -> {
+                    queue[qlen] = callee;
+                    $queue_len = qlen + 1u64;
+                },
+                false -> {
+                }
+            };
+            enqueue_callees_loop(spec, queue, queue_len, idx + 1u64)
+        },
+        false -> true
+    }
+}
+
+machine step_mutual_reach(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64; 8],
+    queue_len: @mutable u64,
+    queue_at: @mutable u64,
+    reached_ids: @mutable [u64; 8],
+    reached_has_member: @mutable [bool; 8],
+    reached_members: @mutable [u64; 8],
+    reached_subjects: @mutable [u64; 8],
+    reached_len: @mutable u64,
+    data_lookups: @mutable u64
+) -> bool
+    terminates?
+{
+    let at: u64 = $queue_at;
+    let qlen: u64 = $queue_len;
+    match at < qlen && at < 8u64 {
+        false -> false,
+        true -> {
+            let mid: u64 = queue[at];
+            $queue_at = at + 1u64;
+            let rlen: u64 = $reached_len;
+            match u64_in_slice8_loop(@$reached_ids, rlen, mid, 0u64) {
+                true -> true,
+                false -> {
+                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                    match m_idx < 8u64 {
+                        false -> true,
+                        true -> {
+                            let spec: MachineFunctionSpec = machines[m_idx];
+                            let mem: MutualMemberResult = find_mutual_member(@spec, block_first, block_members);
+                            let cur_lookups: u64 = $data_lookups;
+                            match cur_lookups < 1000u64 && mem.data_lookups < 1000u64 {
+                                true -> {
+                                    $data_lookups = cur_lookups + mem.data_lookups;
+                                },
+                                false -> {
+                                }
+                            };
+                            match mem.found || spec.is_helper {
+                                false -> true,
+                                true -> {
+                                    match rlen < 8u64 {
+                                        true -> {
+                                            reached_ids[rlen] = mid;
+                                            reached_has_member[rlen] = mem.found;
+                                            reached_members[rlen] = mem.member_offset;
+                                            reached_subjects[rlen] = mem.subject_slot;
+                                            $reached_len = rlen + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    _ = enqueue_callees_loop(@spec, queue, queue_len, 0u64);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mutual_reach_loop(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    block_first: u64,
+    block_members: u64,
+    queue: @mutable [u64; 8],
+    queue_len: @mutable u64,
+    queue_at: @mutable u64,
+    reached_ids: @mutable [u64; 8],
+    reached_has_member: @mutable [bool; 8],
+    reached_members: @mutable [u64; 8],
+    reached_subjects: @mutable [u64; 8],
+    reached_len: @mutable u64,
+    data_lookups: @mutable u64,
+    steps: u64
+) -> bool
+    terminates?
+{
+    match steps < 16u64 {
+        true ->
+            match step_mutual_reach(
+                    machines,
+                    machine_count,
+                    block_first,
+                    block_members,
+                    queue,
+                    queue_len,
+                    queue_at,
+                    reached_ids,
+                    reached_has_member,
+                    reached_members,
+                    reached_subjects,
+                    reached_len,
+                    data_lookups
+                ) {
+                true ->
+                    mutual_reach_loop(
+                        machines,
+                        machine_count,
+                        block_first,
+                        block_members,
+                        queue,
+                        queue_len,
+                        queue_at,
+                        reached_ids,
+                        reached_has_member,
+                        reached_members,
+                        reached_subjects,
+                        reached_len,
+                        data_lookups,
+                        steps + 1u64
+                    ),
+                false -> true
+            },
+        false -> true
+    }
+}
+
+machine scan_origin_callees_loop(
+    spec: @MachineFunctionSpec,
+    origin_id: u64,
+    seen: @mutable [u64; 8],
+    seen_len: @mutable u64,
+    found: @mutable bool,
+    ci: u64
+) -> bool
+    terminates?
+{
+    match ci < spec.callee_count && ci < 4u64 {
+        true -> {
+            let callee: u64 = spec.callees[ci];
+            match callee == origin_id {
+                true -> {
+                    $found = true;
+                    false
+                },
+                false -> {
+                    let slen: u64 = $seen_len;
+                    match slen < 8u64 && !u64_in_slice8_loop(@$seen, slen, callee, 0u64) {
+                        true -> {
+                            seen[slen] = callee;
+                            $seen_len = slen + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    scan_origin_callees_loop(spec, origin_id, seen, seen_len, found, ci + 1u64)
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+machine step_reaches_origin(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    reached_ids: @[u64; 8],
+    reached_len: u64,
+    origin_id: u64,
+    seen: @mutable [u64; 8],
+    seen_len: @mutable u64,
+    at: @mutable u64,
+    found: @mutable bool
+) -> bool
+    terminates?
+{
+    let cur_at: u64 = $at;
+    let slen: u64 = $seen_len;
+    match cur_at < slen && cur_at < 8u64 {
+        false -> false,
+        true -> {
+            let mid: u64 = seen[cur_at];
+            $at = cur_at + 1u64;
+            match u64_in_slice8_loop(reached_ids, reached_len, mid, 0u64) {
+                false -> true,
+                true -> {
+                    let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                    match m_idx < 8u64 {
+                        false -> true,
+                        true -> {
+                            let spec: MachineFunctionSpec = machines[m_idx];
+                            _ = scan_origin_callees_loop(@spec, origin_id, seen, seen_len, found, 0u64);
+                            !$found
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reaches_origin_loop(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    reached_ids: @[u64; 8],
+    reached_len: u64,
+    origin_id: u64,
+    seen: @mutable [u64; 8],
+    seen_len: @mutable u64,
+    at: @mutable u64,
+    found: @mutable bool,
+    steps: u64
+) -> bool
+    terminates?
+{
+    match steps < 16u64 {
+        true ->
+            match step_reaches_origin(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found) {
+                true -> reaches_origin_loop(machines, machine_count, reached_ids, reached_len, origin_id, seen, seen_len, at, found, steps + 1u64),
+                false -> true
+            },
+        false -> true
+    }
+}
+
+machine reaches_origin(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    reached_ids: @[u64; 8],
+    reached_len: u64,
+    start_id: u64,
+    origin_id: u64
+) -> bool
+    terminates?
+{
+    mutable seen: [u64; 8];
+    seen[0] = start_id;
+    mutable seen_len: u64 = 1u64;
+    mutable at: u64 = 0u64;
+    mutable found: bool = false;
+    _ = reaches_origin_loop(machines, machine_count, reached_ids, reached_len, origin_id, @mutable seen, @mutable seen_len, @mutable at, @mutable found, 0u64);
+    found
+}
+
+machine step_filter_mutual_group(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    origin_id: u64,
+    reached_ids: @[u64; 8],
+    reached_has_member: @[bool; 8],
+    reached_members: @[u64; 8],
+    reached_subjects: @[u64; 8],
+    reached_len: u64,
+    cur: u64,
+    entries: @mutable [MutualGroupEntry; 8],
+    entry_count: @mutable u64,
+    seen_members: @mutable [u64; 8],
+    status: @mutable u64
+) -> bool
+    terminates?
+{
+    match cur < 8u64 {
+        false -> false,
+        true ->
+            match reached_has_member[cur] {
+                false -> true,
+                true -> {
+                    let mid: u64 = reached_ids[cur];
+                    let in_cycle: bool = mid == origin_id || reaches_origin(machines, machine_count, reached_ids, reached_len, mid, origin_id);
+                    match in_cycle {
+                        false -> true,
+                        true -> {
+                            let m_idx: u64 = find_machine_index_loop(machines, machine_count, mid, 0u64);
+                            match m_idx < 8u64 && machines[m_idx].is_template {
+                                true -> {
+                                    $status = fn_err_mutual_generic();
+                                    false
+                                },
+                                false -> {
+                                    let mem: u64 = reached_members[cur];
+                                    let cur_count: u64 = $entry_count;
+                                    match u64_in_slice8_loop(@$seen_members, cur_count, mem, 0u64) {
+                                        true -> {
+                                            $status = fn_err_mutual_dup_member();
+                                            false
+                                        },
+                                        false -> {
+                                            match cur_count < 8u64 {
+                                                true -> {
+                                                    entries[cur_count] = MutualGroupEntry {
+                                                        machine_id: mid,
+                                                        member_offset: mem,
+                                                        subject_slot: reached_subjects[cur]
+                                                    };
+                                                    seen_members[cur_count] = mem;
+                                                    $entry_count = cur_count + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine filter_mutual_group_loop(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    origin_id: u64,
+    reached_ids: @[u64; 8],
+    reached_has_member: @[bool; 8],
+    reached_members: @[u64; 8],
+    reached_subjects: @[u64; 8],
+    reached_len: u64,
+    entries: @mutable [MutualGroupEntry; 8],
+    entry_count: @mutable u64,
+    seen_members: @mutable [u64; 8],
+    status: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < reached_len && idx < 8u64 {
+        true ->
+            match step_filter_mutual_group(
+                    machines,
+                    machine_count,
+                    origin_id,
+                    reached_ids,
+                    reached_has_member,
+                    reached_members,
+                    reached_subjects,
+                    reached_len,
+                    idx,
+                    entries,
+                    entry_count,
+                    seen_members,
+                    status
+                ) {
+                true ->
+                    filter_mutual_group_loop(
+                        machines,
+                        machine_count,
+                        origin_id,
+                        reached_ids,
+                        reached_has_member,
+                        reached_members,
+                        reached_subjects,
+                        reached_len,
+                        entries,
+                        entry_count,
+                        seen_members,
+                        status,
+                        idx + 1u64
+                    ),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine compute_mutual_group(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64
+) -> MutualGroupResult
+    terminates?
+{
+    mutable queue: [u64; 8];
+    queue[0] = origin_id;
+    mutable queue_len: u64 = 1u64;
+    mutable queue_at: u64 = 0u64;
+    mutable reached_ids: [u64; 8];
+    mutable reached_has_member: [bool; 8];
+    mutable reached_members: [u64; 8];
+    mutable reached_subjects: [u64; 8];
+    mutable reached_len: u64 = 0u64;
+    mutable data_lookups: u64 = 0u64;
+    _ = mutual_reach_loop(
+        machines,
+        machine_count,
+        block_first,
+        block_members,
+        @mutable queue,
+        @mutable queue_len,
+        @mutable queue_at,
+        @mutable reached_ids,
+        @mutable reached_has_member,
+        @mutable reached_members,
+        @mutable reached_subjects,
+        @mutable reached_len,
+        @mutable data_lookups,
+        0u64
+    );
+    mutable entries: [MutualGroupEntry; 8];
+    mutable entry_count: u64 = 0u64;
+    mutable seen_members: [u64; 8];
+    mutable status: u64 = fn_ok_mutual();
+    _ = filter_mutual_group_loop(
+        machines,
+        machine_count,
+        origin_id,
+        @reached_ids,
+        @reached_has_member,
+        @reached_members,
+        @reached_subjects,
+        reached_len,
+        @mutable entries,
+        @mutable entry_count,
+        @mutable seen_members,
+        @mutable status,
+        0u64
+    );
+    MutualGroupResult {
+        status: status,
+        member_count: entry_count,
+        entries: entries,
+        data_lookups: data_lookups
+    }
+}
+
+machine validate_mutual_laws_loop(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    origin_id: u64,
+    entries: @[MutualGroupEntry; 8],
+    entry_count: u64,
+    origin_present: @mutable bool,
+    assigned: @mutable [u64; 4],
+    assigned_count: @mutable u64,
+    status: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < entry_count && idx < 8u64 {
+        true -> {
+            let entry: MutualGroupEntry = entries[idx];
+            match entry.machine_id == origin_id {
+                true -> {
+                    $origin_present = true;
+                },
+                false -> {
+                }
+            };
+            let m_idx: u64 = find_machine_index_loop(machines, machine_count, entry.machine_id, 0u64);
+            match m_idx < 8u64 && machines[m_idx].ensures_count == 1u64 && !machines[m_idx].satisfies_requirement {
+                false -> {
+                    $status = fn_err_mutual_bad_law();
+                    false
+                },
+                true -> {
+                    match entry.member_offset < 4u64 {
+                        true -> {
+                            assigned[entry.member_offset] = entry.machine_id;
+                            let ac: u64 = $assigned_count;
+                            match ac < 4u64 {
+                                true -> {
+                                    $assigned_count = ac + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    validate_mutual_laws_loop(
+                        machines,
+                        machine_count,
+                        origin_id,
+                        entries,
+                        entry_count,
+                        origin_present,
+                        assigned,
+                        assigned_count,
+                        status,
+                        idx + 1u64
+                    )
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+public machine validate_mutual_laws(
+    machines: @[MachineFunctionSpec; 8],
+    machine_count: u64,
+    origin_id: u64,
+    block_first: u64,
+    block_members: u64
+) -> MutualLawsResult
+    terminates?
+{
+    mutable assigned: [u64; 4];
+    let group: MutualGroupResult = compute_mutual_group(machines, machine_count, origin_id, block_first, block_members);
+    match group.status == fn_ok_mutual() {
+        false -> MutualLawsResult {
+                status: group.status,
+                assigned_count: 0u64,
+                member_machines: assigned
+            },
+        true -> {
+            mutable origin_present: bool = false;
+            mutable status: u64 = fn_ok_mutual();
+            mutable assigned_count: u64 = 0u64;
+            _ = validate_mutual_laws_loop(
+                machines,
+                machine_count,
+                origin_id,
+                @group.entries,
+                group.member_count,
+                @mutable origin_present,
+                @mutable assigned,
+                @mutable assigned_count,
+                @mutable status,
+                0u64
+            );
+            match status == fn_ok_mutual() {
+                false -> MutualLawsResult {
+                        status: status,
+                        assigned_count: 0u64,
+                        member_machines: assigned
+                    },
+                true ->
+                    match origin_present {
+                        true -> MutualLawsResult {
+                                status: fn_ok_mutual(),
+                                assigned_count: assigned_count,
+                                member_machines: assigned
+                            },
+                        false -> MutualLawsResult {
+                                status: fn_err_mutual_origin_missing(),
+                                assigned_count: 0u64,
+                                member_machines: assigned
+                            }
+                    }
+            }
+        }
+    }
+}
