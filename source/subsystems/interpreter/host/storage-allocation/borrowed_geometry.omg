@@ -342,49 +342,37 @@ machine find_discriminator_range(
     pool: @[PathSegment],
     target: @[PathSegment],
     lo: u64,
-    hi: u64,
-    remaining: u64
+    span: u64
 ) -> u64
-    requires lo <= hi
-    requires remaining == hi - lo
-    terminates by remaining
+    requires lo <= records.length
+    requires span <= records.length - lo
+    terminates by span
 {
-    transition lo < hi && hi <= records.length {
-        false -> records.length,
-        true -> {
-            let mid: u64 = lo + remaining / 2u64;
-            let rec: DiscriminatorRecord = records[mid];
-            let rstart: u64 = rec.path_start;
-            let rlen: u64 = rec.path_len;
-            transition rlen <= pool.length {
+    match span == 0u64 {
+        true -> records.length,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < records.length - lo {
                 false -> records.length,
                 true -> {
-                    transition rstart <= pool.length - rlen {
+                    let mid: u64 = lo + half;
+                    let rec: DiscriminatorRecord = records[mid];
+                    let rstart: u64 = rec.path_start;
+                    let rlen: u64 = rec.path_len;
+                    transition rlen <= pool.length {
                         false -> records.length,
                         true -> {
-                            let cmp: i8 = path_cmp_at(@pool[rstart..rstart + rlen], target, 0u64);
-                            transition cmp == 0i8 {
-                                true -> mid,
-                                false -> {
-                                    transition cmp < 0i8 {
-                                        true -> {
-                                            let next_lo: u64 = mid + 1u64;
-                                            transition next_lo <= hi {
-                                                false -> records.length,
-                                                true -> {
-                                                    let next_rem: u64 = hi - next_lo;
-                                                    transition next_rem < remaining {
-                                                        true -> find_discriminator_range(records, pool, target, next_lo, hi, next_rem),
-                                                        false -> records.length
-                                                    }
-                                                }
-                                            }
-                                        },
+                            transition rstart <= pool.length - rlen {
+                                false -> records.length,
+                                true -> {
+                                    let cmp: i8 = path_cmp_at(@pool[rstart..rstart + rlen], target, 0u64);
+                                    transition cmp == 0i8 {
+                                        true -> mid,
                                         false -> {
-                                            let next_rem: u64 = mid - lo;
-                                            transition next_rem < remaining {
-                                                true -> find_discriminator_range(records, pool, target, lo, mid, next_rem),
-                                                false -> records.length
+                                            transition cmp < 0i8 {
+                                                true -> find_discriminator_range(records, pool, target, mid + 1u64, span_minus_one - half),
+                                                false -> find_discriminator_range(records, pool, target, lo, half)
                                             }
                                         }
                                     }
@@ -414,7 +402,7 @@ machine check_active_from(
             transition seg.kind != SEG_CASE {
                 true -> check_active_from(path, records, record_pool, pos + 1u64),
                 false -> {
-                    let found: u64 = find_discriminator_range(records, record_pool, @path[0..pos], 0u64, records.length, records.length);
+                    let found: u64 = find_discriminator_range(records, record_pool, @path[0..pos], 0u64, records.length);
                     transition found >= records.length {
                         true -> ActiveCheckResult { err: GEOM_ERR_INVALID_OPERANDS, active: false },
                         false -> {
