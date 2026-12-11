@@ -560,7 +560,17 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        for index in 0..self.bound_facts.disjunctions(value).len() {
+        // Neighboring arm endpoints can refer back to this value. Let them
+        // reuse its established direct bounds while this search is in progress.
+        let disjunction_count = self.bound_facts.disjunctions(value).len();
+        if disjunction_count != 0 {
+            self.set_bound_slot(
+                value,
+                direction,
+                Slot::InProgress(best.clone().map(Arc::new)),
+            )?;
+        }
+        for index in 0..disjunction_count {
             let fact_index = self.bound_facts.disjunctions(value)[index];
             if let Some(next) = self.disjunction_bound_from_fact(
                 fact_index,
@@ -571,6 +581,11 @@ impl<'a> Prover<'a> {
             ) && direction.improves(integer, &next, best.as_ref())
             {
                 best = Some(next);
+                self.set_bound_slot(
+                    value,
+                    direction,
+                    Slot::InProgress(best.clone().map(Arc::new)),
+                )?;
             }
         }
         if (best.is_none() || integer.maximum_value().is_none())
@@ -736,7 +751,7 @@ impl<'a> Prover<'a> {
             return self.bound_from_fact(index, subject, integer, direction, current);
         }
         let (term, strict, equality, flip_equality) =
-            direct_literal_bound_match(self.facts[index].proposition(), subject, direction)?;
+            direct_order_bound_match(self.facts[index].proposition(), subject, direction)?;
         let literal = BoundLiteral::from_scalar(term)?;
         let adjacent = if strict {
             Some(literal.stepped(integer, direction)?)
@@ -787,10 +802,11 @@ impl<'a> Prover<'a> {
     }
 
     /// Extract a literal bound on `subject` when every arm of a disjunctive fact
-    /// directly supplies a literal bound in `direction`. No case split is started:
-    /// `DisjunctionElimination` discharges the widest arm endpoint in one step.
+    /// supplies a bound in `direction`, either on its own or by chaining to a
+    /// bound established outside the arm. Disjunction elimination replays the
+    /// resulting bounds without searching under branch assumptions.
     fn disjunction_bound_from_fact(
-        &self,
+        &mut self,
         index: usize,
         subject: &ScalarTerm,
         integer: IntegerType,
@@ -800,14 +816,50 @@ impl<'a> Prover<'a> {
         let Proposition::Disjunction(arms) = self.facts[index].proposition() else {
             return None;
         };
-        if arms.is_empty() {
-            return None;
+        // Settle only the value endpoints named by a usable arm relation.
+        // This search uses the surrounding facts and the usual cycle guard.
+        let mut neighbors = Vec::new();
+        let mut pending = Vec::new();
+        for arm in arms {
+            let mut has_endpoint = false;
+            pending.push(arm);
+            while let Some(proposition) = pending.pop() {
+                if let Proposition::Conjunction(parts) = proposition {
+                    pending.extend(parts);
+                    continue;
+                }
+                let Some((other, ..)) = direct_order_bound_match(proposition, subject, direction)
+                else {
+                    continue;
+                };
+                if let ScalarTerm::Value { id, .. } = other {
+                    if other == subject || other.scalar_type() != subject.scalar_type() {
+                        continue;
+                    }
+                    has_endpoint = true;
+                    if !neighbors.contains(id) {
+                        neighbors.push(*id);
+                    }
+                } else {
+                    has_endpoint |= BoundLiteral::from_scalar(other).is_some();
+                }
+            }
+            if !has_endpoint {
+                return None;
+            }
         }
+        for neighbor in neighbors {
+            self.bound_endpoint(neighbor, direction);
+        }
+        let Proposition::Disjunction(arms) = self.facts[index].proposition() else {
+            return None;
+        };
         struct ArmMatch<'b> {
             arm: &'b Proposition,
             path: Vec<(usize, &'b Proposition)>,
             term: &'b ScalarTerm,
             literal: BoundLiteral,
+            other_bound: Option<&'b Bound>,
             adjacent: Option<BoundLiteral>,
             endpoint: BoundLiteral,
             equality: bool,
@@ -829,11 +881,25 @@ impl<'a> Prover<'a> {
                     continue;
                 }
                 let Some((term, strict, equality, flip_equality)) =
-                    direct_literal_bound_match(node_prop, subject, direction)
+                    direct_order_bound_match(node_prop, subject, direction)
                 else {
                     continue;
                 };
-                let Some(literal) = BoundLiteral::from_scalar(term) else {
+                let other_bound = if let ScalarTerm::Value { id, .. } = term {
+                    if term == subject || term.scalar_type() != subject.scalar_type() {
+                        continue;
+                    }
+                    match self.bound_slot(*id, direction) {
+                        Some(Slot::Done(bound) | Slot::InProgress(bound)) => bound.as_deref(),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let Some(literal) = other_bound
+                    .map(|bound| bound.literal.clone())
+                    .or_else(|| BoundLiteral::from_scalar(term))
+                else {
                     continue;
                 };
                 let adjacent = if strict {
@@ -854,6 +920,7 @@ impl<'a> Prover<'a> {
                         path,
                         term,
                         literal,
+                        other_bound,
                         adjacent,
                         endpoint,
                         equality,
@@ -876,8 +943,55 @@ impl<'a> Prover<'a> {
         }
         let worst_scalar = worst.scalar(integer)?;
         let goal = Self::oriented(subject, worst_scalar.clone(), direction);
+        // A neighboring bound can itself contain an assumption binder. Keep
+        // its evidence outside this case split by proving a common implication
+        // in each arm, then applying it to the established bounds.
+        let mut premises: Vec<Arc<ProofNode>> = Vec::new();
+        let premise_positions: Vec<_> = selected
+            .iter()
+            .map(|arm_match| {
+                let evidence = &arm_match.other_bound?.proof;
+                Some(
+                    premises
+                        .iter()
+                        .position(|premise| premise.conclusion == evidence.conclusion)
+                        .unwrap_or_else(|| {
+                            premises.push(Arc::new(evidence.clone()));
+                            premises.len() - 1
+                        }),
+                )
+            })
+            .collect();
+        let premise = match premises.as_slice() {
+            [] => None,
+            [only] => Some(Arc::clone(only)),
+            _ => Some(Arc::new(node(
+                Proposition::Conjunction(
+                    premises
+                        .iter()
+                        .map(|proof| proof.conclusion.clone())
+                        .collect(),
+                ),
+                ProofRule::ConjunctionIntroduction(premises.clone()),
+            ))),
+        };
+        let branch_goal = match &premise {
+            Some(premise) => Proposition::Implication {
+                premise: Box::new(premise.conclusion.clone()),
+                conclusion: Box::new(goal.clone()),
+            },
+            None => goal.clone(),
+        };
+        let bound_assumption = premise.as_ref().map(|premise| {
+            Arc::new(node(
+                premise.conclusion.clone(),
+                ProofRule::Assumption {
+                    index: self.assumptions.len() + 1,
+                },
+            ))
+        });
         let mut branches = Vec::with_capacity(selected.len());
-        for arm_match in selected {
+        for (arm_match, premise_position) in selected.into_iter().zip(premise_positions) {
             let mut assumption = node(
                 arm_match.arm.clone(),
                 ProofRule::Assumption {
@@ -893,17 +1007,41 @@ impl<'a> Prover<'a> {
                     },
                 );
             }
-            let branch = self.build_direct_order_bound(
-                assumption,
-                arm_match.term,
-                subject,
-                integer,
-                direction,
-                arm_match.literal,
-                arm_match.adjacent,
-                arm_match.equality,
-                arm_match.flip_equality,
-            )?;
+            let branch = if let Some(conjunct) = premise_position {
+                if arm_match.flip_equality {
+                    assumption = flip(assumption).ok()?;
+                }
+                if arm_match.equality {
+                    assumption = weaken(assumption).ok()?;
+                }
+                let other_bound = Bound {
+                    literal: arm_match.literal,
+                    proof: if premises.len() == 1 {
+                        bound_assumption.as_deref()?.clone()
+                    } else {
+                        node(
+                            premises[conjunct].conclusion.clone(),
+                            ProofRule::ConjunctionElimination {
+                                conjunction: Arc::clone(bound_assumption.as_ref()?),
+                                conjunct,
+                            },
+                        )
+                    },
+                };
+                Self::through_bound(assumption, other_bound, direction)?
+            } else {
+                self.build_direct_order_bound(
+                    assumption,
+                    arm_match.term,
+                    subject,
+                    integer,
+                    direction,
+                    arm_match.literal,
+                    arm_match.adjacent,
+                    arm_match.equality,
+                    arm_match.flip_equality,
+                )?
+            };
             let branch_proof = if branch.proof.conclusion == goal {
                 branch.proof
             } else {
@@ -921,18 +1059,37 @@ impl<'a> Prover<'a> {
                     Direction::Lower => chain(bridge, branch.proof).ok()?,
                 }
             };
+            let branch_proof = if premise.is_some() {
+                node(
+                    branch_goal.clone(),
+                    ProofRule::ImplicationIntroduction {
+                        body: Arc::new(branch_proof),
+                    },
+                )
+            } else {
+                branch_proof
+            };
             branches.push(Arc::new(branch_proof));
         }
-        let disjunction = self.facts[index].proof_arc(&self.facts);
+        let mut proof = node(
+            branch_goal,
+            ProofRule::DisjunctionElimination {
+                disjunction: self.facts[index].proof_arc(&self.facts),
+                branches,
+            },
+        );
+        if let Some(premise) = premise {
+            proof = node(
+                goal,
+                ProofRule::ImplicationElimination {
+                    implication: Arc::new(proof),
+                    premise,
+                },
+            );
+        }
         Some(Bound {
             literal: worst,
-            proof: node(
-                goal,
-                ProofRule::DisjunctionElimination {
-                    disjunction,
-                    branches,
-                },
-            ),
+            proof,
         })
     }
 
@@ -1687,7 +1844,7 @@ impl<'a> Prover<'a> {
     }
 }
 
-fn direct_literal_bound_match<'b>(
+fn direct_order_bound_match<'b>(
     proposition: &'b Proposition,
     subject: &ScalarTerm,
     direction: Direction,

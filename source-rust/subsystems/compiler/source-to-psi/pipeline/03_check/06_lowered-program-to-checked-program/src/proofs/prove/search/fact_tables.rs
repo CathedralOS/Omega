@@ -342,29 +342,34 @@ impl BoundFacts {
     }
 }
 
-fn direct_scalar_bound_value(proposition: &Proposition) -> Option<(ValueId, bool, bool)> {
-    let is_literal = |term: &ScalarTerm| BoundLiteral::from_scalar(term).is_some();
-    match proposition {
-        Proposition::Equal(ScalarTerm::Value { id, scalar_type }, other)
-        | Proposition::Equal(other, ScalarTerm::Value { id, scalar_type })
-            if scalar_type.as_integer().is_some() && is_literal(other) =>
-        {
-            Some((*id, true, true))
+// Index the value sides of an arm relation. The other side can supply an
+// endpoint either directly as a literal or through its established bound.
+fn direct_scalar_bound_values(
+    proposition: &Proposition,
+) -> impl Iterator<Item = (ValueId, bool, bool)> {
+    let sides = match proposition {
+        Proposition::Equal(left, right) => [(left, right, true, true), (right, left, true, true)],
+        Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
+            [(left, right, false, true), (right, left, true, false)]
         }
-        Proposition::LessOrEqual(ScalarTerm::Value { id, scalar_type }, other)
-        | Proposition::LessThan(ScalarTerm::Value { id, scalar_type }, other)
-            if scalar_type.as_integer().is_some() && is_literal(other) =>
-        {
-            Some((*id, false, true))
-        }
-        Proposition::LessOrEqual(other, ScalarTerm::Value { id, scalar_type })
-        | Proposition::LessThan(other, ScalarTerm::Value { id, scalar_type })
-            if scalar_type.as_integer().is_some() && is_literal(other) =>
-        {
-            Some((*id, true, false))
-        }
-        _ => None,
-    }
+        _ => return [None, None].into_iter().flatten(),
+    };
+    sides
+        .map(|(subject, other, lower, upper)| {
+            let ScalarTerm::Value { id, scalar_type } = subject else {
+                return None;
+            };
+            (scalar_type.as_integer().is_some()
+                && match other {
+                    ScalarTerm::Value { .. } => {
+                        subject != other && *scalar_type == other.scalar_type()
+                    }
+                    _ => BoundLiteral::from_scalar(other).is_some(),
+                })
+            .then_some((*id, lower, upper))
+        })
+        .into_iter()
+        .flatten()
 }
 
 fn arm_direct_bound_directions<'a>(
@@ -372,28 +377,21 @@ fn arm_direct_bound_directions<'a>(
     target: ValueId,
     stack: &mut Vec<&'a Proposition>,
 ) -> (bool, bool) {
-    if !matches!(arm, Proposition::Conjunction(_)) {
-        return match direct_scalar_bound_value(arm) {
-            Some((id, lower, upper)) if id == target => (lower, upper),
-            _ => (false, false),
-        };
-    }
     let (mut has_lower, mut has_upper) = (false, false);
     stack.clear();
     stack.push(arm);
     while let Some(current) = stack.pop() {
-        match current {
-            Proposition::Conjunction(parts) => stack.extend(parts.iter()),
-            _ => {
-                if let Some((id, lower, upper)) = direct_scalar_bound_value(current)
-                    && id == target
-                {
-                    has_lower |= lower;
-                    has_upper |= upper;
-                    if has_lower && has_upper {
-                        return (true, true);
-                    }
-                }
+        if let Proposition::Conjunction(parts) = current {
+            stack.extend(parts.iter());
+            continue;
+        }
+        for (_, lower, upper) in
+            direct_scalar_bound_values(current).filter(|&(id, _, _)| id == target)
+        {
+            has_lower |= lower;
+            has_upper |= upper;
+            if has_lower && has_upper {
+                return (true, true);
             }
         }
     }
@@ -402,31 +400,17 @@ fn arm_direct_bound_directions<'a>(
 
 fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
     let mut candidates = Vec::new();
-    let mut stack = Vec::new();
-    match &arms[0] {
-        Proposition::Conjunction(parts) => {
+    let mut stack = vec![&arms[0]];
+    while let Some(current) = stack.pop() {
+        if let Proposition::Conjunction(parts) = current {
             stack.extend(parts.iter());
-            while let Some(current) = stack.pop() {
-                match current {
-                    Proposition::Conjunction(nested) => stack.extend(nested.iter()),
-                    _ => {
-                        if let Some((id, _, _)) = direct_scalar_bound_value(current)
-                            && !candidates.contains(&id)
-                        {
-                            candidates.push(id);
-                        }
-                    }
-                }
-            }
+            continue;
         }
-        arm => {
-            if let Some((id, _, _)) = direct_scalar_bound_value(arm) {
+        for (id, _, _) in direct_scalar_bound_values(current) {
+            if !candidates.contains(&id) {
                 candidates.push(id);
             }
         }
-    }
-    if candidates.is_empty() {
-        return candidates;
     }
     candidates.retain(|&id| {
         let (mut all_lower, mut all_upper) = (true, true);
