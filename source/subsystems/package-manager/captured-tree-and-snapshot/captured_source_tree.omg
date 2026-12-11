@@ -44,6 +44,11 @@ public data ResolveResult [copy] {
     link_hops: u64;
 }
 
+public data ParentVerifyOutcome [copy] {
+    err: u64;
+    binary_searches: u64;
+}
+
 public machine empty_path32(
 ) -> Path32 {
     Path32 {
@@ -418,31 +423,59 @@ machine parent_path32(
     }
 }
 
-machine verify_parents_loop(
+machine verify_parents_with_reuse_loop(
     tree: @CapturedTree,
-    idx: u64,
+    entry_index: u64,
+    has_last_parent: bool,
+    last_verified_parent: Path32,
+    binary_searches: u64,
     rem: u64
-) -> u64
+) -> ParentVerifyOutcome
     terminates by rem
 {
     transition (rem == 0u64) {
-        true -> TREE_OK,
+        true -> ParentVerifyOutcome { err: TREE_OK, binary_searches: binary_searches },
         false -> {
-            transition (idx < tree.len && idx < 16u64) {
+            transition (entry_index < tree.len && entry_index < 16u64) {
                 true -> {
-                    let parent: Path32 = parent_path32(tree.entries[idx].path);
+                    let parent: Path32 = parent_path32(tree.entries[entry_index].path);
                     transition (parent.len == 0u64) {
-                        true -> verify_parents_loop(tree, idx + 1u64, rem - 1u64),
+                        true -> verify_parents_with_reuse_loop(tree, entry_index + 1u64, has_last_parent, last_verified_parent, binary_searches, rem - 1u64),
                         false -> {
-                            let slot: u64 = tree_find(tree, parent);
-                            transition (slot < tree.len && slot < 16u64 && tree.entries[slot].kind == NODE_DIRECTORY) {
-                                true -> verify_parents_loop(tree, idx + 1u64, rem - 1u64),
-                                false -> ERR_INVALID_INPUT
+                            transition (has_last_parent && cmp_path32(last_verified_parent, parent) == 1u64) {
+                                true -> verify_parents_with_reuse_loop(tree, entry_index + 1u64, true, last_verified_parent, binary_searches, rem - 1u64),
+                                false -> {
+                                    let next_searches: u64 = match binary_searches < 1000000000u64 {
+                                        true -> binary_searches + 1u64,
+                                        _ -> binary_searches
+                                    };
+                                    let slot: u64 = tree_find(tree, parent);
+                                    transition (slot < tree.len && slot < 16u64 && tree.entries[slot].kind == NODE_DIRECTORY) {
+                                        true -> verify_parents_with_reuse_loop(tree, entry_index + 1u64, true, parent, next_searches, rem - 1u64),
+                                        false -> ParentVerifyOutcome { err: ERR_INVALID_INPUT, binary_searches: next_searches }
+                                    }
+                                }
                             }
                         }
                     }
                 },
-                false -> TREE_OK
+                false -> ParentVerifyOutcome { err: TREE_OK, binary_searches: binary_searches }
+            }
+        }
+    }
+}
+
+// Mirrors `verify_explicit_parent_directories` in `tree.rs`: reuses the last verified
+// parent directory across consecutive sorted siblings so sibling files skip redundant searches.
+public machine tree_verify_parents_with_sibling_reuse(
+    tree: @CapturedTree
+) -> ParentVerifyOutcome {
+    transition (tree.err != TREE_OK) {
+        true -> ParentVerifyOutcome { err: tree.err, binary_searches: 0u64 },
+        false -> {
+            transition (tree.len <= 16u64) {
+                true -> verify_parents_with_reuse_loop(tree, 0u64, false, empty_path32(), 0u64, tree.len),
+                false -> ParentVerifyOutcome { err: ERR_INVALID_INPUT, binary_searches: 0u64 }
             }
         }
     }
@@ -451,15 +484,7 @@ machine verify_parents_loop(
 public machine tree_verify_parents(
     tree: @CapturedTree
 ) -> u64 {
-    transition (tree.err != TREE_OK) {
-        true -> tree.err,
-        false -> {
-            transition (tree.len <= 16u64) {
-                true -> verify_parents_loop(tree, 0u64, tree.len),
-                false -> ERR_INVALID_INPUT
-            }
-        }
-    }
+    tree_verify_parents_with_sibling_reuse(tree).err
 }
 
 // Resolves a contained canonical path through up to MAX_SYMLINK_HOPS symlinks.
@@ -535,6 +560,9 @@ machine resolve_symlink_loop(
     }
 }
 
+// Mirrors `CapturedSourceTree::resolve_direct` in `tree.rs`: returns immediately for
+// clean canonical directory/file entries in one lookup with zero symlink traversal,
+// falling back to `resolve_symlink_loop` only when the entry is a symlink.
 public machine tree_resolve(
     tree: @CapturedTree,
     path: Path32
@@ -546,6 +574,28 @@ public machine tree_resolve(
                 kind: 0u64,
                 link_hops: 0u64
             },
-        false -> resolve_symlink_loop(tree, path, 0u64, MAX_SYMLINK_HOPS + 1u64)
+        false -> {
+            let slot: u64 = tree_find(tree, path);
+            transition (slot < tree.len && slot < 16u64) {
+                true -> {
+                    let entry: TreeEntry = tree.entries[slot];
+                    transition (entry.kind == NODE_SYMLINK) {
+                        true -> resolve_symlink_loop(tree, path, 0u64, MAX_SYMLINK_HOPS + 1u64),
+                        false -> ResolveResult {
+                                err: TREE_OK,
+                                resolved: entry.path,
+                                kind: entry.kind,
+                                link_hops: 0u64
+                            }
+                    }
+                },
+                false -> ResolveResult {
+                        err: ERR_NOT_FOUND,
+                        resolved: empty_path32(),
+                        kind: 0u64,
+                        link_hops: 0u64
+                    }
+            }
+        }
     }
 }
