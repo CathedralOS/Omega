@@ -1,7 +1,48 @@
 use super::*;
 
-pub(crate) type TemplateCommitments =
-    arena::HandleKeyMap<SymbolHandle, Result<Option<[u8; 32]>, &'static str>>;
+#[derive(Default)]
+pub(crate) struct TemplateCommitments {
+    entries: Vec<((u32, u32), Result<Option<[u8; 32]>, &'static str>)>,
+}
+
+impl TemplateCommitments {
+    fn key(symbol: SymbolHandle) -> (u32, u32) {
+        (symbol.arena_index(), symbol.generation())
+    }
+
+    pub(crate) fn get(
+        &self,
+        symbol: &SymbolHandle,
+    ) -> Option<&Result<Option<[u8; 32]>, &'static str>> {
+        let key = Self::key(*symbol);
+        self.entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+
+    pub(crate) fn contains_key(&self, symbol: &SymbolHandle) -> bool {
+        let key = Self::key(*symbol);
+        self.entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .is_ok()
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        symbol: SymbolHandle,
+        commitment: Result<Option<[u8; 32]>, &'static str>,
+    ) {
+        let key = Self::key(symbol);
+        match self
+            .entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => self.entries[index].1 = commitment,
+            Err(index) => self.entries.insert(index, (key, commitment)),
+        }
+    }
+}
 
 pub(crate) fn close_specializations(
     bases: &TemplateCommitments,

@@ -164,10 +164,12 @@ pub(crate) fn declare(
                 }),
         )
         .collect::<Vec<_>>();
-    let candidate_boundaries: std::collections::BTreeSet<_> = candidate_associations
+    let mut candidate_boundaries: Vec<_> = candidate_associations
         .iter()
         .map(|(boundary, _)| *boundary)
         .collect();
+    candidate_boundaries.sort_unstable();
+    candidate_boundaries.dedup();
     let mut boundary_declarations =
         Vec::with_capacity(elaboration.module.interfaces.boundary_machines.len());
     let mut boundary_headers =
@@ -240,7 +242,7 @@ pub(crate) fn declare(
             let executable = header.compiler_evaluation.as_ref().is_ok_and(|facts| {
                 facts.invocation_refusal.is_none()
                     || (callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
-                        && candidate_boundaries.contains(&boundary.id))
+                        && candidate_boundaries.binary_search(&boundary.id).is_ok())
             });
             boundary_headers.push(header);
             executable

@@ -765,7 +765,7 @@ pub(crate) fn declare<'a, 'b>(
     }
     // Pick one canonical plain primitive type per scalar so references to
     // scalar fields capture existing field storage instead of creating new types.
-    let mut primitive_carriers = std::collections::BTreeMap::new();
+    let mut primitive_carriers: Vec<(ScalarType, StructuralTypeId)> = Vec::new();
     for declaration in &structural_types {
         if let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape
             && declaration.scalar_restriction.is_none()
@@ -775,10 +775,12 @@ pub(crate) fn declare<'a, 'b>(
             && declaration.no_code_affine_cleanup
             && declaration.descriptor_cleanup
         {
-            primitive_carriers
-                .entry(scalar)
-                .and_modify(|known: &mut StructuralTypeId| *known = (*known).min(declaration.id))
-                .or_insert(declaration.id);
+            match primitive_carriers.binary_search_by_key(&scalar, |(existing, _)| *existing) {
+                Ok(index) => {
+                    primitive_carriers[index].1 = primitive_carriers[index].1.min(declaration.id);
+                }
+                Err(index) => primitive_carriers.insert(index, (scalar, declaration.id)),
+            }
         }
     }
     for declaration in &mut structural_types {
@@ -798,7 +800,10 @@ pub(crate) fn declare<'a, 'b>(
             if field.inline_carrier.is_none()
                 && let StructuralFieldType::Scalar(scalar) = field.field_type
             {
-                field.inline_carrier = primitive_carriers.get(&scalar).copied();
+                field.inline_carrier = primitive_carriers
+                    .binary_search_by_key(&scalar, |(existing, _)| *existing)
+                    .ok()
+                    .map(|index| primitive_carriers[index].1);
             }
         }
     }

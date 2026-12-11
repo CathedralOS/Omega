@@ -38,8 +38,6 @@ this route reads originates an entry: a row is non-empty only where a clause
 was written.
 */
 
-use std::collections::BTreeSet;
-
 use arena::IdTable;
 use semantic_vocabulary::{CrashCause, MachineId, ServiceId};
 use terminal_check_tables::{Checked, Construct};
@@ -159,6 +157,51 @@ pub(crate) fn counted_outcomes(
     Ok((walk.table()?, walk.visits))
 }
 
+/// Compact 2-bit set of `CrashCause` values (Trap / Abort), avoiding heap
+/// allocations on every machine's reachability row.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct CrashCauseSet(u8);
+
+impl CrashCauseSet {
+    const ALL: [CrashCause; 2] = [CrashCause::Trap, CrashCause::Abort];
+
+    fn bit(cause: CrashCause) -> u8 {
+        match cause {
+            CrashCause::Trap => 1 << 0,
+            CrashCause::Abort => 1 << 1,
+        }
+    }
+
+    fn new() -> Self {
+        Self(0)
+    }
+
+    fn clear(&mut self) {
+        self.0 = 0;
+    }
+
+    fn insert(&mut self, cause: CrashCause) {
+        self.0 |= Self::bit(cause);
+    }
+
+    fn extend(&mut self, causes: impl IntoIterator<Item = CrashCause>) {
+        for cause in causes {
+            self.insert(cause);
+        }
+    }
+
+    fn contains(&self, cause: &CrashCause) -> bool {
+        (self.0 & Self::bit(*cause)) != 0
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &CrashCause> {
+        let bits = self.0;
+        Self::ALL
+            .iter()
+            .filter(move |cause| (bits & Self::bit(**cause)) != 0)
+    }
+}
+
 /// What structure reaches in one body, against the table as it stands.
 #[derive(Clone, Default, PartialEq)]
 struct Reached {
@@ -166,7 +209,7 @@ struct Reached {
     completes_normally: bool,
     /// Every cause a path of the body may crash with, from a `crash`
     /// statement, a Trapping operation or a callee that may.
-    causes: BTreeSet<CrashCause>,
+    causes: CrashCauseSet,
     /// What the body's calls contribute on each ceiling axis, by `Axis`.
     contributed: [Contributed; 2],
 }
@@ -223,7 +266,7 @@ struct Walk<'b> {
     non_returning_requirements: &'b [MachineId],
     reached: IdTable<MachineId, Reached>,
     /// Every cause a path of the body being walked may crash with.
-    causes: BTreeSet<CrashCause>,
+    causes: CrashCauseSet,
     /// What the calls of the body being walked contribute on each axis, in
     /// the order met; sorted when the body's walk ends.
     contributed: [Contributed; 2],
@@ -264,7 +307,7 @@ impl<'b> Walk<'b> {
             non_returning_requirements,
             inhabitation,
             reached: bodies.map(|_, _| Reached::default()),
-            causes: BTreeSet::new(),
+            causes: CrashCauseSet::new(),
             contributed: Default::default(),
             operational: [false; 2],
             returned_normally: false,
@@ -400,7 +443,7 @@ impl<'b> Walk<'b> {
     fn published(
         &self,
         machine: MachineId,
-        causes: &BTreeSet<CrashCause>,
+        causes: &CrashCauseSet,
     ) -> Checked<Vec<CrashRouteBucket>> {
         let signature = self.signatures.get(machine.into(), machine)?;
         Ok(match &signature.crashes {
@@ -957,7 +1000,7 @@ impl<'b> Walk<'b> {
                 // Every call admits a continuation unless its visible result type,
                 // postcondition, or guaranteed `crashes` contract excludes one.
                 // The body contributes effects.
-                let causes = reached.causes.clone();
+                let causes = reached.causes;
                 let signature =
                     self.signatures
                         .invocation((*callee).into(), *required_contract, machine)?;

@@ -251,11 +251,13 @@ fn collect_callee_summaries(
                 .map(|cleanup| cleanup.cleanup_machine)
         })
         .collect();
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited = Vec::new();
     while let Some(id) = pending.pop() {
-        if visited.insert(id)
-            && let Some(machine) = module.machine(id)
-        {
+        let Err(insert_at) = visited.binary_search(&id) else {
+            continue;
+        };
+        visited.insert(insert_at, id);
+        if let Some(machine) = module.machine(id) {
             if let Some(&symbol) = prepared.program.machines.get(id) {
                 summaries.block(symbol);
             }
@@ -702,11 +704,12 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
     let mut selection_witnesses = Vec::new();
     if let Ok(closure) = &mut closure {
         templates = std::mem::take(&mut closure.generic_templates);
-        let mut indexed_templates = templates
+        let mut indexed_templates: Vec<(u32, u32)> = templates
             .iter()
-            .copied()
-            .map(|template| (template, ()))
-            .collect::<arena::HandleKeyMap<SymbolHandle, _>>();
+            .map(|template| (template.arena_index(), template.generation()))
+            .collect();
+        indexed_templates.sort_unstable();
+        indexed_templates.dedup();
         rows.extend(
             std::mem::take(&mut closure.conformance_witnesses)
                 .into_iter()
@@ -726,11 +729,16 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             // template (and any parent template it was generated from).
             let mut next = template;
             while let Some(current) = next
-                && indexed_templates.insert(current, ()).is_none()
-                && typed
+                && let key = (current.arena_index(), current.generation())
+                && let Err(insert_at) = indexed_templates.binary_search(&key)
+            {
+                indexed_templates.insert(insert_at, key);
+                if !typed
                     .machine_by_symbol(current)
                     .is_some_and(|machine| crate::is_generic_template(typed, machine))
-            {
+                {
+                    break;
+                }
                 templates.push(current);
                 next = crate::template_of(typed, current);
             }
@@ -1364,7 +1372,7 @@ fn prepare_generic_forms(
         // re-rooting them with arbitrary arguments would drop private entry facts.
         // Unreached helpers still get a standalone check.
         if next == 0 {
-            let mut covered = arena::HandleKeyMap::default();
+            let mut covered: Vec<(u32, u32)> = Vec::new();
             for (owner, _, result) in &wave_results {
                 if typed
                     .machine_by_symbol(typed.symbols.get(*owner).parent)
@@ -1396,12 +1404,19 @@ fn prepare_generic_forms(
                                 .any(|id| form.program.machines.get(*id) == Some(&helper))
                         })
                     {
-                        covered.insert(helper, ());
+                        covered.push((helper.arena_index(), helper.generation()));
                     }
                 }
             }
-            templates.retain(|template| !covered.contains_key(template));
-            wave_results.retain(|(template, _, _)| !covered.contains_key(template));
+            covered.sort_unstable();
+            covered.dedup();
+            let is_covered = |template: &SymbolHandle| {
+                covered
+                    .binary_search(&(template.arena_index(), template.generation()))
+                    .is_ok()
+            };
+            templates.retain(|template| !is_covered(template));
+            wave_results.retain(|(template, _, _)| !is_covered(template));
             wave_end = templates.len();
         }
         for (template, name, mut elaborated) in wave_results {

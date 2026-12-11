@@ -8,10 +8,107 @@ mod references;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::fmt;
+use std::hash::{BuildHasher, Hash};
 
-type Membership<Key> = HashSet<Key, arena::BuildIndexHasher>;
+/// Flat open-addressed set using linear probing and `arena::BuildIndexHasher`.
+pub(super) struct Membership<Key> {
+    slots: Vec<Option<Key>>,
+    len: usize,
+}
+
+impl<Key> Default for Membership<Key> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<Key: Eq + Hash> Membership<Key> {
+    fn hash_key(key: &Key) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self, min_capacity: usize) {
+        let target = min_capacity.max(8).next_power_of_two();
+        let mut next = Vec::with_capacity(target);
+        next.resize_with(target, || None);
+        let mask = target - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot = Self::hash_key(&entry) & mask;
+            while next[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            next[slot] = Some(entry);
+        }
+        self.slots = next;
+    }
+
+    pub(super) fn contains(&self, key: &Key) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some(existing) if existing == key => return true,
+                Some(_) => slot = (slot + 1) & mask,
+                None => return false,
+            }
+        }
+    }
+
+    pub(super) fn insert(&mut self, key: Key) -> bool {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            let target = if self.slots.is_empty() {
+                8
+            } else {
+                self.slots.len() * 2
+            };
+            self.grow(target);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(&key) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some(existing) if existing == &key => return false,
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some(key);
+                    self.len += 1;
+                    return true;
+                }
+            }
+        }
+    }
+}
+
+impl<Key: Eq + Hash> Extend<Key> for Membership<Key> {
+    fn extend<T: IntoIterator<Item = Key>>(&mut self, iter: T) {
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        if lower > 0 {
+            let needed = (self.len + lower) * 10 / 7 + 1;
+            if needed > self.slots.len() {
+                self.grow(needed);
+            }
+        }
+        for key in iter {
+            self.insert(key);
+        }
+    }
+}
+
+impl<Key: Eq + Hash> FromIterator<Key> for Membership<Key> {
+    fn from_iter<T: IntoIterator<Item = Key>>(iter: T) -> Self {
+        let mut set = Self::default();
+        set.extend(iter);
+        set
+    }
+}
 
 use capture::{Capture, formed_product_inputs, product_alias_input};
 pub(crate) use completed_operators::{CompletedOperators, TransitionRead};
