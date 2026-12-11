@@ -1,0 +1,8 @@
+use shift_and_forbidden_root_test.omg as sfrtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_shift_and_forbidden_root" };
+    _ = builder.tests.group::<|sfrtest|::ShiftAndForbiddenRootTests::run>();
+}

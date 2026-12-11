@@ -1,0 +1,414 @@
+public data ShiftDirection [copy] {
+    case Left;
+    case Right;
+}
+
+public data ShiftAxiomKind [copy] {
+    case Other;
+    case ExactShiftLeft;
+    case ExactShiftRight;
+    case EqualLiteral;
+}
+
+public data ShiftAxiom [copy] {
+    kind: ShiftAxiomKind;
+    target_id: u64;
+    operand_id: u64;
+    value_bits: u16;
+    count_bits: u16;
+    count_is_signed: bool;
+    has_inline_count: bool;
+    inline_count: i64;
+    count_term_id: u64;
+}
+
+public data ShiftStepWitness [copy] {
+    definition_axiom: u64;
+    has_count_axiom: bool;
+    count_axiom: u64;
+}
+
+public data ShiftChainResult [copy] {
+    ok: bool;
+    err_code: u8;
+    step_count: u64;
+    total_left: u64;
+    total_right: u64;
+}
+
+// Error codes:
+// 0 = Ok
+// 1 = UnsupportedValueCarrier
+// 2 = EmptyShiftChain
+// 3 = NonCanonicalDefinitionOrder
+// 4 = UnknownSemanticAxiom
+// 5 = DefinitionNotExactShift
+// 6 = ShiftChainMismatch
+// 7 = UnsupportedCountCarrier
+// 8 = MissingOrUnexpectedCountAxiom
+// 9 = CountAxiomNotPrior
+// 10 = CountAxiomMismatch
+// 11 = NegativeCount
+// 12 = CountOutsideValueWidth
+// 13 = CyclicValue
+// 14 = TargetMismatch
+// 15 = ScratchTooSmall
+
+public machine is_fixed_native_bits(
+    bits: u16
+) -> bool {
+    bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16
+}
+
+machine steps_strictly_ascending(
+    steps: @[ShiftStepWitness],
+    index: u64,
+    prev_axiom: u64
+) -> bool
+    requires index <= steps.length
+    terminates by steps.length - index
+{
+    match index == steps.length {
+        true -> true,
+        false -> {
+            let cur: u64 = steps[index].definition_axiom;
+            match cur <= prev_axiom {
+                true -> false,
+                false -> steps_strictly_ascending(steps, index + 1u64, cur)
+            }
+        }
+    }
+}
+
+machine seen_contains(
+    seen: @[u64],
+    count: u64,
+    target: u64,
+    index: u64
+) -> bool
+    requires count <= seen.length && index <= count
+    terminates by count - index
+{
+    match index == count {
+        true -> false,
+        false ->
+            match seen[index] == target {
+                true -> true,
+                false -> seen_contains(seen, count, target, index + 1u64)
+            }
+    }
+}
+
+machine check_shift_steps(
+    axioms: @[ShiftAxiom],
+    steps: @[ShiftStepWitness],
+    value_bits: u16,
+    target_id: u64,
+    seen: @mutable [u64],
+    seen_len: u64,
+    current_id: u64,
+    step_index: u64,
+    total_left: u64,
+    total_right: u64
+) -> ShiftChainResult
+    requires step_index <= steps.length && seen_len <= seen.length
+    terminates by steps.length - step_index
+{
+    match step_index == steps.length {
+        true ->
+            match current_id == target_id {
+                true -> ShiftChainResult {
+                        ok: true,
+                        err_code: 0u8,
+                        step_count: steps.length,
+                        total_left: total_left,
+                        total_right: total_right
+                    },
+                false -> ShiftChainResult {
+                        ok: false,
+                        err_code: 14u8,
+                        step_count: step_index,
+                        total_left: total_left,
+                        total_right: total_right
+                    }
+            },
+        false -> {
+            let step: ShiftStepWitness = steps[step_index];
+            let def_idx: u64 = step.definition_axiom;
+            match def_idx >= axioms.length {
+                true -> ShiftChainResult {
+                        ok: false,
+                        err_code: 4u8,
+                        step_count: step_index,
+                        total_left: total_left,
+                        total_right: total_right
+                    },
+                false -> {
+                    let ax: ShiftAxiom = axioms[def_idx];
+                    let is_left: bool = match ax.kind {
+                        ShiftAxiomKind::ExactShiftLeft -> true,
+                        _ -> false
+                    };
+                    let is_right: bool = match ax.kind {
+                        ShiftAxiomKind::ExactShiftRight -> true,
+                        _ -> false
+                    };
+                    match !is_left && !is_right {
+                        true -> ShiftChainResult {
+                                ok: false,
+                                err_code: 5u8,
+                                step_count: step_index,
+                                total_left: total_left,
+                                total_right: total_right
+                            },
+                        false ->
+                            match ax.value_bits != value_bits || ax.operand_id != current_id {
+                                true -> ShiftChainResult {
+                                        ok: false,
+                                        err_code: 6u8,
+                                        step_count: step_index,
+                                        total_left: total_left,
+                                        total_right: total_right
+                                    },
+                                false ->
+                                    match !is_fixed_native_bits(ax.count_bits) {
+                                        true ->
+                                            ShiftChainResult {
+                                                ok: false,
+                                                err_code: 7u8,
+                                                step_count: step_index,
+                                                total_left: total_left,
+                                                total_right: total_right
+                                            },
+                                        false ->
+                                            match ax.has_inline_count {
+                                                true ->
+                                                    match step.has_count_axiom {
+                                                        true ->
+                                                            ShiftChainResult {
+                                                                ok: false,
+                                                                err_code: 8u8,
+                                                                step_count: step_index,
+                                                                total_left: total_left,
+                                                                total_right: total_right
+                                                            },
+                                                        false ->
+                                                            finish_shift_step(
+                                                                axioms,
+                                                                steps,
+                                                                value_bits,
+                                                                target_id,
+                                                                seen,
+                                                                seen_len,
+                                                                ax.target_id,
+                                                                is_left,
+                                                                ax.inline_count,
+                                                                step_index,
+                                                                total_left,
+                                                                total_right
+                                                            )
+                                                    },
+                                                false ->
+                                                    match !step.has_count_axiom {
+                                                        true ->
+                                                            ShiftChainResult {
+                                                                ok: false,
+                                                                err_code: 8u8,
+                                                                step_count: step_index,
+                                                                total_left: total_left,
+                                                                total_right: total_right
+                                                            },
+                                                        false ->
+                                                            match step.count_axiom >= def_idx || step.count_axiom >= axioms.length {
+                                                                true ->
+                                                                    ShiftChainResult {
+                                                                        ok: false,
+                                                                        err_code: 9u8,
+                                                                        step_count: step_index,
+                                                                        total_left: total_left,
+                                                                        total_right: total_right
+                                                                    },
+                                                                false -> {
+                                                                    let cax: ShiftAxiom = axioms[step.count_axiom];
+                                                                    let is_eq_lit: bool = match cax.kind {
+                                                                        ShiftAxiomKind::EqualLiteral -> true,
+                                                                        _ -> false
+                                                                    };
+                                                                    match !is_eq_lit || cax.target_id != ax.count_term_id || cax.count_bits != ax.count_bits
+                                                                            || cax.count_is_signed != ax.count_is_signed {
+                                                                        true ->
+                                                                            ShiftChainResult {
+                                                                                ok: false,
+                                                                                err_code: 10u8,
+                                                                                step_count: step_index,
+                                                                                total_left: total_left,
+                                                                                total_right: total_right
+                                                                            },
+                                                                        false ->
+                                                                            finish_shift_step(
+                                                                                axioms,
+                                                                                steps,
+                                                                                value_bits,
+                                                                                target_id,
+                                                                                seen,
+                                                                                seen_len,
+                                                                                ax.target_id,
+                                                                                is_left,
+                                                                                cax.inline_count,
+                                                                                step_index,
+                                                                                total_left,
+                                                                                total_right
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_shift_step(
+    axioms: @[ShiftAxiom],
+    steps: @[ShiftStepWitness],
+    value_bits: u16,
+    target_id: u64,
+    seen: @mutable [u64],
+    seen_len: u64,
+    next_id: u64,
+    is_left: bool,
+    count_val: i64,
+    step_index: u64,
+    total_left: u64,
+    total_right: u64
+) -> ShiftChainResult
+    requires step_index < steps.length && seen_len <= seen.length
+    terminates by steps.length - step_index
+{
+    match count_val < 0i64 {
+        true -> ShiftChainResult {
+                ok: false,
+                err_code: 11u8,
+                step_count: step_index,
+                total_left: total_left,
+                total_right: total_right
+            },
+        false -> {
+            let width_i64: i64 = value_bits as i64;
+            match count_val >= width_i64 {
+                true -> ShiftChainResult {
+                        ok: false,
+                        err_code: 12u8,
+                        step_count: step_index,
+                        total_left: total_left,
+                        total_right: total_right
+                    },
+                false -> {
+                    let count_u64: u64 = count_val as u64;
+                    match seen_contains(seen, seen_len, next_id, 0u64) {
+                        true -> ShiftChainResult {
+                                ok: false,
+                                err_code: 13u8,
+                                step_count: step_index,
+                                total_left: total_left,
+                                total_right: total_right
+                            },
+                        false ->
+                            match seen_len >= seen.length {
+                                true -> ShiftChainResult {
+                                        ok: false,
+                                        err_code: 15u8,
+                                        step_count: step_index,
+                                        total_left: total_left,
+                                        total_right: total_right
+                                    },
+                                false -> {
+                                    seen[seen_len] = next_id;
+                                    let next_left: u64 = match is_left && total_left <= 1000000u64 {
+                                        true -> total_left + count_u64,
+                                        false -> total_left
+                                    };
+                                    let next_right: u64 = match !is_left && total_right <= 1000000u64 {
+                                        true -> total_right + count_u64,
+                                        false -> total_right
+                                    };
+                                    check_shift_steps(
+                                        axioms,
+                                        steps,
+                                        value_bits,
+                                        target_id,
+                                        seen,
+                                        seen_len + 1u64,
+                                        next_id,
+                                        step_index + 1u64,
+                                        next_left,
+                                        next_right
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_shift_chain(
+    axioms: @[ShiftAxiom],
+    root_id: u64,
+    target_id: u64,
+    value_bits: u16,
+    steps: @[ShiftStepWitness],
+    seen: @mutable [u64]
+) -> ShiftChainResult {
+    match !is_fixed_native_bits(value_bits) {
+        true -> ShiftChainResult {
+                ok: false,
+                err_code: 1u8,
+                step_count: 0u64,
+                total_left: 0u64,
+                total_right: 0u64
+            },
+        false ->
+            match steps.length == 0u64 {
+                true -> ShiftChainResult {
+                        ok: false,
+                        err_code: 2u8,
+                        step_count: 0u64,
+                        total_left: 0u64,
+                        total_right: 0u64
+                    },
+                false -> {
+                    let first_ax: u64 = steps[0u64].definition_axiom;
+                    match !steps_strictly_ascending(steps, 1u64, first_ax) {
+                        true -> ShiftChainResult {
+                                ok: false,
+                                err_code: 3u8,
+                                step_count: 0u64,
+                                total_left: 0u64,
+                                total_right: 0u64
+                            },
+                        false ->
+                            match seen.length == 0u64 {
+                                true -> ShiftChainResult {
+                                        ok: false,
+                                        err_code: 15u8,
+                                        step_count: 0u64,
+                                        total_left: 0u64,
+                                        total_right: 0u64
+                                    },
+                                false -> {
+                                    seen[0u64] = root_id;
+                                    check_shift_steps(axioms, steps, value_bits, target_id, seen, 1u64, root_id, 0u64, 0u64, 0u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -1,7 +1,72 @@
 use crate::integer_rules::fixed_integer::fixed_native;
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm, ScalarType,
+    IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+    ScalarType, ValueId,
 };
+
+const SMALL_CHAIN_CYCLE_LIMIT: usize = 16;
+const DENSE_VALUE_ID_BITSET_LIMIT: usize = 4096;
+
+enum SeenValueIds {
+    Small(Vec<ValueId>),
+    Dense {
+        words: Vec<u64>,
+        overflow: Vec<ValueId>,
+    },
+}
+
+impl SeenValueIds {
+    fn with_root(steps_len: usize, root: ValueId) -> Self {
+        let mut seen = if steps_len <= SMALL_CHAIN_CYCLE_LIMIT {
+            Self::Small(Vec::with_capacity(steps_len + 1))
+        } else {
+            Self::Dense {
+                words: Vec::new(),
+                overflow: Vec::new(),
+            }
+        };
+        let inserted = seen.insert(root);
+        debug_assert!(inserted);
+        seen
+    }
+
+    fn insert(&mut self, id: ValueId) -> bool {
+        match self {
+            Self::Small(ids) => {
+                if ids.contains(&id) {
+                    false
+                } else {
+                    ids.push(id);
+                    true
+                }
+            }
+            Self::Dense { words, overflow } => {
+                if let Ok(slot) = usize::try_from(id.get())
+                    && slot < DENSE_VALUE_ID_BITSET_LIMIT
+                {
+                    let word_index = slot / 64;
+                    let mask = 1_u64 << (slot % 64);
+                    if word_index >= words.len() {
+                        words.resize(word_index + 1, 0);
+                    }
+                    if words[word_index] & mask != 0 {
+                        return false;
+                    }
+                    words[word_index] |= mask;
+                    true
+                } else {
+                    match overflow.binary_search(&id) {
+                        Ok(_) => false,
+                        Err(pos) => {
+                            overflow.insert(pos, id);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegerShiftDirection {
@@ -84,10 +149,14 @@ pub fn check_integer_shift_chain_witness(
     semantic_axioms: &[Proposition],
     witness: &IntegerShiftChainWitness,
 ) -> Result<CheckedIntegerShiftChain, IntegerShiftChainWitnessError> {
-    if !matches!(witness.root, ScalarTerm::Value { .. }) {
+    let ScalarTerm::Value {
+        id: root_id,
+        scalar_type: root_scalar_type,
+    } = witness.root
+    else {
         return Err(IntegerShiftChainWitnessError::RootNotValue);
-    }
-    let Some(value_type) = witness.root.scalar_type().as_integer() else {
+    };
+    let Some(value_type) = root_scalar_type.as_integer() else {
         return Err(IntegerShiftChainWitnessError::RootNotInteger);
     };
     if !fixed_native(value_type) {
@@ -111,9 +180,9 @@ pub fn check_integer_shift_chain_witness(
         return Err(IntegerShiftChainWitnessError::NonCanonicalDefinitionOrder);
     }
 
+    let expected_scalar_type = ScalarType::Integer(value_type);
     let mut current: &ScalarTerm = &witness.root;
-    let mut values: Vec<&ScalarTerm> = Vec::with_capacity(witness.steps.len() + 1);
-    values.push(current);
+    let mut seen_ids = SeenValueIds::with_root(witness.steps.len(), root_id);
     let mut checked_steps = Vec::with_capacity(witness.steps.len());
     for step in &witness.steps {
         let index = step.definition_axiom;
@@ -121,11 +190,15 @@ pub fn check_integer_shift_chain_witness(
         let Proposition::Equal(next, definition) = proposition else {
             return Err(IntegerShiftChainWitnessError::DefinitionNotEquality(index));
         };
-        if !matches!(next, ScalarTerm::Value { .. }) {
+        let ScalarTerm::Value {
+            id: next_id,
+            scalar_type: next_scalar_type,
+        } = *next
+        else {
             return Err(IntegerShiftChainWitnessError::DefinitionTargetNotValue(
                 index,
             ));
-        }
+        };
         let (direction, nested_value_type, count_type, operand, count_term) = match definition {
             ScalarTerm::ExactIntegerShiftLeft {
                 value_type,
@@ -159,7 +232,7 @@ pub fn check_integer_shift_chain_witness(
         };
         if nested_value_type != value_type
             || operand.as_ref() != current
-            || next.scalar_type() != ScalarType::Integer(value_type)
+            || next_scalar_type != expected_scalar_type
         {
             return Err(IntegerShiftChainWitnessError::ShiftChainMismatch(index));
         }
@@ -184,11 +257,10 @@ pub fn check_integer_shift_chain_witness(
                 width,
             });
         }
-        if values.contains(&next) {
+        if !seen_ids.insert(next_id) {
             return Err(IntegerShiftChainWitnessError::CyclicValue(index));
         }
         current = next;
-        values.push(current);
         checked_steps.push(CheckedIntegerShiftStep {
             direction,
             count_type,

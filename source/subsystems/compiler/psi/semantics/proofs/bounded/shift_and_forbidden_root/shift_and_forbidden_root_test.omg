@@ -1,0 +1,163 @@
+use shift_chain.omg as sc;
+use forbidden_root.omg as fr;
+
+public trait ShiftAndForbiddenRootTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_shift_chain_witness_validation()
+    satisfies ShiftAndForbiddenRootTests::run
+    crashes? Trap
+{
+    mutable axioms: [|sc|::ShiftAxiom; 4] = [
+        // Axiom 0: c = 3 (u8 count literal)
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::EqualLiteral,
+            target_id: 90u64,
+            operand_id: 0u64,
+            value_bits: 0u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 3i64,
+            count_term_id: 0u64
+        },
+        // Axiom 1: v1 = v0 << 2 (inline)
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftLeft,
+            target_id: 11u64,
+            operand_id: 10u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 2i64,
+            count_term_id: 0u64
+        },
+        // Axiom 2: v2 = v1 >> c (prior count axiom 0)
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftRight,
+            target_id: 12u64,
+            operand_id: 11u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: false,
+            inline_count: 0i64,
+            count_term_id: 90u64
+        },
+        // Axiom 3: v0 = v2 << 1 (cyclic back to root v0!)
+        |sc|::ShiftAxiom {
+            kind: |sc|::ShiftAxiomKind::ExactShiftLeft,
+            target_id: 10u64,
+            operand_id: 12u64,
+            value_bits: 32u16,
+            count_bits: 8u16,
+            count_is_signed: false,
+            has_inline_count: true,
+            inline_count: 1i64,
+            count_term_id: 0u64
+        }
+    ];
+
+    let steps: [|sc|::ShiftStepWitness; 2] = [
+        |sc|::ShiftStepWitness {
+            definition_axiom: 1u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        },
+        |sc|::ShiftStepWitness {
+            definition_axiom: 2u64,
+            has_count_axiom: true,
+            count_axiom: 0u64
+        }
+    ];
+
+    mutable seen: [u64; 8] = zero_value::<[u64; 8]>();
+    let ok_res: |sc|::ShiftChainResult = |sc|::check_shift_chain(@axioms[..], 10u64, 12u64, 32u16, @steps[..], @mutable seen[..]);
+    require_true(ok_res.ok);
+    require_true(ok_res.step_count == 2u64);
+    require_true(ok_res.total_left == 2u64);
+    require_true(ok_res.total_right == 3u64);
+
+    // Cycle back to root must fail with CyclicValue (13)
+    let cyc_steps: [|sc|::ShiftStepWitness; 3] = [
+        steps[0u64],
+        steps[1u64],
+        |sc|::ShiftStepWitness {
+            definition_axiom: 3u64,
+            has_count_axiom: false,
+            count_axiom: 0u64
+        }
+    ];
+    let cyc_res: |sc|::ShiftChainResult = |sc|::check_shift_chain(@axioms[..], 10u64, 10u64, 32u16, @cyc_steps[..], @mutable seen[..]);
+    require_true(!cyc_res.ok);
+    require_true(cyc_res.err_code == 13u8);
+
+    // Count outside value width (count = 32 on 32-bit carrier) must fail with code 12
+    axioms[1u64].inline_count = 32i64;
+    let oob_res: |sc|::ShiftChainResult = |sc|::check_shift_chain(@axioms[..], 10u64, 12u64, 32u16, @steps[..], @mutable seen[..]);
+    require_true(!oob_res.ok);
+    require_true(oob_res.err_code == 12u8);
+}
+
+public machine test_correlated_forbidden_root_intervals()
+    satisfies ShiftAndForbiddenRootTests::run
+    crashes? Trap
+{
+    // dividend = (x - 10) * 2 = 2x - 20; divisor = x + 1
+    // carrier_min = -128 (i8)
+    let div_steps: [|fr|::AffineStep; 2] = [
+        |fr|::AffineStep { op: |fr|::AffineOp::Sub, literal: 10i64 },
+        |fr|::AffineStep { op: |fr|::AffineOp::Mul, literal: 2i64 }
+    ];
+    let dvs_steps: [|fr|::AffineStep; 1] = [|fr|::AffineStep { op: |fr|::AffineOp::Add, literal: 1i64 }];
+
+    // Safe interval [0, 5]: divisor is in [1, 6], never 0 or -1
+    let safe_res: |fr|::ForbiddenRootResult = |fr|::check_correlated_forbidden_roots(@div_steps[..], @dvs_steps[..], 0i64, 5i64, -128i64);
+    require_true(safe_res.ok);
+    require_true(safe_res.div_coeff == 2i64);
+    require_true(safe_res.div_offset == -20i64);
+    require_true(safe_res.dvs_coeff == 1i64);
+    require_true(safe_res.dvs_offset == 1i64);
+    require_true(safe_res.forbidden_count == 0u8);
+    require_true(!safe_res.is_falsehood);
+
+    // Completely unsafe singleton interval [-1, -1]: divisor(-1) == 0 -> Falsehood
+    let false_res: |fr|::ForbiddenRootResult = |fr|::check_correlated_forbidden_roots(@div_steps[..], @dvs_steps[..], -1i64, -1i64, -128i64);
+    require_true(false_res.ok);
+    require_true(false_res.forbidden_count == 1u8);
+    require_true(false_res.forbidden_0 == -1i64);
+    require_true(false_res.is_falsehood);
+
+    // Partially unsafe interval [-2, 1]: contains -1 (divisor == 0) out of 4 points -> err 5
+    let partial_res: |fr|::ForbiddenRootResult = |fr|::check_correlated_forbidden_roots(@div_steps[..], @dvs_steps[..], -2i64, 1i64, -128i64);
+    require_true(!partial_res.ok);
+    require_true(partial_res.err_code == 5u8);
+
+    // Overflow root: dividend = x - 126 (at x = -2 -> -128 == carrier_min), divisor = x + 1 (at x = -2 -> -1)
+    // Interval [-2, -1] has BOTH forbidden roots: x = -1 (divisor == 0) and x = -2 (min / -1) -> Falsehood!
+    let div_min_steps: [|fr|::AffineStep; 1] = [|fr|::AffineStep { op: |fr|::AffineOp::Sub, literal: 126i64 }];
+    let both_res: |fr|::ForbiddenRootResult = |fr|::check_correlated_forbidden_roots(@div_min_steps[..], @dvs_steps[..], -2i64, -1i64, -128i64);
+    require_true(both_res.ok);
+    require_true(both_res.forbidden_count == 2u8);
+    require_true(both_res.forbidden_0 == -1i64);
+    require_true(both_res.forbidden_1 == -2i64);
+    require_true(both_res.is_falsehood);
+}

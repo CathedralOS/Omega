@@ -1,0 +1,363 @@
+public data AffineOp [copy] {
+    case Add;
+    case Sub;
+    case Mul;
+}
+
+public data AffineStep [copy] {
+    op: AffineOp;
+    literal: i64;
+}
+
+public data AffineForm [copy] {
+    ok: bool;
+    coeff: i64;
+    offset: i64;
+}
+
+public data RootSolveResult [copy] {
+    ok: bool;
+    has_root: bool;
+    root: i64;
+}
+
+public data ForbiddenRootResult [copy] {
+    ok: bool;
+    err_code: u8;
+    div_coeff: i64;
+    div_offset: i64;
+    dvs_coeff: i64;
+    dvs_offset: i64;
+    forbidden_count: u8;
+    forbidden_0: i64;
+    forbidden_1: i64;
+    is_falsehood: bool;
+}
+
+// Error codes:
+// 0 = Ok
+// 1 = EmptyBranch
+// 2 = ArithmeticOverflow
+// 3 = ConstantBranch
+// 4 = InconsistentBounds
+// 5 = PartiallyUnsafeInterval
+
+machine checked_neg_i64(
+    x: i64
+) -> AffineForm {
+    match x < -1000000000i64 || x > 1000000000i64 {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        false -> AffineForm { ok: true, coeff: -x, offset: 0i64 }
+    }
+}
+
+machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> AffineForm {
+    match a < -1000000000i64 || a > 1000000000i64 || b < -1000000000i64 || b > 1000000000i64 {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        false -> AffineForm { ok: true, coeff: a + b, offset: 0i64 }
+    }
+}
+
+machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> AffineForm {
+    match a < -1000000000i64 || a > 1000000000i64 || b < -1000000000i64 || b > 1000000000i64 {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        false -> AffineForm { ok: true, coeff: a - b, offset: 0i64 }
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> AffineForm {
+    match a < -1000000i64 || a > 1000000i64 || b < -1000000i64 || b > 1000000i64 {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        false -> AffineForm { ok: true, coeff: a * b, offset: 0i64 }
+    }
+}
+
+machine compose_branch_rev(
+    steps: @[AffineStep],
+    remaining: u64,
+    coeff: i64,
+    offset: i64
+) -> AffineForm
+    requires remaining <= steps.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> AffineForm { ok: true, coeff: coeff, offset: offset },
+        false -> {
+            let step: AffineStep = steps[remaining - 1u64];
+            let step_form: AffineForm = match step.op {
+                AffineOp::Mul -> AffineForm { ok: true, coeff: step.literal, offset: 0i64 },
+                AffineOp::Add -> AffineForm { ok: true, coeff: 1i64, offset: step.literal },
+                AffineOp::Sub -> {
+                    let neg: AffineForm = checked_neg_i64(step.literal);
+                    AffineForm { ok: neg.ok, coeff: 1i64, offset: neg.coeff }
+                }
+            };
+            match !step_form.ok {
+                true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+                false -> {
+                    let prod_off: AffineForm = checked_mul_i64(step_form.offset, coeff);
+                    let next_off: AffineForm = match prod_off.ok {
+                        true -> checked_add_i64(prod_off.coeff, offset),
+                        false -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 }
+                    };
+                    let next_coeff: AffineForm = checked_mul_i64(coeff, step_form.coeff);
+                    match !next_off.ok || !next_coeff.ok {
+                        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+                        false -> compose_branch_rev(steps, remaining - 1u64, next_coeff.coeff, next_off.coeff)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine solve_affine_root(
+    coeff: i64,
+    offset: i64,
+    target: i64
+) -> RootSolveResult {
+    match coeff == 0i64 {
+        true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
+        false -> {
+            let num: AffineForm = checked_sub_i64(target, offset);
+            match !num.ok {
+                true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
+                false ->
+                    match coeff < -1000000000i64 || coeff > 1000000000i64 || num.coeff < -1000000000i64 || num.coeff > 1000000000i64 {
+                        true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
+                        false ->
+                            match num.coeff % coeff != 0i64 {
+                                true -> RootSolveResult { ok: true, has_root: false, root: 0i64 },
+                                false -> RootSolveResult { ok: true, has_root: true, root: num.coeff / coeff }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine eval_affine(
+    coeff: i64,
+    offset: i64,
+    x: i64
+) -> AffineForm {
+    let prod: AffineForm = checked_mul_i64(coeff, x);
+    match !prod.ok {
+        true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
+        false -> checked_add_i64(prod.coeff, offset)
+    }
+}
+
+public machine check_correlated_forbidden_roots(
+    dividend_steps: @[AffineStep],
+    divisor_steps: @[AffineStep],
+    interval_lo: i64,
+    interval_hi: i64,
+    carrier_min: i64
+) -> ForbiddenRootResult {
+    match dividend_steps.length == 0u64 || divisor_steps.length == 0u64 {
+        true ->
+            ForbiddenRootResult {
+                ok: false,
+                err_code: 1u8,
+                div_coeff: 0i64,
+                div_offset: 0i64,
+                dvs_coeff: 0i64,
+                dvs_offset: 0i64,
+                forbidden_count: 0u8,
+                forbidden_0: 0i64,
+                forbidden_1: 0i64,
+                is_falsehood: false
+            },
+        false ->
+            match interval_lo > interval_hi {
+                true ->
+                    ForbiddenRootResult {
+                        ok: false,
+                        err_code: 4u8,
+                        div_coeff: 0i64,
+                        div_offset: 0i64,
+                        dvs_coeff: 0i64,
+                        dvs_offset: 0i64,
+                        forbidden_count: 0u8,
+                        forbidden_0: 0i64,
+                        forbidden_1: 0i64,
+                        is_falsehood: false
+                    },
+                false -> {
+                    let div_len: u64 = dividend_steps.length;
+                    let dvs_len: u64 = divisor_steps.length;
+                    let div_form: AffineForm = compose_branch_rev(dividend_steps, div_len, 1i64, 0i64);
+                    let dvs_form: AffineForm = compose_branch_rev(divisor_steps, dvs_len, 1i64, 0i64);
+                    match !div_form.ok || !dvs_form.ok {
+                        true ->
+                            ForbiddenRootResult {
+                                ok: false,
+                                err_code: 2u8,
+                                div_coeff: 0i64,
+                                div_offset: 0i64,
+                                dvs_coeff: 0i64,
+                                dvs_offset: 0i64,
+                                forbidden_count: 0u8,
+                                forbidden_0: 0i64,
+                                forbidden_1: 0i64,
+                                is_falsehood: false
+                            },
+                        false ->
+                            match div_form.coeff == 0i64 || dvs_form.coeff == 0i64 {
+                                true ->
+                                    ForbiddenRootResult {
+                                        ok: false,
+                                        err_code: 3u8,
+                                        div_coeff: div_form.coeff,
+                                        div_offset: div_form.offset,
+                                        dvs_coeff: dvs_form.coeff,
+                                        dvs_offset: dvs_form.offset,
+                                        forbidden_count: 0u8,
+                                        forbidden_0: 0i64,
+                                        forbidden_1: 0i64,
+                                        is_falsehood: false
+                                    },
+                                false -> {
+                                    let zero_root: RootSolveResult = solve_affine_root(dvs_form.coeff, dvs_form.offset, 0i64);
+                                    let neg1_root: RootSolveResult = solve_affine_root(dvs_form.coeff, dvs_form.offset, -1i64);
+                                    match !zero_root.ok || !neg1_root.ok {
+                                        true ->
+                                            ForbiddenRootResult {
+                                                ok: false,
+                                                err_code: 2u8,
+                                                div_coeff: div_form.coeff,
+                                                div_offset: div_form.offset,
+                                                dvs_coeff: dvs_form.coeff,
+                                                dvs_offset: dvs_form.offset,
+                                                forbidden_count: 0u8,
+                                                forbidden_0: 0i64,
+                                                forbidden_1: 0i64,
+                                                is_falsehood: false
+                                            },
+                                        false -> {
+                                            let has_r0: bool = zero_root.has_root && zero_root.root >= interval_lo && zero_root.root <= interval_hi;
+                                            let div_at_neg1: AffineForm = match neg1_root.has_root && neg1_root.root >= interval_lo && neg1_root.root <= interval_hi {
+                                                true -> eval_affine(div_form.coeff, div_form.offset, neg1_root.root),
+                                                false -> AffineForm { ok: true, coeff: 0i64, offset: 0i64 }
+                                            };
+                                            match !div_at_neg1.ok {
+                                                true ->
+                                                    ForbiddenRootResult {
+                                                        ok: false,
+                                                        err_code: 2u8,
+                                                        div_coeff: div_form.coeff,
+                                                        div_offset: div_form.offset,
+                                                        dvs_coeff: dvs_form.coeff,
+                                                        dvs_offset: dvs_form.offset,
+                                                        forbidden_count: 0u8,
+                                                        forbidden_0: 0i64,
+                                                        forbidden_1: 0i64,
+                                                        is_falsehood: false
+                                                    },
+                                                false -> {
+                                                    let has_r1: bool = neg1_root.has_root && neg1_root.root >= interval_lo && neg1_root.root <= interval_hi
+                                                        && div_at_neg1.coeff == carrier_min;
+                                                    let count: u8 = match has_r0 {
+                                                        true ->
+                                                            match has_r1 && neg1_root.root != zero_root.root {
+                                                                true -> 2u8,
+                                                                false -> 1u8
+                                                            },
+                                                        false ->
+                                                            match has_r1 {
+                                                                true -> 1u8,
+                                                                false -> 0u8
+                                                            }
+                                                    };
+                                                    let f0: i64 = match has_r0 {
+                                                        true -> zero_root.root,
+                                                        false -> neg1_root.root
+                                                    };
+                                                    let f1: i64 = neg1_root.root;
+                                                    let span: AffineForm = checked_sub_i64(interval_hi, interval_lo);
+                                                    let size: AffineForm = match span.ok {
+                                                        true -> checked_add_i64(span.coeff, 1i64),
+                                                        false -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 }
+                                                    };
+                                                    match !size.ok {
+                                                        true ->
+                                                            ForbiddenRootResult {
+                                                                ok: false,
+                                                                err_code: 2u8,
+                                                                div_coeff: div_form.coeff,
+                                                                div_offset: div_form.offset,
+                                                                dvs_coeff: dvs_form.coeff,
+                                                                dvs_offset: dvs_form.offset,
+                                                                forbidden_count: count,
+                                                                forbidden_0: f0,
+                                                                forbidden_1: f1,
+                                                                is_falsehood: false
+                                                            },
+                                                        false ->
+                                                            match count == 0u8 {
+                                                                true ->
+                                                                    ForbiddenRootResult {
+                                                                        ok: true,
+                                                                        err_code: 0u8,
+                                                                        div_coeff: div_form.coeff,
+                                                                        div_offset: div_form.offset,
+                                                                        dvs_coeff: dvs_form.coeff,
+                                                                        dvs_offset: dvs_form.offset,
+                                                                        forbidden_count: 0u8,
+                                                                        forbidden_0: 0i64,
+                                                                        forbidden_1: 0i64,
+                                                                        is_falsehood: false
+                                                                    },
+                                                                false ->
+                                                                    match size.coeff == (count as i64) {
+                                                                        true ->
+                                                                            ForbiddenRootResult {
+                                                                                ok: true,
+                                                                                err_code: 0u8,
+                                                                                div_coeff: div_form.coeff,
+                                                                                div_offset: div_form.offset,
+                                                                                dvs_coeff: dvs_form.coeff,
+                                                                                dvs_offset: dvs_form.offset,
+                                                                                forbidden_count: count,
+                                                                                forbidden_0: f0,
+                                                                                forbidden_1: f1,
+                                                                                is_falsehood: true
+                                                                            },
+                                                                        false ->
+                                                                            ForbiddenRootResult {
+                                                                                ok: false,
+                                                                                err_code: 5u8,
+                                                                                div_coeff: div_form.coeff,
+                                                                                div_offset: div_form.offset,
+                                                                                dvs_coeff: dvs_form.coeff,
+                                                                                dvs_offset: dvs_form.offset,
+                                                                                forbidden_count: count,
+                                                                                forbidden_0: f0,
+                                                                                forbidden_1: f1,
+                                                                                is_falsehood: false
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

@@ -141,11 +141,9 @@ pub fn check_integer_correlated_forbidden_root_witness(
     {
         forbidden_roots.insert(root);
     }
-    let (carrier_minimum, _) = fixed_native_interval(integer_type)
-        .ok_or(IntegerCorrelatedForbiddenRootWitnessError::UnsupportedCarrier(integer_type))?;
     if let Some(root) = affine_equation_root(divisor.coefficient, divisor.offset, -1)?
         && in_interval(root, bounds.interval)
-        && affine_value(dividend.coefficient, dividend.offset, root)? == carrier_minimum
+        && affine_value(dividend.coefficient, dividend.offset, root)? == bounds.carrier_minimum
     {
         forbidden_roots.insert(root);
     }
@@ -155,17 +153,21 @@ pub fn check_integer_correlated_forbidden_root_witness(
         .checked_sub(bounds.interval.0)
         .and_then(|span| span.checked_add(1))
         .ok_or(IntegerCorrelatedForbiddenRootWitnessError::ArithmeticOverflow)?;
-    let expected = if forbidden_roots.is_empty() {
-        Proposition::Conjunction(vec![bounds.lower.clone(), bounds.upper.clone()])
+    let conclusion_matches = if forbidden_roots.is_empty() {
+        matches!(
+            &witness.conclusion,
+            Proposition::Conjunction(parts)
+                if parts.len() == 2 && &parts[0] == bounds.lower && &parts[1] == bounds.upper
+        )
     } else if interval_size
         == i128::try_from(forbidden_roots.len())
             .map_err(|_| IntegerCorrelatedForbiddenRootWitnessError::ArithmeticOverflow)?
     {
-        Proposition::Falsehood
+        witness.conclusion == Proposition::Falsehood
     } else {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::PartiallyUnsafeInterval);
     };
-    if witness.conclusion != expected {
+    if !conclusion_matches {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::ConclusionMismatch);
     }
     context
@@ -185,7 +187,7 @@ pub fn check_integer_correlated_forbidden_root_witness(
         upper_bound_axiom: bounds.upper_axiom,
         interval: bounds.interval,
         forbidden_roots,
-        conclusion: expected,
+        conclusion: witness.conclusion.clone(),
     })
 }
 
@@ -195,6 +197,12 @@ pub fn check_integer_correlated_forbidden_root_conversion(
 ) -> Result<(), IntegerCorrelatedForbiddenRootConversionError> {
     if !checked.forbidden_roots.is_empty() {
         return Err(IntegerCorrelatedForbiddenRootConversionError::ForbiddenRoots);
+    }
+    let Proposition::Disjunction(branches) = conclusion else {
+        return Err(IntegerCorrelatedForbiddenRootConversionError::ConclusionMismatch);
+    };
+    if branches.len() != 3 {
+        return Err(IntegerCorrelatedForbiddenRootConversionError::ConclusionMismatch);
     }
     let integer_type = checked.integer_type;
     let minimum_plus_one = match integer_type.minimum_value() {
@@ -215,20 +223,15 @@ pub fn check_integer_correlated_forbidden_root_conversion(
     let pos_one = integer(IntegerValue::Signed(1));
     let neg_one = integer(IntegerValue::Signed(-1));
     let min_plus_one = integer(minimum_plus_one);
-    let matches_expected = matches!(
-        conclusion,
-        Proposition::Disjunction(branches)
-            if branches.len() == 3
-                && matches!(&branches[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_two)
-                && matches!(&branches[1], Proposition::LessOrEqual(l, r) if l == &pos_one && r == &checked.divisor)
-                && matches!(
-                    &branches[2],
-                    Proposition::Conjunction(conjuncts)
-                        if conjuncts.len() == 2
-                            && matches!(&conjuncts[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_one)
-                            && matches!(&conjuncts[1], Proposition::LessOrEqual(l, r) if l == &min_plus_one && r == &checked.dividend)
-                )
-    );
+    let matches_expected = matches!(&branches[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_two)
+        && matches!(&branches[1], Proposition::LessOrEqual(l, r) if l == &pos_one && r == &checked.divisor)
+        && matches!(
+            &branches[2],
+            Proposition::Conjunction(conjuncts)
+                if conjuncts.len() == 2
+                    && matches!(&conjuncts[0], Proposition::LessOrEqual(l, r) if l == &checked.divisor && r == &neg_one)
+                    && matches!(&conjuncts[1], Proposition::LessOrEqual(l, r) if l == &min_plus_one && r == &checked.dividend)
+        );
     matches_expected
         .then_some(())
         .ok_or(IntegerCorrelatedForbiddenRootConversionError::ConclusionMismatch)
@@ -280,28 +283,25 @@ fn check_branch(
                 IntegerCorrelatedForbiddenRootWitnessError::NonCanonicalBranchOrder(branch),
             );
         }
-        let latest = semantic_axioms[..prior].iter().enumerate().rev().find_map(
-            |(candidate, proposition)| match proposition {
-                Proposition::Equal(left, _) if left == current => Some(candidate),
-                _ => None,
-            },
+        let is_target_def = matches!(
+            &semantic_axioms[index],
+            Proposition::Equal(left, _) if left == current
         );
-        if latest != Some(index) {
+        if !is_target_def
+            || semantic_axioms[index + 1..prior].iter().any(
+                |proposition| matches!(proposition, Proposition::Equal(left, _) if left == current),
+            )
+        {
             return Err(
                 IntegerCorrelatedForbiddenRootWitnessError::StaleDefinition { branch, index },
             );
         }
         let proposition = checked_axiom(context, semantic_axioms, index)?;
-        let Proposition::Equal(target, expression) = proposition else {
+        let Proposition::Equal(_, expression) = proposition else {
             return Err(
                 IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
             );
         };
-        if target != current {
-            return Err(
-                IntegerCorrelatedForbiddenRootWitnessError::DefinitionShape { branch, index },
-            );
-        }
         let (next, sibling, nested_coefficient, nested_offset) = match expression {
             ScalarTerm::ExactIntegerAdd {
                 scalar_type,
@@ -451,6 +451,7 @@ struct SelectedBounds<'a> {
     lower: &'a Proposition,
     upper: &'a Proposition,
     interval: (i128, i128),
+    carrier_minimum: i128,
 }
 
 fn selected_signature_bounds<'a>(
@@ -460,7 +461,8 @@ fn selected_signature_bounds<'a>(
     root: &ScalarTerm,
     integer_type: IntegerType,
 ) -> Result<SelectedBounds<'a>, IntegerCorrelatedForbiddenRootWitnessError> {
-    let (mut minimum, mut maximum) = carrier_interval(integer_type)?;
+    let (carrier_minimum, mut maximum) = carrier_interval(integer_type)?;
+    let mut minimum = carrier_minimum;
     let mut lower = None;
     let mut upper = None;
     for (index, proposition) in semantic_axioms
@@ -480,8 +482,7 @@ fn selected_signature_bounds<'a>(
                 .map_err(IntegerCorrelatedForbiddenRootWitnessError::MalformedProposition)?;
             minimum = candidate;
             lower = Some((index, proposition));
-        }
-        if left == root
+        } else if left == root
             && let Some(candidate) = signed_literal(right, integer_type)
             && candidate < maximum
         {
@@ -505,6 +506,7 @@ fn selected_signature_bounds<'a>(
         lower,
         upper,
         interval: (minimum, maximum),
+        carrier_minimum,
     })
 }
 
