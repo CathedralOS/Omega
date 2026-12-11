@@ -211,55 +211,61 @@ fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
 
 /// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on x86-64 AVX/SSSE3:
 /// lane `i` yields `t0[k]` if `k < 16`, `t1[k - 16]` if `16 <= k < 32`, else `0`.
-fn table_lookup_2_u8x16_seq(t0: u8, t1: u8, idx: u8, dst: u8, [s0, s1, s2]: [u8; 3]) -> Vec<Insn> {
-    let mut seq = Vec::with_capacity(21);
-    seq.extend(table_selectors(s0, idx));
-    seq.push(Insn::Vpshufb {
-        destination_xmm: s0,
-        left_xmm: t0,
-        right_xmm: s0,
+fn table_lookup_2_u8x16_seq(
+    first_table_xmm: u8,
+    second_table_xmm: u8,
+    indices_xmm: u8,
+    destination_xmm: u8,
+    [first_lookup_xmm, second_indices_xmm, second_lookup_xmm]: [u8; 3],
+) -> Vec<Insn> {
+    let mut instructions = Vec::with_capacity(21);
+    instructions.extend(table_selectors(first_lookup_xmm, indices_xmm));
+    instructions.push(Insn::Vpshufb {
+        destination_xmm: first_lookup_xmm,
+        left_xmm: first_table_xmm,
+        right_xmm: first_lookup_xmm,
     });
     let pack = Insn::Vpackuswb {
-        destination_xmm: s1,
-        left_xmm: s1,
-        right_xmm: s1,
+        destination_xmm: second_indices_xmm,
+        left_xmm: second_indices_xmm,
+        right_xmm: second_indices_xmm,
     };
-    seq.extend([
+    instructions.extend([
         Insn::Vpcmpeqb {
-            destination_xmm: s1,
-            left_xmm: idx,
-            right_xmm: idx,
+            destination_xmm: second_indices_xmm,
+            left_xmm: indices_xmm,
+            right_xmm: indices_xmm,
         },
         Insn::VpsrldImm {
-            destination_xmm: s1,
-            source_xmm: s1,
+            destination_xmm: second_indices_xmm,
+            source_xmm: second_indices_xmm,
             count: 31,
         },
         pack,
         pack,
         Insn::VpsllwImm {
-            destination_xmm: s1,
-            source_xmm: s1,
+            destination_xmm: second_indices_xmm,
+            source_xmm: second_indices_xmm,
             count: 4,
         },
         Insn::Vpsubb {
-            destination_xmm: s1,
-            left_xmm: idx,
-            right_xmm: s1,
+            destination_xmm: second_indices_xmm,
+            left_xmm: indices_xmm,
+            right_xmm: second_indices_xmm,
         },
     ]);
-    seq.extend(table_selectors(s2, s1));
-    seq.push(Insn::Vpshufb {
-        destination_xmm: s2,
-        left_xmm: t1,
-        right_xmm: s2,
+    instructions.extend(table_selectors(second_lookup_xmm, second_indices_xmm));
+    instructions.push(Insn::Vpshufb {
+        destination_xmm: second_lookup_xmm,
+        left_xmm: second_table_xmm,
+        right_xmm: second_lookup_xmm,
     });
-    seq.push(Insn::Vpor {
-        destination_xmm: dst,
-        left_xmm: s0,
-        right_xmm: s2,
+    instructions.push(Insn::Vpor {
+        destination_xmm,
+        left_xmm: first_lookup_xmm,
+        right_xmm: second_lookup_xmm,
     });
-    seq
+    instructions
 }
 
 fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
