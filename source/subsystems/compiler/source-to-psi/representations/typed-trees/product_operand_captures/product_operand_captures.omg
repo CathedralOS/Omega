@@ -1,0 +1,212 @@
+// Pure-Omega port of typed-trees Product operand role dispatch, selected head
+// authentication, nested argument path stepping, and provider capture
+// parameter validation.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/applications.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/captures.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/input_selections.rs`
+
+public const INVALID_SYM: u32 = 0u32;
+
+public const ROLE_NONE: u8 = 0u8;
+public const ROLE_BOUNDARY_SUBJECT: u8 = 1u8;
+public const ROLE_PROVIDER: u8 = 2u8;
+public const ROLE_REQUIREMENT: u8 = 3u8;
+public const ROLE_TEST_REQUIREMENT: u8 = 4u8;
+public const ROLE_ROOT_GRANT_SUBJECT: u8 = 5u8;
+
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_CONFORMANCE: u8 = 1u8;
+public const SYM_STATE: u8 = 2u8;
+
+public const STEP_INVALID: u8 = 0u8;
+public const STEP_ARGUMENT: u8 = 1u8;
+public const STEP_MEMBER: u8 = 2u8;
+
+public const CAPTURE_TYPE: u8 = 0u8;
+public const CAPTURE_CONST_INT: u8 = 1u8;
+public const CAPTURE_CONST_BOOL: u8 = 2u8;
+public const CAPTURE_CONST_AGGREGATE: u8 = 3u8;
+public const CAPTURE_UNSUPPORTED: u8 = 4u8;
+
+public data RoleResult [copy] {
+    ok: bool;
+    role: u8;
+}
+
+public data SelectedHeadPacket [copy] {
+    supplying_valid: bool;
+    source_binding_decl: u32;
+    source_lexical_owner: u32;
+    app_owner: u32;
+    app_role: u8;
+    app_declaration: u32;
+    app_argument_symbol: u32;
+    closed_template: u32;
+    trait_owner: u32;
+    trait_is_boundary: bool;
+    retained_scope_decl: u32;
+}
+
+public data ArgumentStep [copy] {
+    kind: u8;
+    ordinal: u64;
+}
+
+public data ArgumentNode [copy] {
+    symbol: u32;
+    has_application: bool;
+    first_child: u64;
+    child_count: u64;
+    member_node: u64;
+}
+
+public data CaptureOperandRow [copy] {
+    is_open: bool;
+    kind: u8;
+}
+
+// 1:1 port of `TypedTrees::product_operand_declaration_role`:
+// resolves `RootGrantSubject` via `SymbolKind::Conformance -> Provider` and
+// `SymbolKind::State -> Requirement`, failing closed on any other kind.
+public machine resolve_product_declaration_role(
+    role: u8,
+    declaration_kind: u8,
+    declaration_exists: bool
+) -> RoleResult
+    reaches none
+{
+    match role != ROLE_ROOT_GRANT_SUBJECT {
+        true -> RoleResult { ok: true, role: role },
+        false ->
+            match declaration_exists {
+                false -> RoleResult { ok: false, role: ROLE_NONE },
+                true ->
+                    match declaration_kind == SYM_CONFORMANCE {
+                        true -> RoleResult { ok: true, role: ROLE_PROVIDER },
+                        false ->
+                            match declaration_kind == SYM_STATE {
+                                true -> RoleResult { ok: true, role: ROLE_REQUIREMENT },
+                                false -> RoleResult { ok: false, role: ROLE_NONE }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `ProductOperandApplication::selected_head` and
+// `selected_scope_head`.
+public machine resolve_selected_scope_head(
+    p: SelectedHeadPacket
+) -> u32
+    reaches none
+{
+    let head_ok: bool = p.supplying_valid && p.source_binding_decl != INVALID_SYM && p.source_lexical_owner == p.app_owner && p.source_binding_decl == p.app_argument_symbol
+        && (p.source_binding_decl == p.app_declaration || (p.closed_template != INVALID_SYM && p.closed_template == p.source_binding_decl));
+    match head_ok {
+        false -> INVALID_SYM,
+        true ->
+            match p.app_role == ROLE_TEST_REQUIREMENT {
+                false -> p.source_binding_decl,
+                true ->
+                    match !p.trait_is_boundary && p.trait_owner != INVALID_SYM && p.retained_scope_decl == p.trait_owner {
+                        true -> p.trait_owner,
+                        false -> INVALID_SYM
+                    }
+            }
+    }
+}
+
+// 1:1 port of `ProductInputSelection::selected_symbol` for
+// `ProductInputSelectionTarget::Argument(path)`: checks leading step matches
+// `argument_ordinal`, follows `Argument(i)` and `Member` hops, and fails
+// closed on invalid steps, missing applications, or out-of-range ordinals.
+public machine follow_argument_selection_path(
+    argument_ordinal: u64,
+    steps: @[ArgumentStep],
+    nodes: @[ArgumentNode],
+    root_count: u64
+) -> u32
+    requires root_count <= nodes.length
+    reaches none
+{
+    match steps.length > 0u64 && steps[0u64].kind == STEP_ARGUMENT && steps[0u64].ordinal == argument_ordinal && argument_ordinal < root_count {
+        false -> INVALID_SYM,
+        true -> walk(steps, nodes, 1u64, argument_ordinal)
+    }
+
+    machine walk(
+        ss: @[ArgumentStep],
+        ns: @[ArgumentNode],
+        step_idx: u64,
+        cur_node: u64
+    ) -> u32
+        requires step_idx <= ss.length
+        requires cur_node < ns.length
+        reaches none
+        terminates by ss.length - step_idx
+    {
+        match step_idx < ss.length {
+            false -> ns[cur_node].symbol,
+            true -> {
+                let node: ArgumentNode = ns[cur_node];
+                match node.has_application {
+                    false -> INVALID_SYM,
+                    true -> {
+                        let step: ArgumentStep = ss[step_idx];
+                        match step.kind == STEP_ARGUMENT {
+                            true ->
+                                match step.ordinal < node.child_count && node.first_child <= ns.length && step.ordinal < ns.length - node.first_child {
+                                    true -> walk(ss, ns, step_idx + 1u64, node.first_child + step.ordinal),
+                                    false -> INVALID_SYM
+                                },
+                            false ->
+                                match step.kind == STEP_MEMBER && node.member_node < ns.length {
+                                    true -> walk(ss, ns, step_idx + 1u64, node.member_node),
+                                    false -> INVALID_SYM
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::prepare_conformance_argument_capture` validation:
+// requires zero lifetime arguments, exact parameter/argument arity, and closed
+// Type / canonical Const operands only.
+public machine validate_conformance_capture(
+    lifetime_arg_count: u64,
+    declared_param_count: u64,
+    operands: @[CaptureOperandRow]
+) -> bool
+    reaches none
+{
+    match lifetime_arg_count == 0u64 && declared_param_count == operands.length {
+        false -> false,
+        true -> check_all(operands, 0u64)
+    }
+
+    machine check_all(
+        ops: @[CaptureOperandRow],
+        idx: u64
+    ) -> bool
+        requires idx <= ops.length
+        reaches none
+        terminates by ops.length - idx
+    {
+        match idx < ops.length {
+            false -> true,
+            true -> {
+                let op: CaptureOperandRow = ops[idx];
+                let ok_kind: bool = op.kind == CAPTURE_TYPE || op.kind == CAPTURE_CONST_INT || op.kind == CAPTURE_CONST_BOOL || op.kind == CAPTURE_CONST_AGGREGATE;
+                match !op.is_open && ok_kind {
+                    false -> false,
+                    true -> check_all(ops, idx + 1u64)
+                }
+            }
+        }
+    }
+}

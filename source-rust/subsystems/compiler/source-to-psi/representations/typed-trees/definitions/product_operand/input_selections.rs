@@ -94,6 +94,9 @@ impl ProductInputSelection {
                     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
                 }
                 impl crate::source_state::references::TypedReferences for Inputs {
+                    fn collects_symbols(&self) -> bool {
+                        false
+                    }
                     fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
                         if self.found {
                             return false;

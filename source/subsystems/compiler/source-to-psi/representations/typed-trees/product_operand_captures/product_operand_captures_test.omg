@@ -1,0 +1,149 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/product_operand_captures/`.
+
+use product_operand_captures.omg as poc;
+
+public trait ProductOperandCapturesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_roles_and_selected_scope_heads()
+    satisfies ProductOperandCapturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // RootGrantSubject resolves Conformance -> Provider, State -> Requirement, other -> error.
+    let prov: |poc|::RoleResult = |poc|::resolve_product_declaration_role(|poc|::ROLE_ROOT_GRANT_SUBJECT, |poc|::SYM_CONFORMANCE, true);
+    require_true(prov.ok && prov.role == |poc|::ROLE_PROVIDER);
+    let req: |poc|::RoleResult = |poc|::resolve_product_declaration_role(|poc|::ROLE_ROOT_GRANT_SUBJECT, |poc|::SYM_STATE, true);
+    require_true(req.ok && req.role == |poc|::ROLE_REQUIREMENT);
+    let bad: |poc|::RoleResult = |poc|::resolve_product_declaration_role(|poc|::ROLE_ROOT_GRANT_SUBJECT, |poc|::SYM_OTHER, true);
+    require_true(!bad.ok);
+    let passthrough: |poc|::RoleResult = |poc|::resolve_product_declaration_role(|poc|::ROLE_BOUNDARY_SUBJECT, |poc|::SYM_OTHER, false);
+    require_true(passthrough.ok && passthrough.role == |poc|::ROLE_BOUNDARY_SUBJECT);
+
+    // Selected scope head: Requirement keeps template; TestRequirement lifts to non-boundary trait owner.
+    let req_pkt: |poc|::SelectedHeadPacket = |poc|::SelectedHeadPacket {
+        supplying_valid: true,
+        source_binding_decl: 10u32,
+        source_lexical_owner: 5u32,
+        app_owner: 5u32,
+        app_role: |poc|::ROLE_REQUIREMENT,
+        app_declaration: 99u32,
+        app_argument_symbol: 10u32,
+        closed_template: 10u32,
+        trait_owner: 77u32,
+        trait_is_boundary: true,
+        retained_scope_decl: 77u32
+    };
+    require_true(|poc|::resolve_selected_scope_head(req_pkt) == 10u32);
+
+    let test_pkt: |poc|::SelectedHeadPacket = |poc|::SelectedHeadPacket {
+        supplying_valid: true,
+        source_binding_decl: 10u32,
+        source_lexical_owner: 5u32,
+        app_owner: 5u32,
+        app_role: |poc|::ROLE_TEST_REQUIREMENT,
+        app_declaration: 10u32,
+        app_argument_symbol: 10u32,
+        closed_template: 0u32,
+        trait_owner: 77u32,
+        trait_is_boundary: false,
+        retained_scope_decl: 77u32
+    };
+    require_true(|poc|::resolve_selected_scope_head(test_pkt) == 77u32);
+
+    // Boundary trait rejected for TestRequirement.
+    let bad_test_pkt: |poc|::SelectedHeadPacket = |poc|::SelectedHeadPacket {
+        supplying_valid: true,
+        source_binding_decl: 10u32,
+        source_lexical_owner: 5u32,
+        app_owner: 5u32,
+        app_role: |poc|::ROLE_TEST_REQUIREMENT,
+        app_declaration: 10u32,
+        app_argument_symbol: 10u32,
+        closed_template: 0u32,
+        trait_owner: 77u32,
+        trait_is_boundary: true,
+        retained_scope_decl: 77u32
+    };
+    require_true(|poc|::resolve_selected_scope_head(bad_test_pkt) == |poc|::INVALID_SYM);
+}
+
+machine test_argument_paths_and_capture_validation()
+    satisfies ProductOperandCapturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Tree: root 0 has children [1, 2] and member 3; child 2 has member 3 (symbol 555).
+    let nodes: [|poc|::ArgumentNode; 4] = [
+        |poc|::ArgumentNode {
+            symbol: 100u32,
+            has_application: true,
+            first_child: 1u64,
+            child_count: 2u64,
+            member_node: 3u64
+        },
+        |poc|::ArgumentNode {
+            symbol: 200u32,
+            has_application: false,
+            first_child: 0u64,
+            child_count: 0u64,
+            member_node: 99u64
+        },
+        |poc|::ArgumentNode {
+            symbol: 300u32,
+            has_application: true,
+            first_child: 0u64,
+            child_count: 0u64,
+            member_node: 3u64
+        },
+        |poc|::ArgumentNode {
+            symbol: 555u32,
+            has_application: false,
+            first_child: 0u64,
+            child_count: 0u64,
+            member_node: 99u64
+        }
+    ];
+    let path_ok: [|poc|::ArgumentStep; 3] = [
+        |poc|::ArgumentStep { kind: |poc|::STEP_ARGUMENT, ordinal: 0u64 },
+        |poc|::ArgumentStep { kind: |poc|::STEP_ARGUMENT, ordinal: 1u64 },
+        |poc|::ArgumentStep { kind: |poc|::STEP_MEMBER, ordinal: 0u64 }
+    ];
+    let path_bad_ordinal: [|poc|::ArgumentStep; 2] = [
+        |poc|::ArgumentStep { kind: |poc|::STEP_ARGUMENT, ordinal: 0u64 },
+        |poc|::ArgumentStep { kind: |poc|::STEP_ARGUMENT, ordinal: 5u64 }
+    ];
+    require_true(|poc|::follow_argument_selection_path(0u64, @path_ok[..], @nodes[..], 1u64) == 555u32);
+    require_true(|poc|::follow_argument_selection_path(0u64, @path_bad_ordinal[..], @nodes[..], 1u64) == |poc|::INVALID_SYM);
+
+    // Conformance capture validation: rejects lifetimes, open operands, or unsupported kinds.
+    let closed_ops: [|poc|::CaptureOperandRow; 2] = [
+        |poc|::CaptureOperandRow { is_open: false, kind: |poc|::CAPTURE_TYPE },
+        |poc|::CaptureOperandRow { is_open: false, kind: |poc|::CAPTURE_CONST_INT }
+    ];
+    let open_ops: [|poc|::CaptureOperandRow; 2] = [
+        |poc|::CaptureOperandRow { is_open: false, kind: |poc|::CAPTURE_TYPE },
+        |poc|::CaptureOperandRow { is_open: true, kind: |poc|::CAPTURE_CONST_INT }
+    ];
+    require_true(|poc|::validate_conformance_capture(0u64, 2u64, @closed_ops[..]));
+    require_true(!|poc|::validate_conformance_capture(1u64, 2u64, @closed_ops[..]));
+    require_true(!|poc|::validate_conformance_capture(0u64, 2u64, @open_ops[..]));
+}
