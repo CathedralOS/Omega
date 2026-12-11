@@ -10,15 +10,13 @@ use scalar_target_ranges.omg as str;
 
 public trait PsiSemanticsScalarTargetRangesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -32,7 +30,6 @@ machine assert_true(
 machine test_storage_trace_and_cycle_rejection()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap
-    terminates?
 {
     // Location 3 copies from 1 and 2; location 1 writes term 42, location 2 writes terms 17 and 42.
     let writes: [|st|::StorageWriteRow; 5] = [
@@ -97,7 +94,6 @@ machine test_storage_trace_and_cycle_rejection()
 machine test_guard_extraction_canonicalization_and_indicators()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap
-    terminates?
 {
     // Block 0 (entry) -> true:1, false:2; Block 1 -> true:2, false:3.
     // Targets list: [1, 2, 2, 3]. Block 2 has 2 incoming edges (excluded); 1 and 3 have 1 incoming edge.
@@ -145,7 +141,6 @@ machine test_guard_extraction_canonicalization_and_indicators()
 machine test_call_substitution_and_interval_range_requirements()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap
-    terminates?
 {
     let subs: [|cl|::SubstitutionRow; 1] = [|cl|::SubstitutionRow { formal_id: 1u64, replacement: |cl|::ScalarTermRow { kind: |cl|::TERM_APP, id_or_val: 99u64 } }];
     let prop_eq: |cl|::AtomicProp = |cl|::AtomicProp {
@@ -188,7 +183,6 @@ machine test_call_substitution_and_interval_range_requirements()
 machine test_flat_visit_subst_and_owned_frontier()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap
-    terminates?
 {
     // SortedVisitTable: out-of-order insert succeeds (0), duplicate cycle detected (1)
     mutable vt: |ft|::SortedVisitTable;
@@ -231,7 +225,6 @@ machine test_flat_visit_subst_and_owned_frontier()
 machine test_flat_scalar_and_resident_captures()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted input takes the O(N) fast path.
     mutable sorted_rows: [|fc|::FlatCaptureRow; 3] = [

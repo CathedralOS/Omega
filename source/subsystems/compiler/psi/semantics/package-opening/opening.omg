@@ -62,18 +62,14 @@ public data InvocationArgResult [copy] {
 public machine structural_access_covers(
     available: u8,
     requested: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     available == requested || (available == ACCESS_OWNED) || (available == ACCESS_MUTABLE_BORROW && requested == ACCESS_SHARED_BORROW)
 }
 
 // 1:1 with `opening::projection`.
 public machine validate_package_projection(
     inp: ProjectionCheckInput
-) -> ProjectionCheckResult
-    terminates?
-{
+) -> ProjectionCheckResult {
     transition inp.tail_identity_matches && inp.same_storage_at_parent && inp.substitution_admits {
         false -> ProjectionCheckResult { ok: false, projected_kind: PROJ_KIND_NONE },
         true -> {
@@ -108,18 +104,14 @@ public machine subject_reference_prefix_matches(
     arg_access: u8,
     same_storage: bool,
     copies_value: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     same_storage || (required_match == FIELD_MATCH_WITNESS && arg_access == ACCESS_SHARED_BORROW && copies_value)
 }
 
 // 1:1 with `opening::invocation` per-argument witness & owner validation.
 public machine validate_opened_invocation_arg(
     row: OpenedInvocationArg
-) -> InvocationArgResult
-    terminates?
-{
+) -> InvocationArgResult {
     transition row.formal_nominal_uses_witness {
         true -> {
             transition row.formal_access == ACCESS_OWNED {

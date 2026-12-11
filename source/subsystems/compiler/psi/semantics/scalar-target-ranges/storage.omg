@@ -25,7 +25,8 @@ machine contains_u64_loop(
     target: u64
 ) -> bool
     requires len <= arr.length
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -44,7 +45,7 @@ machine insert_sorted_unique_loop(
     val: u64
 )
     requires pos < out.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -72,7 +73,6 @@ machine push_unique_term(
 ) -> u64
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     transition (contains_u64_loop(out, out_len, 0u64, term)) {
         true -> out_len,
@@ -108,7 +108,8 @@ machine expand_writes_loop(
 ) -> ExpandWritesResult
     requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
     ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
-    terminates?
+    requires idx <= write_len
+    terminates by write_len - idx
 {
     transition (idx >= write_len) {
         true -> ExpandWritesResult {
@@ -161,7 +162,7 @@ machine trace_worklist_loop(
 ) -> StorageTraceResult
     requires write_len <= writes.length && pending_len <= pending.length && visited_len <= visited.length && out_len <= out_terms.length
     ensures result.count <= out_terms.length
-    terminates?
+    terminates by budget
 {
     transition (pending_len == 0u64) {
         true -> {
@@ -235,7 +236,6 @@ public machine trace_storage_sources(
 ) -> StorageTraceResult
     requires write_len <= writes.length && pending.length > 0u64
     ensures result.count <= out_terms.length
-    terminates?
 {
     pending[0u64] = start_location;
     trace_worklist_loop(writes, write_len, pending, 1u64, visited, 0u64, out_terms, 0u64, 65u64)

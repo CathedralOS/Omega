@@ -49,9 +49,7 @@ public data ResidentDomainRow [copy] {
 public machine access_admits(
     requested: u8,
     available: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition requested == available {
         true -> true,
         false -> {
@@ -68,18 +66,14 @@ public machine access_admits(
 public machine access_admits_referent(
     requested: u8,
     available: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     access_admits(requested, available)
 }
 
 // Mirrors `descriptor_declared_access(shape).flatten()` (RV_ACCESS_NONE when None).
 public machine descriptor_declared_access(
     shape: ViewShapeSpec
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition shape.kind == RV_SHAPE_ELEMENT_VIEW || shape.kind == RV_SHAPE_BORROWED_BYTES || shape.kind == RV_SHAPE_BOUNDED_BYTES {
         true -> shape.access,
         false -> RV_ACCESS_NONE
@@ -89,9 +83,7 @@ public machine descriptor_declared_access(
 // Mirrors `stored_reference_access(shape)`.
 public machine stored_reference_access(
     shape: ViewShapeSpec
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition shape.kind == RV_SHAPE_REFERENCE {
         true -> shape.access,
         false -> descriptor_declared_access(shape)
@@ -102,9 +94,7 @@ public machine stored_reference_access(
 public machine descriptor_geometry_matches(
     source: ViewShapeSpec,
     dest: ViewShapeSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     transition source.kind != dest.kind {
         true -> false,
         false -> {
@@ -128,9 +118,7 @@ public machine descriptor_geometry_matches(
 machine fallback_access(
     primary: u8,
     secondary: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match primary != RV_ACCESS_NONE {
         true -> primary,
         false -> secondary
@@ -144,9 +132,7 @@ public machine descriptor_reborrow_shapes_match(
     source_occurrence_access: u8,
     dest: ViewShapeSpec,
     requested_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let src_ceiling: u8 = descriptor_declared_access(source);
     let dst_ceiling: u8 = descriptor_declared_access(dest);
     let eff_occ: u8 = fallback_access(source_occurrence_access, src_ceiling);
@@ -163,9 +149,7 @@ public machine mutability_upgrade_shapes_match(
     source: ViewShapeSpec,
     source_occurrence_access: u8,
     dest: ViewShapeSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     transition source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
         true -> {
             source.access == RV_ACCESS_SHARED && dest.access == RV_ACCESS_MUTABLE && source.payload_type_id == dest.payload_type_id
@@ -185,7 +169,7 @@ machine find_resident_field_step(
 ) -> u64
     requires idx <= len
     requires len <= fields.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> fields.length,
@@ -206,7 +190,6 @@ public machine validate_resident_owner_fields(
     fields_len: u64
 ) -> bool
     requires fields_len <= fields.length
-    terminates?
 {
     transition !owner.is_record || !owner.owns_linear_claim || owner.base_field_id == owner.length_field_id {
         true -> false,
@@ -234,7 +217,7 @@ machine domain_matches_carrier_step(
 ) -> bool
     requires idx <= len
     requires len <= domains.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -259,7 +242,7 @@ machine count_plan_carriers_step(
 ) -> u64
     requires idx <= len
     requires len <= plan_carriers.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> acc,
@@ -290,7 +273,6 @@ public machine validate_resident_reference_plan(
     requires owner_fields_len <= owner_fields.length
     requires domains_len <= domains.length
     requires plan_carriers_len <= plan_carriers.length
-    terminates?
 {
     transition !validate_resident_owner_fields(owner, owner_fields, owner_fields_len) {
         true -> RES_ERR_OWNER_GEOMETRY,

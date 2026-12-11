@@ -3,15 +3,13 @@ use flow.omg as fl;
 
 public trait PsiSemanticsActivationStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine activation_claim_shape_validation_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|act|::ActivationTypeDecl; 3] = [
         // 1: backing BoundedOwned(64), no_code_affine_cleanup = true
@@ -134,7 +131,6 @@ machine activation_claim_shape_validation_test()
 machine activation_flow_selection_and_copy_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
-    terminates?
 {
     let attempt_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
     let claim_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 2u8, seg0: 1u64, seg1: 2u64 };
@@ -185,7 +181,6 @@ machine activation_flow_selection_and_copy_test()
 machine activation_flow_loan_closure_test()
     satisfies PsiSemanticsActivationStorageTests::run
     crashes? Trap
-    terminates?
 {
     let parent_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
     let child_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 2u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };

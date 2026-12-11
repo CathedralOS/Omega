@@ -6,15 +6,13 @@ use scalar_observations.omg as so;
 
 public trait PsiSemanticsScalarObservationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -98,7 +96,6 @@ machine empty_producer(
 machine test_application_reads_and_layout_bounds()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
-    terminates?
 {
     let size_entry: |so|::ScalarApplicationEntry = |so|::ScalarApplicationEntry {
         application_id: 1u64,
@@ -136,7 +133,6 @@ machine test_application_reads_and_layout_bounds()
 machine test_structural_read_endpoint_and_extents()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
-    terminates?
 {
     let bytes_decl: |so|::TypeDecl = |so|::TypeDecl {
         type_id: 1u64,
@@ -329,7 +325,6 @@ machine test_structural_read_endpoint_and_extents()
 machine test_alignment_bounds_and_inline_chain()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap
-    terminates?
 {
     let p_alloc: |so|::PlaceProducer = |so|::PlaceProducer {
         place_id: 1u64,

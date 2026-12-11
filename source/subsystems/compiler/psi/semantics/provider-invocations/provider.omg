@@ -81,7 +81,7 @@ machine insert_u64_loop(
     key: u64
 )
     requires pos < values.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -110,7 +110,7 @@ machine sort_u64_loop(
 )
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -127,19 +127,35 @@ machine partition_point_u64_loop(
     values: @[u64],
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= values.length
+    requires lo <= values.length
     ensures result <= values.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition values[mid] < target {
-                true -> partition_point_u64_loop(values, target, mid + 1u64, hi),
-                false -> partition_point_u64_loop(values, target, lo, mid)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= 18446744073709551615u64 - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition mid < values.length {
+                        false -> lo,
+                        true -> {
+                            transition values[mid] < target {
+                                true -> {
+                                    transition rem >= 1u64 {
+                                        true -> partition_point_u64_loop(values, target, mid + 1u64, rem - 1u64),
+                                        false -> lo
+                                    }
+                                },
+                                false -> partition_point_u64_loop(values, target, lo, half)
+                            }
+                        }
+                    }
+                }
             }
         },
         false -> lo
@@ -152,7 +168,6 @@ machine occurs_exactly_once_sorted(
     target: u64
 ) -> bool
     requires count <= values.length
-    terminates?
 {
     let lo: u64 = partition_point_u64_loop(values, target, 0u64, count);
     transition lo < count {
@@ -183,7 +198,7 @@ machine count_param_outputs_loop(
     requires idx <= outputs.length
     requires acc <= idx
     ensures result <= outputs.length
-    terminates?
+    terminates by outputs.length - idx
 {
     transition idx < outputs.length {
         true -> {
@@ -212,7 +227,7 @@ machine collect_param_outputs_loop(
     requires idx <= outputs.length
     requires written <= scratch.length
     ensures result.count <= scratch.length
-    terminates?
+    terminates by outputs.length - idx
 {
     transition idx < outputs.length {
         true -> {
@@ -247,7 +262,7 @@ machine all_slots_covered_once_loop(
 ) -> bool
     requires idx <= writable_slots.length
     requires output_count <= sorted_outputs.length
-    terminates?
+    terminates by writable_slots.length - idx
 {
     transition idx < writable_slots.length {
         true -> {
@@ -265,7 +280,6 @@ machine sort_if_many(
     count: u64
 )
     requires count <= scratch.length
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -283,9 +297,7 @@ public machine provider_outputs_cover_parameter_slots(
     writable_slots: @[u64],
     outputs: @[OutputSlotRow],
     scratch: @mutable [u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     let out_count: u64 = count_param_outputs_loop(outputs, param_pos, 0u64, 0u64);
     transition writable_slots.length != out_count {
         true -> false,
@@ -319,7 +331,7 @@ machine scan_provider_args_loop(
     invalidates: bool
 ) -> ArgScanResult
     requires idx <= args.length
-    terminates?
+    terminates by args.length - idx
 {
     transition idx < args.length {
         true -> {
@@ -354,7 +366,7 @@ machine scan_reference_outputs_loop(
 ) -> EffectScanResult
     requires idx <= outputs.length
     requires acc <= idx
-    terminates?
+    terminates by outputs.length - idx
 {
     transition idx < outputs.length {
         true -> {
@@ -393,9 +405,7 @@ public machine plan_provider_invocation(
     write_effect: u8,
     has_result_regions: bool,
     has_result_place: bool
-) -> ProviderInvocationPlan
-    terminates?
-{
+) -> ProviderInvocationPlan {
     transition args.length != formal_count {
         true -> ProviderInvocationPlan {
                 ok: false,
@@ -496,7 +506,7 @@ machine scan_case_fields_loop(
     acc: CaseFieldPair
 ) -> CaseFieldPair
     requires idx <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition idx < fields.length {
         true -> {
@@ -554,9 +564,7 @@ machine scan_case_fields_loop(
 }
 
 machine empty_prepare_sum(
-) -> PrepareSumShape
-    terminates?
-{
+) -> PrepareSumShape {
     PrepareSumShape {
         ok: false,
         ready_case_id: 0u32,
@@ -582,7 +590,7 @@ machine classify_prepare_cases_loop(
     retained_field: u32
 ) -> PrepareSumShape
     requires idx <= case_ids.length
-    terminates?
+    terminates by case_ids.length - idx
 {
     transition idx < case_ids.length {
         true -> {
@@ -689,9 +697,7 @@ machine classify_prepare_cases_loop(
 public machine classify_prepare_result_sum(
     case_ids: @[u32],
     fields: @[SumFieldRow]
-) -> PrepareSumShape
-    terminates?
-{
+) -> PrepareSumShape {
     classify_prepare_cases_loop(case_ids, fields, 0u64, false, 0u32, 0u32, 0u32, false, 0u32, 0u32, 0u32)
 }
 
@@ -702,7 +708,7 @@ machine count_structural_param_order_loop(
 ) -> u64
     requires idx <= param_order.length
     requires acc <= idx
-    terminates?
+    terminates by param_order.length - idx
 {
     transition idx < param_order.length {
         true -> {
@@ -720,7 +726,7 @@ machine check_prepare_args_loop(
     idx: u64
 ) -> bool
     requires idx <= args.length
-    terminates?
+    terminates by args.length - idx
 {
     transition idx < args.length {
         true -> {
@@ -744,9 +750,7 @@ public machine validate_prepare_invocation(
     param_order: @[u8],
     formal_count: u64,
     args: @[PrepareArgRow]
-) -> PrepareHeaderResult
-    terminates?
-{
+) -> PrepareHeaderResult {
     let basic_ok: bool = is_prepare_exec && slot_kind != SLOT_ACCESS_ORIGINS && result_matches_expected && args.length == formal_count && param_order.length == 2u64
         && count_structural_param_order_loop(param_order, 0u64, 0u64) == formal_count && check_prepare_args_loop(args, 0u64);
     transition basic_ok {

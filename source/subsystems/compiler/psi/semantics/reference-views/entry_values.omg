@@ -33,7 +33,7 @@ machine slice_contains_u32_step(
 ) -> bool
     requires idx <= len
     requires len <= arr.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -54,7 +54,7 @@ machine find_descriptor_step(
 ) -> u64
     requires idx <= len
     requires len <= descs.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> descs.length,
@@ -80,7 +80,6 @@ public machine selected_callable_machine(
 ) -> SelectedMachineResult
     requires known_contracts_len <= known_contracts.length
     requires descriptors_len <= descriptors.length
-    terminates?
 {
     transition !is_callable || held_contract_id != expected_contract_id {
         true -> SelectedMachineResult { found: false, machine_id: 0u32 },
@@ -111,7 +110,7 @@ machine insert_qual_sorted_step(
     key: u32
 )
     requires pos < quals.length
-    terminates?
+    terminates by pos
 {
     transition pos == 0u64 {
         true -> {
@@ -139,7 +138,7 @@ machine sort_quals_step(
 )
     requires idx <= len
     requires len <= quals.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -162,7 +161,7 @@ machine absorb_loop_step(
     requires target_len <= target.length
     requires idx <= source_len
     requires source_len <= source.length
-    terminates?
+    terminates by source_len - idx
 {
     transition idx == source_len {
         true -> target_len,
@@ -193,7 +192,6 @@ public machine absorb_qualifications(
 ) -> u64
     requires target_len <= target.length
     requires source_len <= source.length
-    terminates?
 {
     let new_len: u64 = absorb_loop_step(target, target_len, source, 0u64, source_len);
     transition new_len > 1u64 && new_len <= target.length {
@@ -217,9 +215,7 @@ public machine validate_access_region_leaf(
     region_byte_offset: u64,
     region_byte_length: u64,
     leaf_byte_offset: u64
-) -> AccessRegionProjectionResult
-    terminates?
-{
+) -> AccessRegionProjectionResult {
     transition width_bytes > 1024u64 || logical_scalar_tag != stored_scalar_tag || width_bytes * 8u64 != region_transfer_width_bits {
         true -> AccessRegionProjectionResult { status: ACC_ERR_CODEC_OR_WIDTH, byte_offset: 0u64 },
         false -> {
@@ -247,9 +243,7 @@ public machine validate_access_region_leaf(
 public machine validate_accessor_structural_read(
     op_kind: u8,
     is_copyable: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition op_kind == ACC_OP_READ && !is_copyable {
         true -> ACC_ERR_NON_COPYABLE_READ,
         false -> ACC_OK
