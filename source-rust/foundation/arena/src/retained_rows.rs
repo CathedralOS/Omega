@@ -300,9 +300,9 @@ impl<'a, T> Iterator for RetainedRowsIter<'a, T> {
             .map(|handle| self.owner.row(*handle))
     }
     #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+    fn nth(&mut self, skip_count: usize) -> Option<Self::Item> {
         self.row_handles
-            .nth(n)
+            .nth(skip_count)
             .map(|handle| self.owner.row(*handle))
     }
     #[inline]
@@ -574,11 +574,11 @@ mod tests {
             rows.iter().copied().collect::<Vec<_>>(),
             vec![1, 2, 10, 20, 30]
         );
-        let mut next = 100u32;
+        let mut next_value = 100u32;
         rows.resize_with(7, || {
-            let v = next;
-            next += 1;
-            v
+            let value = next_value;
+            next_value += 1;
+            value
         });
         assert_eq!(
             rows.iter().copied().collect::<Vec<_>>(),
