@@ -216,24 +216,24 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(ranges.len());
             let mut remaining_slots = &mut scratch.slots[..count];
-            for &(start, end) in &ranges {
-                let len = end - start;
-                let (worker_slots, rest) = remaining_slots.split_at_mut(len);
+            for &(first_source_index, end_source_index) in &ranges {
+                let batch_source_count = end_source_index - first_source_index;
+                let (worker_slots, rest) = remaining_slots.split_at_mut(batch_source_count);
                 remaining_slots = rest;
-                let worker_sources = &sources[start..end];
+                let worker_sources = &sources[first_source_index..end_source_index];
                 let earliest_error_source_index = &earliest_error_source_index;
                 handles.push(scope.spawn(move || {
-                    let mut worker_streams = Vec::with_capacity(len);
-                    for (offset, (&src, slot)) in worker_sources
+                    let mut worker_streams = Vec::with_capacity(batch_source_count);
+                    for (batch_source_offset, (&source, slot)) in worker_sources
                         .iter()
                         .zip(worker_slots.iter_mut())
                         .enumerate()
                     {
-                        let source_index = start + offset;
+                        let source_index = first_source_index + batch_source_offset;
                         if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                             break;
                         }
-                        match lex_unit_simd_compact_offsets_reusing(src, slot) {
+                        match lex_unit_simd_compact_offsets_reusing(source, slot) {
                             Ok(stream) => worker_streams.push(stream),
                             Err(err) => {
                                 earliest_error_source_index
@@ -269,10 +269,12 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
         }
     }
     if let Some(err) = earliest_source_error {
-        for (worker_result, &(start, _end)) in results_by_worker.into_iter().zip(&ranges) {
+        for (worker_result, &(first_source_index, _end_source_index)) in
+            results_by_worker.into_iter().zip(&ranges)
+        {
             if let Ok(batch) = worker_result {
-                for (offset, stream) in batch.into_iter().enumerate() {
-                    stream.recycle(&mut scratch.slots[start + offset]);
+                for (batch_source_offset, stream) in batch.into_iter().enumerate() {
+                    stream.recycle(&mut scratch.slots[first_source_index + batch_source_offset]);
                 }
             }
         }
