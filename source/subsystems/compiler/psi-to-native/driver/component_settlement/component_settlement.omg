@@ -1,0 +1,415 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi-to-native/driver/image/components/settlement.rs
+// and source-rust/subsystems/compiler/psi-to-native/driver/image/components/components.rs.
+//
+// Joins shared component images and same-stack demands to receiving provider
+// occurrences, enforces shared-export slot consistency, resolves diamond
+// emission rejoins under exclusion coverage, and filters bound exports by reach.
+
+public const OK: u32 = 0u32;
+public const ERR_DIFFERENT_IMPORTED_CALLABLE: u32 = 1u32;
+public const ERR_NO_SAME_STACK_SUPPLY: u32 = 2u32;
+public const ERR_REQUIREMENT_ABSENT: u32 = 3u32;
+public const ERR_INVALID_STACK_ALIGNMENT: u32 = 4u32;
+public const ERR_INCONSISTENT_SHARED_EXPORT: u32 = 5u32;
+public const ERR_CAPACITY_EXCEEDED: u32 = 6u32;
+public const ERR_LOST_PROVIDER_PLAN: u32 = 7u32;
+public const ERR_LOST_SUPPLIER_PRODUCT: u32 = 8u32;
+public const ERR_SUPPLIER_COMPONENT_MISMATCH: u32 = 9u32;
+
+public data ComponentProductRow [copy] {
+    slot_commitment: u64;
+    locator_digest: u64;
+    description_digest: u64;
+    authority_digest: u64;
+    selection_id: u64;
+    application_id: u64;
+    manifest_identity: u64;
+    has_same_stack_supply: bool;
+    stack_bytes: u64;
+    stack_alignment: u32;
+    hosted_foreign_frame_count: u32;
+    exclusion_mask: u64;
+}
+
+public data ComponentCallRequest [copy] {
+    selection_id: u64;
+    application_id: u64;
+    plan_digest: u64;
+    plan_report_fingerprint: u64;
+    requirement_identity: u32;
+    receiving_boundary: u64;
+    vocabulary_marker: u16;
+    receiver_program_fingerprint: u64;
+    boundary_report_fingerprint: u64;
+}
+
+public data SettledComponentCall [copy] {
+    code: u32;
+    commitment_lo: u64;
+    compact_report_id: u64;
+    same_stack_bytes: u64;
+    same_stack_alignment: u64;
+    plan_report_fingerprint: u64;
+    boundary_report_fingerprint: u64;
+}
+
+public data RejoinLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data RecordResult [copy] {
+    code: u32;
+    new_len: u64;
+}
+
+public data ImportBindingRow [copy] {
+    plan_digest: u64;
+    supplier_package_key: u64;
+    import_component_id: u64;
+    receiving_boundary: u64;
+    call_index: u32;
+}
+
+public data SupplierBindingRow [copy] {
+    package_key: u64;
+    component_id: u64;
+}
+
+public data BindExportsResult [copy] {
+    code: u32;
+    bound_count: u64;
+}
+
+public machine compact_report(
+    digest_lo: u64
+) -> u64 {
+    match digest_lo == 0u64 {
+        true -> 1u64,
+        false -> digest_lo
+    }
+}
+
+machine is_power_of_two_u32(
+    v: u32
+) -> bool {
+    v > 0u32 && (v & (v - 1u32)) == 0u32
+}
+
+machine mix64(
+    acc: u64,
+    val: u64
+) -> u64 {
+    let x: u64 = acc ^ val;
+    (x *% 0x9e3779b97f4a7c15u64) ^ (x >> 32u64)
+}
+
+machine compute_call_commitment(
+    product: ComponentProductRow,
+    req: ComponentCallRequest
+) -> u64 {
+    // Domain tag mix mirroring `omega.component-native-call.v1` field sequence.
+    let h0: u64 = 0x6f6d65676163616cu64;
+    let h1: u64 = mix64(h0, product.locator_digest);
+    let h2: u64 = mix64(h1, product.authority_digest);
+    let h3: u64 = mix64(h2, req.plan_digest);
+    let h4: u64 = mix64(h3, req.vocabulary_marker as u64);
+    let h5: u64 = mix64(h4, req.receiver_program_fingerprint);
+    let h6: u64 = mix64(h5, req.receiving_boundary);
+    let h7: u64 = mix64(h6, req.application_id);
+    let h8: u64 = mix64(h7, product.stack_bytes);
+    let h9: u64 = mix64(h8, product.stack_alignment as u64);
+    match product.hosted_foreign_frame_count == 0u32 {
+        true -> h9,
+        false -> mix64(h9, product.hosted_foreign_frame_count as u64)
+    }
+}
+
+machine contains_u32(
+    items: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u32(items, target, idx + 1u64)
+            }
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u64(items, target, idx + 1u64)
+            }
+    }
+}
+
+public machine join_component_call(
+    product: ComponentProductRow,
+    req: ComponentCallRequest,
+    plan_identity_digest: u64,
+    receiver_identities: @[u32]
+) -> SettledComponentCall {
+    match product.selection_id != req.selection_id || product.application_id != req.application_id || req.plan_digest != plan_identity_digest {
+        true ->
+            SettledComponentCall {
+                code: ERR_DIFFERENT_IMPORTED_CALLABLE,
+                commitment_lo: 0u64,
+                compact_report_id: 0u64,
+                same_stack_bytes: 0u64,
+                same_stack_alignment: 0u64,
+                plan_report_fingerprint: 0u64,
+                boundary_report_fingerprint: 0u64
+            },
+        false ->
+            match !product.has_same_stack_supply {
+                true ->
+                    SettledComponentCall {
+                        code: ERR_NO_SAME_STACK_SUPPLY,
+                        commitment_lo: 0u64,
+                        compact_report_id: 0u64,
+                        same_stack_bytes: 0u64,
+                        same_stack_alignment: 0u64,
+                        plan_report_fingerprint: 0u64,
+                        boundary_report_fingerprint: 0u64
+                    },
+                false ->
+                    match !is_power_of_two_u32(product.stack_alignment) {
+                        true ->
+                            SettledComponentCall {
+                                code: ERR_INVALID_STACK_ALIGNMENT,
+                                commitment_lo: 0u64,
+                                compact_report_id: 0u64,
+                                same_stack_bytes: 0u64,
+                                same_stack_alignment: 0u64,
+                                plan_report_fingerprint: 0u64,
+                                boundary_report_fingerprint: 0u64
+                            },
+                        false ->
+                            match !contains_u32(receiver_identities, req.requirement_identity, 0u64) {
+                                true ->
+                                    SettledComponentCall {
+                                        code: ERR_REQUIREMENT_ABSENT,
+                                        commitment_lo: 0u64,
+                                        compact_report_id: 0u64,
+                                        same_stack_bytes: 0u64,
+                                        same_stack_alignment: 0u64,
+                                        plan_report_fingerprint: 0u64,
+                                        boundary_report_fingerprint: 0u64
+                                    },
+                                false -> {
+                                    let commit: u64 = compute_call_commitment(product, req);
+                                    SettledComponentCall {
+                                        code: OK,
+                                        commitment_lo: commit,
+                                        compact_report_id: compact_report(commit),
+                                        same_stack_bytes: product.stack_bytes,
+                                        same_stack_alignment: product.stack_alignment as u64,
+                                        plan_report_fingerprint: req.plan_report_fingerprint,
+                                        boundary_report_fingerprint: req.boundary_report_fingerprint
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_slot_conflict(
+    products: @[ComponentProductRow],
+    len: u64,
+    idx: u64,
+    candidate: ComponentProductRow
+) -> bool
+    requires len <= products.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true -> {
+            let other: ComponentProductRow = products[idx];
+            match other.slot_commitment == candidate.slot_commitment {
+                true -> other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest,
+                false -> find_slot_conflict(products, len, idx + 1u64, candidate)
+            }
+        }
+    }
+}
+
+// Mirrors Emission::record: rejects inconsistent physical products sharing a
+// slot commitment before recording the product.
+public machine record_emitted_product(
+    products: @mutable [ComponentProductRow],
+    len: u64,
+    product: ComponentProductRow
+) -> RecordResult
+    requires len <= products.length
+{
+    match find_slot_conflict(@products[..], len, 0u64, product) {
+        true -> RecordResult { code: ERR_INCONSISTENT_SHARED_EXPORT, new_len: len },
+        false ->
+            match len < products.length {
+                false -> RecordResult { code: ERR_CAPACITY_EXCEEDED, new_len: len },
+                true -> {
+                    products[len] = product;
+                    RecordResult { code: OK, new_len: len + 1u64 }
+                }
+            }
+    }
+}
+
+machine rejoin_scan(
+    products: @[ComponentProductRow],
+    len: u64,
+    idx: u64,
+    selection_id: u64,
+    application_id: u64,
+    manifest_identity: u64,
+    required_exclusion_mask: u64
+) -> RejoinLookup
+    requires len <= products.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> RejoinLookup { found: false, index: 0u64 },
+        true -> {
+            let p: ComponentProductRow = products[idx];
+            let covers: bool = (p.exclusion_mask & required_exclusion_mask) == required_exclusion_mask;
+            match p.selection_id == selection_id && p.application_id == application_id && p.manifest_identity == manifest_identity && covers {
+                true -> RejoinLookup { found: true, index: idx },
+                false -> rejoin_scan(products, len, idx + 1u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
+            }
+        }
+    }
+}
+
+// Mirrors components::emit diamond rejoin check: reuses an emitted product
+// only when selection, application, manifest identity match AND its exclusion
+// receipt covers the required exclusion set.
+public machine find_rejoinable_product(
+    products: @[ComponentProductRow],
+    len: u64,
+    selection_id: u64,
+    application_id: u64,
+    manifest_identity: u64,
+    required_exclusion_mask: u64
+) -> RejoinLookup
+    requires len <= products.length
+{
+    rejoin_scan(products, len, 0u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
+}
+
+machine find_supplier_component(
+    suppliers: @[SupplierBindingRow],
+    package_key: u64,
+    idx: u64
+) -> RejoinLookup
+    requires idx <= suppliers.length
+    terminates by suppliers.length - idx
+{
+    match idx < suppliers.length {
+        false -> RejoinLookup { found: false, index: 0u64 },
+        true ->
+            match suppliers[idx].package_key == package_key {
+                true -> RejoinLookup { found: true, index: idx },
+                false -> find_supplier_component(suppliers, package_key, idx + 1u64)
+            }
+    }
+}
+
+machine bind_exports_loop(
+    imports: @[ImportBindingRow],
+    plan_digests: @[u64],
+    suppliers: @[SupplierBindingRow],
+    reached_boundaries: @[u64],
+    idx: u64,
+    out_call_indices: @mutable [u32],
+    out_len: u64
+) -> BindExportsResult
+    requires idx <= imports.length
+    requires out_len <= out_call_indices.length
+    terminates by imports.length - idx
+{
+    match idx < imports.length {
+        false -> BindExportsResult { code: OK, bound_count: out_len },
+        true -> {
+            let imp: ImportBindingRow = imports[idx];
+            match !contains_u64(plan_digests, imp.plan_digest, 0u64) {
+                true -> BindExportsResult { code: ERR_LOST_PROVIDER_PLAN, bound_count: out_len },
+                false -> {
+                    let sup: RejoinLookup = find_supplier_component(suppliers, imp.supplier_package_key, 0u64);
+                    match !sup.found {
+                        true -> BindExportsResult { code: ERR_LOST_SUPPLIER_PRODUCT, bound_count: out_len },
+                        false ->
+                            match sup.index < suppliers.length {
+                                false -> BindExportsResult { code: ERR_LOST_SUPPLIER_PRODUCT, bound_count: out_len },
+                                true ->
+                                    match suppliers[sup.index].component_id != imp.import_component_id {
+                                        true -> BindExportsResult { code: ERR_SUPPLIER_COMPONENT_MISMATCH, bound_count: out_len },
+                                        false ->
+                                            match !contains_u64(reached_boundaries, imp.receiving_boundary, 0u64) {
+                                                true ->
+                                                    bind_exports_loop(
+                                                        imports,
+                                                        plan_digests,
+                                                        suppliers,
+                                                        reached_boundaries,
+                                                        idx + 1u64,
+                                                        out_call_indices,
+                                                        out_len
+                                                    ),
+                                                false ->
+                                                    match out_len < out_call_indices.length {
+                                                        false -> BindExportsResult { code: ERR_CAPACITY_EXCEEDED, bound_count: out_len },
+                                                        true -> {
+                                                            out_call_indices[out_len] = imp.call_index;
+                                                            bind_exports_loop(
+                                                                imports,
+                                                                plan_digests,
+                                                                suppliers,
+                                                                reached_boundaries,
+                                                                idx + 1u64,
+                                                                out_call_indices,
+                                                                out_len + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_reached_component_exports(
+    imports: @[ImportBindingRow],
+    plan_digests: @[u64],
+    suppliers: @[SupplierBindingRow],
+    reached_boundaries: @[u64],
+    out_call_indices: @mutable [u32]
+) -> BindExportsResult {
+    bind_exports_loop(imports, plan_digests, suppliers, reached_boundaries, 0u64, out_call_indices, 0u64)
+}
