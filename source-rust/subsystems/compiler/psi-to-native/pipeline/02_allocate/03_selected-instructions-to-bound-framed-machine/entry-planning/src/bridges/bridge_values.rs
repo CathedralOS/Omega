@@ -24,10 +24,17 @@ fn frame_offset(base: u32, addend: u32) -> Result<u32, Error> {
 }
 
 fn widest_word(remaining: u32) -> Result<u32, Error> {
-    [8, 4, 2, 1]
-        .into_iter()
-        .find(|width| *width <= remaining)
-        .ok_or(Error::UnsupportedValueTransport)
+    if remaining >= 8 {
+        Ok(8)
+    } else if remaining >= 4 {
+        Ok(4)
+    } else if remaining >= 2 {
+        Ok(2)
+    } else if remaining == 1 {
+        Ok(1)
+    } else {
+        Err(Error::UnsupportedValueTransport)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +176,9 @@ pub(crate) fn value_pieces(
             }
         }
     }
-    pieces.sort_unstable_by_key(|piece| piece.value_byte_offset);
+    if pieces.len() > 1 && !pieces.is_sorted_by_key(|piece| piece.value_byte_offset) {
+        pieces.sort_unstable_by_key(|piece| piece.value_byte_offset);
+    }
     let mut end = 0_u32;
     for piece in &pieces {
         if piece.value_byte_offset != end {
@@ -241,6 +250,16 @@ pub(crate) fn allocate_home(
 }
 
 impl Encoding {
+    #[inline]
+    fn find_aligned_home(&self, offset: u32) -> Option<&AlignedHome> {
+        if self.aligned_homes.is_empty() {
+            return None;
+        }
+        self.aligned_homes
+            .iter()
+            .find(|home| offset >= home.offset && offset - home.offset < home.byte_size)
+    }
+
     pub(crate) fn view(&self, register: MachineRegister) -> Result<RegisterViewId, Error> {
         if register.architecture() != self.architecture || register == MachineRegister::X86Rsp {
             return Err(Error::Encoding);
@@ -266,11 +285,7 @@ impl Encoding {
         if self.architecture == Architecture::Aarch64 && !load && register == self.address_scratch {
             return Err(Error::Encoding);
         }
-        if let Some(home) = self
-            .aligned_homes
-            .iter()
-            .find(|home| offset >= home.offset && offset - home.offset < home.byte_size)
-        {
+        if let Some(home) = self.find_aligned_home(offset) {
             if offset - home.offset + u32::from(size) > home.byte_size
                 || (!load && register == self.address_scratch)
             {
@@ -336,11 +351,7 @@ impl Encoding {
         offset: u32,
     ) -> Result<(), Error> {
         self.view(register)?;
-        let operation = if let Some(home) = self
-            .aligned_homes
-            .iter()
-            .find(|home| offset >= home.offset && offset - home.offset < home.byte_size)
-        {
+        let operation = if let Some(home) = self.find_aligned_home(offset) {
             AdapterOperation::AlignedFrameAddress {
                 register,
                 offset: home.offset,

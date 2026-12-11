@@ -163,6 +163,11 @@ fn plan_fault_exclusion(
             "installed fault analysis changed its body or target",
         ));
     }
+    if selected.functions.len() != physical.functions.len() {
+        return Err(Error::Mismatch(
+            "installed fault analysis changed its exact function roster",
+        ));
+    }
     let correlated = correlate_native_instruction_sources(
         selected,
         physical.functions.iter().flat_map(|function| {
@@ -172,19 +177,33 @@ fn plan_fault_exclusion(
         }),
     )
     .map_err(Error::Selected)?;
+    let same_order = selected
+        .functions
+        .iter()
+        .zip(&physical.functions)
+        .all(|(sel, phys)| sel.machine == phys.machine);
     let mut machines: Vec<_> = selected
         .functions
         .iter()
         .map(|function| function.machine)
         .collect();
-    machines.sort_unstable();
-    let mut physical_machines: Vec<_> = physical
-        .functions
-        .iter()
-        .map(|function| function.machine)
-        .collect();
-    physical_machines.sort_unstable();
-    if machines != physical_machines || machines.windows(2).any(|pair| pair[0] == pair[1]) {
+    if machines.len() > 1 && !machines.is_sorted() {
+        machines.sort_unstable();
+    }
+    let rosters_match = if same_order {
+        true
+    } else {
+        let mut physical_machines: Vec<_> = physical
+            .functions
+            .iter()
+            .map(|function| function.machine)
+            .collect();
+        if physical_machines.len() > 1 && !physical_machines.is_sorted() {
+            physical_machines.sort_unstable();
+        }
+        machines == physical_machines
+    };
+    if !rosters_match || machines.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(Error::Mismatch(
             "installed fault analysis changed its exact function roster",
         ));
