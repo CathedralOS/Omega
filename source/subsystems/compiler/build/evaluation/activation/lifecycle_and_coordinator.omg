@@ -1,0 +1,249 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/evaluation/activation/activation.rs
+//   - source-rust/subsystems/compiler/build/project_build.rs
+//
+// Coroutine activation state transitions, query dependency ordinal verification,
+// completed destination validation, validation-request purpose resolution,
+// and product activation / dependency-check upgrade rules.
+
+public const ACTIVATION_STATE_RUNNING: u8 = 0u8;
+public const ACTIVATION_STATE_RETURNED: u8 = 1u8;
+public const ACTIVATION_STATE_REFUSED: u8 = 2u8;
+
+public const INTERPRETER_STATUS_COMPLETE_UNIT: u8 = 0u8;
+public const INTERPRETER_STATUS_SPONSOR_EXHAUSTED: u8 = 1u8;
+public const INTERPRETER_STATUS_AWAITING_EFFECT: u8 = 2u8;
+public const INTERPRETER_STATUS_HOST_COMPUTATION: u8 = 3u8;
+public const INTERPRETER_STATUS_OTHER: u8 = 4u8;
+
+public const BUILD_STEP_REFUSED: u8 = 0u8;
+public const BUILD_STEP_RETURNED: u8 = 1u8;
+public const BUILD_STEP_NEEDS_WORK: u8 = 2u8;
+public const BUILD_STEP_PROVIDE: u8 = 3u8;
+public const BUILD_STEP_PREPARE: u8 = 4u8;
+public const BUILD_STEP_QUERY: u8 = 5u8;
+
+public const DEPENDENCY_PURPOSE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_PURPOSE_BUILD: u8 = 1u8;
+
+public const COMPLETION_OK: u8 = 0u8;
+public const COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR: u8 = 1u8;
+public const COMPLETION_PACKAGE_ROOT_REQUIRES_SUCCESSOR: u8 = 2u8;
+public const COMPLETION_DEFAULT_BUILD_CHANGED_PRODUCT: u8 = 3u8;
+public const COMPLETION_MISSING_PROJECT_ROLE: u8 = 4u8;
+public const COMPLETION_PRODUCT_DIFFERS_FROM_DESCRIBED: u8 = 5u8;
+
+public const PRODUCT_ACTIVATION_OK: u8 = 0u8;
+public const PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT: u8 = 1u8;
+public const PRODUCT_ACTIVATION_NAMED_REQUIRES_INPUTS: u8 = 2u8;
+public const PRODUCT_ACTIVATION_JOIN_PREACQUIRED: u8 = 3u8;
+
+public const DEPENDENCY_CHECK_DEMANDED_CLOSURE: u8 = 0u8;
+public const DEPENDENCY_CHECK_FULL_PACKAGE: u8 = 1u8;
+
+public const SUBJECT_VALIDATION_ENTRY_ONLY: u8 = 0u8;
+public const SUBJECT_VALIDATION_NEEDS_OWNER_CHECK: u8 = 1u8;
+public const SUBJECT_VALIDATION_COMPLETE: u8 = 2u8;
+
+public data ActivationStepTransition [copy] {
+    next_state: u8;
+    step_kind: u8;
+}
+
+public data QueryDependencySelection [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+}
+
+public data ResolvedValidationPurpose [copy] {
+    valid: bool;
+    effective_purpose: u8;
+}
+
+public machine advance_activation_state(
+    current_state: u8,
+    interpreter_status: u8,
+    has_awaiting_provider: bool,
+    has_awaiting_preparation: bool,
+    has_awaiting_query: bool
+) -> ActivationStepTransition
+    terminates?
+{
+    match current_state != ACTIVATION_STATE_RUNNING {
+        true -> ActivationStepTransition {
+                next_state: ACTIVATION_STATE_REFUSED,
+                step_kind: BUILD_STEP_REFUSED
+            },
+        false ->
+            match interpreter_status == INTERPRETER_STATUS_COMPLETE_UNIT {
+                true -> ActivationStepTransition {
+                        next_state: ACTIVATION_STATE_RETURNED,
+                        step_kind: BUILD_STEP_RETURNED
+                    },
+                false ->
+                    match interpreter_status == INTERPRETER_STATUS_SPONSOR_EXHAUSTED {
+                        true -> ActivationStepTransition {
+                                next_state: ACTIVATION_STATE_RUNNING,
+                                step_kind: BUILD_STEP_NEEDS_WORK
+                            },
+                        false ->
+                            match interpreter_status == INTERPRETER_STATUS_AWAITING_EFFECT {
+                                true ->
+                                    match has_awaiting_provider && !has_awaiting_preparation {
+                                        true -> ActivationStepTransition {
+                                                next_state: ACTIVATION_STATE_RUNNING,
+                                                step_kind: BUILD_STEP_PROVIDE
+                                            },
+                                        false ->
+                                            match !has_awaiting_provider && has_awaiting_preparation {
+                                                true -> ActivationStepTransition {
+                                                        next_state: ACTIVATION_STATE_RUNNING,
+                                                        step_kind: BUILD_STEP_PREPARE
+                                                    },
+                                                false -> ActivationStepTransition {
+                                                        next_state: ACTIVATION_STATE_REFUSED,
+                                                        step_kind: BUILD_STEP_REFUSED
+                                                    }
+                                            }
+                                    },
+                                false ->
+                                    match interpreter_status == INTERPRETER_STATUS_HOST_COMPUTATION && has_awaiting_query {
+                                        true -> ActivationStepTransition {
+                                                next_state: ACTIVATION_STATE_RUNNING,
+                                                step_kind: BUILD_STEP_QUERY
+                                            },
+                                        false -> ActivationStepTransition {
+                                                next_state: ACTIVATION_STATE_REFUSED,
+                                                step_kind: BUILD_STEP_REFUSED
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_query_dependency_ordinals_loop(
+    dependencies: @[QueryDependencySelection],
+    dependency_count: u64,
+    dependency_index: u64,
+    product_dependency_count: u64
+) -> bool
+    requires dependency_count <= dependencies.length
+    requires dependency_index <= dependency_count
+    terminates?
+{
+    match dependency_index == dependency_count {
+        true -> true,
+        false -> {
+            let selection: QueryDependencySelection = dependencies[dependency_index];
+            match selection.purpose != DEPENDENCY_PURPOSE_PRODUCT || selection.request_ordinal >= product_dependency_count {
+                true -> false,
+                false -> validate_query_dependency_ordinals_loop(dependencies, dependency_count, dependency_index + 1u64, product_dependency_count)
+            }
+        }
+    }
+}
+
+public machine validate_query_dependency_ordinals(
+    dependencies: @[QueryDependencySelection],
+    dependency_count: u64,
+    product_dependency_count: u64
+) -> bool
+    requires dependency_count <= dependencies.length
+    terminates?
+{
+    validate_query_dependency_ordinals_loop(dependencies, dependency_count, 0u64, product_dependency_count)
+}
+
+public machine validate_completed_build_destination(
+    is_default_source: bool,
+    has_destination: bool,
+    destination_is_successor: bool,
+    has_requests: bool,
+    has_successor_directory: bool,
+    has_successor_directories: bool,
+    has_described_product: bool,
+    returned_matches_described: bool
+) -> u8
+    terminates?
+{
+    match has_successor_directories && !(has_destination && destination_is_successor) {
+        true -> COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR,
+        false ->
+            match has_successor_directory && !(has_destination && destination_is_successor) {
+                true -> COMPLETION_PACKAGE_ROOT_REQUIRES_SUCCESSOR,
+                false ->
+                    match is_default_source {
+                        true ->
+                            match has_destination || has_requests {
+                                true -> COMPLETION_DEFAULT_BUILD_CHANGED_PRODUCT,
+                                false ->
+                                    match has_described_product && !returned_matches_described {
+                                        true -> COMPLETION_PRODUCT_DIFFERS_FROM_DESCRIBED,
+                                        false -> COMPLETION_OK
+                                    }
+                            },
+                        false ->
+                            match !has_destination {
+                                true -> COMPLETION_MISSING_PROJECT_ROLE,
+                                false ->
+                                    match has_described_product && !returned_matches_described {
+                                        true -> COMPLETION_PRODUCT_DIFFERS_FROM_DESCRIBED,
+                                        false -> COMPLETION_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolve_validation_request_purpose(
+    request_purpose: u8,
+    resolved_subject_purpose: u8,
+    prepares_build: bool
+) -> ResolvedValidationPurpose
+    terminates?
+{
+    match resolved_subject_purpose != request_purpose {
+        true -> ResolvedValidationPurpose { valid: false, effective_purpose: 0u8 },
+        false ->
+            match prepares_build {
+                true -> ResolvedValidationPurpose { valid: true, effective_purpose: DEPENDENCY_PURPOSE_BUILD },
+                false -> ResolvedValidationPurpose { valid: true, effective_purpose: resolved_subject_purpose }
+            }
+    }
+}
+
+public machine classify_product_activation_inputs(
+    has_declaration: bool,
+    declaration_is_workspace: bool,
+    has_preacquired_inputs: bool
+) -> u8
+    terminates?
+{
+    match has_declaration && declaration_is_workspace {
+        true -> PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT,
+        false ->
+            match has_preacquired_inputs {
+                true -> PRODUCT_ACTIVATION_JOIN_PREACQUIRED,
+                false ->
+                    match has_declaration {
+                        true -> PRODUCT_ACTIVATION_NAMED_REQUIRES_INPUTS,
+                        false -> PRODUCT_ACTIVATION_OK
+                    }
+            }
+    }
+}
+
+public machine upgrade_dependency_subject_validation(
+    check_scope: u8,
+    current_subject_validation: u8
+) -> u8
+    terminates?
+{
+    match check_scope == DEPENDENCY_CHECK_FULL_PACKAGE && current_subject_validation == SUBJECT_VALIDATION_ENTRY_ONLY {
+        true -> SUBJECT_VALIDATION_NEEDS_OWNER_CHECK,
+        false -> current_subject_validation
+    }
+}

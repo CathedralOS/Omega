@@ -1,6 +1,7 @@
 use source_join.omg;
 use preparation.omg;
 use project_and_providers.omg;
+use lifecycle_and_coordinator.omg;
 
 public trait BuildEvaluationActivationTests {
     machine run()
@@ -332,4 +333,81 @@ public machine test_project_destination_and_provider_installation()
         25u64
     );
     require_true(hit_missing.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+}
+
+public machine test_activation_lifecycle_and_project_coordinator()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let step_done: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
+        |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
+        |lifecycle_and_coordinator|::INTERPRETER_STATUS_COMPLETE_UNIT,
+        false,
+        false,
+        false
+    );
+    require_true(step_done.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && step_done.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
+
+    let step_provide: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
+        |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
+        |lifecycle_and_coordinator|::INTERPRETER_STATUS_AWAITING_EFFECT,
+        true,
+        false,
+        false
+    );
+    require_true(step_provide.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING && step_provide.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_PROVIDE);
+
+    let step_conflict: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
+        |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
+        |lifecycle_and_coordinator|::INTERPRETER_STATUS_AWAITING_EFFECT,
+        true,
+        true,
+        false
+    );
+    require_true(step_conflict.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_REFUSED && step_conflict.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_REFUSED);
+
+    let deps: [|lifecycle_and_coordinator|::QueryDependencySelection; 2] = [
+        |lifecycle_and_coordinator|::QueryDependencySelection {
+            purpose: |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
+            request_ordinal: 0u64
+        },
+        |lifecycle_and_coordinator|::QueryDependencySelection {
+            purpose: |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
+            request_ordinal: 1u64
+        }
+    ];
+    require_true(|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@deps[..], 2u64, 2u64));
+    require_true(!|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@deps[..], 2u64, 1u64));
+
+    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, false, true, true) == |lifecycle_and_coordinator|::COMPLETION_OK);
+    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, true, false, false) == |lifecycle_and_coordinator|::COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR);
+    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(true, true, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_DEFAULT_BUILD_CHANGED_PRODUCT);
+    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, false, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_MISSING_PROJECT_ROLE);
+
+    let resolved_prep: |lifecycle_and_coordinator|::ResolvedValidationPurpose = |lifecycle_and_coordinator|::resolve_validation_request_purpose(
+        |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
+        |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
+        true
+    );
+    require_true(resolved_prep.valid && resolved_prep.effective_purpose == |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_BUILD);
+    require_true(!|lifecycle_and_coordinator|::resolve_validation_request_purpose(
+        |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
+        |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_BUILD,
+        false
+    ).valid);
+
+    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, true, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT);
+    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_NAMED_REQUIRES_INPUTS);
+    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_JOIN_PREACQUIRED);
+    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(false, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_OK);
+
+    require_true(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
+        |lifecycle_and_coordinator|::DEPENDENCY_CHECK_FULL_PACKAGE,
+        |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
+    ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK);
+    require_true(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
+        |lifecycle_and_coordinator|::DEPENDENCY_CHECK_DEMANDED_CLOSURE,
+        |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
+    ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY);
 }

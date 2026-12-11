@@ -511,6 +511,7 @@ fn retain_preparations(
     preparations: BuildPreparations,
     mut product: EvaluatedBuild,
 ) -> EvaluatedBuild {
+    product.preparations.reserve(preparations.stages.len());
     for (entry, preparation) in preparations.stages {
         product
             .preparations
