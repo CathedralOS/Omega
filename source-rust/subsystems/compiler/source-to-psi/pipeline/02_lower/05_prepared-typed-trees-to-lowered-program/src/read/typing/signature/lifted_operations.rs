@@ -406,7 +406,7 @@ impl<'p> Converter<'p, '_> {
                           right: &[TermHandle],
                           outer_evidence: TermHandle,
                           inner_evidence: TermHandle| {
-            let mut cited = Vec::new();
+            let mut cited = Vec::with_capacity(classes.len() * 3);
             for (parameter, class) in classes.iter().enumerate() {
                 cited.push(left[parameter]);
                 if class.is_some() {
@@ -576,9 +576,6 @@ impl<'p> Converter<'p, '_> {
         let related = related(self, outer_relation);
         // The statement it proves: for related `a` and `a'`, the outer
         // operation agrees at them.
-        let left_section = inner_section(self, 3, 2)?;
-        let right_section = inner_section(self, 3, 1)?;
-        let class = inner_class(self, 3);
         let left = self.signature.arena.apply_arguments(left_section, &[class]);
         let right = self
             .signature
@@ -805,7 +802,10 @@ impl<'p> Converter<'p, '_> {
             .map(|class| if class.is_some() { 2 } else { 1 })
             .sum();
         let mut binders = Vec::with_capacity(count as usize);
-        let (mut left, mut right) = (Vec::new(), Vec::new());
+        let (mut left, mut right) = (
+            Vec::with_capacity(classes.len()),
+            Vec::with_capacity(classes.len()),
+        );
         for (class, &(ty, _)) in classes.iter().zip(&parameters) {
             let first = self.variable(count - 1 - binders.len() as u32);
             binders.push(ty);
@@ -821,7 +821,7 @@ impl<'p> Converter<'p, '_> {
         let sides: &[&[TermHandle]] = if paired { &[&left, &right] } else { &[&left] };
         // What the operation requires of each side's representatives.
         self.held.clear();
-        let mut legal = Vec::new();
+        let mut legal = Vec::with_capacity(sides.len() * private.requires.len());
         for side in sides {
             for clause in &private.requires {
                 let premise = self.equality(operation, clause, side, None)?;
@@ -833,7 +833,7 @@ impl<'p> Converter<'p, '_> {
             }
         }
         // Congruence: related arguments, both calls legal, related results.
-        let mut premises = Vec::new();
+        let mut premises = Vec::with_capacity(classes.len() + legal.len());
         for (parameter, class) in classes.iter().enumerate() {
             if let &Some((_, relation)) = class {
                 let related = self.constant(relation);
@@ -846,10 +846,10 @@ impl<'p> Converter<'p, '_> {
         }
         premises.extend(&legal);
         let function = self.constant(defined);
-        let values: Vec<_> = [&left, &right]
-            .into_iter()
-            .map(|side| self.signature.arena.apply_arguments(function, side))
-            .collect();
+        let values = [
+            self.signature.arena.apply_arguments(function, &left),
+            self.signature.arena.apply_arguments(function, &right),
+        ];
         let goal = match result_class {
             Some((_, relation)) => {
                 let related = self.constant(relation);
@@ -908,9 +908,10 @@ impl<'p> Converter<'p, '_> {
                 ));
             };
             self.held.clear();
-            let mut premises = Vec::new();
+            let mut premises = Vec::with_capacity(sides.len() * public.requires.len());
+            let mut values = Vec::with_capacity(receives.len());
             for side in sides {
-                let mut values = Vec::with_capacity(receives.len());
+                values.clear();
                 for &parameter in receives {
                     values.push(match classes[parameter] {
                         Some((carrier, relation)) => {
@@ -930,19 +931,13 @@ impl<'p> Converter<'p, '_> {
                     "transport theorem of a quotient operation that does not state each thing its representative requires, for each side",
                 ));
             }
+            let message = format!(
+                "the proved equality is not the transport `{own}` needs: from what \
+                 `{own}` requires of each class, what `{name}` requires of its \
+                 representative"
+            );
             for (law, &goal) in laws.into_iter().zip(&legal) {
-                self.seal(
-                    transport,
-                    law,
-                    &binders,
-                    &premises,
-                    goal,
-                    format!(
-                        "the proved equality is not the transport `{own}` needs: from what \
-                         `{own}` requires of each class, what `{name}` requires of its \
-                         representative"
-                    ),
-                )?;
+                self.seal(transport, law, &binders, &premises, goal, message.clone())?;
             }
             return Ok(());
         }
@@ -983,24 +978,16 @@ impl<'p> Converter<'p, '_> {
                 proof: None,
             });
         }
-        for &goal in &needed {
-            self.owe(
-                id,
-                &context,
-                &asked,
-                goal,
-                format!("what `{name}` requires of a representative"),
-            )?;
+        if !needed.is_empty() {
+            let needed_message = format!("what `{name}` requires of a representative");
+            for &goal in &needed {
+                self.owe(id, &context, &asked, goal, needed_message.clone())?;
+            }
         }
-        if lifted.define {
+        if lifted.define && !asked.is_empty() {
+            let define_message = format!("what `{own}` requires, from what `{name}` requires");
             for &goal in &asked {
-                self.owe(
-                    id,
-                    &context,
-                    &needed,
-                    goal,
-                    format!("what `{own}` requires, from what `{name}` requires"),
-                )?;
+                self.owe(id, &context, &needed, goal, define_message.clone())?;
             }
         }
         Ok(())
@@ -1018,17 +1005,27 @@ impl<'p> Converter<'p, '_> {
         values: &[TermHandle],
         representatives: &[Option<TermHandle>],
     ) -> Checked<Vec<TermHandle>> {
-        let slots: Vec<_> = values
+        let has_computed = lifted
+            .arguments
             .iter()
-            .map(|&term| {
-                Some(Bound {
-                    term,
-                    field: None,
-                    applied: None,
-                })
-            })
-            .collect();
-        let aliases: Vec<usize> = (0..values.len()).collect();
+            .any(|argument| matches!(argument, LiftArgument::Computed(_)));
+        let (slots, aliases) = if has_computed {
+            (
+                values
+                    .iter()
+                    .map(|&term| {
+                        Some(Bound {
+                            term,
+                            field: None,
+                            applied: None,
+                        })
+                    })
+                    .collect(),
+                (0..values.len()).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let scope = Scope {
             slots: &slots,
             aliases: &aliases,

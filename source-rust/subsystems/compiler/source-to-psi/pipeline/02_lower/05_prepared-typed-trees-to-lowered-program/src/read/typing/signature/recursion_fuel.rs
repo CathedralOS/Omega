@@ -55,7 +55,8 @@ impl<'p> Converter<'p, '_> {
         // fuel and before the formals.
         let callables = defining.callables;
         let parameters = callables.len() as u32;
-        let mut types: Vec<_> = callables.to_vec();
+        let mut types = Vec::with_capacity(callables.len() + formals.len());
+        types.extend_from_slice(callables);
         types.extend(formals.iter().map(|(formal, _)| *formal));
         let mut landing = defining.result;
         for &formal in types.iter().rev() {
@@ -82,7 +83,11 @@ impl<'p> Converter<'p, '_> {
             let step = step
                 .and_then(|field| shape.hypothesis(&mut self.signature.arena, case, field, all));
             let mut context = shape.field_types(&mut self.signature.arena, data, case);
-            context.extend(vec![landing; shape.hypotheses(case) as usize]);
+            context.reserve(shape.hypotheses(case) as usize + types.len());
+            context.extend(std::iter::repeat_n(
+                landing,
+                shape.hypotheses(case) as usize,
+            ));
             context.extend(types.iter().copied());
             // The case with no fuel left binds nothing besides the formals,
             // so it states each call's descent over them alone.
@@ -111,16 +116,18 @@ impl<'p> Converter<'p, '_> {
             // variable, just outside the formals, as it is outside them in
             // the machine: the premises read the same here.
             let enclosing = std::mem::take(&mut self.callable_scope);
-            self.callable_scope = enclosing
-                .iter()
-                .enumerate()
-                .map(|(position, &(symbol, _))| {
-                    (
-                        symbol,
-                        self.variable(count as u32 + parameters - 1 - position as u32),
-                    )
-                })
-                .collect();
+            if !enclosing.is_empty() {
+                self.callable_scope = enclosing
+                    .iter()
+                    .enumerate()
+                    .map(|(position, &(symbol, _))| {
+                        (
+                            symbol,
+                            self.variable(count as u32 + parameters - 1 - position as u32),
+                        )
+                    })
+                    .collect();
+            }
             let read = self.body_value(id, slots, None, &valuing);
             self.callable_scope = enclosing;
             let mut branch = read?;
@@ -193,7 +200,8 @@ impl<'p> Converter<'p, '_> {
         )?;
         // The machine is that definition with its ranked formal as the fuel.
         let head = self.constant(over_fuel);
-        let mut operands = vec![own[parameters as usize + measure]];
+        let mut operands = Vec::with_capacity(own.len() + 1);
+        operands.push(own[parameters as usize + measure]);
         operands.extend(own);
         Ok(self.signature.arena.apply_arguments(head, &operands))
     }
@@ -229,7 +237,8 @@ impl<'p> Converter<'p, '_> {
         let count = defining.formals.len();
         // The formals: the machine parameters, the fuel `k`, the formals.
         let total = parameters + 1 + count;
-        let mut formals = defining.callables.to_vec();
+        let mut formals = Vec::with_capacity(total);
+        formals.extend_from_slice(defining.callables);
         formals.push(self.constant(data));
         formals.extend(types[parameters..].iter().copied());
         let at = |converter: &mut Self, position: usize, depth: usize| {
@@ -242,7 +251,8 @@ impl<'p> Converter<'p, '_> {
         let monus = self.constant(order);
         let zero_value = self.constant(data + 1 + zero as u32);
         let operands = |converter: &mut Self, fuel_at: usize| -> Vec<TermHandle> {
-            let mut operands = vec![at(converter, fuel_at, total)];
+            let mut operands = Vec::with_capacity(total);
+            operands.push(at(converter, fuel_at, total));
             operands.extend(
                 (0..total)
                     .filter(|&position| position != fuel)
@@ -320,15 +330,14 @@ impl<'p> Converter<'p, '_> {
             format!("{} fuel bound", defining.name),
         );
         let names = self.program.machine_context(id).map(|row| &row.names);
-        let mut formal_names: Vec<String> = (0..parameters)
-            .map(|position| format!("parameter {position}"))
-            .collect();
+        let mut formal_names = Vec::with_capacity(total);
+        formal_names.extend((0..parameters).map(|position| format!("parameter {position}")));
         formal_names.push("fuel".to_owned());
-        formal_names.extend(
-            names
-                .map(|names| names.formals.clone())
-                .unwrap_or_else(|| vec![String::new(); count]),
-        );
+        if let Some(names) = names {
+            formal_names.extend(names.formals.iter().cloned());
+        } else {
+            formal_names.extend(std::iter::repeat_with(String::new).take(count));
+        }
         self.signature.laws.push(Law {
             machine: defining.symbol,
             clause: 0,
@@ -411,11 +420,15 @@ impl<'p> Converter<'p, '_> {
         };
         let slots = self.formal_slots(count, body.slots.len());
         let enclosing = std::mem::take(&mut self.callable_scope);
-        self.callable_scope = enclosing
-            .iter()
-            .enumerate()
-            .map(|(position, &(symbol, _))| (symbol, self.variable((all - 1 - position) as u32)))
-            .collect();
+        if !enclosing.is_empty() {
+            self.callable_scope = enclosing
+                .iter()
+                .enumerate()
+                .map(|(position, &(symbol, _))| {
+                    (symbol, self.variable((all - 1 - position) as u32))
+                })
+                .collect();
+        }
         let read = self.body_value(id, slots, None, &valuing);
         let unfolded = match read {
             Ok(unfolded) => unfolded,
@@ -427,7 +440,8 @@ impl<'p> Converter<'p, '_> {
         let own: Vec<_> = (0..all)
             .map(|position| self.variable((all - 1 - position) as u32))
             .collect();
-        let mut operands = vec![own[parameters + measure]];
+        let mut operands = Vec::with_capacity(own.len() + 1);
+        operands.push(own[parameters + measure]);
         operands.extend(own);
         let left = self.signature.arena.apply_arguments(head, &operands);
         let goal = self.signature.arena.insert(Term::Id {
@@ -490,14 +504,13 @@ impl<'p> Converter<'p, '_> {
             format!("{} recursive equation", defining.name),
         );
         let names = self.program.machine_context(id).map(|row| &row.names);
-        let mut formal_names: Vec<String> = (0..parameters)
-            .map(|position| format!("parameter {position}"))
-            .collect();
-        formal_names.extend(
-            names
-                .map(|names| names.formals.clone())
-                .unwrap_or_else(|| vec![String::new(); count]),
-        );
+        let mut formal_names = Vec::with_capacity(all);
+        formal_names.extend((0..parameters).map(|position| format!("parameter {position}")));
+        if let Some(names) = names {
+            formal_names.extend(names.formals.iter().cloned());
+        } else {
+            formal_names.extend(std::iter::repeat_with(String::new).take(count));
+        }
         self.signature.laws.push(Law {
             machine: defining.symbol,
             clause: 0,
@@ -564,8 +577,10 @@ impl<'p> Converter<'p, '_> {
             _ => (None, statements.as_slice()),
         };
         let mut slots = self.formal_slots(count, body.slots.len());
-        for bound in slots.iter_mut().flatten() {
-            bound.term = shift(&mut self.signature.arena, bound.term, 0, depth);
+        if depth > 0 {
+            for bound in slots.iter_mut().flatten() {
+                bound.term = shift(&mut self.signature.arena, bound.term, 0, depth);
+            }
         }
         let arity = ranked.map_or(0, |(_, arity)| arity);
         let fields: Vec<_> = (0..arity)
