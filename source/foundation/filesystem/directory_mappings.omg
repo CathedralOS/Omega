@@ -47,6 +47,14 @@ public machine mappings_empty(
     m
 }
 
+public machine mappings_is_empty(
+    m: @DirectoryMappings
+) -> bool
+    reaches none
+{
+    m.count == 0u64
+}
+
 // Validates UTF-8 byte sequence (RFC 3629).
 machine is_valid_utf8(
     bytes: @[u8]
@@ -271,18 +279,16 @@ data FindMountResult [copy] {
     index: u64;
 }
 
-// Binary search over sorted `m.entries[0..m.count]` for exact guest path `key`.
-machine find_mount(
+// Binary search over sorted `m.entries[0..upper_bound]` for exact guest path `key`.
+machine find_mount_bounded(
     m: @DirectoryMappings,
-    key: @[u8]
+    key: @[u8],
+    upper_bound: u64
 ) -> FindMountResult
+    requires upper_bound <= MAX_MOUNTS
     reaches none
 {
-    let n: u64 = match m.count <= MAX_MOUNTS {
-        true -> m.count,
-        false -> MAX_MOUNTS
-    };
-    bsearch(m, key, 0u64, n, MAX_MOUNTS)
+    bsearch(m, key, 0u64, upper_bound, MAX_MOUNTS)
 
     machine bsearch(
         m: @DirectoryMappings,
@@ -292,6 +298,7 @@ machine find_mount(
         fuel: u64
     ) -> FindMountResult
         requires lo <= hi && hi <= MAX_MOUNTS
+        ensures result.index <= hi
         terminates by fuel
     {
         transition lo < hi && fuel > 0u64 {
@@ -316,6 +323,20 @@ machine find_mount(
             }
         }
     }
+}
+
+// Binary search over sorted `m.entries[0..m.count]` for exact guest path `key`.
+machine find_mount(
+    m: @DirectoryMappings,
+    key: @[u8]
+) -> FindMountResult
+    reaches none
+{
+    let n: u64 = match m.count <= MAX_MOUNTS {
+        true -> m.count,
+        false -> MAX_MOUNTS
+    };
+    find_mount_bounded(m, key, n)
 }
 
 // Mirrors `DirectoryMappings::insert`: validates canonical absolute guest path,
@@ -438,7 +459,52 @@ public machine mappings_resolve_entry(
                         rel_len: 0u64
                     }
                 },
-                false -> scan_parents(m, path, path.length, fail_denied)
+                false ->
+                    match exact.index == 0u64 || exact.index > MAX_MOUNTS {
+                        true -> fail_denied,
+                        false -> {
+                            // O(1) immediate-predecessor fast path mirroring Rust `resolve_entry`:
+                            // the greatest mount < `path` is guaranteed to be the longest matching
+                            // prefix whenever it prefixes `path` at a `/` boundary.
+                            let pred_idx: u64 = exact.index - 1u64;
+                            let pred: MountEntry = m.entries[pred_idx];
+                            match pred.guest_start <= PATH_POOL_CAP && pred.guest_len <= PATH_POOL_CAP - pred.guest_start {
+                                false -> fail_denied,
+                                true -> {
+                                    let pred_path: @[u8] = @m.pool[pred.guest_start..pred.guest_start + pred.guest_len];
+                                    let is_root: bool = pred_path.length == 1u64 && pred_path[0] == 47u8;
+                                    match is_root && path.length >= 1u64 {
+                                        true ->
+                                            ResolveResult {
+                                                status: MAP_OK,
+                                                backing_id: pred.backing_id,
+                                                access: pred.access,
+                                                rel_start: 1u64,
+                                                rel_len: path.length - 1u64
+                                            },
+                                        false ->
+                                            match has_prefix_bytes(path, pred_path) && path.length > pred_path.length && path[pred_path.length] == 47u8 {
+                                                true -> {
+                                                    let rel_start: u64 = pred_path.length + 1u64;
+                                                    ResolveResult {
+                                                        status: MAP_OK,
+                                                        backing_id: pred.backing_id,
+                                                        access: pred.access,
+                                                        rel_start: rel_start,
+                                                        rel_len: path.length - rel_start
+                                                    }
+                                                },
+                                                false ->
+                                                    match pred_idx == 0u64 {
+                                                        true -> fail_denied,
+                                                        false -> scan_parents(m, path, path.length, pred_idx, fail_denied)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -447,23 +513,24 @@ public machine mappings_resolve_entry(
         m: @DirectoryMappings,
         p: @[u8],
         pos: u64,
+        upper_bound: u64,
         denied: ResolveResult
     ) -> ResolveResult
-        requires pos <= p.length
+        requires pos <= p.length && upper_bound <= MAX_MOUNTS
         terminates by pos
     {
-        transition pos > 0u64 {
+        transition pos > 0u64 && upper_bound > 0u64 {
             false -> denied,
             true -> {
                 let idx: u64 = pos - 1u64;
                 match p[idx] != 47u8 {
-                    true -> scan_parents(m, p, idx, denied),
+                    true -> scan_parents(m, p, idx, upper_bound, denied),
                     false -> {
                         let mount_end: u64 = match idx == 0u64 {
                             true -> 1u64,
                             false -> idx
                         };
-                        let lk: FindMountResult = find_mount(m, @p[0..mount_end]);
+                        let lk: FindMountResult = find_mount_bounded(m, @p[0..mount_end], upper_bound);
                         match lk.found && lk.index < MAX_MOUNTS {
                             true -> {
                                 let e: MountEntry = m.entries[lk.index];
@@ -476,7 +543,11 @@ public machine mappings_resolve_entry(
                                     rel_len: p.length - rel_start
                                 }
                             },
-                            false -> scan_parents(m, p, idx, denied)
+                            false ->
+                                match lk.index <= upper_bound {
+                                    true -> scan_parents(m, p, idx, lk.index, denied),
+                                    false -> scan_parents(m, p, idx, upper_bound, denied)
+                                }
                         }
                     }
                 }

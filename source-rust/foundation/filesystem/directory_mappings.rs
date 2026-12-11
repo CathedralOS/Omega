@@ -128,9 +128,12 @@ impl<B> DirectoryMappings<B> {
         from: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a DirectoryMapping<B>)> + 'a {
         let mount_prefix = from.trim_end_matches('/');
-        let first_candidate_index = self
-            .0
-            .partition_point(|(mount_name, _)| mount_name.as_str() < mount_prefix);
+        let first_candidate_index = if mount_prefix.is_empty() {
+            0
+        } else {
+            self.0
+                .partition_point(|(mount_name, _)| mount_name.as_str() < mount_prefix)
+        };
         self.0[first_candidate_index..]
             .iter()
             .take_while(move |(mount_name, _)| mount_name.starts_with(mount_prefix))
@@ -180,22 +183,23 @@ impl<B> DirectoryMappings<B> {
         if upper_bound == 0 {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if self.0[upper_bound - 1].0 == guest_path_text {
-            return Ok((&self.0[upper_bound - 1].1, &[]));
+        let (candidate_mount, candidate_mapping) = &self.0[upper_bound - 1];
+        if candidate_mount == guest_path_text {
+            return Ok((candidate_mapping, &[]));
+        }
+        if candidate_mount == "/" {
+            return Ok((candidate_mapping, &guest_path_text.as_bytes()[1..]));
+        }
+        if let Some(suffix) = guest_path_text
+            .strip_prefix(candidate_mount.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            return Ok((candidate_mapping, suffix.as_bytes()));
         }
         if upper_bound == 1 {
-            let (mount_path, mapping) = &self.0[0];
-            if mount_path == "/" {
-                return Ok((mapping, &guest_path_text.as_bytes()[1..]));
-            }
-            if let Some(suffix) = guest_path_text
-                .strip_prefix(mount_path.as_str())
-                .and_then(|rest| rest.strip_prefix('/'))
-            {
-                return Ok((mapping, suffix.as_bytes()));
-            }
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        upper_bound -= 1;
         for (separator_byte_index, _) in guest_path_text.rmatch_indices('/') {
             let mount_path = if separator_byte_index == 0 {
                 "/"
@@ -438,5 +442,36 @@ mod tests {
         assert!(!valid_components("a\\b"));
         assert!(!valid_components("a\0b"));
         assert!(valid_components("a/b/c"));
+
+        // Multi-mount predecessor fast path and hyphenated-sibling fallback (`'-' < '/'`).
+        let mut multi = DirectoryMappings::default();
+        multi
+            .insert("/", "root", DirectoryAccess::ReadOnly)
+            .unwrap();
+        multi
+            .insert("/sdk", "sdk", DirectoryAccess::ReadOnly)
+            .unwrap();
+        multi
+            .insert("/sdk-next", "sibling", DirectoryAccess::ReadOnly)
+            .unwrap();
+        multi
+            .insert("/sdk/headers", "headers", DirectoryAccess::ReadOnly)
+            .unwrap();
+        assert_eq!(
+            multi.resolve_entry(b"/sdk/headers/a.h").unwrap(),
+            (&multi.0[3].1, &b"a.h"[..])
+        );
+        assert_eq!(
+            multi.resolve_entry(b"/sdk/a/b").unwrap(),
+            (&multi.0[1].1, &b"a/b"[..])
+        );
+        assert_eq!(
+            multi.resolve_entry(b"/sdk-next/x").unwrap(),
+            (&multi.0[2].1, &b"x"[..])
+        );
+        assert_eq!(
+            multi.resolve_entry(b"/top").unwrap(),
+            (&multi.0[0].1, &b"top"[..])
+        );
     }
 }
