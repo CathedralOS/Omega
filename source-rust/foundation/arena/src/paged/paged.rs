@@ -9,7 +9,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use crate::arena::{RevisionStamp, refuse_unresolved, refuse_unresolved_span};
-use crate::{Arena, ArenaSpanInserter, Handle, HandleSpan};
+use crate::{Arena, ArenaIter, ArenaSpanInserter, Handle, HandleSpan};
 
 enum ArenaPage<T> {
     Owned(Arena<T>),
@@ -87,6 +87,12 @@ impl<T: Clone> Clone for ArenaPage<T> {
     fn clone_from(&mut self, other: &Self) {
         match (self, other) {
             (Self::Owned(destination), Self::Owned(source)) => destination.clone_from(source),
+            (
+                Self::Shared {
+                    arena: destination, ..
+                },
+                Self::Shared { arena: source, .. },
+            ) if Arc::ptr_eq(destination, source) => {}
             (destination, source) => *destination = source.clone(),
         }
     }
@@ -308,17 +314,14 @@ impl<T: Default> PagedArenaSet<T> {
     pub fn take_additional_pages(&mut self) -> Self {
         self.revision.invalidate();
         let mut taken = Self::with_generation(self.first_generation);
+        let first_len = self.first_page.len();
         taken.additional_pages = std::mem::take(&mut self.additional_pages);
         taken.page_positions = std::mem::take(&mut self.page_positions);
         taken.page_base = std::mem::take(&mut self.page_base);
-        taken.active_count = taken
-            .additional_pages
-            .iter()
-            .map(|(_, page)| page.len())
-            .sum();
+        taken.active_count = self.active_count - first_len;
         taken.current_generation = self.current_generation;
         self.current_generation = self.first_generation;
-        self.active_count = self.first_page.len();
+        self.active_count = first_len;
         taken
     }
 
@@ -328,6 +331,15 @@ impl<T: Default> PagedArenaSet<T> {
         if other.additional_pages.is_empty() {
             return;
         }
+        if self.additional_pages.is_empty() && other.additional_pages[0].0 > self.first_generation {
+            let added_count = other.active_count - other.first_page.len();
+            self.additional_pages = other.additional_pages;
+            self.page_positions = other.page_positions;
+            self.page_base = other.page_base;
+            self.active_count += added_count;
+            return;
+        }
+        self.additional_pages.reserve(other.additional_pages.len());
         for (generation, page) in other.additional_pages {
             self.active_count += page.len();
             self.insert_page(generation, page);
@@ -355,14 +367,37 @@ impl<T: Default> PagedArenaSet<T> {
         let split = self
             .additional_pages
             .partition_point(|(page_generation, _)| *page_generation < generation);
-        let pages = self.additional_pages.split_off(split);
         let mut taken = Self::with_generation(self.first_generation);
         taken.current_generation = self.current_generation.max(generation);
+        if split == self.additional_pages.len() {
+            self.current_generation = restored_current;
+            return taken;
+        }
+        if split == 0 {
+            let first_len = self.first_page.len();
+            taken.additional_pages = std::mem::take(&mut self.additional_pages);
+            taken.page_positions = std::mem::take(&mut self.page_positions);
+            taken.page_base = std::mem::take(&mut self.page_base);
+            taken.active_count = self.active_count - first_len;
+            self.active_count = first_len;
+            self.current_generation = restored_current;
+            return taken;
+        }
+        let pages = self.additional_pages.split_off(split);
         taken.active_count = pages.iter().map(|(_, page)| page.len()).sum();
         taken.additional_pages = pages;
         taken.rebuild_generation_page_indexes();
         self.active_count -= taken.active_count;
-        self.rebuild_generation_page_indexes();
+        let kept_last_generation = self
+            .additional_pages
+            .last()
+            .expect("non-empty kept pages")
+            .0;
+        let kept_span = usize::try_from(kept_last_generation - self.page_base)
+            .expect("paged arena generation exceeds usize")
+            .checked_add(1)
+            .expect("paged arena directory exceeds usize");
+        self.page_positions.truncate(kept_span);
         self.current_generation = restored_current;
         taken
     }
@@ -531,10 +566,17 @@ impl<T: Default> PagedArenaSet<T> {
         self.active_count == 0
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (Handle<T>, &T)> {
-        std::iter::once(&self.first_page)
-            .chain(self.additional_pages.iter().map(|(_, page)| page))
-            .flat_map(|page| page.iter())
+    pub fn iter(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Handle<T>, &T)> + ExactSizeIterator + std::iter::FusedIterator
+    {
+        PagedArenaIter {
+            first_page: Some(&*self.first_page),
+            additional_pages: self.additional_pages.iter(),
+            front: None,
+            back: None,
+            remaining: self.active_count,
+        }
     }
 
     pub fn for_each_mut(&mut self, mut visit: impl FnMut(Handle<T>, &mut T)) {
@@ -806,6 +848,7 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
                 return Err(input.error("paged arena has an invalid first or current page"));
             }
             let mut previous_generation = result.first_generation;
+            let mut counted_active = result.first_page.len();
             for (generation, page) in &result.additional_pages {
                 if *generation <= previous_generation {
                     return Err(
@@ -815,13 +858,12 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
                 if page.storage_view().fresh_generation != *generation {
                     return Err(input.error("paged arena slot disagrees with its page generation"));
                 }
+                counted_active = counted_active.checked_add(page.len()).ok_or_else(|| {
+                    input.error("paged arena live row count disagrees with its pages")
+                })?;
                 previous_generation = *generation;
             }
-            if result
-                .pages()
-                .try_fold(0usize, |sum, page| sum.checked_add(page.len()))
-                != Some(result.active_count)
-            {
+            if counted_active != result.active_count {
                 return Err(input.error("paged arena live row count disagrees with its pages"));
             }
             let span = match (
@@ -842,6 +884,100 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
         })
     }
 }
+
+struct PagedArenaIter<'a, T: Default> {
+    first_page: Option<&'a Arena<T>>,
+    additional_pages: std::slice::Iter<'a, (u32, ArenaPage<T>)>,
+    front: Option<ArenaIter<'a, T>>,
+    back: Option<ArenaIter<'a, T>>,
+    remaining: usize,
+}
+
+impl<'a, T: Default> Iterator for PagedArenaIter<'a, T> {
+    type Item = (Handle<T>, &'a T);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(front) = &mut self.front {
+                if let Some(item) = front.next() {
+                    self.remaining -= 1;
+                    return Some(item);
+                }
+                self.front = None;
+            }
+            if let Some(first) = self.first_page.take() {
+                if !first.is_empty() {
+                    self.front = Some(first.iter());
+                }
+                continue;
+            }
+            if let Some((_, page)) = self.additional_pages.next() {
+                if !page.is_empty() {
+                    self.front = Some(page.iter());
+                }
+                continue;
+            }
+            if let Some(back) = &mut self.back {
+                if let Some(item) = back.next() {
+                    self.remaining -= 1;
+                    return Some(item);
+                }
+                self.back = None;
+            }
+            return None;
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<'a, T: Default> DoubleEndedIterator for PagedArenaIter<'a, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(back) = &mut self.back {
+                if let Some(item) = back.next_back() {
+                    self.remaining -= 1;
+                    return Some(item);
+                }
+                self.back = None;
+            }
+            if let Some((_, page)) = self.additional_pages.next_back() {
+                if !page.is_empty() {
+                    self.back = Some(page.iter());
+                }
+                continue;
+            }
+            if let Some(first) = self.first_page.take() {
+                if !first.is_empty() {
+                    self.back = Some(first.iter());
+                }
+                continue;
+            }
+            if let Some(front) = &mut self.front {
+                if let Some(item) = front.next_back() {
+                    self.remaining -= 1;
+                    return Some(item);
+                }
+                self.front = None;
+            }
+            return None;
+        }
+    }
+}
+
+impl<T: Default> ExactSizeIterator for PagedArenaIter<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<T: Default> std::iter::FusedIterator for PagedArenaIter<'_, T> {}
 
 mod interners;
 #[cfg(test)]

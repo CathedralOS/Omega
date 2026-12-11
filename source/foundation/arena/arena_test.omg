@@ -711,6 +711,24 @@ public machine test_paged_arena_and_text_interner(
     mutable taken_positions: [u32; 32];
     mutable taken_pos_len: u64 = 0u64;
     mutable taken_base: u32 = 0u32;
+    // Empty split past the last page preserves kept directory without modification.
+    let empty_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        25u32,
+        @mutable taken_pages[..],
+        @mutable taken_positions[..],
+        @mutable taken_pos_len,
+        @mutable taken_base
+    );
+    require_true(empty_split.ok && empty_split.kept_count == 3u64 && empty_split.taken_count == 0u64 && empty_split.taken_active == 0u64);
+    require_true(pos_len == 11u64 && taken_pos_len == 0u64 && taken_base == 0u32);
+
+    // Partial split truncates kept page_positions in O(1) to span only kept pages.
     let split_res: |pg|::SplitPagesResult = |pg|::take_pages_from(
         @mutable pages[..],
         @mutable page_count,
@@ -725,10 +743,29 @@ public machine test_paged_arena_and_text_interner(
         @mutable taken_base
     );
     require_true(split_res.ok && split_res.kept_count == 1u64 && split_res.taken_count == 2u64 && split_res.taken_active == 7u64);
+    require_true(pos_len == 1u64 && page_base == 10u32);
     require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 10u32) == 0u64);
     require_true(|pg|::lookup_page_position(@positions[..], pos_len, page_base, 15u32) == |pg|::NO_PAGE_POSITION);
     require_true(|pg|::lookup_page_position(@taken_positions[..], taken_pos_len, taken_base, 15u32) == 0u64);
     require_true(|pg|::lookup_page_position(@taken_positions[..], taken_pos_len, taken_base, 20u32) == 1u64);
+
+    // Full split (split_index == 0) clears kept directory directly.
+    let full_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        2u32,
+        @mutable taken_pages[..],
+        @mutable taken_positions[..],
+        @mutable taken_pos_len,
+        @mutable taken_base
+    );
+    require_true(full_split.ok && full_split.kept_count == 0u64 && full_split.taken_count == 1u64 && full_split.taken_active == 2u64);
+    require_true(page_count == 0u64 && pos_len == 0u64 && page_base == 0u32);
+    require_true(|pg|::lookup_page_position(@taken_positions[..], taken_pos_len, taken_base, 10u32) == 0u64);
 
     // Geometric text_position across page boundaries (256, 512, 1024).
     let tp0: |itxt|::TextPosition = |itxt|::text_position(0u64);

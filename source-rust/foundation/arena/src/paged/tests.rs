@@ -684,3 +684,73 @@ fn large_text_decode_presizes_one_index_and_identity_renumbering_fast_paths() {
     assert!(decoded.local.indexes[1].get().is_some());
     assert_eq!(decoded.slot("key-1099"), Some(1099));
 }
+
+#[test]
+fn paged_iter_exact_double_ended_and_split_adopt_fast_paths() {
+    let mut set = PagedArenaSet::<u32>::new();
+    let h1 = set.append(10);
+    let h2 = set.append(20);
+    set.begin_page(4);
+    let h3 = set.append(30);
+    set.begin_page(6); // empty page between live pages
+    let _empty_gen = set.current_generation();
+    set.begin_page(9);
+    let h4 = set.append(40);
+    let h5 = set.append(50);
+
+    // Exact size_hint and double-ended interleaved iteration across empty/non-empty pages.
+    {
+        let mut iter = set.iter();
+        assert_eq!(iter.len(), 5);
+        assert_eq!(iter.size_hint(), (5, Some(5)));
+        assert_eq!(iter.next(), Some((h1, &10)));
+        assert_eq!(iter.next_back(), Some((h5, &50)));
+        assert_eq!(iter.len(), 3);
+        assert_eq!(iter.next_back(), Some((h4, &40)));
+        assert_eq!(iter.next(), Some((h2, &20)));
+        assert_eq!(iter.next_back(), Some((h3, &30)));
+        assert_eq!(iter.len(), 0);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next_back(), None);
+    }
+
+    // Reverse collect agrees with forward reverse.
+    let forward: Vec<_> = set.iter().map(|(h, &v)| (h, v)).collect();
+    let mut backward: Vec<_> = set.iter().rev().map(|(h, &v)| (h, v)).collect();
+    backward.reverse();
+    assert_eq!(forward, backward);
+
+    // Empty split (past highest page) leaves page_positions intact.
+    let empty_split = set.take_pages_from(20, 9);
+    assert!(empty_split.is_empty());
+    assert_eq!(set.len(), 5);
+    assert_eq!(*set.get(h4), 40);
+
+    // Partial split truncates kept page_positions in O(1).
+    let tail = set.take_pages_from(9, 4);
+    assert_eq!(set.len(), 3);
+    assert_eq!(set.page_positions.len(), 1);
+    assert_eq!(*set.get(h3), 30);
+    assert!(!set.is_valid(h4));
+    assert_eq!(tail.len(), 2);
+    assert_eq!(*tail.get(h4), 40);
+    assert_eq!(*tail.get(h5), 50);
+
+    // Full split (split == 0) transfers additional_pages and directory directly.
+    let rest = set.take_pages_from(2, 1);
+    assert_eq!(set.len(), 2);
+    assert!(set.page_positions.is_empty());
+    assert_eq!(rest.len(), 1);
+    assert_eq!(*rest.get(h3), 30);
+
+    // Fast-path adopt into empty additional_pages + clone_from shared-page identity skip.
+    set.adopt_additional_pages(rest);
+    set.adopt_additional_pages(tail);
+    assert_eq!(set.len(), 5);
+    set.share_pages();
+    let mut cloned = set.clone();
+    cloned.clone_from(&set);
+    assert_eq!(cloned, set);
+    assert!(std::ptr::eq(cloned.get(h1), set.get(h1)));
+    assert!(std::ptr::eq(cloned.get(h4), set.get(h4)));
+}
