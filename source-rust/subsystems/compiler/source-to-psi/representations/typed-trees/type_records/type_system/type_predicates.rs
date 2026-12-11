@@ -37,9 +37,13 @@ impl TypedTrees {
         substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
     ) -> Option<bool> {
         if let Some((left, right, negate)) = self.static_type_predicate_operands(expression) {
-            if !index_argument_is_closed_with_substitutions(self, left, substitutions)
-                || !index_argument_is_closed_with_substitutions(self, right, substitutions)
-            {
+            if !index_argument_is_closed_with_substitutions(self, left, substitutions) {
+                return None;
+            }
+            if left == right {
+                return Some(!negate);
+            }
+            if !index_argument_is_closed_with_substitutions(self, right, substitutions) {
                 return None;
             }
             let identity = |reference| {

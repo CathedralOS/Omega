@@ -1,0 +1,257 @@
+use witness_sizing.omg as ws;
+use type_predicates.omg as tp;
+
+public trait WitnessSizingAndPredicatesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_package_witness_sizing()
+    satisfies WitnessSizingAndPredicatesTests::run
+    crashes? Trap
+{
+    // Type nodes:
+    // 0: Slice (unsized)
+    // 1: Reference -> 0 (sized! reference breaks inline unsizedness)
+    // 2: FixedArray -> 0 (unsized because element is Slice)
+    // 3: Named(sym=100, builtin u64 -> sized)
+    // 4: Named(sym=200, RecordWithErasedSlice -> sized because slice field is erased!)
+    // 5: Named(sym=300, InlineCycle -> unsized because inline cycle!)
+    // 6: Generic(sym=400, Box<Slice> -> unsized through generic param T=999!)
+    // 7: Generic(sym=400, Box<u64> -> sized!)
+    // 8: Named(sym=999, type param T)
+    let types: [|ws|::TypeNode; 9] = [
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Slice,
+            inner_type: 0u64,
+            symbol: 0u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Reference,
+            inner_type: 0u64,
+            symbol: 0u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::FixedArray,
+            inner_type: 0u64,
+            symbol: 0u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Named,
+            inner_type: 0u64,
+            symbol: 100u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Named,
+            inner_type: 0u64,
+            symbol: 200u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Named,
+            inner_type: 0u64,
+            symbol: 300u32,
+            arg_type: 0u64,
+            has_arg: false
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Generic,
+            inner_type: 0u64,
+            symbol: 400u32,
+            arg_type: 0u64,
+            has_arg: true
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Generic,
+            inner_type: 0u64,
+            symbol: 400u32,
+            arg_type: 3u64,
+            has_arg: true
+        },
+        |ws|::TypeNode {
+            kind: |ws|::TypeNodeKind::Named,
+            inner_type: 0u64,
+            symbol: 999u32,
+            arg_type: 0u64,
+            has_arg: false
+        }
+    ];
+    let fields: [|ws|::DataFieldNode; 4] = [
+        |ws|::DataFieldNode { type_ref: 0u64, is_erased: true },
+        |ws|::DataFieldNode { type_ref: 3u64, is_erased: false },
+        |ws|::DataFieldNode { type_ref: 5u64, is_erased: false },
+        |ws|::DataFieldNode { type_ref: 8u64, is_erased: false }
+    ];
+    let defs: [|ws|::DataDefNode; 3] = [
+        |ws|::DataDefNode {
+            symbol: 200u32,
+            param_symbol: 0u32,
+            fields_start: 0u64,
+            fields_len: 2u64
+        },
+        |ws|::DataDefNode {
+            symbol: 300u32,
+            param_symbol: 0u32,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |ws|::DataDefNode {
+            symbol: 400u32,
+            param_symbol: 999u32,
+            fields_start: 3u64,
+            fields_len: 1u64
+        }
+    ];
+
+    let z_work: |ws|::SizeWorkItem = |ws|::SizeWorkItem {
+        tag: 0u8,
+        type_ref: 0u64,
+        nominal_sym: 0u32,
+        binder_sym: 0u32,
+        binder_unsized: false
+    };
+    mutable work: [|ws|::SizeWorkItem; 16] = [
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work,
+        z_work
+    ];
+    mutable active: [u32; 8] = zero_value::<[u32; 8]>();
+
+    require_true(|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 0u64, @mutable work[..], @mutable active[..]));
+    require_true(!|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 1u64, @mutable work[..], @mutable active[..]));
+    require_true(|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 2u64, @mutable work[..], @mutable active[..]));
+    require_true(!|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 3u64, @mutable work[..], @mutable active[..]));
+    require_true(!|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 4u64, @mutable work[..], @mutable active[..]));
+    require_true(|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 5u64, @mutable work[..], @mutable active[..]));
+    require_true(|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 6u64, @mutable work[..], @mutable active[..]));
+    require_true(!|ws|::witness_is_unsized(@types[..], @defs[..], @fields[..], 7u64, @mutable work[..], @mutable active[..]));
+}
+
+public machine test_static_type_predicates()
+    satisfies WitnessSizingAndPredicatesTests::run
+    crashes? Trap
+{
+    // Types: 0 (closed id=10), 1 (closed id=10), 2 (closed id=20), 3 (open!)
+    let types: [|tp|::TypeRefInfo; 4] = [
+        |tp|::TypeRefInfo { is_closed: true, identity_id: 10u64 },
+        |tp|::TypeRefInfo { is_closed: true, identity_id: 10u64 },
+        |tp|::TypeRefInfo { is_closed: true, identity_id: 20u64 },
+        |tp|::TypeRefInfo { is_closed: false, identity_id: 0u64 }
+    ];
+    // Exprs:
+    // 0: TypeEq(0, 0) -> true (same-handle fast path)
+    // 1: TypeEq(0, 1) -> true (distinct handles, same identity)
+    // 2: TypeNeq(0, 2) -> true
+    // 3: Not(TypeEq(0, 2)) -> true
+    // 4: And(1, 2) -> true
+    // 5: TypeEq(0, 3) -> unknown (right is open)
+    // 6: Or(TypeEq(0, 2), BoolLit(true)) -> true
+    let exprs: [|tp|::PredExpr; 8] = [
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::TypeEq,
+            bool_val: false,
+            left: 0u64,
+            right: 0u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::TypeEq,
+            bool_val: false,
+            left: 0u64,
+            right: 1u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::TypeNeq,
+            bool_val: false,
+            left: 0u64,
+            right: 2u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::TypeEq,
+            bool_val: false,
+            left: 0u64,
+            right: 2u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::Not,
+            bool_val: false,
+            left: 3u64,
+            right: 0u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::And,
+            bool_val: false,
+            left: 1u64,
+            right: 2u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::TypeEq,
+            bool_val: false,
+            left: 0u64,
+            right: 3u64
+        },
+        |tp|::PredExpr {
+            kind: |tp|::PredExprKind::Or,
+            bool_val: false,
+            left: 3u64,
+            right: 4u64
+        }
+    ];
+    mutable op_tag: [u8; 16] = zero_value::<[u8; 16]>();
+    mutable op_expr: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable val_stack: [bool; 16] = zero_value::<[bool; 16]>();
+
+    let r0: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 0u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(r0.known && r0.value);
+
+    let r1: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 1u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(r1.known && r1.value);
+
+    let r4: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 4u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(r4.known && r4.value);
+
+    let r5: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 5u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(r5.known && r5.value);
+
+    let r6: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 6u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(!r6.known);
+
+    let r7: |tp|::PredResult = |tp|::eval_static_type_predicate(@exprs[..], @types[..], 7u64, @mutable op_tag[..], @mutable op_expr[..], @mutable val_stack[..]);
+    require_true(r7.known && r7.value);
+}

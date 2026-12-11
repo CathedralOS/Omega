@@ -1,0 +1,381 @@
+public data TypeNodeKind [copy] {
+    case Slice;
+    case Reference;
+    case Callable;
+    case Unit;
+    case ConstExpr;
+    case Constrained;
+    case FixedArray;
+    case Named;
+    case Generic;
+}
+
+public data TypeNode [copy] {
+    kind: TypeNodeKind;
+    inner_type: u64;
+    symbol: u32;
+    arg_type: u64;
+    has_arg: bool;
+}
+
+public data DataFieldNode [copy] {
+    type_ref: u64;
+    is_erased: bool;
+}
+
+public data DataDefNode [copy] {
+    symbol: u32;
+    param_symbol: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+// Work item tags:
+// 0u8 = check type_ref with (binder_sym, binder_unsized)
+// 1u8 = leave active nominal symbol
+public data SizeWorkItem [copy] {
+    tag: u8;
+    type_ref: u64;
+    nominal_sym: u32;
+    binder_sym: u32;
+    binder_unsized: bool;
+}
+
+machine find_data_def(
+    defs: @[DataDefNode],
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires idx <= defs.length
+    ensures result <= defs.length
+    terminates by defs.length - idx
+{
+    match idx == defs.length {
+        true -> defs.length,
+        false ->
+            match defs[idx].symbol == symbol {
+                true -> idx,
+                false -> find_data_def(defs, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine active_contains(
+    active: @mutable [u32],
+    active_len: u64,
+    idx: u64,
+    symbol: u32
+) -> bool
+    requires idx <= active_len && active_len <= active.length
+    terminates by active_len - idx
+{
+    match idx == active_len {
+        true -> false,
+        false ->
+            match active[idx] == symbol {
+                true -> true,
+                false -> active_contains(active, active_len, idx + 1u64, symbol)
+            }
+    }
+}
+
+machine push_fields_to_work(
+    fields: @[DataFieldNode],
+    work: @mutable [SizeWorkItem],
+    sp: u64,
+    start: u64,
+    count: u64,
+    offset: u64,
+    binder_sym: u32,
+    binder_unsized: bool
+) -> u64
+    requires offset <= count && sp <= work.length
+    ensures result <= work.length
+    terminates by count - offset
+{
+    match offset == count {
+        true -> sp,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let fidx: u64 = start + offset;
+                    match fidx < fields.length {
+                        true -> {
+                            let f: DataFieldNode = fields[fidx];
+                            match f.is_erased {
+                                true -> push_fields_to_work(fields, work, sp, start, count, offset + 1u64, binder_sym, binder_unsized),
+                                false ->
+                                    match sp < work.length {
+                                        true -> {
+                                            work[sp] = SizeWorkItem {
+                                                tag: 0u8,
+                                                type_ref: f.type_ref,
+                                                nominal_sym: 0u32,
+                                                binder_sym: binder_sym,
+                                                binder_unsized: binder_unsized
+                                            };
+                                            push_fields_to_work(fields, work, sp + 1u64, start, count, offset + 1u64, binder_sym, binder_unsized)
+                                        },
+                                        false -> sp
+                                    }
+                            }
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            }
+    }
+}
+
+machine peel_wrappers(
+    types: @[TypeNode],
+    ty: u64,
+    fuel: u64
+) -> u64
+    requires ty < types.length
+    ensures result < types.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> ty,
+        false -> {
+            let node: TypeNode = types[ty];
+            let k: TypeNodeKind = node.kind;
+            match k {
+                TypeNodeKind::Constrained ->
+                    match node.inner_type < types.length {
+                        true -> peel_wrappers(types, node.inner_type, fuel - 1u64),
+                        false -> ty
+                    },
+                TypeNodeKind::FixedArray ->
+                    match node.inner_type < types.length {
+                        true -> peel_wrappers(types, node.inner_type, fuel - 1u64),
+                        false -> ty
+                    },
+                TypeNodeKind::Slice -> ty,
+                TypeNodeKind::Reference -> ty,
+                TypeNodeKind::Callable -> ty,
+                TypeNodeKind::Unit -> ty,
+                TypeNodeKind::ConstExpr -> ty,
+                TypeNodeKind::Named -> ty,
+                TypeNodeKind::Generic -> ty
+            }
+        }
+    }
+}
+
+machine run_size_work(
+    types: @[TypeNode],
+    defs: @[DataDefNode],
+    fields: @[DataFieldNode],
+    work: @mutable [SizeWorkItem],
+    sp: u64,
+    active: @mutable [u32],
+    active_len: u64,
+    fuel: u64
+) -> bool
+    requires sp <= work.length && active_len <= active.length
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 {
+        true -> false,
+        false -> {
+            let item: SizeWorkItem = work[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match item.tag == 1u8 {
+                true -> {
+                    let next_active: u64 = match active_len > 0u64 {
+                        true -> active_len - 1u64,
+                        false -> 0u64
+                    };
+                    run_size_work(types, defs, fields, work, next_sp, active, next_active, fuel - 1u64)
+                },
+                false ->
+                    match item.type_ref < types.length {
+                        false -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                        true -> {
+                            let peeled: u64 = peel_wrappers(types, item.type_ref, 16u64);
+                            let node: TypeNode = types[peeled];
+                            let k: TypeNodeKind = node.kind;
+                            match k {
+                                TypeNodeKind::Slice -> true,
+                                TypeNodeKind::Reference -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::Callable -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::Unit -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::ConstExpr -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::Constrained -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::FixedArray -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                TypeNodeKind::Named ->
+                                    match item.binder_sym != 0u32 && node.symbol == item.binder_sym {
+                                        true ->
+                                            match item.binder_unsized {
+                                                true -> true,
+                                                false -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64)
+                                            },
+                                        false -> {
+                                            let def_idx: u64 = find_data_def(defs, node.symbol, 0u64);
+                                            match def_idx == defs.length {
+                                                true -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                                false ->
+                                                    match active_contains(active, active_len, 0u64, node.symbol) {
+                                                        true -> true,
+                                                        false -> {
+                                                            let def: DataDefNode = defs[def_idx];
+                                                            let next_active: u64 = match active_len < active.length {
+                                                                true -> {
+                                                                    active[active_len] = node.symbol;
+                                                                    active_len + 1u64
+                                                                },
+                                                                false -> active_len
+                                                            };
+                                                            work[next_sp] = SizeWorkItem {
+                                                                tag: 1u8,
+                                                                type_ref: 0u64,
+                                                                nominal_sym: node.symbol,
+                                                                binder_sym: 0u32,
+                                                                binder_unsized: false
+                                                            };
+                                                            let sp_fields: u64 = push_fields_to_work(
+                                                                fields,
+                                                                work,
+                                                                next_sp + 1u64,
+                                                                def.fields_start,
+                                                                def.fields_len,
+                                                                0u64,
+                                                                0u32,
+                                                                false
+                                                            );
+                                                            run_size_work(types, defs, fields, work, sp_fields, active, next_active, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                TypeNodeKind::Generic -> {
+                                    let def_idx: u64 = find_data_def(defs, node.symbol, 0u64);
+                                    match def_idx == defs.length {
+                                        true -> run_size_work(types, defs, fields, work, next_sp, active, active_len, fuel - 1u64),
+                                        false ->
+                                            match active_contains(active, active_len, 0u64, node.symbol) {
+                                                true -> true,
+                                                false -> {
+                                                    let def: DataDefNode = defs[def_idx];
+                                                    let arg_unsized: bool = match node.has_arg && node.arg_type < types.length {
+                                                        true -> {
+                                                            let arg_peeled: u64 = peel_wrappers(types, node.arg_type, 16u64);
+                                                            let ak: TypeNodeKind = types[arg_peeled].kind;
+                                                            match ak {
+                                                                TypeNodeKind::Slice -> true,
+                                                                TypeNodeKind::Named ->
+                                                                    item.binder_sym != 0u32 && types[arg_peeled].symbol == item.binder_sym && item.binder_unsized,
+                                                                TypeNodeKind::Reference -> false,
+                                                                TypeNodeKind::Callable -> false,
+                                                                TypeNodeKind::Unit -> false,
+                                                                TypeNodeKind::ConstExpr -> false,
+                                                                TypeNodeKind::Constrained -> false,
+                                                                TypeNodeKind::FixedArray -> false,
+                                                                TypeNodeKind::Generic -> false
+                                                            }
+                                                        },
+                                                        false -> false
+                                                    };
+                                                    let next_active: u64 = match active_len < active.length {
+                                                        true -> {
+                                                            active[active_len] = node.symbol;
+                                                            active_len + 1u64
+                                                        },
+                                                        false -> active_len
+                                                    };
+                                                    work[next_sp] = SizeWorkItem {
+                                                        tag: 1u8,
+                                                        type_ref: 0u64,
+                                                        nominal_sym: node.symbol,
+                                                        binder_sym: 0u32,
+                                                        binder_unsized: false
+                                                    };
+                                                    let sp_fields: u64 = push_fields_to_work(
+                                                        fields,
+                                                        work,
+                                                        next_sp + 1u64,
+                                                        def.fields_start,
+                                                        def.fields_len,
+                                                        0u64,
+                                                        def.param_symbol,
+                                                        arg_unsized
+                                                    );
+                                                    run_size_work(types, defs, fields, work, sp_fields, active, next_active, fuel - 1u64)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine witness_is_unsized(
+    types: @[TypeNode],
+    defs: @[DataDefNode],
+    fields: @[DataFieldNode],
+    witness_type: u64,
+    work: @mutable [SizeWorkItem],
+    active: @mutable [u32]
+) -> bool {
+    match witness_type < types.length {
+        false -> false,
+        true -> {
+            let peeled: u64 = peel_wrappers(types, witness_type, 16u64);
+            let node: TypeNode = types[peeled];
+            let k: TypeNodeKind = node.kind;
+            match k {
+                TypeNodeKind::Slice -> true,
+                TypeNodeKind::Reference -> false,
+                TypeNodeKind::Callable -> false,
+                TypeNodeKind::Unit -> false,
+                TypeNodeKind::ConstExpr -> false,
+                TypeNodeKind::Constrained -> false,
+                TypeNodeKind::FixedArray -> false,
+                TypeNodeKind::Named ->
+                    match find_data_def(defs, node.symbol, 0u64) == defs.length {
+                        true -> false,
+                        false ->
+                            match work.length > 0u64 {
+                                true -> {
+                                    work[0u64] = SizeWorkItem {
+                                        tag: 0u8,
+                                        type_ref: peeled,
+                                        nominal_sym: 0u32,
+                                        binder_sym: 0u32,
+                                        binder_unsized: false
+                                    };
+                                    run_size_work(types, defs, fields, work, 1u64, active, 0u64, 64u64)
+                                },
+                                false -> false
+                            }
+                    },
+                TypeNodeKind::Generic ->
+                    match find_data_def(defs, node.symbol, 0u64) == defs.length {
+                        true -> false,
+                        false ->
+                            match work.length > 0u64 {
+                                true -> {
+                                    work[0u64] = SizeWorkItem {
+                                        tag: 0u8,
+                                        type_ref: peeled,
+                                        nominal_sym: 0u32,
+                                        binder_sym: 0u32,
+                                        binder_unsized: false
+                                    };
+                                    run_size_work(types, defs, fields, work, 1u64, active, 0u64, 64u64)
+                                },
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}

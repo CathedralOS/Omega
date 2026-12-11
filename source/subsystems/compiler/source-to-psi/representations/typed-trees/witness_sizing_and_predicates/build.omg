@@ -1,0 +1,8 @@
+use witness_sizing_and_predicates_test.omg as wspt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_witness_sizing_and_predicates" };
+    _ = builder.tests.group::<|wspt|::WitnessSizingAndPredicatesTests::run>();
+}

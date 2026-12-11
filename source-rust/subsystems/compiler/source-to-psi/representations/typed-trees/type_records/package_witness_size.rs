@@ -11,7 +11,34 @@ impl TypedTrees {
     /// A bare slice has no fixed size; a reference or callable value has its
     /// own size. Generic parameters in a checking form defer to substitution.
     /// The caller has already established this is a live type reference.
-    pub fn package_witness_is_unsized(&self, witness: TypeReferenceHandle) -> bool {
+    pub fn package_witness_is_unsized(&self, mut witness: TypeReferenceHandle) -> bool {
+        let types = &self.type_reference_table;
+        loop {
+            match types.type_reference(witness) {
+                TypeReferenceNode::Slice { .. } => return true,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Unit
+                | TypeReferenceNode::ConstExpression(_) => return false,
+                TypeReferenceNode::Constrained { base_type, .. } => witness = *base_type,
+                TypeReferenceNode::FixedArray { element_type, .. } => witness = *element_type,
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if self.unique_data_definition_by_symbol(*symbol).is_none() {
+                        return false;
+                    }
+                    break;
+                }
+                TypeReferenceNode::Generic { base_symbol, .. } => {
+                    if self
+                        .unique_data_definition_by_symbol(*base_symbol)
+                        .is_none()
+                    {
+                        return false;
+                    }
+                    break;
+                }
+            }
+        }
         StorageCheck::default().unsized_type(self, witness, &[])
     }
 
@@ -43,41 +70,45 @@ impl StorageCheck {
     fn unsized_type(
         &mut self,
         program: &TypedTrees,
-        ty: TypeReferenceHandle,
+        mut ty: TypeReferenceHandle,
         bindings: &[(SymbolHandle, bool)],
     ) -> bool {
         let types = &program.type_reference_table;
-        match types.type_reference(ty) {
-            TypeReferenceNode::Slice { .. } => true,
-            TypeReferenceNode::Reference { .. }
-            | TypeReferenceNode::Callable { .. }
-            | TypeReferenceNode::Unit
-            | TypeReferenceNode::ConstExpression(_) => false,
-            TypeReferenceNode::Constrained { base_type, .. } => {
-                self.unsized_type(program, *base_type, bindings)
-            }
-            TypeReferenceNode::FixedArray { element_type, .. } => {
-                self.unsized_type(program, *element_type, bindings)
-            }
-            TypeReferenceNode::Named { symbol, .. } => {
-                if let Some((_, unsized_storage)) =
-                    bindings.iter().find(|(binder, _)| binder == symbol)
-                {
-                    return *unsized_storage;
+        loop {
+            match types.type_reference(ty) {
+                TypeReferenceNode::Slice { .. } => return true,
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Unit
+                | TypeReferenceNode::ConstExpression(_) => return false,
+                TypeReferenceNode::Constrained { base_type, .. } => ty = *base_type,
+                TypeReferenceNode::FixedArray { element_type, .. } => ty = *element_type,
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if let Some((_, unsized_storage)) =
+                        bindings.iter().find(|(binder, _)| binder == symbol)
+                    {
+                        return *unsized_storage;
+                    }
+                    return self.nominal(program, *symbol, Vec::new());
                 }
-                self.nominal(program, *symbol, Vec::new())
-            }
-            TypeReferenceNode::Generic {
-                base_symbol,
-                arguments,
-                ..
-            } => {
-                let arguments = types
-                    .type_reference_handles(*arguments)
-                    .iter()
-                    .map(|arg| self.unsized_type(program, *arg, bindings))
-                    .collect();
-                self.nominal(program, *base_symbol, arguments)
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } => {
+                    if program
+                        .unique_data_definition_by_symbol(*base_symbol)
+                        .is_none()
+                    {
+                        return false;
+                    }
+                    let arguments = types
+                        .type_reference_handles(*arguments)
+                        .iter()
+                        .map(|arg| self.unsized_type(program, *arg, bindings))
+                        .collect();
+                    return self.nominal(program, *base_symbol, arguments);
+                }
             }
         }
     }
@@ -103,15 +134,21 @@ impl StorageCheck {
             return true;
         }
         self.active.push(symbol);
-        let bindings: Vec<_> = program
-            .data_type_parameters(data)
-            .iter()
-            .zip(&key.1)
-            .map(|(binder, value)| (binder.symbol, *value))
-            .collect();
-        let unsized_storage = program
-            .stored_data_fields(data)
-            .any(|field| self.unsized_type(program, field.type_reference, &bindings));
+        let unsized_storage = if key.1.is_empty() {
+            program
+                .stored_data_fields(data)
+                .any(|field| self.unsized_type(program, field.type_reference, &[]))
+        } else {
+            let bindings: Vec<_> = program
+                .data_type_parameters(data)
+                .iter()
+                .zip(&key.1)
+                .map(|(binder, value)| (binder.symbol, *value))
+                .collect();
+            program
+                .stored_data_fields(data)
+                .any(|field| self.unsized_type(program, field.type_reference, &bindings))
+        };
         self.active.pop();
         self.complete.insert(key, unsized_storage);
         unsized_storage
