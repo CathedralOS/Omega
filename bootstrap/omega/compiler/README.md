@@ -385,6 +385,15 @@ currently accepts monomorphic services. The Product checker expands their
 boundary ancestors and checks each package crossing independently.
 [Dependency reach](construction/dependency_reach.epsilon)
 
+The ground Build evaluator records an executed
+`Optimizations::enable(@mutable builder.optimizations, Optimization::Case)`
+against the current BuildPlan. Its 60 selection tags and writable counter
+operation are checked against the toolchain's installed Build prelude. Each
+activation starts with empty selections. An uncalled helper contributes none,
+and enabling a case twice refuses the activation. The current Alpha publisher
+reports Incomplete at the first selected operation if a completed Build needs
+an optimization profile. [Build selections](construction/optimizations.epsilon)
+
 The ground Build evaluator resolves immutable locals within the declaring machine.
 A source value can pass through a dependency description before registration.
 Evaluating the registration publishes one edge even when its result is discarded.

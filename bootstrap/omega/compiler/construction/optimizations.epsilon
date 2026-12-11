@@ -1,0 +1,177 @@
+// The installed Optimizations module maps each case to a counter slot. The
+// canonical selection tag is slot + 1. The Build prelude parity test checks
+// every name and tag, plus the issuer's receiver and counter update.
+machine OmegaScalarCompiler::reset_build_optimizations(@mutable self) {
+    self.build.optimization_count = 0;
+    self.build.first_optimization = -1;
+    transition true { true -> clear(0) }
+    machine clear(tag: i32) {
+        transition tag < 64 { true -> slot(tag) _ -> return }
+    }
+    machine slot(tag: i32) {
+        self.build.optimization_selected[tag] = 0;
+        transition true { true -> clear(tag + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::build_optimization_tag(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    transition true { true -> choice(1) }
+    machine choice(tag: i32) {
+        transition tag {
+            1 -> candidate(tag, "ControlFlowCleanup")
+            2 -> candidate(tag, "SparseConditionalConstantPropagation")
+            3 -> candidate(tag, "CopyPropagation")
+            4 -> candidate(tag, "GlobalValueNumbering")
+            5 -> candidate(tag, "DeadPureScalarElimination")
+            6 -> candidate(tag, "ProofCheckElision")
+            7 -> candidate(tag, "SelectedIncomingU12ExactAddImmediate")
+            8 -> candidate(tag, "X86RelaxConditionalBranchesToRel8")
+            9 -> candidate(tag, "SelectedIncomingU12ExactSubtractImmediate")
+            10 -> candidate(tag, "Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz")
+            11 -> candidate(tag, "SharedEntryFixedViewCopyAfterCompareBeforeBranch")
+            12 -> candidate(tag, "ActiveResidentImmediateU64MultiUseRematerialization")
+            13 -> candidate(tag, "Aarch64SelectShortestMovnSeededI64Materialization")
+            14 -> candidate(tag, "X86SelectXorZeroI64Materialization")
+            15 -> candidate(tag, "X86SelectMovR32Imm32ZeroExtendedI64Materialization")
+            16 -> candidate(tag, "X86SelectMovR64Imm32SignExtendedI64Materialization")
+            17 -> candidate(tag, "Aarch64ElideSameViewCopyI64BeforeReturn")
+            18 -> candidate(tag, "Aarch64ElideSameViewCopyI64BeforeCompareZero")
+            19 -> candidate(tag, "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand")
+            20 -> candidate(tag, "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand")
+            21 -> candidate(tag, "SelectedIncomingU12CompareImmediate")
+            22 -> candidate(tag, "SelectedIncomingLiteralExtensionElimination")
+            23 -> candidate(tag, "SelectedIncomingU12Load8IndexedOffset")
+            24 -> candidate(tag, "SelectedIncomingLiteralCopyMaterialization")
+            25 -> candidate(tag, "SelectedIncomingU12ByteViewAddressOffset")
+            26 -> candidate(tag, "SelectedIncomingExactDivideIdentityCopy")
+            27 -> candidate(tag, "SelectedIncomingWrappingRemainderOneZeroMaterialization")
+            28 -> candidate(tag, "SelectedIncomingBitwiseAndZeroMaterialization")
+            29 -> candidate(tag, "SelectedIncomingBitwiseXorZeroIdentityCopy")
+            30 -> candidate(tag, "SelectedIncomingWrappingAddZeroIdentityCopy")
+            31 -> candidate(tag, "SelectedIncomingBitwiseAndOnesIdentityCopy")
+            32 -> candidate(tag, "SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization")
+            33 -> candidate(tag, "SelectedIncomingExactDivideZeroDividendZeroMaterialization")
+            34 -> candidate(tag, "SelectedIncomingSaturatingAddZeroIdentityCopy")
+            35 -> candidate(tag, "SelectedIncomingSaturatingSubtractZeroIdentityCopy")
+            36 -> candidate(tag, "SelectedIncomingSaturatingDivideOneIdentityCopy")
+            37 -> candidate(tag, "SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization")
+            38 -> candidate(tag, "SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization")
+            39 -> candidate(tag, "SelectedIncomingSaturatingAddUpperBoundMaterialization")
+            40 -> candidate(tag, "SelectedIncomingWrappingRemainderMinusOneZeroMaterialization")
+            41 -> candidate(tag, "SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization")
+            42 -> candidate(tag, "StateSpecialization")
+            43 -> candidate(tag, "RepresentationSpecialization")
+            44 -> candidate(tag, "SelectedSameBlockCopyI64Removal")
+            45 -> candidate(tag, "SelectedRedundantExtensionRemoval")
+            46 -> candidate(tag, "SelectedAddressOffsetFold")
+            47 -> candidate(tag, "SelectedConstantBooleanFold")
+            48 -> candidate(tag, "SelectedConstantBranchFold")
+            49 -> candidate(tag, "SelectedDeadCompareRemoval")
+            50 -> candidate(tag, "SelectedRedundantCompareRemoval")
+            51 -> candidate(tag, "SelectedEquivalentCompareRemoval")
+            52 -> candidate(tag, "LoopInvariantScalarMotion")
+            53 -> candidate(tag, "SelectedCopiedCallOperandFold")
+            54 -> candidate(tag, "SelectedStoredLoadForwarding")
+            55 -> candidate(tag, "UnsignedPowerOfTwoRemainderMask")
+            56 -> candidate(tag, "X86ScaledIndexedLoad")
+            57 -> candidate(tag, "SelectedAcyclicCallInlining")
+            58 -> candidate(tag, "SelectedPackedVectorPromotion")
+            59 -> candidate(tag, "X86ThreadDirectBranches")
+            60 -> candidate(tag, "X86ElideFallthroughJumps")
+            _ -> return -1
+        }
+    }
+    machine candidate(tag: i32, spelling: @[u8]) {
+        transition self.build_spelling(source, name, spelling) { 1 -> return tag _ -> choice(tag + 1) }
+    }
+}
+
+// The selected Build file's entry receives the toolchain BuildPlan. Resolve
+// nominal type operands separately from the installed operation namespace.
+// A file-qualified call such as |Optimizations|::enable names project code.
+// Bare Optimizations::enable still names the installed module when a file
+// import happens to use the same alias.
+machine OmegaScalarCompiler::build_toolchain_name(@mutable self, source: @[u8], site: OmegaRelativeSpan, expected: @[u8]) -> i32 {
+    return (self.build_spelling(source, site, expected) == 1) &&
+        (self.file_import_named(source, self.parser.sources.unit_at(site.start), site) == -1) &&
+        (self.local_build_machine(source, site) == -1) &&
+        (self.resolve_declaration(source, site.start, site.end, OmegaDeclarationKind::Data) == -1) &&
+        (self.resolve_declaration(source, site.start, site.end, OmegaDeclarationKind::Alias) == -1);
+}
+
+machine OmegaScalarCompiler::optimization_plan_receiver(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan) -> i32 {
+    let parameter: i32 = self.ground_builder(source, machine_id);
+    transition parameter >= 0 {
+        true -> reference(self.parser.type_references[self.parser.machine_parameters[parameter].type_reference])
+        _ -> return 0
+    }
+    machine reference(row: OmegaTypeReferenceSyntax) {
+        transition true { true -> plan(self.parser.type_references[row.payload0]) }
+    }
+    machine plan(row: OmegaTypeReferenceSyntax) {
+        let name: OmegaRelativeSpan = handle;
+        name.start = row.payload0;
+        name.end = row.payload1;
+        return self.build_toolchain_name(source, name, "BuildPlan");
+    }
+}
+
+machine OmegaScalarCompiler::check_build_optimization(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
+    machine_id: i32, call: OmegaCallStatementSyntax, owner: OmegaRelativeSpan, operation: OmegaRelativeSpan, execute: i32) -> i32 {
+    transition (self.build.checking_scope == 1) && (self.build.preparing_stage == 0) &&
+        (self.optimization_plan_receiver(source, machine_id, handle) == 1) &&
+        (call.machine_argument_count == 0) && (call.argument_count == 2) &&
+        (call.start == owner.start) && (self.build_spelling(source, owner, "Optimizations") == 1) &&
+        (self.build_spelling(source, operation, "enable") == 1) && (self.read_query(source, owner.start, operation.end) == 2) {
+        true -> borrow(self.parser.expressions[self.parser.call_arguments[call.first_argument]])
+        _ -> return 0
+    }
+    machine borrow(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Borrow -> access(row) _ -> return 0 }
+    }
+    machine access(row: OmegaExpressionSyntax) {
+        transition row.payload1 == 1 { true -> field(self.parser.expressions[row.payload0]) _ -> return 0 }
+    }
+    machine field(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> return 0 }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Member -> member(row) _ -> return 0 }
+    }
+    machine member(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 2) && (row.payload3 == 1) &&
+            (self.parser.sources.equal_name(source, self.parser.members[row.payload0], handle) == 1) &&
+            (self.build_spelling(source, self.parser.members[row.payload0 + 1], "optimizations") == 1) {
+            true -> choice(self.build_path_argument(call.first_argument + 1, 2))
+            _ -> return 0
+        }
+    }
+    machine choice(member: i32) {
+        transition member >= 0 { true -> qualified(self.parser.members[member], self.parser.members[member + 1]) _ -> return 0 }
+    }
+    machine qualified(type_name: OmegaRelativeSpan, name: OmegaRelativeSpan) {
+        transition (self.build_toolchain_name(source, type_name, "Optimization") == 1) &&
+            (self.read_query(source, type_name.start, name.end) == 2) {
+            true -> selected(self.build_optimization_tag(source, name))
+            _ -> return 0
+        }
+    }
+    machine selected(tag: i32) {
+        transition (tag > 0) && (tag < 64) { true -> valid(tag) _ -> return 0 }
+    }
+    machine valid(tag: i32) {
+        transition execute { 1 -> issued(tag) _ -> return 1 }
+    }
+    machine issued(tag: i32) {
+        transition self.build.optimization_selected[tag] {
+            0 -> store(tag)
+            _ -> return 0
+        }
+    }
+    machine store(tag: i32) {
+        self.build.optimization_selected[tag] = 1;
+        self.build.optimization_count = self.build.optimization_count + 1;
+        transition self.build.optimization_count { 1 -> first() _ -> return 1 }
+    }
+    machine first() { self.build.first_optimization = call.start; return 1; }
+}

@@ -115,6 +115,7 @@ machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
 machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
+    self.compiler.build.unapplied_optimization = -1;
     self.has_builds = 0;
     self.build_count = 0;
     transition deployment.len == 0 {
@@ -334,6 +335,12 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         // missing coverage at this entry package's selected Build source.
         transition self.compiler.build.product_parse_failed {
             1 -> product_failure()
+            _ -> pending_build(requester)
+        }
+    }
+    machine pending_build(requester: i32) {
+        transition self.compiler.build.unapplied_optimization >= 0 {
+            true -> refusal(2, self.compiler.build.unapplied_optimization, 0)
             _ -> refusal(2, self.build_units[self.build_entries[requester]].start, 0)
         }
     }
@@ -943,7 +950,16 @@ machine Main::run_scoped_build(@mutable self, source: @[u8], row: ConstructionBu
     let count: i32 = self.enter_build_source(row);
     let result: i32 = self.compiler.check_ground_application(source, count, self.entry_unit, self.entry_name, application);
     self.compiler.parser.sources.unit_count = count;
-    return result;
+    transition (result == 1) && (self.compiler.build.optimization_count > 0) {
+        true -> pending()
+        _ -> return result
+    }
+    // A checked Build may request optimizations its selected Product backend
+    // cannot yet apply. Preserve the executed request and stop before emission.
+    machine pending() {
+        self.compiler.build.unapplied_optimization = self.compiler.build.first_optimization;
+        return 0;
+    }
 }
 
 // External roots use one NUL-terminated canonical relative path per package,
