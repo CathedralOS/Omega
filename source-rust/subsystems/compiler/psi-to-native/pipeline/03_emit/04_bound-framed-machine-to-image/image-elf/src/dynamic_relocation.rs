@@ -557,14 +557,20 @@ pub(crate) fn resolve_dynamic_relocations(
             }
         };
 
-        let buf: &mut [u8] = match storage {
+        let section_bytes: &mut [u8] = match storage {
             FixupStorage::SourceText => &mut text_bytes,
             FixupStorage::Plt => &mut plt_bytes,
             FixupStorage::GotPlt => &mut got_plt_bytes,
             FixupStorage::RelaPlt => &mut rela_plt_bytes,
             FixupStorage::RelaDyn => &mut rela_dyn_bytes,
         };
-        apply_fixup(buf, byte_offset, kind, source_address, target_address)?;
+        apply_fixup(
+            section_bytes,
+            byte_offset,
+            kind,
+            source_address,
+            target_address,
+        )?;
     }
 
     let mut import_regions = Vec::with_capacity(plan.linkage.slots.len());

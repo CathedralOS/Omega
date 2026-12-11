@@ -238,7 +238,7 @@ fn emit_dynamic_bytes(
             cursor.write_u64(phdr.memory_size);
             cursor.write_u64(phdr.alignment);
         }
-        debug_assert_eq!(cursor.pos, header_len);
+        debug_assert_eq!(cursor.byte_offset, header_len);
     }
     fragments.push(0..header_len);
 
@@ -309,7 +309,7 @@ fn emit_dynamic_bytes(
             cursor.write_u64(section.alignment);
             cursor.write_u64(section.entry_size);
         }
-        debug_assert_eq!(cursor.pos, shdr_len);
+        debug_assert_eq!(cursor.byte_offset, shdr_len);
     }
     fragments.push(shdr_start..shdr_end);
     require_disjoint_fragments(&mut fragments)?;
@@ -339,23 +339,26 @@ fn emit_dynamic_bytes(
 }
 
 struct SliceWriter<'a> {
-    dst: &'a mut [u8],
-    pos: usize,
+    destination_bytes: &'a mut [u8],
+    byte_offset: usize,
 }
 
 impl<'a> SliceWriter<'a> {
-    fn new(dst: &'a mut [u8]) -> Self {
-        Self { dst, pos: 0 }
+    fn new(destination_bytes: &'a mut [u8]) -> Self {
+        Self {
+            destination_bytes,
+            byte_offset: 0,
+        }
     }
 
     fn skip(&mut self, len: usize) {
-        self.pos += len;
+        self.byte_offset += len;
     }
 
-    fn write_bytes(&mut self, src: &[u8]) {
-        let end = self.pos + src.len();
-        self.dst[self.pos..end].copy_from_slice(src);
-        self.pos = end;
+    fn write_bytes(&mut self, source_bytes: &[u8]) {
+        let end = self.byte_offset + source_bytes.len();
+        self.destination_bytes[self.byte_offset..end].copy_from_slice(source_bytes);
+        self.byte_offset = end;
     }
 
     fn write_u16(&mut self, value: u16) {
