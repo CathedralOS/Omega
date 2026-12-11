@@ -1730,19 +1730,29 @@ fn real_byte_observation_headers_publish_complete_terminating_schemas() {
         "/../../../../../../../source/library/core/collections/byte_observation.omg"
     ));
     use language_core::byte_predicates::ByteSequencePredicate;
+    use language_core::sealed_intrinsics::ByteWordAccessPrimitive;
     let program = typed_at(
         SOURCE,
         "collections/byte_observation.omg",
         source_admission::SourceOrigin::Toolchain,
     )
     .expect("the real observation source must resolve and type");
-    assert_eq!(program.machines().len(), 4);
-    for (name, predicate) in [
-        ("valid_utf8", ByteSequencePredicate::ValidUtf8),
-        ("no_nul", ByteSequencePredicate::NoNul),
-        ("ascii_only", ByteSequencePredicate::AsciiOnly),
-        ("non_empty", ByteSequencePredicate::NonEmpty),
-    ] {
+    use ByteSequencePredicate::{AsciiOnly, NoNul, NonEmpty, ValidUtf8};
+    use ByteWordAccessPrimitive::{LoadU32Le, LoadU64Le, StoreU32Le, StoreU64Le};
+    use CompilerPrimitive::{ByteObservation, ByteWordAccess};
+
+    let expected = [
+        ("valid_utf8", ByteObservation(ValidUtf8)),
+        ("no_nul", ByteObservation(NoNul)),
+        ("ascii_only", ByteObservation(AsciiOnly)),
+        ("non_empty", ByteObservation(NonEmpty)),
+        ("load_u32_le", ByteWordAccess(LoadU32Le)),
+        ("load_u64_le", ByteWordAccess(LoadU64Le)),
+        ("store_u32_le", ByteWordAccess(StoreU32Le)),
+        ("store_u64_le", ByteWordAccess(StoreU64Le)),
+    ];
+    assert_eq!(program.machines().len(), expected.len());
+    for (name, expected_operation) in expected {
         let machine = program
             .machines()
             .iter()
@@ -1752,7 +1762,7 @@ fn real_byte_observation_headers_publish_complete_terminating_schemas() {
             .compiler_primitive_schema(machine.symbol)
             .expect("the complete promise must normalize")
             .expect("exact compiler custody");
-        assert_eq!(operation, CompilerPrimitive::ByteObservation(predicate));
+        assert_eq!(operation, expected_operation, "{name}");
         assert_eq!(machine.lifetime_parameters.len(), 1);
         assert!(
             machine

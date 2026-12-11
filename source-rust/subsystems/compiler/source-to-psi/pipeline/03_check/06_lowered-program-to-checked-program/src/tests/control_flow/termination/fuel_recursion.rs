@@ -646,7 +646,7 @@ fn every_law_of_cauchy_is_judged() {
     let rational = regular_record("RegularConstant", "|rat|::Rat", "repeat");
     let function = regular_record("RegularFunction", "RationalFunction", "apply");
     let verdicts = judged_cauchy(&format!(
-        "use int.omg;\n{CAUCHY}\n{GENERATORS}\nmachine sample_denominator(q: |rat|::Rat) -> |nat|::Nat {{ q.den }}\n{rational}\n{function}"
+        "use math/int.omg;\n{CAUCHY}\n{GENERATORS}\nmachine sample_denominator(q: |rat|::Rat) -> |nat|::Nat {{ q.den }}\n{rational}\n{function}"
     ));
     let judgment = signature(&verdicts);
     for law in &judgment.laws {
@@ -736,7 +736,7 @@ fn every_law_of_cauchy_is_judged() {
 #[test]
 fn the_sample_bound_requires_convergence_and_positive_denominators() {
     let source = format!(
-        "use int.omg;\n{CAUCHY}\n{GENERATORS}\n{}",
+        "use math/int.omg;\n{CAUCHY}\n{GENERATORS}\n{}",
         "machine separated()
 ensures |proof|::Identity::<|nat|::Nat>(
     sample_within(repeat(constant(raw(|nat|::Nat::Zero, |nat|::one())).state, |nat|::five()),
