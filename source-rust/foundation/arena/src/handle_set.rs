@@ -68,7 +68,12 @@ impl<T> fmt::Debug for HandleSet<T> {
 
 impl<T> PartialEq for HandleSet<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.as_slice().iter().all(|handle| other.contains(handle))
+        let left = self.as_slice();
+        let right = other.as_slice();
+        if left.len() != right.len() {
+            return false;
+        }
+        left == right || left.iter().all(|handle| other.contains(handle))
     }
 }
 
@@ -275,7 +280,16 @@ impl<T> HandleSet<T> {
 
     #[cold]
     fn grow_buckets(items: &[Handle<T>], buckets: &mut Vec<u32>) {
-        let new_bucket_count = (buckets.len() * 2).max(64);
+        Self::grow_buckets_to(items, buckets, buckets.len());
+    }
+
+    #[cold]
+    fn grow_buckets_to(items: &[Handle<T>], buckets: &mut Vec<u32>, min_items: usize) {
+        let new_bucket_count = min_items
+            .saturating_mul(2)
+            .next_power_of_two()
+            .max(buckets.len().saturating_mul(2))
+            .max(64);
         buckets.clear();
         buckets.resize(new_bucket_count, 0);
         let bucket_mask = new_bucket_count - 1;
@@ -353,6 +367,17 @@ impl<T> ExactSizeIterator for HandleSetIntoIter<T> {
 
 impl<T> Extend<Handle<T>> for HandleSet<T> {
     fn extend<I: IntoIterator<Item = Handle<T>>>(&mut self, iter: I) {
+        let iter = iter.into_iter();
+        let additional = iter.size_hint().0;
+        if additional > 0
+            && let Storage::Spilled { items, buckets } = &mut self.storage
+        {
+            let target_items = items.len().saturating_add(additional);
+            items.reserve(additional);
+            if target_items.saturating_mul(2) > buckets.len() {
+                Self::grow_buckets_to(items, buckets, target_items);
+            }
+        }
         for handle in iter {
             self.insert(handle);
         }
@@ -544,5 +569,25 @@ mod tests {
                 Handle::from_arena_index(2),
             ]
         );
+    }
+
+    #[test]
+    fn extend_presizes_spilled_buckets_and_equality_handles_same_and_permuted_order() {
+        let mut set = HandleSet::<Marker>::with_capacity(20);
+        for index in 1..=20u32 {
+            set.insert(Handle::from_arena_index(index));
+        }
+        set.extend((21..=200u32).map(Handle::from_arena_index));
+        assert_eq!(set.len(), 200);
+        let Storage::Spilled { buckets, .. } = &set.storage else {
+            panic!("expected spilled storage");
+        };
+        assert_eq!(buckets.len(), 512);
+        let cloned = set.clone();
+        assert_eq!(set, cloned);
+        let reversed: HandleSet<Marker> = set.iter().copied().rev().collect();
+        assert_eq!(set, reversed);
+        assert!(set.contains(&Handle::from_arena_index(200)));
+        assert!(!set.contains(&Handle::from_arena_index(201)));
     }
 }
