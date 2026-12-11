@@ -1,0 +1,371 @@
+// Stage 05 Byte observation declaration, runtime lowering, and clause-call
+// admission (ported 1:1 from `read/storage/byte_observations.rs`).
+
+public const PREDICATE_VALID_UTF8: u64 = 0u64;
+public const PREDICATE_ASCII_ONLY: u64 = 1u64;
+public const PREDICATE_NO_NUL: u64 = 2u64;
+public const PREDICATE_NON_EMPTY: u64 = 3u64;
+
+public const OBS_NONE: u64 = 0u64;
+public const OBS_OK: u64 = 1u64;
+public const OBS_ERR_FOREIGN_ARITY: u64 = 2u64;
+public const OBS_ERR_VISIBILITY: u64 = 3u64;
+public const OBS_ERR_DIRECT_SELECTION: u64 = 4u64;
+public const OBS_ERR_APPLIES_NOTHING: u64 = 5u64;
+public const OBS_ERR_OTHER_OPERATION: u64 = 6u64;
+public const OBS_ERR_SIGNATURE: u64 = 7u64;
+public const OBS_ERR_REGION_UNIFY: u64 = 8u64;
+public const OBS_ERR_FIXED_ARRAY_SLICE: u64 = 9u64;
+public const OBS_ERR_MISTYPED: u64 = 10u64;
+
+public const EXPR_KIND_BYTE_SEQUENCE_PREDICATE: u64 = 101u64;
+public const SCALAR_TYPE_BOOLEAN: u64 = 1u64;
+
+public data ByteObservationDecl [copy] {
+    target_symbol: u64;
+    canonical_target: u64;
+    predicate: u64;
+    signature_valid: bool;
+    visible: bool;
+    formal_type_id: u64;
+    formal_region_id: u64;
+    free_lifetime_id: u64;
+    has_free_lifetime: bool;
+}
+
+public data ByteObservationRuntimeInput [copy] {
+    target_symbol: u64;
+    argument_count: u64;
+    argument_expr: u64;
+    base_is_borrow: bool;
+    base_loan_region_id: u64;
+    base_has_result: bool;
+    base_result_type_id: u64;
+    base_result_region_id: u64;
+    place_is_fixed_array_mismatch: bool;
+    source_span: u64;
+}
+
+public data ByteObservationLowerResult [copy] {
+    status: u64;
+    expr_kind: u64;
+    predicate: u64;
+    base_expr: u64;
+    result_scalar: u64;
+    bound_region_id: u64;
+    expected_type_id: u64;
+    source_span: u64;
+}
+
+public data ByteObservationClauseCall [copy] {
+    target_symbol: u64;
+    direct_selection_ok: bool;
+    applies_nothing_ok: bool;
+    has_runtime_receiver: bool;
+    evidence_arg_count: u64;
+    has_requirement_application: bool;
+    has_exact_coercion_target: bool;
+    has_build_selection: bool;
+    has_static_machine_parameter: bool;
+    has_static_requirement_dispatch: bool;
+    has_quotient_operation: bool;
+    has_private_layout_operation: bool;
+    has_installed_interrupt_operation: bool;
+    has_layout_query: bool;
+    has_native_code_layout: bool;
+    acknowledges_suspend: bool;
+    acknowledges_block: bool;
+    argument_count: u64;
+    first_argument_expr: u64;
+}
+
+public data ByteObservationClauseResult [copy] {
+    status: u64;
+    predicate: u64;
+    argument_expr: u64;
+}
+
+public data DeclLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_decl_loop(
+    decls: @[ByteObservationDecl],
+    target_symbol: u64,
+    idx: u64
+) -> DeclLookup
+    requires idx <= decls.length
+    terminates?
+{
+    match idx < decls.length {
+        false -> DeclLookup { found: false, index: 0u64 },
+        true -> {
+            let row: ByteObservationDecl = decls[idx];
+            match row.target_symbol == target_symbol {
+                true -> DeclLookup { found: true, index: idx },
+                false -> find_decl_loop(decls, target_symbol, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_byte_observation_declaration(
+    decls: @[ByteObservationDecl],
+    target_symbol: u64
+) -> DeclLookup
+    terminates?
+{
+    find_decl_loop(decls, target_symbol, 0u64)
+}
+
+machine unify_single_region(
+    has_free: bool,
+    free_id: u64,
+    formal_region: u64,
+    actual_region: u64,
+    bound_present: bool,
+    bound_region: u64
+) -> u64 {
+    match has_free && formal_region == free_id {
+        true ->
+            match bound_present {
+                true ->
+                    match bound_region == actual_region {
+                        true -> actual_region,
+                        false -> 0u64
+                    },
+                false -> actual_region
+            },
+        false ->
+            match formal_region == actual_region {
+                true -> formal_region,
+                false -> 0u64
+            }
+    }
+}
+
+public machine lower_byte_observation_runtime(
+    decls: @[ByteObservationDecl],
+    input: ByteObservationRuntimeInput
+) -> ByteObservationLowerResult
+    terminates?
+{
+    let found: DeclLookup = lookup_byte_observation_declaration(decls, input.target_symbol);
+    match found.found && found.index < decls.length {
+        false ->
+            ByteObservationLowerResult {
+                status: OBS_NONE,
+                expr_kind: 0u64,
+                predicate: 0u64,
+                base_expr: 0u64,
+                result_scalar: 0u64,
+                bound_region_id: 0u64,
+                expected_type_id: 0u64,
+                source_span: input.source_span
+            },
+        true -> {
+            let decl: ByteObservationDecl = decls[found.index];
+            match decl.signature_valid {
+                false ->
+                    ByteObservationLowerResult {
+                        status: OBS_ERR_SIGNATURE,
+                        expr_kind: 0u64,
+                        predicate: decl.predicate,
+                        base_expr: 0u64,
+                        result_scalar: 0u64,
+                        bound_region_id: 0u64,
+                        expected_type_id: decl.formal_type_id,
+                        source_span: input.source_span
+                    },
+                true ->
+                    match input.argument_count == 1u64 {
+                        false ->
+                            ByteObservationLowerResult {
+                                status: OBS_ERR_FOREIGN_ARITY,
+                                expr_kind: 0u64,
+                                predicate: decl.predicate,
+                                base_expr: 0u64,
+                                result_scalar: 0u64,
+                                bound_region_id: 0u64,
+                                expected_type_id: decl.formal_type_id,
+                                source_span: input.source_span
+                            },
+                        true -> {
+                            let first_bound: u64 = match input.base_is_borrow {
+                                true ->
+                                    unify_single_region(
+                                        decl.has_free_lifetime,
+                                        decl.free_lifetime_id,
+                                        decl.formal_region_id,
+                                        input.base_loan_region_id,
+                                        false,
+                                        0u64
+                                    ),
+                                false -> decl.formal_region_id
+                            };
+                            match input.base_is_borrow && first_bound == 0u64 {
+                                true ->
+                                    ByteObservationLowerResult {
+                                        status: OBS_ERR_REGION_UNIFY,
+                                        expr_kind: 0u64,
+                                        predicate: decl.predicate,
+                                        base_expr: input.argument_expr,
+                                        result_scalar: 0u64,
+                                        bound_region_id: 0u64,
+                                        expected_type_id: decl.formal_type_id,
+                                        source_span: input.source_span
+                                    },
+                                false -> {
+                                    let final_bound: u64 = match input.base_has_result {
+                                        true ->
+                                            unify_single_region(
+                                                decl.has_free_lifetime,
+                                                decl.free_lifetime_id,
+                                                decl.formal_region_id,
+                                                input.base_result_region_id,
+                                                input.base_is_borrow,
+                                                first_bound
+                                            ),
+                                        false -> first_bound
+                                    };
+                                    match input.base_has_result && final_bound == 0u64 {
+                                        true ->
+                                            ByteObservationLowerResult {
+                                                status: OBS_ERR_REGION_UNIFY,
+                                                expr_kind: 0u64,
+                                                predicate: decl.predicate,
+                                                base_expr: input.argument_expr,
+                                                result_scalar: 0u64,
+                                                bound_region_id: 0u64,
+                                                expected_type_id: decl.formal_type_id,
+                                                source_span: input.source_span
+                                            },
+                                        false -> {
+                                            let agrees: bool = input.base_has_result && input.base_result_type_id == decl.formal_type_id;
+                                            match agrees {
+                                                true ->
+                                                    ByteObservationLowerResult {
+                                                        status: OBS_OK,
+                                                        expr_kind: EXPR_KIND_BYTE_SEQUENCE_PREDICATE,
+                                                        predicate: decl.predicate,
+                                                        base_expr: input.argument_expr,
+                                                        result_scalar: SCALAR_TYPE_BOOLEAN,
+                                                        bound_region_id: final_bound,
+                                                        expected_type_id: decl.formal_type_id,
+                                                        source_span: input.source_span
+                                                    },
+                                                false ->
+                                                    match input.base_is_borrow && input.base_has_result && input.place_is_fixed_array_mismatch {
+                                                        true ->
+                                                            ByteObservationLowerResult {
+                                                                status: OBS_ERR_FIXED_ARRAY_SLICE,
+                                                                expr_kind: 0u64,
+                                                                predicate: decl.predicate,
+                                                                base_expr: input.argument_expr,
+                                                                result_scalar: 0u64,
+                                                                bound_region_id: final_bound,
+                                                                expected_type_id: decl.formal_type_id,
+                                                                source_span: input.source_span
+                                                            },
+                                                        false ->
+                                                            ByteObservationLowerResult {
+                                                                status: OBS_ERR_MISTYPED,
+                                                                expr_kind: 0u64,
+                                                                predicate: decl.predicate,
+                                                                base_expr: input.argument_expr,
+                                                                result_scalar: 0u64,
+                                                                bound_region_id: final_bound,
+                                                                expected_type_id: decl.formal_type_id,
+                                                                source_span: input.source_span
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine has_conflicting_clause_call_operation(
+    call: ByteObservationClauseCall
+) -> bool {
+    call.has_runtime_receiver || call.evidence_arg_count > 0u64 || call.has_requirement_application || call.has_exact_coercion_target || call.has_build_selection
+        || call.has_static_machine_parameter || call.has_static_requirement_dispatch || call.has_quotient_operation || call.has_private_layout_operation
+        || call.has_installed_interrupt_operation || call.has_layout_query || call.has_native_code_layout || call.acknowledges_suspend || call.acknowledges_block
+}
+
+public machine read_byte_observation_clause_call(
+    decls: @[ByteObservationDecl],
+    call: ByteObservationClauseCall
+) -> ByteObservationClauseResult
+    terminates?
+{
+    let found: DeclLookup = lookup_byte_observation_declaration(decls, call.target_symbol);
+    match found.found && found.index < decls.length {
+        false -> ByteObservationClauseResult { status: OBS_NONE, predicate: 0u64, argument_expr: 0u64 },
+        true -> {
+            let decl: ByteObservationDecl = decls[found.index];
+            match decl.visible {
+                false -> ByteObservationClauseResult {
+                        status: OBS_ERR_VISIBILITY,
+                        predicate: decl.predicate,
+                        argument_expr: 0u64
+                    },
+                true ->
+                    match call.direct_selection_ok {
+                        false -> ByteObservationClauseResult {
+                                status: OBS_ERR_DIRECT_SELECTION,
+                                predicate: decl.predicate,
+                                argument_expr: 0u64
+                            },
+                        true ->
+                            match call.applies_nothing_ok {
+                                false -> ByteObservationClauseResult {
+                                        status: OBS_ERR_APPLIES_NOTHING,
+                                        predicate: decl.predicate,
+                                        argument_expr: 0u64
+                                    },
+                                true ->
+                                    match has_conflicting_clause_call_operation(call) {
+                                        true -> ByteObservationClauseResult {
+                                                status: OBS_ERR_OTHER_OPERATION,
+                                                predicate: decl.predicate,
+                                                argument_expr: 0u64
+                                            },
+                                        false ->
+                                            match decl.signature_valid {
+                                                false ->
+                                                    ByteObservationClauseResult {
+                                                        status: OBS_ERR_SIGNATURE,
+                                                        predicate: decl.predicate,
+                                                        argument_expr: 0u64
+                                                    },
+                                                true ->
+                                                    match call.argument_count == 1u64 {
+                                                        false ->
+                                                            ByteObservationClauseResult {
+                                                                status: OBS_ERR_FOREIGN_ARITY,
+                                                                predicate: decl.predicate,
+                                                                argument_expr: 0u64
+                                                            },
+                                                        true ->
+                                                            ByteObservationClauseResult {
+                                                                status: OBS_OK,
+                                                                predicate: decl.predicate,
+                                                                argument_expr: call.first_argument_expr
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
