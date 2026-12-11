@@ -410,8 +410,8 @@ fn rational_decimal_rounding_matches_rust_parsers_on_a_grid() {
 
 #[test]
 fn dyadic_division_and_gcd_match_generic_long_division_across_limb_edges() {
-    for bits in [0, 1, 31, 63, 64, 65, 127, 128, 1024, 1074] {
-        let divisor = BigInt::from_u64(1).shl_bits(bits);
+    for divisor_exponent in [0, 1, 31, 63, 64, 65, 127, 128, 1024, 1074] {
+        let divisor = BigInt::from_u64(1).shl_bits(divisor_exponent);
         for numerator in [
             BigInt::zero(),
             BigInt::from_u64(19),
@@ -421,33 +421,35 @@ fn dyadic_division_and_gcd_match_generic_long_division_across_limb_edges() {
         ] {
             for left in [numerator.clone(), numerator.negate()] {
                 for right in [divisor.clone(), divisor.negate()] {
-                    let (q, r) = div_rem_magnitudes(&left.magnitude, &right.magnitude);
+                    let (quotient_magnitude, remainder_magnitude) =
+                        div_rem_magnitudes(&left.magnitude, &right.magnitude);
                     let expected = (
                         BigInt {
                             negative: left.negative != right.negative,
-                            magnitude: q,
+                            magnitude: quotient_magnitude,
                         }
                         .normalized(),
                         BigInt {
                             negative: left.negative,
-                            magnitude: r,
+                            magnitude: remainder_magnitude,
                         }
                         .normalized(),
                     );
                     assert_eq!(left.div_rem(&right), Some(expected));
-                    let mut a = left.abs();
-                    let mut b = right.abs();
-                    while !b.is_zero() {
-                        let (_, r) = div_rem_magnitudes(&a.magnitude, &b.magnitude);
-                        a = b;
-                        b = BigInt {
+                    let mut dividend = left.abs();
+                    let mut divisor_in_step = right.abs();
+                    while !divisor_in_step.is_zero() {
+                        let (_, remainder_magnitude) =
+                            div_rem_magnitudes(&dividend.magnitude, &divisor_in_step.magnitude);
+                        dividend = divisor_in_step;
+                        divisor_in_step = BigInt {
                             negative: false,
-                            magnitude: r,
+                            magnitude: remainder_magnitude,
                         }
                         .normalized();
                     }
-                    assert_eq!(left.gcd(&right), a);
-                    assert_eq!(right.gcd(&left), a);
+                    assert_eq!(left.gcd(&right), dividend);
+                    assert_eq!(right.gcd(&left), dividend);
                 }
             }
         }
