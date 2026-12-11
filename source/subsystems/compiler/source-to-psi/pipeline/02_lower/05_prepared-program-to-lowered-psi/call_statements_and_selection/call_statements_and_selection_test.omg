@@ -1,0 +1,338 @@
+use selection.omg as sel;
+use statements.omg as st;
+
+public trait Stage05CallStatementsAndSelectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_mode(
+) -> |st|::CallModeInput {
+    |st|::CallModeInput {
+        has_runtime_call: false,
+        target_valid: true,
+        machine_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        has_authored_machine_app: false,
+        has_installed_interrupt: false,
+        has_static_req_dispatch: false,
+        has_static_machine_param: false,
+        is_expression: false,
+        expr_receiver_valid: false,
+        math_application_matched: false
+    }
+}
+
+public machine test_call_mode_and_statement_routing()
+    satisfies Stage05CallStatementsAndSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Runtime call without static dispatch/evidence succeeds; adding target fails.
+    mutable rt: |st|::CallModeInput = default_mode();
+    rt.has_runtime_call = true;
+    rt.target_valid = false;
+    let rt_ok: |st|::CallRouteResult = |st|::classify_call_mode(rt);
+    assert_true(rt_ok.status == |st|::CS_OK);
+    assert_true(rt_ok.route == |st|::ROUTE_RUNTIME_CALL);
+
+    rt.target_valid = true;
+    assert_true(|st|::classify_call_mode(rt).status == |st|::CS_ERR_FOREIGN);
+
+    // Base clean call statement targeting a boundary slot with installed interrupt.
+    let base_stmt: |st|::CallStatementInput = |st|::CallStatementInput {
+        is_address_of: false,
+        target_valid: true,
+        receiver_len: 1u64,
+        receiver_root_symbol: 55u64,
+        receiver_symbol: 55u64,
+        evidence_arg_count: 0u64,
+        machine_arg_count: 0u64,
+        runtime_arg_count: 1u64,
+        mode: default_mode(),
+        has_static_req_dispatch: false,
+        has_reflected_field_origin: false,
+        has_installed_interrupt: true,
+        is_static_interrupt_install: true,
+        checking_generic_entry: false,
+        interrupt_prepared: true,
+        binding_is_generic: false,
+        has_named_target: false,
+        names_requirement: true,
+        lowered_to_boundary: true
+    };
+    let st_ok: |st|::CallRouteResult = |st|::route_call_statement(base_stmt);
+    assert_true(st_ok.status == |st|::CS_OK);
+    assert_true(st_ok.route == |st|::ROUTE_SELECTED_IN_SLOT);
+    assert_true(st_ok.boundary_slot == 55u64);
+    assert_true(st_ok.attached_interrupt);
+
+    // Installed interrupt not lowering to a boundary refuses as ForeignIdentity.
+    mutable bad_intr: |st|::CallStatementInput = base_stmt;
+    bad_intr.lowered_to_boundary = false;
+    assert_true(|st|::route_call_statement(bad_intr).status == |st|::CS_ERR_FOREIGN);
+
+    // Unqualified runtime receiver refuses as Violation.
+    mutable bad_recv: |st|::CallStatementInput = base_stmt;
+    bad_recv.names_requirement = false;
+    assert_true(|st|::route_call_statement(bad_recv).status == |st|::CS_ERR_VIOLATION);
+
+    // Retired reflected_field_origin -> ForeignIdentity; evidence args -> Unserved.
+    mutable ref_origin: |st|::CallStatementInput = base_stmt;
+    ref_origin.has_reflected_field_origin = true;
+    assert_true(|st|::route_call_statement(ref_origin).status == |st|::CS_ERR_FOREIGN);
+
+    mutable with_ev: |st|::CallStatementInput = base_stmt;
+    with_ev.evidence_arg_count = 1u64;
+    assert_true(|st|::route_call_statement(with_ev).status == |st|::CS_ERR_UNSERVED);
+
+    // AddressOf with 1 machine arg and 0 runtime args routes to machine address query.
+    mutable addr_m: |st|::CallStatementInput = base_stmt;
+    addr_m.is_address_of = true;
+    addr_m.receiver_len = 0u64;
+    addr_m.machine_arg_count = 1u64;
+    addr_m.runtime_arg_count = 0u64;
+    let addr_res: |st|::CallRouteResult = |st|::route_call_statement(addr_m);
+    assert_true(addr_res.status == |st|::CS_OK);
+    assert_true(addr_res.route == |st|::ROUTE_ADDRESS_OF_MACHINE);
+}
+
+public machine test_call_expression_routing_and_private_layout()
+    satisfies Stage05CallStatementsAndSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_expr: |st|::CallExpressionInput = |st|::CallExpressionInput {
+        layout_query_kind: |st|::LAYOUT_NONE,
+        has_native_code_layout: false,
+        is_address_of: false,
+        target_valid: true,
+        receiver_valid: false,
+        evidence_arg_count: 0u64,
+        machine_arg_count: 0u64,
+        runtime_arg_count: 1u64,
+        is_assembly: false,
+        checking_generic_entry: false,
+        is_descriptor_control: false,
+        mode: default_mode(),
+        is_carrier_or_bounds_query: false,
+        is_declaration_query: false,
+        is_borrow_factory: false,
+        has_installed_interrupt: false,
+        is_static_interrupt_install: false,
+        interrupt_prepared: false,
+        has_static_req_dispatch: false,
+        binding_is_generic: false,
+        has_named_target: false,
+        has_private_layout_op: false,
+        private_layout_is_sealed_core: false,
+        is_layout_policy_publication: false,
+        private_placement_owner_ok: false,
+        has_quotient_op: false,
+        receiver_is_name_requirement: false,
+        receiver_symbol: 0u64,
+        no_runtime_receiver_for_target: true,
+        has_requirement_app: false,
+        authored_machine_app_valid: true,
+        applied_req_scope_present: true,
+        is_rigid_or_alternative: false,
+        has_closed_req_app: false,
+        has_build_selection: false,
+        req_scope_matches_contract: true,
+        has_exact_coercion_target: false,
+        lowered_to_boundary: false
+    };
+
+    // LocationAlignment vs generic LayoutQuery.
+    mutable loc_align: |st|::CallExpressionInput = base_expr;
+    loc_align.layout_query_kind = |st|::LAYOUT_LOCATION_ALIGNMENT;
+    assert_true(|st|::route_call_expression(loc_align).route == |st|::ROUTE_LOCATION_ALIGNMENT);
+
+    // Carrier/bounds query read at runtime refuses as Violation.
+    mutable carrier_q: |st|::CallExpressionInput = base_expr;
+    carrier_q.is_carrier_or_bounds_query = true;
+    assert_true(|st|::route_call_expression(carrier_q).status == |st|::CS_ERR_VIOLATION);
+
+    // Private layout placement checks owner unless in LayoutPolicyInvocation publication.
+    mutable priv_bad: |st|::CallExpressionInput = base_expr;
+    priv_bad.has_private_layout_op = true;
+    priv_bad.private_layout_is_sealed_core = true;
+    priv_bad.is_layout_policy_publication = false;
+    priv_bad.private_placement_owner_ok = false;
+    assert_true(|st|::route_call_expression(priv_bad).status == |st|::CS_ERR_VIOLATION);
+
+    priv_bad.is_layout_policy_publication = true;
+    assert_true(|st|::route_call_expression(priv_bad).status == |st|::CS_OK);
+
+    // Rigid generic entry with open requirement application routes to abstract service.
+    mutable abs_svc: |st|::CallExpressionInput = base_expr;
+    abs_svc.has_requirement_app = true;
+    abs_svc.is_rigid_or_alternative = true;
+    abs_svc.checking_generic_entry = true;
+    abs_svc.has_closed_req_app = false;
+    let abs_res: |st|::CallRouteResult = |st|::route_call_expression(abs_svc);
+    assert_true(abs_res.status == |st|::CS_OK);
+    assert_true(abs_res.route == |st|::ROUTE_ABSTRACT_SERVICE);
+
+    // Retired exact_coercion_target refuses as ForeignIdentity.
+    mutable exact_c: |st|::CallExpressionInput = base_expr;
+    exact_c.has_exact_coercion_target = true;
+    assert_true(|st|::route_call_expression(exact_c).status == |st|::CS_ERR_FOREIGN);
+}
+
+public machine test_build_designation_and_requirement_call_selection()
+    satisfies Stage05CallStatementsAndSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // ProviderReadiness on toolchain SELECTION_PROTOCOL awaits readiness service.
+    let pr_res: |sel|::DesignateResult = |sel|::check_designate(|sel|::DesignateInput {
+        request_present: true,
+        request_kind: |sel|::BSEL_PROVIDER_READINESS,
+        is_boundary_call: true,
+        is_selection_protocol: true,
+        provider_scope_ok: true,
+        service_id: 42u64
+    });
+    assert_true(pr_res.status == |st|::CS_OK);
+    assert_true(pr_res.awaits_readiness);
+    assert_true(pr_res.readiness_service_id == 42u64);
+
+    // Entry designation does not await readiness; non-protocol refuses.
+    let entry_res: |sel|::DesignateResult = |sel|::check_designate(|sel|::DesignateInput {
+        request_present: true,
+        request_kind: |sel|::BSEL_ENTRY,
+        is_boundary_call: true,
+        is_selection_protocol: true,
+        provider_scope_ok: false,
+        service_id: 0u64
+    });
+    assert_true(entry_res.status == |st|::CS_OK);
+    assert_true(!entry_res.awaits_readiness);
+
+    let non_proto: |sel|::DesignateResult = |sel|::check_designate(|sel|::DesignateInput {
+        request_present: true,
+        request_kind: |sel|::BSEL_ENTRY,
+        is_boundary_call: true,
+        is_selection_protocol: false,
+        provider_scope_ok: true,
+        service_id: 0u64
+    });
+    assert_true(non_proto.status == |st|::CS_ERR_FOREIGN);
+
+    // Requirement call: direct realization_state -> realization_machine; specialized template -> call_target.
+    let req_direct: |sel|::RequirementCallInput = |sel|::RequirementCallInput {
+        conflicting_metadata: false,
+        has_evidence_arguments: false,
+        requirement_valid: true,
+        evidence_parameter: 10u64,
+        reg_op_valid: true,
+        reg_op_parent: 10u64,
+        declared_req_matches: true,
+        has_authored_binding: true,
+        binding_selected: 88u64,
+        binding_original: 88u64,
+        reg_op_symbol: 88u64,
+        realization_machine: 300u64,
+        realization_state: 301u64,
+        call_target: 301u64,
+        value_arg_count: 0u64,
+        target_template_state: 0u64,
+        caller_valid: true
+    };
+    let d_res: |sel|::RequirementCallResult = |sel|::validate_requirement_call(req_direct);
+    assert_true(d_res.status == |st|::CS_OK);
+    assert_true(d_res.resolved_target == 300u64);
+
+    mutable req_spec: |sel|::RequirementCallInput = req_direct;
+    req_spec.call_target = 400u64;
+    req_spec.value_arg_count = 1u64;
+    req_spec.target_template_state = 301u64;
+    let s_res: |sel|::RequirementCallResult = |sel|::validate_requirement_call(req_spec);
+    assert_true(s_res.status == |st|::CS_OK);
+    assert_true(s_res.resolved_target == 400u64);
+
+    // Wrong binding refuses as ForeignIdentity.
+    mutable req_bad_bind: |sel|::RequirementCallInput = req_direct;
+    req_bad_bind.binding_selected = 99u64;
+    assert_true(|sel|::validate_requirement_call(req_bad_bind).status == |st|::CS_ERR_FOREIGN);
+}
+
+public machine test_selected_call_equality_evidence_and_named_call_boundary_guard()
+    satisfies Stage05CallStatementsAndSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Equality evidence comparison promotes termination to Promised and crashes to DeclaredNone.
+    let eq_res: |sel|::SelectedCallResult = |sel|::validate_selected_call(|sel|::SelectedCallInput {
+        is_equality_evidence_comparison: true,
+        same_signature_ok: true,
+        operand_owner_valid: true,
+        operand_identity_nonempty: true,
+        initial_termination: |sel|::TERM_OPEN,
+        initial_crash_ceiling: |sel|::CRASH_OPEN
+    });
+    assert_true(eq_res.status == |st|::CS_OK);
+    assert_true(eq_res.effective_termination == |sel|::TERM_PROMISED);
+    assert_true(eq_res.effective_crash_ceiling == |sel|::CRASH_DECLARED_NONE);
+    assert_true(eq_res.envelope_unconditional_terminates);
+
+    // Signature mismatch refuses as Violation.
+    let bad_sig: |sel|::SelectedCallResult = |sel|::validate_selected_call(|sel|::SelectedCallInput {
+        is_equality_evidence_comparison: false,
+        same_signature_ok: false,
+        operand_owner_valid: true,
+        operand_identity_nonempty: true,
+        initial_termination: |sel|::TERM_OPEN,
+        initial_crash_ceiling: |sel|::CRASH_OPEN
+    });
+    assert_true(bad_sig.status == |st|::CS_ERR_VIOLATION);
+
+    // Boundary conformer called directly through owner receiver refuses as Violation.
+    let base_named: |sel|::NamedCallInput = |sel|::NamedCallInput {
+        owns_realization: true,
+        declaring_trait_is_boundary: true,
+        owner_symbol: 70u64,
+        receiver_symbol: 70u64,
+        body_kind: |sel|::NAMED_BODY_CLOSED,
+        closed_body_symbol: 500u64,
+        entry_state_count: 1u64,
+        source_operand_symbol: 70u64,
+        has_static_record_override: true,
+        override_operand_symbol: 71u64,
+        has_captured_closure: true
+    };
+    assert_true(|sel|::validate_named_call(base_named).status == |st|::CS_ERR_VIOLATION);
+
+    // Calling via provider slot (different receiver) succeeds with record override and closure args.
+    mutable ok_named: |sel|::NamedCallInput = base_named;
+    ok_named.receiver_symbol = 75u64;
+    let n_res: |sel|::NamedCallResult = |sel|::validate_named_call(ok_named);
+    assert_true(n_res.status == |st|::CS_OK);
+    assert_true(!n_res.dispatched_symbolic_map);
+    assert_true(n_res.effective_operand_symbol == 71u64);
+    assert_true(n_res.binds_closure_value_args);
+
+    // SymbolicMap dispatches directly without closed-body checks.
+    mutable map_named: |sel|::NamedCallInput = ok_named;
+    map_named.body_kind = |sel|::NAMED_BODY_SYMBOLIC_MAP;
+    let m_res: |sel|::NamedCallResult = |sel|::validate_named_call(map_named);
+    assert_true(m_res.status == |st|::CS_OK);
+    assert_true(m_res.dispatched_symbolic_map);
+}
