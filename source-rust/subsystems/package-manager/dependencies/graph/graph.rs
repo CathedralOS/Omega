@@ -153,17 +153,19 @@ pub(crate) struct ResolvedPackageClosure {
     root: PackageKey,
     root_role: BuildDeclarationKind,
     packages: Vec<ResolvedPackageNode>,
-    package_indices: Vec<(PackageKey, usize)>,
+    // Sorted indices into `packages` ordered by `packages[index].source.key()`.
+    package_indices: Vec<usize>,
 }
 
 fn lookup_package_position(
-    package_indices: &[(PackageKey, usize)],
+    packages: &[ResolvedPackageNode],
+    package_indices: &[usize],
     key: &PackageKey,
 ) -> Option<usize> {
     package_indices
-        .binary_search_by(|(candidate, _)| candidate.cmp(key))
+        .binary_search_by(|&index| packages[index].source.key().cmp(key))
         .ok()
-        .map(|position| package_indices[position].1)
+        .map(|position| package_indices[position])
 }
 
 impl ResolvedPackageClosure {
@@ -173,32 +175,52 @@ impl ResolvedPackageClosure {
         packages: Vec<ResolvedPackageNode>,
     ) -> Result<Self, Vec<PackageClosureValidationError>> {
         let mut errors = Vec::new();
-        let mut package_indices: Vec<(PackageKey, usize)> = Vec::with_capacity(packages.len());
+        let strictly_sorted = packages
+            .windows(2)
+            .all(|pair| pair[0].source.key() < pair[1].source.key());
+
+        let (package_indices, first_by_authored) = if strictly_sorted {
+            ((0..packages.len()).collect::<Vec<_>>(), None)
+        } else {
+            let mut sorted_order: Vec<usize> = (0..packages.len()).collect();
+            sorted_order.sort_unstable_by(|left, right| {
+                packages[*left]
+                    .source
+                    .key()
+                    .cmp(packages[*right].source.key())
+                    .then_with(|| left.cmp(right))
+            });
+            let mut indices: Vec<usize> = Vec::with_capacity(packages.len());
+            let mut first_by_authored: Vec<usize> = (0..packages.len()).collect();
+            for index in sorted_order {
+                if let Some(&previous_index) = indices.last()
+                    && packages[previous_index].source.key() == packages[index].source.key()
+                {
+                    first_by_authored[index] = previous_index;
+                } else {
+                    indices.push(index);
+                }
+            }
+            (indices, Some(first_by_authored))
+        };
 
         let mut aliases: Vec<(DependencyPurpose, &AliasName)> = Vec::new();
         for (index, package) in packages.iter().enumerate() {
             let key = package.source.key();
-            if package_indices.last().is_some_and(|(last, _)| last < key) {
-                package_indices.push((key.clone(), index));
-            } else {
-                match package_indices.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
-                    Ok(position) => {
-                        let previous_index = package_indices[position].1;
-                        let previous = &packages[previous_index];
-                        if previous.source.resolution() == package.source.resolution() {
-                            errors.push(PackageClosureValidationError::DuplicatePackage {
-                                key: key.clone(),
-                            });
-                        } else {
-                            errors.push(PackageClosureValidationError::ConflictingResolution {
-                                key: key.clone(),
-                                first: previous.source.resolution().clone(),
-                                conflicting: package.source.resolution().clone(),
-                            });
-                        }
-                    }
-                    Err(position) => {
-                        package_indices.insert(position, (key.clone(), index));
+            if let Some(first_map) = &first_by_authored {
+                let previous_index = first_map[index];
+                if previous_index != index {
+                    let previous = &packages[previous_index];
+                    if previous.source.resolution() == package.source.resolution() {
+                        errors.push(PackageClosureValidationError::DuplicatePackage {
+                            key: key.clone(),
+                        });
+                    } else {
+                        errors.push(PackageClosureValidationError::ConflictingResolution {
+                            key: key.clone(),
+                            first: previous.source.resolution().clone(),
+                            conflicting: package.source.resolution().clone(),
+                        });
                     }
                 }
             }
@@ -223,13 +245,24 @@ impl ResolvedPackageClosure {
             errors.push(PackageClosureValidationError::InvalidRootRole { role: root_role });
         }
 
-        if lookup_package_position(&package_indices, &root).is_none() {
+        let root_index = lookup_package_position(&packages, &package_indices, &root);
+        if root_index.is_none() {
             errors.push(PackageClosureValidationError::MissingRoot { root: root.clone() });
         }
 
+        // Pre-resolve every dependency target once into a flat CSR adjacency table
+        // shared by missing-target validation, reachability DFS, and cycle detection.
+        let total_edges: usize = packages.iter().map(|node| node.dependencies().len()).sum();
+        let mut edge_offsets = Vec::with_capacity(packages.len() + 1);
+        let mut edge_targets = Vec::with_capacity(total_edges);
         for package in &packages {
+            edge_offsets.push(edge_targets.len());
             for dependency in package.dependencies() {
-                if lookup_package_position(&package_indices, dependency.target()).is_none() {
+                if let Some(target_index) =
+                    lookup_package_position(&packages, &package_indices, dependency.target())
+                {
+                    edge_targets.push(target_index);
+                } else {
                     errors.push(PackageClosureValidationError::MissingDependencyTarget {
                         requester: package.source.key().clone(),
                         purpose: dependency.purpose(),
@@ -239,33 +272,35 @@ impl ResolvedPackageClosure {
                 }
             }
         }
+        edge_offsets.push(edge_targets.len());
 
-        if let Some(root_index) = lookup_package_position(&package_indices, &root) {
+        if let Some(root_index) = root_index {
             let mut reachable = vec![false; packages.len()];
             let mut pending = Vec::with_capacity(package_indices.len());
             reachable[root_index] = true;
             pending.push(root_index);
             while let Some(index) = pending.pop() {
-                for dependency in packages[index].dependencies().iter().rev() {
-                    if let Some(target_index) =
-                        lookup_package_position(&package_indices, dependency.target())
-                        && !reachable[target_index]
-                    {
+                let start = edge_offsets[index];
+                let end = edge_offsets[index + 1];
+                for &target_index in edge_targets[start..end].iter().rev() {
+                    if !reachable[target_index] {
                         reachable[target_index] = true;
                         pending.push(target_index);
                     }
                 }
             }
-            for (key, index) in &package_indices {
-                if !reachable[*index] {
+            for &index in &package_indices {
+                if !reachable[index] {
                     errors.push(PackageClosureValidationError::UnreachablePackage {
-                        key: key.clone(),
+                        key: packages[index].source.key().clone(),
                     });
                 }
             }
         }
 
-        if let Some(cycle) = find_dependency_cycle(&packages, &package_indices) {
+        if let Some(cycle) =
+            find_dependency_cycle(&packages, &package_indices, &edge_offsets, &edge_targets)
+        {
             errors.push(PackageClosureValidationError::DependencyCycle { cycle });
         }
 
@@ -299,7 +334,7 @@ impl ResolvedPackageClosure {
     }
 
     pub(crate) fn package_position(&self, key: &PackageKey) -> Option<usize> {
-        lookup_package_position(&self.package_indices, key)
+        lookup_package_position(&self.packages, &self.package_indices, key)
     }
 }
 
@@ -361,7 +396,7 @@ pub(crate) fn reachable_packages<'node>(
             continue;
         };
         for dependency in node.dependencies().iter().rev() {
-            if follow(key, dependency) {
+            if follow(key, dependency) && reachable.binary_search(dependency.target()).is_err() {
                 pending.push(dependency.target().clone());
             }
         }
@@ -371,15 +406,23 @@ pub(crate) fn reachable_packages<'node>(
 
 fn find_dependency_cycle(
     packages: &[ResolvedPackageNode],
-    package_indices: &[(PackageKey, usize)],
+    package_indices: &[usize],
+    edge_offsets: &[usize],
+    edge_targets: &[usize],
 ) -> Option<Vec<PackageKey>> {
     let mut states = vec![0u8; packages.len()];
     let mut stack = Vec::with_capacity(package_indices.len());
 
-    for &(_, index) in package_indices {
+    for &index in package_indices {
         if states[index] == 0
-            && let Some(cycle) =
-                visit_for_cycle(index, packages, package_indices, &mut states, &mut stack)
+            && let Some(cycle) = visit_for_cycle(
+                index,
+                packages,
+                edge_offsets,
+                edge_targets,
+                &mut states,
+                &mut stack,
+            )
         {
             return Some(cycle);
         }
@@ -391,19 +434,17 @@ fn find_dependency_cycle(
 fn visit_for_cycle(
     index: usize,
     packages: &[ResolvedPackageNode],
-    package_indices: &[(PackageKey, usize)],
+    edge_offsets: &[usize],
+    edge_targets: &[usize],
     states: &mut [u8],
     stack: &mut Vec<usize>,
 ) -> Option<Vec<PackageKey>> {
     states[index] = 1;
     stack.push(index);
 
-    for dependency in packages[index].dependencies() {
-        let Some(target_index) = lookup_package_position(package_indices, dependency.target())
-        else {
-            continue;
-        };
-
+    let start = edge_offsets[index];
+    let end = edge_offsets[index + 1];
+    for &target_index in &edge_targets[start..end] {
         match states[target_index] {
             1 => {
                 let cycle_start = stack
@@ -419,9 +460,14 @@ fn visit_for_cycle(
             }
             2 => {}
             _ => {
-                if let Some(cycle) =
-                    visit_for_cycle(target_index, packages, package_indices, states, stack)
-                {
+                if let Some(cycle) = visit_for_cycle(
+                    target_index,
+                    packages,
+                    edge_offsets,
+                    edge_targets,
+                    states,
+                    stack,
+                ) {
                     return Some(cycle);
                 }
             }

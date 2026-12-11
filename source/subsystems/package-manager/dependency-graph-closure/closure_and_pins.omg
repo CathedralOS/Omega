@@ -205,10 +205,50 @@ machine check_duplicates_and_aliases_loop(
     }
 }
 
+machine resolve_edge_targets_loop(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    edge_index: u64,
+    edge_limit: u64,
+    resolved_targets: @mutable [u64; 32]
+)
+    requires node_count <= nodes.length
+    requires edge_limit <= edges.length && edge_limit <= MAX_EDGES
+    requires edge_index <= edge_limit
+    terminates by edge_limit - edge_index
+{
+    transition edge_index >= edge_limit {
+        true -> {
+        },
+        false -> {
+            resolved_targets[edge_index] = find_first_node_by_key(nodes, 0u64, node_count, edges[edge_index].target_key);
+            resolve_edge_targets_loop(nodes, node_count, edges, edge_index + 1u64, edge_limit, resolved_targets)
+        }
+    }
+}
+
+machine lookup_edge_target(
+    nodes: @[ClosureNode],
+    node_count: u64,
+    edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
+    edge_slot: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires edge_slot < edges.length
+{
+    match edge_slot < MAX_EDGES {
+        true -> resolved_targets[edge_slot],
+        false -> find_first_node_by_key(nodes, 0u64, node_count, edges[edge_slot].target_key)
+    }
+}
+
 machine check_missing_targets_edges_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     start: u64,
     idx: u64,
     len: u64
@@ -220,10 +260,10 @@ machine check_missing_targets_edges_loop(
     transition idx >= len {
         true -> false,
         false -> {
-            let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, edges[start + idx].target_key);
+            let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, start + idx);
             match t_pos >= node_count {
                 true -> true,
-                false -> check_missing_targets_edges_loop(nodes, node_count, edges, start, idx + 1u64, len)
+                false -> check_missing_targets_edges_loop(nodes, node_count, edges, resolved_targets, start, idx + 1u64, len)
             }
         }
     }
@@ -233,6 +273,7 @@ machine check_missing_targets_nodes_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     idx: u64
 ) -> bool
     requires node_count <= nodes.length && idx <= node_count
@@ -243,22 +284,23 @@ machine check_missing_targets_nodes_loop(
         false -> {
             let nd: ClosureNode = nodes[idx];
             let miss: bool = match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
-                true -> check_missing_targets_edges_loop(nodes, node_count, edges, nd.edges_start, 0u64, nd.edges_len),
+                true -> check_missing_targets_edges_loop(nodes, node_count, edges, resolved_targets, nd.edges_start, 0u64, nd.edges_len),
                 false -> false
             };
             match miss {
                 true -> true,
-                false -> check_missing_targets_nodes_loop(nodes, node_count, edges, idx + 1u64)
+                false -> check_missing_targets_nodes_loop(nodes, node_count, edges, resolved_targets, idx + 1u64)
             }
         }
     }
 }
 
-// Reachability BFS from `root_pos`.
+// Reachability BFS from `root_pos` using pre-resolved edge target indices.
 machine push_reach_edges_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     start: u64,
     idx: u64,
     len: u64,
@@ -276,19 +318,33 @@ machine push_reach_edges_loop(
     transition idx >= len {
         true -> q_tail,
         false -> {
-            let e: ClosureEdge = edges[start + idx];
+            let edge_slot: u64 = start + idx;
+            let e: ClosureEdge = edges[edge_slot];
             let allowed: bool = purpose_filter == PURPOSE_ANY || e.purpose == purpose_filter;
             match !allowed {
-                true -> push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail),
+                true -> push_reach_edges_loop(nodes, node_count, edges, resolved_targets, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail),
                 false -> {
-                    let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, e.target_key);
+                    let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, edge_slot);
                     match t_pos < node_count && t_pos < MAX_NODES && !reachable[t_pos] && q_tail < MAX_NODES {
                         true -> {
                             reachable[t_pos] = true;
                             queue[q_tail] = t_pos;
-                            push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail + 1u64)
+                            push_reach_edges_loop(
+                                nodes,
+                                node_count,
+                                edges,
+                                resolved_targets,
+                                start,
+                                idx + 1u64,
+                                len,
+                                purpose_filter,
+                                reachable,
+                                queue,
+                                q_tail + 1u64
+                            )
                         },
-                        false -> push_reach_edges_loop(nodes, node_count, edges, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail)
+                        false ->
+                            push_reach_edges_loop(nodes, node_count, edges, resolved_targets, start, idx + 1u64, len, purpose_filter, reachable, queue, q_tail)
                     }
                 }
             }
@@ -300,6 +356,7 @@ machine mark_reachable_bfs_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     purpose_filter: u8,
     reachable: @mutable [bool; 16],
     queue: @mutable [u64; 16],
@@ -319,13 +376,26 @@ machine mark_reachable_bfs_loop(
                 true -> {
                     let nd: ClosureNode = nodes[cur];
                     match nd.edges_start <= edges.length && nd.edges_len <= edges.length - nd.edges_start {
-                        true -> push_reach_edges_loop(nodes, node_count, edges, nd.edges_start, 0u64, nd.edges_len, purpose_filter, reachable, queue, q_tail),
+                        true ->
+                            push_reach_edges_loop(
+                                nodes,
+                                node_count,
+                                edges,
+                                resolved_targets,
+                                nd.edges_start,
+                                0u64,
+                                nd.edges_len,
+                                purpose_filter,
+                                reachable,
+                                queue,
+                                q_tail
+                            ),
                         false -> q_tail
                     }
                 },
                 false -> q_tail
             };
-            mark_reachable_bfs_loop(nodes, node_count, edges, purpose_filter, reachable, queue, q_head + 1u64, next_tail)
+            mark_reachable_bfs_loop(nodes, node_count, edges, resolved_targets, purpose_filter, reachable, queue, q_head + 1u64, next_tail)
         }
     }
 }
@@ -403,6 +473,7 @@ machine dfs_cycle_step_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     color: @mutable [u8; 16],
     stack_node: @mutable [u64; 16],
     stack_edge: @mutable [u64; 16],
@@ -427,13 +498,14 @@ machine dfs_cycle_step_loop(
                     match e_off >= nd.edges_len || nd.edges_start > edges.length || nd.edges_len > edges.length - nd.edges_start {
                         true -> {
                             color[cur] = 2u8;
-                            dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, top_slot, fuel - 1u64, cycle_out)
+                            dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, top_slot, fuel - 1u64, cycle_out)
                         },
                         false -> {
                             stack_edge[top_slot] = e_off + 1u64;
-                            let t_pos: u64 = find_first_node_by_key(nodes, 0u64, node_count, edges[nd.edges_start + e_off].target_key);
+                            let t_pos: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, nd.edges_start + e_off);
                             match t_pos >= node_count || t_pos >= MAX_NODES {
-                                true -> dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out),
+                                true ->
+                                    dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out),
                                 false -> {
                                     let tc: u8 = color[t_pos];
                                     match tc == 1u8 {
@@ -467,6 +539,7 @@ machine dfs_cycle_step_loop(
                                                         nodes,
                                                         node_count,
                                                         edges,
+                                                        resolved_targets,
                                                         color,
                                                         stack_node,
                                                         stack_edge,
@@ -476,7 +549,18 @@ machine dfs_cycle_step_loop(
                                                     )
                                                 },
                                                 false ->
-                                                    dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, sp, fuel - 1u64, cycle_out)
+                                                    dfs_cycle_step_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        edges,
+                                                        resolved_targets,
+                                                        color,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        sp,
+                                                        fuel - 1u64,
+                                                        cycle_out
+                                                    )
                                             }
                                     }
                                 }
@@ -493,6 +577,7 @@ machine find_cycle_outer_loop(
     nodes: @[ClosureNode],
     node_count: u64,
     edges: @[ClosureEdge],
+    resolved_targets: @[u64; 32],
     color: @mutable [u8; 16],
     stack_node: @mutable [u64; 16],
     stack_edge: @mutable [u64; 16],
@@ -506,15 +591,15 @@ machine find_cycle_outer_loop(
         true -> 0u64,
         false ->
             match color[idx] != 0u8 {
-                true -> find_cycle_outer_loop(nodes, node_count, edges, color, stack_node, stack_edge, idx + 1u64, cycle_out),
+                true -> find_cycle_outer_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, idx + 1u64, cycle_out),
                 false -> {
                     color[idx] = 1u8;
                     stack_node[0u64] = idx;
                     stack_edge[0u64] = 0u64;
-                    let clen: u64 = dfs_cycle_step_loop(nodes, node_count, edges, color, stack_node, stack_edge, 1u64, 128u64, cycle_out);
+                    let clen: u64 = dfs_cycle_step_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, 1u64, 128u64, cycle_out);
                     match clen > 0u64 {
                         true -> clen,
-                        false -> find_cycle_outer_loop(nodes, node_count, edges, color, stack_node, stack_edge, idx + 1u64, cycle_out)
+                        false -> find_cycle_outer_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, idx + 1u64, cycle_out)
                     }
                 }
             }
@@ -541,7 +626,13 @@ public machine validate_package_closure(
         true -> m1 | ERR_BIT_MISSING_ROOT,
         false -> m1
     };
-    let m3: u32 = match check_missing_targets_nodes_loop(nodes, node_count, edges, 0u64) {
+    mutable resolved_targets: [u64; 32];
+    let edge_limit: u64 = match edges.length < MAX_EDGES {
+        true -> edges.length,
+        false -> MAX_EDGES
+    };
+    resolve_edge_targets_loop(nodes, node_count, edges, 0u64, edge_limit, @mutable resolved_targets);
+    let m3: u32 = match check_missing_targets_nodes_loop(nodes, node_count, edges, @resolved_targets, 0u64) {
         true -> m2 | ERR_BIT_MISSING_TARGET,
         false -> m2
     };
@@ -552,7 +643,7 @@ public machine validate_package_closure(
             mutable queue: [u64; 16];
             reachable[root_pos] = true;
             queue[0u64] = root_pos;
-            mark_reachable_bfs_loop(nodes, node_count, edges, PURPOSE_ANY, @mutable reachable, @mutable queue, 0u64, 1u64);
+            mark_reachable_bfs_loop(nodes, node_count, edges, @resolved_targets, PURPOSE_ANY, @mutable reachable, @mutable queue, 0u64, 1u64);
             match any_unreachable_loop(@reachable, 0u64, node_count) {
                 true -> m3 | ERR_BIT_UNREACHABLE_PACKAGE,
                 false -> m3
@@ -562,7 +653,17 @@ public machine validate_package_closure(
     mutable color: [u8; 16];
     mutable stack_node: [u64; 16];
     mutable stack_edge: [u64; 16];
-    let clen: u64 = find_cycle_outer_loop(nodes, node_count, edges, @mutable color, @mutable stack_node, @mutable stack_edge, 0u64, cycle_out);
+    let clen: u64 = find_cycle_outer_loop(
+        nodes,
+        node_count,
+        edges,
+        @resolved_targets,
+        @mutable color,
+        @mutable stack_node,
+        @mutable stack_edge,
+        0u64,
+        cycle_out
+    );
     let m5: u32 = match clen > 0u64 {
         true -> m4 | ERR_BIT_DEPENDENCY_CYCLE,
         false -> m4
@@ -657,11 +758,17 @@ public machine reachable_packages(
             1u64
         },
         false -> {
+            mutable resolved_targets: [u64; 32];
+            let edge_limit: u64 = match edges.length < MAX_EDGES {
+                true -> edges.length,
+                false -> MAX_EDGES
+            };
+            resolve_edge_targets_loop(nodes, node_count, edges, 0u64, edge_limit, @mutable resolved_targets);
             mutable reachable: [bool; 16];
             mutable queue: [u64; 16];
             reachable[root_pos] = true;
             queue[0u64] = root_pos;
-            mark_reachable_bfs_loop(nodes, node_count, edges, purpose_filter, @mutable reachable, @mutable queue, 0u64, 1u64);
+            mark_reachable_bfs_loop(nodes, node_count, edges, @resolved_targets, purpose_filter, @mutable reachable, @mutable queue, 0u64, 1u64);
             collect_reachable_keys_loop(nodes, @reachable, 0u64, node_count, out_keys, 0u64)
         }
     }
