@@ -1,0 +1,759 @@
+// Stage 05 completed primitive operator answers and vacuous transition reads
+// (ported from source-rust/.../05_prepared-typed-trees-to-lowered-program/
+// src/publication/selection_questions/completed_operators.rs).
+//
+// Adopts MARK III data-oriented improvements:
+// - O(1) empty-table fast paths for reads, vacuous disjuncts, transition
+//   reads, and completed open calls.
+// - O(log N) lower-bound binary search returning a zero-copy `CallRange`
+//   slice window for `lookup_completed_calls`, replacing the O(N) linear scan
+//   and per-query vector allocation.
+// - In-place sort/dedup and compaction for `finish_transition_reads`,
+//   skipping work entirely when all recorded transitions are `GuardAndTarget`.
+
+public const TRANSITION_NONE: u8 = 0u8;
+public const TRANSITION_GUARD: u8 = 1u8;
+public const TRANSITION_GUARD_AND_TARGET: u8 = 2u8;
+
+public data CompletedOperatorRead [copy] {
+    owner_id: u64;
+    expression_id: u64;
+    occurrence: u64;
+}
+
+public data CompletedCall [copy] {
+    owner_id: u64;
+    expression_id: u64;
+    occurrence: u64;
+    selected_id: u64;
+}
+
+public data VacuousRow [copy] {
+    owner_id: u64;
+    expression_id: u64;
+}
+
+public data TransitionReadRow [copy] {
+    owner_id: u64;
+    statement_id: u64;
+    read: u8;
+}
+
+public data CallRange [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine read_lt(
+    a: CompletedOperatorRead,
+    b: CompletedOperatorRead
+) -> bool {
+    match a.owner_id != b.owner_id {
+        true -> a.owner_id < b.owner_id,
+        false ->
+            match a.expression_id != b.expression_id {
+                true -> a.expression_id < b.expression_id,
+                false -> a.occurrence < b.occurrence
+            }
+    }
+}
+
+machine read_eq(
+    a: CompletedOperatorRead,
+    b: CompletedOperatorRead
+) -> bool {
+    a.owner_id == b.owner_id && a.expression_id == b.expression_id && a.occurrence == b.occurrence
+}
+
+machine call_read_of(
+    c: CompletedCall
+) -> CompletedOperatorRead {
+    CompletedOperatorRead {
+        owner_id: c.owner_id,
+        expression_id: c.expression_id,
+        occurrence: c.occurrence
+    }
+}
+
+machine call_lt(
+    a: CompletedCall,
+    b: CompletedCall
+) -> bool {
+    let ar: CompletedOperatorRead = call_read_of(a);
+    let br: CompletedOperatorRead = call_read_of(b);
+    match read_eq(ar, br) {
+        false -> read_lt(ar, br),
+        true -> a.selected_id < b.selected_id
+    }
+}
+
+machine call_eq(
+    a: CompletedCall,
+    b: CompletedCall
+) -> bool {
+    read_eq(call_read_of(a), call_read_of(b)) && a.selected_id == b.selected_id
+}
+
+machine vacuous_lt(
+    a: VacuousRow,
+    b: VacuousRow
+) -> bool {
+    match a.owner_id != b.owner_id {
+        true -> a.owner_id < b.owner_id,
+        false -> a.expression_id < b.expression_id
+    }
+}
+
+machine vacuous_eq(
+    a: VacuousRow,
+    b: VacuousRow
+) -> bool {
+    a.owner_id == b.owner_id && a.expression_id == b.expression_id
+}
+
+// Sort key for transition reads: ascending (owner_id, statement_id),
+// descending `read` (so dedup keeps the widest read level).
+machine transition_lt(
+    a: TransitionReadRow,
+    b: TransitionReadRow
+) -> bool {
+    match a.owner_id != b.owner_id {
+        true -> a.owner_id < b.owner_id,
+        false ->
+            match a.statement_id != b.statement_id {
+                true -> a.statement_id < b.statement_id,
+                false -> a.read > b.read
+            }
+    }
+}
+
+machine transition_loc_lt(
+    a: TransitionReadRow,
+    owner_id: u64,
+    statement_id: u64
+) -> bool {
+    match a.owner_id != owner_id {
+        true -> a.owner_id < owner_id,
+        false -> a.statement_id < statement_id
+    }
+}
+
+machine transition_loc_eq(
+    a: TransitionReadRow,
+    b: TransitionReadRow
+) -> bool {
+    a.owner_id == b.owner_id && a.statement_id == b.statement_id
+}
+
+// --- Sort & dedup: CompletedOperatorRead ---
+
+machine insert_read_loop(
+    rows: @mutable [CompletedOperatorRead],
+    key: CompletedOperatorRead,
+    pos: u64
+) -> u64
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: CompletedOperatorRead = rows[pos - 1u64];
+            match read_lt(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_read_loop(rows, key, pos - 1u64)
+                },
+                false -> {
+                    rows[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_reads_loop(
+    rows: @mutable [CompletedOperatorRead],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let key: CompletedOperatorRead = rows[pos];
+            let _p: u64 = insert_read_loop(rows, key, pos);
+            sort_reads_loop(rows, count, pos + 1u64)
+        }
+    }
+}
+
+machine dedup_reads_loop(
+    rows: @mutable [CompletedOperatorRead],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= rows.length
+    requires read_pos <= count
+    requires write_pos <= read_pos
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos >= count {
+        true -> write_pos,
+        false -> {
+            let item: CompletedOperatorRead = rows[read_pos];
+            match write_pos > 0u64 && read_eq(rows[write_pos - 1u64], item) {
+                true -> dedup_reads_loop(rows, count, read_pos + 1u64, write_pos),
+                false -> {
+                    rows[write_pos] = item;
+                    dedup_reads_loop(rows, count, read_pos + 1u64, write_pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine finish_reads(
+    rows: @mutable [CompletedOperatorRead],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            let _s: u64 = sort_reads_loop(rows, count, 1u64);
+            dedup_reads_loop(rows, count, 0u64, 0u64)
+        }
+    }
+}
+
+machine bsearch_read_loop(
+    rows: @[CompletedOperatorRead],
+    lo: u64,
+    hi: u64,
+    target: CompletedOperatorRead,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: CompletedOperatorRead = rows[mid];
+            match read_eq(cur, target) {
+                true -> true,
+                false ->
+                    match read_lt(cur, target) {
+                        true -> bsearch_read_loop(rows, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> bsearch_read_loop(rows, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine contains_read(
+    rows: @[CompletedOperatorRead],
+    count: u64,
+    owner_id: u64,
+    expression_id: u64,
+    occurrence: u64
+) -> bool
+    requires count <= rows.length
+{
+    match count == 0u64 {
+        true -> false,
+        false ->
+            bsearch_read_loop(rows, 0u64, count, CompletedOperatorRead { owner_id: owner_id, expression_id: expression_id, occurrence: occurrence, }, 64u64)
+    }
+}
+
+// --- Sort, dedup & O(log N) range query: CompletedCall ---
+
+machine insert_call_loop(
+    calls: @mutable [CompletedCall],
+    key: CompletedCall,
+    pos: u64
+) -> u64
+    requires pos < calls.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            calls[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: CompletedCall = calls[pos - 1u64];
+            match call_lt(key, prev) {
+                true -> {
+                    calls[pos] = prev;
+                    insert_call_loop(calls, key, pos - 1u64)
+                },
+                false -> {
+                    calls[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_calls_loop(
+    calls: @mutable [CompletedCall],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= calls.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let key: CompletedCall = calls[pos];
+            let _p: u64 = insert_call_loop(calls, key, pos);
+            sort_calls_loop(calls, count, pos + 1u64)
+        }
+    }
+}
+
+machine dedup_calls_loop(
+    calls: @mutable [CompletedCall],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= calls.length
+    requires read_pos <= count
+    requires write_pos <= read_pos
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos >= count {
+        true -> write_pos,
+        false -> {
+            let item: CompletedCall = calls[read_pos];
+            match write_pos > 0u64 && call_eq(calls[write_pos - 1u64], item) {
+                true -> dedup_calls_loop(calls, count, read_pos + 1u64, write_pos),
+                false -> {
+                    calls[write_pos] = item;
+                    dedup_calls_loop(calls, count, read_pos + 1u64, write_pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine finish_calls(
+    calls: @mutable [CompletedCall],
+    count: u64
+) -> u64
+    requires count <= calls.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            let _s: u64 = sort_calls_loop(calls, count, 1u64);
+            dedup_calls_loop(calls, count, 0u64, 0u64)
+        }
+    }
+}
+
+machine lower_bound_call_loop(
+    calls: @[CompletedCall],
+    count: u64,
+    lo: u64,
+    hi: u64,
+    target: CompletedOperatorRead,
+    fuel: u64
+) -> u64
+    requires count <= calls.length
+    requires lo <= hi
+    requires hi <= count
+    ensures result <= count
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: CompletedOperatorRead = call_read_of(calls[mid]);
+            match read_lt(cur, target) {
+                true -> lower_bound_call_loop(calls, count, mid + 1u64, hi, target, fuel - 1u64),
+                false -> lower_bound_call_loop(calls, count, lo, mid, target, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine count_matching_calls_loop(
+    calls: @[CompletedCall],
+    count: u64,
+    pos: u64,
+    target: CompletedOperatorRead,
+    acc: u64
+) -> u64
+    requires count <= calls.length
+    requires pos <= count
+    requires acc <= pos
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> acc,
+        false -> {
+            let cur: CompletedOperatorRead = call_read_of(calls[pos]);
+            match read_eq(cur, target) {
+                false -> acc,
+                true -> count_matching_calls_loop(calls, count, pos + 1u64, target, acc + 1u64)
+            }
+        }
+    }
+}
+
+// O(log N) binary search returning the contiguous range of selected machines
+// for `(owner_id, expression_id, occurrence)` with zero allocation.
+public machine lookup_completed_calls(
+    calls: @[CompletedCall],
+    count: u64,
+    owner_id: u64,
+    expression_id: u64,
+    occurrence: u64
+) -> CallRange
+    requires count <= calls.length
+{
+    match count == 0u64 {
+        true -> CallRange { start: 0u64, len: 0u64 },
+        false -> {
+            let target: CompletedOperatorRead = CompletedOperatorRead {
+                owner_id: owner_id,
+                expression_id: expression_id,
+                occurrence: occurrence
+            };
+            let start: u64 = lower_bound_call_loop(calls, count, 0u64, count, target, 64u64);
+            let len: u64 = count_matching_calls_loop(calls, count, start, target, 0u64);
+            CallRange { start: start, len: len }
+        }
+    }
+}
+
+// --- Sort, dedup & compact: TransitionReadRow ---
+
+machine any_non_full_transition_loop(
+    rows: @[TransitionReadRow],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> false,
+        false ->
+            match rows[pos].read != TRANSITION_GUARD_AND_TARGET {
+                true -> true,
+                false -> any_non_full_transition_loop(rows, count, pos + 1u64)
+            }
+    }
+}
+
+machine insert_transition_loop(
+    rows: @mutable [TransitionReadRow],
+    key: TransitionReadRow,
+    pos: u64
+) -> u64
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: TransitionReadRow = rows[pos - 1u64];
+            match transition_lt(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_transition_loop(rows, key, pos - 1u64)
+                },
+                false -> {
+                    rows[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_transitions_loop(
+    rows: @mutable [TransitionReadRow],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let key: TransitionReadRow = rows[pos];
+            let _p: u64 = insert_transition_loop(rows, key, pos);
+            sort_transitions_loop(rows, count, pos + 1u64)
+        }
+    }
+}
+
+// Fused dedup-by-location and filter-out-GuardAndTarget pass.
+machine compact_transitions_loop(
+    rows: @mutable [TransitionReadRow],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64,
+    has_prev: bool,
+    prev: TransitionReadRow
+) -> u64
+    requires count <= rows.length
+    requires read_pos <= count
+    requires write_pos <= read_pos
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos >= count {
+        true -> write_pos,
+        false -> {
+            let item: TransitionReadRow = rows[read_pos];
+            let is_dup: bool = has_prev && transition_loc_eq(prev, item);
+            match is_dup {
+                true -> compact_transitions_loop(rows, count, read_pos + 1u64, write_pos, true, prev),
+                false ->
+                    match item.read == TRANSITION_GUARD_AND_TARGET {
+                        true -> compact_transitions_loop(rows, count, read_pos + 1u64, write_pos, true, item),
+                        false -> {
+                            rows[write_pos] = item;
+                            compact_transitions_loop(rows, count, read_pos + 1u64, write_pos + 1u64, true, item)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine finish_transition_reads(
+    rows: @mutable [TransitionReadRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match any_non_full_transition_loop(@rows[..], count, 0u64) {
+                false -> 0u64,
+                true -> {
+                    let _s: u64 = match count > 1u64 {
+                        true -> sort_transitions_loop(rows, count, 1u64),
+                        false -> count
+                    };
+                    let zero_row: TransitionReadRow = TransitionReadRow { owner_id: 0u64, statement_id: 0u64, read: 0u8 };
+                    compact_transitions_loop(rows, count, 0u64, 0u64, false, zero_row)
+                }
+            }
+    }
+}
+
+machine bsearch_transition_loop(
+    rows: @[TransitionReadRow],
+    lo: u64,
+    hi: u64,
+    owner_id: u64,
+    statement_id: u64,
+    fuel: u64
+) -> u8
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> TRANSITION_GUARD_AND_TARGET,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: TransitionReadRow = rows[mid];
+            match cur.owner_id == owner_id && cur.statement_id == statement_id {
+                true -> cur.read,
+                false ->
+                    match transition_loc_lt(cur, owner_id, statement_id) {
+                        true -> bsearch_transition_loop(rows, mid + 1u64, hi, owner_id, statement_id, fuel - 1u64),
+                        false -> bsearch_transition_loop(rows, lo, mid, owner_id, statement_id, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine transition_read_level(
+    rows: @[TransitionReadRow],
+    count: u64,
+    owner_id: u64,
+    statement_id: u64
+) -> u8
+    requires count <= rows.length
+{
+    match count == 0u64 {
+        true -> TRANSITION_GUARD_AND_TARGET,
+        false -> bsearch_transition_loop(rows, 0u64, count, owner_id, statement_id, 64u64)
+    }
+}
+
+// --- Sort, dedup & lookup: VacuousRow ---
+
+machine insert_vacuous_loop(
+    rows: @mutable [VacuousRow],
+    key: VacuousRow,
+    pos: u64
+) -> u64
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: VacuousRow = rows[pos - 1u64];
+            match vacuous_lt(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_vacuous_loop(rows, key, pos - 1u64)
+                },
+                false -> {
+                    rows[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_vacuous_loop(
+    rows: @mutable [VacuousRow],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let key: VacuousRow = rows[pos];
+            let _p: u64 = insert_vacuous_loop(rows, key, pos);
+            sort_vacuous_loop(rows, count, pos + 1u64)
+        }
+    }
+}
+
+machine dedup_vacuous_loop(
+    rows: @mutable [VacuousRow],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= rows.length
+    requires read_pos <= count
+    requires write_pos <= read_pos
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos >= count {
+        true -> write_pos,
+        false -> {
+            let item: VacuousRow = rows[read_pos];
+            match write_pos > 0u64 && vacuous_eq(rows[write_pos - 1u64], item) {
+                true -> dedup_vacuous_loop(rows, count, read_pos + 1u64, write_pos),
+                false -> {
+                    rows[write_pos] = item;
+                    dedup_vacuous_loop(rows, count, read_pos + 1u64, write_pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine finish_vacuous(
+    rows: @mutable [VacuousRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            let _s: u64 = sort_vacuous_loop(rows, count, 1u64);
+            dedup_vacuous_loop(rows, count, 0u64, 0u64)
+        }
+    }
+}
+
+machine bsearch_vacuous_loop(
+    rows: @[VacuousRow],
+    lo: u64,
+    hi: u64,
+    target: VacuousRow,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: VacuousRow = rows[mid];
+            match vacuous_eq(cur, target) {
+                true -> true,
+                false ->
+                    match vacuous_lt(cur, target) {
+                        true -> bsearch_vacuous_loop(rows, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> bsearch_vacuous_loop(rows, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine is_vacuous(
+    rows: @[VacuousRow],
+    count: u64,
+    owner_id: u64,
+    expression_id: u64
+) -> bool
+    requires count <= rows.length
+{
+    match count == 0u64 {
+        true -> false,
+        false -> bsearch_vacuous_loop(rows, 0u64, count, VacuousRow { owner_id: owner_id, expression_id: expression_id }, 64u64)
+    }
+}

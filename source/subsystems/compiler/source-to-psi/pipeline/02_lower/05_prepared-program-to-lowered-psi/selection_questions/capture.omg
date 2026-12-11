@@ -1,0 +1,296 @@
+// Stage 05 selection-question capture validation: target classification,
+// product-alias origin checks, Build designated input verification, and
+// zero-copy refinement-clause view matching (ported from
+// source-rust/.../05_prepared-typed-trees-to-lowered-program/
+// src/publication/selection_questions/{capture.rs, references.rs}).
+
+public const TARGET_DECLARATION: u8 = 0u8;
+public const TARGET_LOCAL_BINDING: u8 = 1u8;
+public const TARGET_INVALID: u8 = 2u8;
+
+public const PHASE_PREPARATION: u8 = 0u8;
+public const PHASE_COMMIT: u8 = 1u8;
+
+public const ALIAS_OK: u64 = 0u64;
+public const ALIAS_NOT_PRODUCT_INPUT: u64 = 1u64;
+public const ALIAS_STALE: u64 = 2u64;
+public const ALIAS_MISMATCH: u64 = 3u64;
+
+public const DESIG_OK: u64 = 0u64;
+public const DESIG_BAD_REQUEST_OR_OWNER: u64 = 1u64;
+public const DESIG_BAD_PROTOCOL: u64 = 2u64;
+public const DESIG_PREP_HAS_INPUTS: u64 = 3u64;
+public const DESIG_UNATTACHED_OR_MISMATCH: u64 = 4u64;
+public const DESIG_DUPLICATE_OCCURRENCE: u64 = 5u64;
+public const DESIG_BAD_ORDINAL: u64 = 6u64;
+
+public data TargetClassification [copy] {
+    kind: u8;
+    symbol_id: u64;
+    owner_id: u64;
+}
+
+public data ProductAliasCheck [copy] {
+    instance_id: u64;
+    application_id: u64;
+    application_valid: bool;
+    is_product_input: bool;
+    head_matches: bool;
+    input_occurrence: u64;
+    alias_reference: u64;
+    input_declaration: u64;
+    alias_declaration: u64;
+    decl_is_valid_type_alias: bool;
+    provenance_matches: bool;
+    args_len_matches: bool;
+}
+
+public data DesignatedInputRow [copy] {
+    occurrence: u64;
+    target_id: u64;
+    ledger_target_id: u64;
+    has_static_pos: bool;
+    static_pos: u64;
+    argument_ordinal: u64;
+}
+
+public data ContractSpanRow [copy] {
+    kind: u8;
+    has_span: bool;
+    span_id: u64;
+}
+
+public machine classify_selection_target(
+    describing: bool,
+    is_local_kind: bool,
+    symbol_valid: bool,
+    parent_valid: bool,
+    symbol_id: u64,
+    parent_id: u64
+) -> TargetClassification {
+    match symbol_valid {
+        false -> TargetClassification { kind: TARGET_INVALID, symbol_id: 0u64, owner_id: 0u64 },
+        true ->
+            match !describing && is_local_kind {
+                false -> TargetClassification {
+                        kind: TARGET_DECLARATION,
+                        symbol_id: symbol_id,
+                        owner_id: 0u64
+                    },
+                true ->
+                    match parent_valid {
+                        false -> TargetClassification { kind: TARGET_INVALID, symbol_id: 0u64, owner_id: 0u64 },
+                        true -> TargetClassification {
+                                kind: TARGET_LOCAL_BINDING,
+                                symbol_id: symbol_id,
+                                owner_id: parent_id
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_product_alias_input(
+    check: ProductAliasCheck
+) -> u64 {
+    match check.instance_id == check.application_id || !check.application_valid {
+        true -> ALIAS_STALE,
+        false ->
+            match check.is_product_input {
+                false -> ALIAS_NOT_PRODUCT_INPUT,
+                true -> {
+                    let ok: bool = check.head_matches && check.input_occurrence == check.alias_reference && check.input_declaration == check.alias_declaration
+                        && check.decl_is_valid_type_alias && check.provenance_matches && check.args_len_matches;
+                    match ok {
+                        true -> ALIAS_OK,
+                        false -> ALIAS_MISMATCH
+                    }
+                }
+            }
+    }
+}
+
+machine contains_u64_loop(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    pos: u64
+) -> bool
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> false,
+        false ->
+            match items[pos] == target {
+                true -> true,
+                false -> contains_u64_loop(items, count, target, pos + 1u64)
+            }
+    }
+}
+
+machine validate_designated_loop(
+    inputs: @[DesignatedInputRow],
+    input_count: u64,
+    attached: @[u64],
+    attached_count: u64,
+    pos: u64,
+    seen: @mutable [u64],
+    seen_len: u64
+) -> u64
+    requires input_count <= inputs.length
+    requires attached_count <= attached.length
+    requires pos <= input_count
+    requires seen_len <= seen.length
+    terminates by input_count - pos
+{
+    match pos >= input_count {
+        true -> DESIG_OK,
+        false -> {
+            let row: DesignatedInputRow = inputs[pos];
+            let attached_ok: bool = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
+            match row.target_id != row.ledger_target_id || !attached_ok {
+                true -> DESIG_UNATTACHED_OR_MISMATCH,
+                false ->
+                    match row.has_static_pos && row.static_pos != row.argument_ordinal {
+                        true -> DESIG_BAD_ORDINAL,
+                        false ->
+                            match contains_u64_loop(@seen[..], seen_len, row.occurrence, 0u64) {
+                                true -> DESIG_DUPLICATE_OCCURRENCE,
+                                false ->
+                                    match seen_len < seen.length {
+                                        false -> DESIG_DUPLICATE_OCCURRENCE,
+                                        true -> {
+                                            seen[seen_len] = row.occurrence;
+                                            validate_designated_loop(inputs, input_count, attached, attached_count, pos + 1u64, seen, seen_len + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Validate Build selection designation inputs with an O(1) empty-inputs fast path.
+public machine validate_designated_inputs(
+    request_matches: bool,
+    owner_matches: bool,
+    is_boundary_selection_protocol: bool,
+    phase: u8,
+    inputs: @[DesignatedInputRow],
+    input_count: u64,
+    attached: @[u64],
+    attached_count: u64,
+    seen: @mutable [u64]
+) -> u64
+    requires input_count <= inputs.length
+    requires attached_count <= attached.length
+{
+    match !request_matches || !owner_matches {
+        true -> DESIG_BAD_REQUEST_OR_OWNER,
+        false ->
+            match !is_boundary_selection_protocol {
+                true -> DESIG_BAD_PROTOCOL,
+                false ->
+                    match phase == PHASE_PREPARATION {
+                        true ->
+                            match input_count == 0u64 {
+                                true -> DESIG_OK,
+                                false -> DESIG_PREP_HAS_INPUTS
+                            },
+                        false ->
+                            match input_count == 0u64 {
+                                true -> DESIG_OK,
+                                false -> validate_designated_loop(inputs, input_count, attached, attached_count, 0u64, seen, 0u64)
+                            }
+                    }
+            }
+    }
+}
+
+// Zero-copy refinement contract span matcher (mirrors Capture::refinement_read_in_view
+// without cloning contract kinds into a temporary vector).
+machine all_have_spans_loop(
+    contracts: @[ContractSpanRow],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= contracts.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match contracts[pos].has_span {
+                false -> false,
+                true -> all_have_spans_loop(contracts, count, pos + 1u64)
+            }
+    }
+}
+
+machine carried_contains_contract_loop(
+    carried: @[ContractSpanRow],
+    carried_count: u64,
+    target: ContractSpanRow,
+    pos: u64
+) -> bool
+    requires carried_count <= carried.length
+    requires pos <= carried_count
+    terminates by carried_count - pos
+{
+    match pos >= carried_count {
+        true -> false,
+        false -> {
+            let cur: ContractSpanRow = carried[pos];
+            match cur.kind == target.kind && cur.has_span == target.has_span && cur.span_id == target.span_id {
+                true -> true,
+                false -> carried_contains_contract_loop(carried, carried_count, target, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine all_contracts_carried_loop(
+    refinement: @[ContractSpanRow],
+    ref_count: u64,
+    carried: @[ContractSpanRow],
+    carried_count: u64,
+    pos: u64
+) -> bool
+    requires ref_count <= refinement.length
+    requires carried_count <= carried.length
+    requires pos <= ref_count
+    terminates by ref_count - pos
+{
+    match pos >= ref_count {
+        true -> true,
+        false ->
+            match carried_contains_contract_loop(carried, carried_count, refinement[pos], 0u64) {
+                false -> false,
+                true -> all_contracts_carried_loop(refinement, ref_count, carried, carried_count, pos + 1u64)
+            }
+    }
+}
+
+public machine refinement_carried_by_view(
+    same_symbol: bool,
+    refinement: @[ContractSpanRow],
+    ref_count: u64,
+    carried: @[ContractSpanRow],
+    carried_count: u64
+) -> bool
+    requires ref_count <= refinement.length
+    requires carried_count <= carried.length
+{
+    match same_symbol || ref_count == 0u64 {
+        true -> false,
+        false ->
+            match all_have_spans_loop(refinement, ref_count, 0u64) {
+                false -> false,
+                true -> all_contracts_carried_loop(refinement, ref_count, carried, carried_count, 0u64)
+            }
+    }
+}
