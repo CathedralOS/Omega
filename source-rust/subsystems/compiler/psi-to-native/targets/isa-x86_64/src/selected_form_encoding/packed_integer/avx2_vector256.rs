@@ -75,8 +75,9 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedSubF32x8Reg
             | Kind::PackedMulF32x8Reg
             | Kind::PackedFmaF32x8Reg
-            | Kind::PackedSdotAddI8x32ToI32x8Reg
+            | Kind::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Kind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Kind::PackedAvxVnniDotAddU8I8x32Reg
             | Kind::PackedConvertF16x8ToF32x8Reg
             | Kind::PackedConvertF32x8ToF16x8Reg
             | Kind::PackedHsumF32x8ToF32Reg
@@ -934,99 +935,151 @@ fn spec(
                 vec![1],
             ))
         }
-        Kind::PackedSdotAddI8x32ToI32x8Reg | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
-            let signed = kind == Kind::PackedSdotAddI8x32ToI32x8Reg;
+        Kind::PackedAvxVnniDotAddU8I8x32Reg => {
+            check_alt(physical, alternative, Family::PackedAvxVnniDotAddU8I8x32Reg)?;
+            let &[unsigned_bytes, signed_bytes, accumulator, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if accumulator != destination {
+                return Err(Error::EncodedFormMismatch);
+            }
+            Ok(pure(
+                vec![Insn::VpdpbusdYmm {
+                    accumulator_ymm: resolve_ymm(physical, accumulator)?,
+                    unsigned_bytes_ymm: resolve_ymm(physical, unsigned_bytes)?,
+                    signed_bytes_ymm: resolve_ymm(physical, signed_bytes)?,
+                }],
+                vec![unsigned_bytes, signed_bytes, accumulator],
+                vec![destination],
+                vec![0, 1, 2],
+                vec![3],
+            ))
+        }
+        Kind::PackedSdotAddI8x32ToI32x8Reg { .. } | Kind::PackedUsdotAddU8I8x32ToI32x8Reg => {
+            let signed = matches!(kind, Kind::PackedSdotAddI8x32ToI32x8Reg { .. });
             let family = if signed {
                 Family::PackedSdotAddI8x32ToI32x8Reg
             } else {
                 Family::PackedUsdotAddU8I8x32ToI32x8Reg
             };
             check_alt(physical, alternative, family)?;
-            let &[a_id, b_id, acc_id, dst_id, low_id, high_id] = operands else {
+            let &[
+                left_register,
+                right_register,
+                accumulator_register,
+                destination_register,
+                first_scratch_register,
+                second_scratch_register,
+            ] = operands
+            else {
                 return Err(Error::OperandCountMismatch);
             };
-            let a = resolve_ymm(physical, a_id)?;
-            let b = resolve_ymm(physical, b_id)?;
-            let acc = resolve_ymm(physical, acc_id)?;
-            let d = resolve_ymm(physical, dst_id)?;
-            let low = resolve_ymm(physical, low_id)?;
-            let high = resolve_ymm(physical, high_id)?;
+            let left = resolve_ymm(physical, left_register)?;
+            let right = resolve_ymm(physical, right_register)?;
+            let accumulator = resolve_ymm(physical, accumulator_register)?;
+            let destination = resolve_ymm(physical, destination_register)?;
+            let first_scratch = resolve_ymm(physical, first_scratch_register)?;
+            let second_scratch = resolve_ymm(physical, second_scratch_register)?;
+            if matches!(kind, Kind::PackedSdotAddI8x32ToI32x8Reg { avx_vnni: true }) {
+                return Ok(pure(
+                    signed_avx_vnni_dot(
+                        left,
+                        right,
+                        accumulator,
+                        destination,
+                        first_scratch,
+                        second_scratch,
+                    ),
+                    vec![left_register, right_register, accumulator_register],
+                    vec![
+                        destination_register,
+                        first_scratch_register,
+                        second_scratch_register,
+                    ],
+                    vec![0, 1, 2],
+                    vec![3, 4, 5],
+                ));
+            }
             // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
             // contribution is negative only when the left input is signed.
-            let mut insns = vec![
+            let mut instructions = vec![
                 Insn::VpcmpeqwYmm {
-                    destination_ymm: d,
-                    left_ymm: d,
-                    right_ymm: d,
+                    destination_ymm: destination,
+                    left_ymm: destination,
+                    right_ymm: destination,
                 },
                 Insn::VpsrlwImmYmm {
-                    destination_ymm: low,
-                    source_ymm: d,
+                    destination_ymm: first_scratch,
+                    source_ymm: destination,
                     count: 9,
                 },
                 Insn::VpackuswbYmm {
-                    destination_ymm: low,
-                    left_ymm: low,
-                    right_ymm: low,
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: first_scratch,
                 },
                 Insn::VpandYmm {
-                    destination_ymm: low,
-                    left_ymm: a,
-                    right_ymm: low,
+                    destination_ymm: first_scratch,
+                    left_ymm: left,
+                    right_ymm: first_scratch,
                 },
                 Insn::VpxorYmm {
-                    destination_ymm: high,
-                    left_ymm: a,
-                    right_ymm: low,
+                    destination_ymm: second_scratch,
+                    left_ymm: left,
+                    right_ymm: first_scratch,
                 },
                 Insn::VpmaddubswYmm {
-                    destination_ymm: low,
-                    left_ymm: low,
-                    right_ymm: b,
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: right,
                 },
                 Insn::VpmaddubswYmm {
-                    destination_ymm: high,
-                    left_ymm: high,
-                    right_ymm: b,
+                    destination_ymm: second_scratch,
+                    left_ymm: second_scratch,
+                    right_ymm: right,
                 },
                 Insn::VpsrlwImmYmm {
-                    destination_ymm: d,
-                    source_ymm: d,
+                    destination_ymm: destination,
+                    source_ymm: destination,
                     count: 15,
                 },
                 Insn::VpmaddwdYmm {
-                    destination_ymm: low,
-                    left_ymm: low,
-                    right_ymm: d,
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: destination,
                 },
                 Insn::VpmaddwdYmm {
-                    destination_ymm: high,
-                    left_ymm: high,
-                    right_ymm: d,
+                    destination_ymm: second_scratch,
+                    left_ymm: second_scratch,
+                    right_ymm: destination,
                 },
             ];
-            insns.push(if signed {
+            instructions.push(if signed {
                 Insn::VpsubdYmm {
-                    destination_ymm: low,
-                    left_ymm: low,
-                    right_ymm: high,
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: second_scratch,
                 }
             } else {
                 Insn::VpadddYmm {
-                    destination_ymm: low,
-                    left_ymm: low,
-                    right_ymm: high,
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: second_scratch,
                 }
             });
-            insns.push(Insn::VpadddYmm {
-                destination_ymm: d,
-                left_ymm: acc,
-                right_ymm: low,
+            instructions.push(Insn::VpadddYmm {
+                destination_ymm: destination,
+                left_ymm: accumulator,
+                right_ymm: first_scratch,
             });
             Ok(pure(
-                insns,
-                vec![a_id, b_id, acc_id],
-                vec![dst_id, low_id, high_id],
+                instructions,
+                vec![left_register, right_register, accumulator_register],
+                vec![
+                    destination_register,
+                    first_scratch_register,
+                    second_scratch_register,
+                ],
                 vec![0, 1, 2],
                 vec![3, 4, 5],
             ))
@@ -1487,4 +1540,59 @@ pub(super) fn validate(
         return Err(Error::EncodedFormMismatch);
     }
     Ok(build_validated(spec, expected))
+}
+
+fn signed_avx_vnni_dot(
+    left: u8,
+    right: u8,
+    accumulator: u8,
+    destination: u8,
+    magnitude: u8,
+    negative: u8,
+) -> Vec<Insn> {
+    // Sign-adjusting the right operand would wrap when it is -128. Instead
+    // form |left| as unsigned bytes (including 128), and subtract twice the
+    // products contributed by negative left lanes. All dword math wraps.
+    vec![
+        Insn::VpsignbYmm {
+            destination_ymm: magnitude,
+            magnitude_ymm: left,
+            sign_ymm: left,
+        },
+        Insn::VpxorYmm {
+            destination_ymm: destination,
+            left_ymm: destination,
+            right_ymm: destination,
+        },
+        Insn::VpcmpgtbYmm {
+            destination_ymm: negative,
+            left_ymm: destination,
+            right_ymm: left,
+        },
+        Insn::VpandYmm {
+            destination_ymm: negative,
+            left_ymm: negative,
+            right_ymm: magnitude,
+        },
+        Insn::VpdpbusdYmm {
+            accumulator_ymm: destination,
+            unsigned_bytes_ymm: negative,
+            signed_bytes_ymm: right,
+        },
+        Insn::VpadddYmm {
+            destination_ymm: destination,
+            left_ymm: destination,
+            right_ymm: destination,
+        },
+        Insn::VpsubdYmm {
+            destination_ymm: destination,
+            left_ymm: accumulator,
+            right_ymm: destination,
+        },
+        Insn::VpdpbusdYmm {
+            accumulator_ymm: destination,
+            unsigned_bytes_ymm: magnitude,
+            signed_bytes_ymm: right,
+        },
+    ]
 }

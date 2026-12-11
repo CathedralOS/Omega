@@ -1992,6 +1992,7 @@ fn encoded_effects(
         | S::PackedFmaF32x8Reg
         | S::PackedSdotAddI8x32ToI32x8Reg
         | S::PackedUsdotAddU8I8x32ToI32x8Reg
+        | S::PackedAvxVnniDotAddU8I8x32Reg
         | S::PackedConvertF16x8ToF32x8Reg
         | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg

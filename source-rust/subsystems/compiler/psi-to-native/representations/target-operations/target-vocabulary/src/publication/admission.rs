@@ -14,6 +14,7 @@ pub struct EmissionAdmission {
     entry: NativeEntryFacts,
     native_callbacks: AdmittedNativeCallbackCohort,
     installed_interrupts: AdmittedInstalledInterruptCohort,
+    x86_features: target::X86FeatureSet,
 }
 
 impl EmissionAdmission {
@@ -21,12 +22,18 @@ impl EmissionAdmission {
         entry: NativeEntryFacts,
         native_callbacks: AdmittedNativeCallbackCohort,
         installed_interrupts: AdmittedInstalledInterruptCohort,
+        x86_features: target::X86FeatureSet,
     ) -> Self {
         Self {
             entry,
             native_callbacks,
             installed_interrupts,
+            x86_features,
         }
+    }
+
+    pub const fn x86_features(&self) -> target::X86FeatureSet {
+        self.x86_features
     }
 
     pub const fn entry_facts(&self) -> &NativeEntryFacts {

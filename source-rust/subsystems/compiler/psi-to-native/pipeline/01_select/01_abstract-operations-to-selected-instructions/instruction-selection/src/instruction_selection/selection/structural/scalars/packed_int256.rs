@@ -303,6 +303,8 @@ pub(super) fn emit_int256(
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
+    let avx_vnni = builder.avx_vnni;
+
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
     if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -328,8 +330,13 @@ pub(super) fn emit_int256(
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
                     (
-                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg,
+                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { avx_vnni },
                         MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
+                    )
+                } else if avx_vnni {
+                    (
+                        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg,
+                        MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
                     )
                 } else {
                     (
@@ -338,14 +345,35 @@ pub(super) fn emit_int256(
                     )
                 };
                 let key = keys.for_semantic(semantic).ok_or_else(invalid)?;
-                let a = emit_load256(0)?;
-                let b = emit_load256(1)?;
-                let acc = emit_load256(2)?;
-                let out = push_typed_scratch(builder, key, 3, vec256_ty)?;
-                let low = push_typed_scratch(builder, key, 4, vec256_ty)?;
-                let high = push_typed_scratch(builder, key, 5, vec256_ty)?;
-                builder.emit(kind, key, &[a, b, acc, out, low, high], provenance(row))?;
-                out
+                let left = emit_load256(0)?;
+                let right = emit_load256(1)?;
+                let accumulator = emit_load256(2)?;
+                let destination = push_typed_scratch(builder, key, 3, vec256_ty)?;
+                if kind == SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg {
+                    builder.emit(
+                        kind,
+                        key,
+                        &[left, right, accumulator, destination],
+                        provenance(row),
+                    )?;
+                } else {
+                    let first_scratch = push_typed_scratch(builder, key, 4, vec256_ty)?;
+                    let second_scratch = push_typed_scratch(builder, key, 5, vec256_ty)?;
+                    builder.emit(
+                        kind,
+                        key,
+                        &[
+                            left,
+                            right,
+                            accumulator,
+                            destination,
+                            first_scratch,
+                            second_scratch,
+                        ],
+                        provenance(row),
+                    )?;
+                }
+                destination
             }
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 if *operation == Float::ConvertF16x8ToF32x8 {

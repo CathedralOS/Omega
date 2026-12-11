@@ -1901,6 +1901,27 @@ impl Instruction {
                     None
                 }
             }
+            Self::VpsignbYmm {
+                destination_ymm,
+                magnitude_ymm,
+                sign_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                is_256: true,
+                vvvv: magnitude_ymm,
+                opcode: 0x08,
+                reg: destination_ymm,
+                rm: sign_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VpcmpgtbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin_256(1, 0x64, destination_ymm, left_ymm, right_ymm),
             Self::VpdpbusdYmm {
                 accumulator_ymm,
                 unsigned_bytes_ymm,

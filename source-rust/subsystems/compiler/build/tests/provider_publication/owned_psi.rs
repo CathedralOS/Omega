@@ -392,6 +392,7 @@ machine build(b: @mutable BuildPlan) {{
                         ),
                         application: profile.standalone_application_metadata(),
                         optimizations: &settings,
+                        x86_features: target::X86FeatureSet::EMPTY,
                         x86_scalar_fma_provider: None,
                         requested_boundaries: Vec::new(),
                         behavior_exclusions: exclusions,

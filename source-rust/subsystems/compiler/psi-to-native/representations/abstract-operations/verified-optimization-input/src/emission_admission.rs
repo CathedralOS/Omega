@@ -41,6 +41,7 @@ impl super::AdmittedLoweringFacts {
             },
             self.native_callbacks.clone(),
             self.installed_interrupts.clone(),
+            self.x86_features,
         )
     }
     /// An explicit audit retains the exact lowering that issued these records.

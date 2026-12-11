@@ -888,6 +888,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg => {
                 return self.rows.packed_sdot_add_i8x32_to_i32x8_reg;
             }
+            MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg => {
+                return self.rows.packed_avx_vnni_dot_add_u8_i8x32_reg;
+            }
             MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg => {
                 return self.rows.packed_usdot_add_u8_i8x32_to_i32x8_reg;
             }

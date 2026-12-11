@@ -579,6 +579,7 @@ fn saved_windows_image_requires_the_exact_getpid_binding_and_entry() {
             installation,
             application: target.settings.application.clone(),
             optimizations: target.settings.optimizations,
+            x86_features: target.settings.x86_features,
             x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
             requested_boundaries: Vec::new(),
             behavior_exclusions: &exclusions,

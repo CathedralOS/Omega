@@ -704,6 +704,7 @@ int main(int argc, char **argv) {
                     application: app_meta,
                     optimizations: &Default::default(),
                     behavior_exclusions: &[],
+                    x86_features: target::X86FeatureSet::EMPTY,
                     x86_scalar_fma_provider: None,
                 },
             },

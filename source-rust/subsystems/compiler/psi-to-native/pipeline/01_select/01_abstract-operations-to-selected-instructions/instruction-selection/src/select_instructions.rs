@@ -43,6 +43,11 @@ pub fn select_instructions(
         .selections()
         .contains(optimization_core::Optimization::UnsignedPowerOfTwoRemainderMask);
     bound.scaled_loads = true;
+    bound.avx_vnni = target.target.architecture == target::Architecture::X86_64
+        && semantic
+            .admission
+            .x86_features()
+            .contains(target::X86TargetFeature::AvxVnni);
     // Separate target/entry vector-register eligibility from opportunistic
     // 128-bit VEX copies and zero-fill:
     // - `allow_opportunistic_vector_registers` tracks whether the target and

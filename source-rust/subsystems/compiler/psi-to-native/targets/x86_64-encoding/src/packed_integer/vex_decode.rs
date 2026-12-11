@@ -349,6 +349,22 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (2, 1, false, 0x08) => (
+                        Self::VpsignbYmm {
+                            destination_ymm: reg,
+                            magnitude_ymm: vvvv,
+                            sign_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x64) => (
+                        Self::VpcmpgtbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (2, 1, false, 0x50) => (
                         Self::VpdpbusdYmm {
                             accumulator_ymm: reg,

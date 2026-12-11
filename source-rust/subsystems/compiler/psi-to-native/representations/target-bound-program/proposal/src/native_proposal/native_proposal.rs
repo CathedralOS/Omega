@@ -14,6 +14,7 @@ pub struct TerminalNativeProviders {
     pub external_bindings: Vec<calling_conventions::ExternalBindingRow>,
     pub intrinsic_executions:
         Vec<Vec<Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>>>,
+    pub x86_features: target::X86FeatureSet,
     pub x86_scalar_fma: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 

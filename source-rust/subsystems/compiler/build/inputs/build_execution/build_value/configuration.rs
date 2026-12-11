@@ -10,10 +10,10 @@
 // to bind AArch64 targets alongside x86 targets without conflict.
 
 use super::optimization;
-use build_model::values::BuildTimeValue;
 use crate::normalized_build_settings::{
     ElfInterpreterSelections, EvaluatedBuildSettings, X86DeploymentClaim,
 };
+use build_model::values::BuildTimeValue;
 use target::{ApplicationIdentifier, HostedApplicationIntent};
 
 pub(crate) fn extract_build_settings(
@@ -50,6 +50,8 @@ pub(crate) fn extract_build_settings(
         match variant.rsplit("::").next().unwrap_or(variant) {
             "Baseline" => X86DeploymentClaim::Baseline,
             "AvxFma3" => X86DeploymentClaim::AvxFma3,
+            "AvxVnni" => X86DeploymentClaim::AvxVnni,
+            "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
             other => {
                 return Err(format!(
                     "Build.x86_deployment_features has unknown X86DeploymentFeatures case `{other}`"

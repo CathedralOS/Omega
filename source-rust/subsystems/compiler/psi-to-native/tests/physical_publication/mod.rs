@@ -1077,6 +1077,7 @@ fn admit_fixture(
             installed_calling: &[],
             terminal_authority_policy: &policy,
             terminal_authority_permission_policy: &None,
+            x86_features: target::X86FeatureSet::EMPTY,
             x86_scalar_fma_provider: None,
         },
         boundary_application_coverage: Some(&coverage),

@@ -275,6 +275,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_fma_f32x8_reg: Some(instruction(1053)),
             packed_sdot_add_i8x32_to_i32x8_reg: Some(instruction(1908)),
             packed_usdot_add_u8_i8x32_to_i32x8_reg: Some(instruction(1909)),
+            packed_avx_vnni_dot_add_u8_i8x32_reg: Some(instruction(1915)),
             packed_convert_f16x8_to_f32x8_reg: Some(instruction(1910)),
             packed_convert_f32x8_to_f16x8_reg: Some(instruction(1911)),
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
@@ -1112,7 +1113,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 606] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1434,6 +1435,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 605] = [
         MachineAlternativeFamily::PackedUsdotAddU8I8x32ToI32x8Reg,
         721,
     ),
+    (MachineAlternativeFamily::PackedAvxVnniDotAddU8I8x32Reg, 731),
     (MachineAlternativeFamily::PackedConvertF16x8ToF32x8Reg, 722),
     (MachineAlternativeFamily::PackedConvertF32x8ToF16x8Reg, 723),
     (MachineAlternativeFamily::PackedHsumF32x8ToF32Reg, 415),

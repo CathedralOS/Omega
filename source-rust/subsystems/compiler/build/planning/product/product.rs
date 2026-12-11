@@ -541,6 +541,7 @@ impl<'a> ProductStage<'a> {
                     .rollback
                     .as_ref()
                     .map_or(&settings.optimizations, |receipt| receipt.effective()),
+                x86_features: settings.x86_deployment_claim.x86_features(profile),
                 x86_scalar_fma_provider: settings
                     .x86_deployment_claim
                     .admit_for(Some(profile))
@@ -612,6 +613,7 @@ impl compiler::ComponentSuppliers for PlannedProduct {
             providers,
             exclusions,
             optimizations: choices.settings.optimizations.clone(),
+            x86_features: choices.settings.x86_features,
             x86_scalar_fma_provider: choices.settings.x86_scalar_fma_provider,
             package_permissions: choices.package_permissions,
             semantic_bindings: choices.semantic_bindings,

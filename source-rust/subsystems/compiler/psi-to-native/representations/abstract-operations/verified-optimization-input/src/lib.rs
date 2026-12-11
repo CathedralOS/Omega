@@ -28,6 +28,7 @@ pub use target_bound_program::{
 /// provider admission cannot relabel the scalar values or reach used to lower it.
 pub struct NativeLoweringSelection {
     pub target: TerminalTargetContext,
+    pub x86_features: target::X86FeatureSet,
     pub scalar_applications: Option<AdmittedScalarApplications>,
     pub entry_call: Option<SelectedProgramEntryCall>,
     pub scope: Option<std::sync::Arc<NativeExecutionScope>>,
@@ -46,6 +47,7 @@ pub struct VerifiedPsiOptimizationInput {
     admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     admitted_installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
     target_context: Option<TerminalTargetContext>,
+    x86_features: target::X86FeatureSet,
     external_requirement_applications:
         Vec<build_providers::selections::SelectedExternalRequirementApplication>,
     selected_provider_requirement_identities: terminal_psi::TerminalIdentityTable,
@@ -158,6 +160,7 @@ impl VerifiedPsiOptimizationInput {
             plan,
             context: VerifiedPsiOptimizationContext { artifact },
             target_context: None,
+            x86_features: target::X86FeatureSet::EMPTY,
             external_requirement_applications: Vec::new(),
             selected_provider_requirement_identities: terminal_psi::TerminalIdentityTable::default(
             ),
@@ -177,6 +180,7 @@ impl VerifiedPsiOptimizationInput {
             {
                 return Err("lowered scalar values belong to another Psi program or target");
             }
+            input.x86_features = selection.x86_features;
             input.target_context = Some(selection.target);
             if let Some(scope) = &selection.scope {
                 input.require_native_scope(scope, selection.provider_closure)?;
@@ -388,6 +392,7 @@ impl VerifiedPsiOptimizationInput {
             program_entry: self.selected_program_entry_call,
             artifact: self.context.artifact,
             target_context: self.target_context,
+            x86_features: self.x86_features,
             native_callbacks: self.admitted_native_callbacks,
             installed_interrupts: self.admitted_installed_interrupts,
         };
@@ -474,6 +479,7 @@ pub struct AdmittedLoweringFacts {
     artifact: psi_authorization::AdmittedTerminalArtifact,
     program_entry: Option<SelectedProgramEntryCall>,
     target_context: Option<TerminalTargetContext>,
+    x86_features: target::X86FeatureSet,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
     installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
 }

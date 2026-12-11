@@ -413,6 +413,7 @@ machine_semantic_kinds! {
     { fixed PackedFmaF32x8Reg },
     { fixed PackedSdotAddI8x32ToI32x8Reg },
     { fixed PackedUsdotAddU8I8x32ToI32x8Reg },
+    { fixed PackedAvxVnniDotAddU8I8x32Reg },
     { fixed PackedConvertF16x8ToF32x8Reg },
     { fixed PackedConvertF32x8ToF16x8Reg },
     { fixed PackedHsumF32x8ToF32Reg },
@@ -1103,6 +1104,7 @@ pub enum MachineAlternativeFamily {
     PackedFmaF32x8Reg,
     PackedSdotAddI8x32ToI32x8Reg,
     PackedUsdotAddU8I8x32ToI32x8Reg,
+    PackedAvxVnniDotAddU8I8x32Reg,
     PackedConvertF16x8ToF32x8Reg,
     PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
@@ -1770,6 +1772,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulF32x8Reg => Self::PackedMulF32x8Reg,
             MachineSemanticKind::PackedFmaF32x8Reg => Self::PackedFmaF32x8Reg,
             MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg => Self::PackedSdotAddI8x32ToI32x8Reg,
+            MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg => {
+                Self::PackedAvxVnniDotAddU8I8x32Reg
+            }
             MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg => {
                 Self::PackedUsdotAddU8I8x32ToI32x8Reg
             }

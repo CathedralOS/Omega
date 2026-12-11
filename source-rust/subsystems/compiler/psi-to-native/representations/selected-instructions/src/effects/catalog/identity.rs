@@ -572,6 +572,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedFmaF32x8Reg => 414,
             $enum::PackedSdotAddI8x32ToI32x8Reg => 720,
             $enum::PackedUsdotAddU8I8x32ToI32x8Reg => 721,
+            $enum::PackedAvxVnniDotAddU8I8x32Reg => 731,
             $enum::PackedConvertF16x8ToF32x8Reg => 722,
             $enum::PackedConvertF32x8ToF16x8Reg => 723,
             $enum::PackedHsumF32x8ToF32Reg => 415,

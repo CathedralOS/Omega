@@ -30,10 +30,11 @@ pub enum X86TargetFeature {
     Avx512dq,
     Avx512vl,
     F16c,
+    AvxVnni,
 }
 
 impl X86TargetFeature {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Sse2,
         Self::Sse3,
         Self::Ssse3,
@@ -48,6 +49,7 @@ impl X86TargetFeature {
         Self::Avx512dq,
         Self::Avx512vl,
         Self::F16c,
+        Self::AvxVnni,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -66,6 +68,7 @@ impl X86TargetFeature {
             Self::Avx512dq => "avx512dq",
             Self::Avx512vl => "avx512vl",
             Self::F16c => "f16c",
+            Self::AvxVnni => "avx_vnni",
         }
     }
 
@@ -86,6 +89,7 @@ impl X86TargetFeature {
             Self::Avx512dq => 12,
             Self::Avx512vl => 13,
             Self::F16c => 14,
+            Self::AvxVnni => 15,
         }
     }
 
@@ -143,6 +147,9 @@ impl X86FeatureSet {
             != 0
         {
             bits |= X86TargetFeature::Avx512f.bit();
+        }
+        if (bits & X86TargetFeature::AvxVnni.bit()) != 0 {
+            bits |= X86TargetFeature::Avx2.bit();
         }
         if (bits & X86TargetFeature::Avx512f.bit()) != 0 {
             bits |= X86TargetFeature::Avx2.bit() | X86TargetFeature::Fma3.bit();

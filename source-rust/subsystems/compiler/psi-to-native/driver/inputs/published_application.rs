@@ -70,6 +70,7 @@ pub struct SavedProgramTarget<'a> {
     pub application: target::NativeApplicationMetadata,
     pub optimizations: &'a optimization_core::OptimizationSelections,
     pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    pub x86_features: target::X86FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -364,6 +365,7 @@ fn prepare_admitted_saved_program(
         NativeApplicationSettings {
             application: target.application,
             optimizations: target.optimizations,
+            x86_features: target.x86_features,
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,

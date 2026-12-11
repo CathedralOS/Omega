@@ -20,6 +20,7 @@ struct PublishedApplicationInputs<'a, Publisher> {
     application: target::NativeApplicationMetadata,
     optimizations: &'a optimization_core::OptimizationSelections,
     behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    x86_features: target::X86FeatureSet,
     x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
     shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>,
     cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
@@ -191,6 +192,7 @@ fn prepare_published_application<Publisher>(
             NativeApplicationSettings {
                 application: inputs.application,
                 optimizations: inputs.optimizations,
+                x86_features: inputs.x86_features,
                 x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
             },
             inputs.behavior_exclusions,
@@ -403,6 +405,7 @@ fn prepare_published_application<Publisher>(
         NativeApplicationSettings {
             application: inputs.application,
             optimizations: inputs.optimizations,
+            x86_features: inputs.x86_features,
             x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
         },
         inputs.behavior_exclusions,
@@ -628,6 +631,7 @@ fn project_root<Publisher>(
         package_terminal_authority_permission_identities: realization
             .terminal_authority_permission_identities()
             .clone(),
+        x86_features: settings.x86_features,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
     };
     let authorized = if Arc::ptr_eq(original.shared_artifact(), artifact) {
@@ -658,6 +662,7 @@ fn project_root<Publisher>(
 pub struct NativeApplicationSettings<'a> {
     pub application: target::NativeApplicationMetadata,
     pub optimizations: &'a optimization_core::OptimizationSelections,
+    pub x86_features: target::X86FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -721,6 +726,7 @@ pub(crate) fn bind_published_application<Publisher>(
         application: settings.application,
         optimizations: settings.optimizations,
         behavior_exclusions,
+        x86_features: settings.x86_features,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
         shared_analyses: Some(&shared_analyses),
         cohort_extra_roots,

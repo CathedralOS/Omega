@@ -282,6 +282,7 @@ pub(crate) fn select_function(
         installations: input.installations(),
         scaled_loads: input.scaled_loads,
         allow_vector128_copy: input.allow_vector128_copy,
+        avx_vnni: input.avx_vnni,
         remainder_masks: if input.remainder_mask {
             let mut masks: Vec<_> = source
                 .instructions()
@@ -1382,6 +1383,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
+    pub(crate) avx_vnni: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>,
     pub(crate) pending_provenance: SelectedInstructionProvenance,
     pub(crate) required_values:

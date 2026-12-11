@@ -316,6 +316,7 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
         application,
         optimizations: &settings,
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
 
@@ -436,6 +437,7 @@ fn driver_produce_branches_to_wasm32_wasi_p2_component_and_wit() {
         application,
         optimizations: &settings,
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
 

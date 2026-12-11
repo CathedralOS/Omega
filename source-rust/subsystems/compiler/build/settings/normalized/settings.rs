@@ -79,21 +79,40 @@ pub enum X86DeploymentClaim {
     #[default]
     Baseline,
     AvxFma3,
+    AvxVnni,
+    AvxFma3AvxVnni,
 }
 
 impl X86DeploymentClaim {
+    pub fn x86_features(self, profile: target::TargetProfile) -> target::X86FeatureSet {
+        if profile.native_target().architecture != target::Architecture::X86_64 {
+            return target::X86FeatureSet::EMPTY;
+        }
+        match self {
+            Self::Baseline => target::X86FeatureSet::EMPTY,
+            Self::AvxFma3 => {
+                target::X86FeatureSet::from_slice(&target::X86_SCALAR_FMA_REQUIRED_FEATURES)
+            }
+            Self::AvxVnni => target::X86FeatureSet::from_feature(target::X86TargetFeature::AvxVnni),
+            Self::AvxFma3AvxVnni => {
+                target::X86FeatureSet::from_slice(&target::X86_SCALAR_FMA_REQUIRED_FEATURES)
+                    .with(target::X86TargetFeature::AvxVnni)
+            }
+        }
+    }
+
     pub fn admit_for(
         self,
         profile: Option<target::TargetProfile>,
     ) -> Result<Option<target::AdmittedX86ScalarFmaProvider>, String> {
         match (self, profile) {
-            (Self::Baseline, _) | (Self::AvxFma3, None) => Ok(None),
-            (Self::AvxFma3, Some(profile))
+            (Self::Baseline | Self::AvxVnni, _) | (_, None) => Ok(None),
+            (Self::AvxFma3 | Self::AvxFma3AvxVnni, Some(profile))
                 if profile.native_target().architecture != target::Architecture::X86_64 =>
             {
                 Ok(None)
             }
-            (Self::AvxFma3, Some(profile)) => {
+            (Self::AvxFma3 | Self::AvxFma3AvxVnni, Some(profile)) => {
                 target::AdmittedX86ScalarFmaProvider::from_deployment_claim(
                     profile,
                     &target::X86_SCALAR_FMA_REQUIRED_FEATURES,

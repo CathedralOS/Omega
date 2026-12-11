@@ -8289,6 +8289,7 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
         assert!(output.status.success(), "{report}");
         let binary = scratch.path().join("build/omega-program");
         let disassembly = disassemble_linux_x86_64(&binary);
+        assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         let register_only_dots = disassembly
             .split("\tret\n")
             .filter(|body| {
@@ -8322,6 +8323,72 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
         &["build.omg"],
     );
     assert!(output.status.success(), "{report}");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn avx_vnni_tensor_dot_matches_psi_and_emits_register_only_instructions() {
+    let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
+    let avx_vnni_project = |selections: &[&str]| {
+        let scratch = selected_project_source(source, selections);
+        let build_path = scratch.path().join("build.omg");
+        let build = fs::read_to_string(&build_path).unwrap().replacen(
+        "    Build::bind(",
+        "    builder.x86_deployment_features = X86DeploymentFeatures::AvxVnni;\n    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind(",
+        1,
+    );
+        fs::write(&build_path, build).unwrap();
+        scratch
+    };
+    let scratch = avx_vnni_project(&[]);
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--target", "linux_x86_64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+    let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+    let register_bodies: Vec<_> = disassembly
+        .split("\tret\n")
+        .filter(|body| {
+            !["xmm", "rsp", "rbp", "\tpush", "\tpop", "\tcall"]
+                .iter()
+                .any(|mnemonic| body.contains(mnemonic))
+        })
+        .collect();
+    assert!(
+        register_bodies.iter().any(|body| {
+            body.matches("{vex} vpdpbusd ymm").count() == 1 && !body.contains("vpmaddubsw")
+        }),
+        "missing single-instruction mixed dot:\n{disassembly}"
+    );
+    assert!(
+        register_bodies.iter().any(|body| {
+            body.matches("{vex} vpdpbusd ymm").count() == 2
+                && body.contains("vpsignb ymm")
+                && !body.contains("vpmaddubsw")
+        }),
+        "missing exact signed dot:\n{disassembly}"
+    );
+    assert!(
+        register_bodies
+            .iter()
+            .any(|body| body.matches("vcvtdq2ps ymm").count() == 1),
+        "missing single-register conversion:\n{disassembly}"
+    );
+
+    if std::is_x86_feature_detected!("avxvnni") {
+        for selections in SELECTIONS {
+            let comparison = avx_vnni_project(selections);
+            let (output, report) = observations::run(
+                &comparison,
+                &["build", "--target", "linux_x86_64", "--compare-tests"],
+                &["build.omg"],
+            );
+            assert!(output.status.success(), "{selections:?}: {report}");
+            assert!(report.contains("passed on Psi interpreter"), "{report}");
+        }
+    }
 }
 
 #[test]
