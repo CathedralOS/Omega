@@ -148,6 +148,7 @@ public const NAT_SYM_TOUPPER: u8 = 4;
 public const NAT_SYM_INET_MAKEADDR: u8 = 5;
 public const NAT_SYM_INET_LNAOF: u8 = 6;
 public const NAT_SYM_LLDIV: u8 = 7;
+public const NAT_SYM_MEMSET: u8 = 8;
 
 // Canonical collision-free stdlib authority & service trait bits (0..42) for `excl_std_mask`.
 public const STD_BIT_PROCESS_EXIT: u8 = 0;
