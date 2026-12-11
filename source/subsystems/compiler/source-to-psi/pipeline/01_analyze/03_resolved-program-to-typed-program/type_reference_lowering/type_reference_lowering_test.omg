@@ -1,0 +1,254 @@
+use arithmetic_and_constraint_subjects.omg;
+use alias_and_operand_unification.omg;
+
+public trait Stage03TypeReferenceLoweringTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Domain constraint subject classification recognizes Finite (0 args), OmegaLayout (1 arg), and Declared.
+public machine test_domain_constraint_subject_classification()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable finite_name: [u8; 6];
+    finite_name[0u64] = 70u8;
+    finite_name[1u64] = 105u8;
+    finite_name[2u64] = 110u8;
+    finite_name[3u64] = 105u8;
+    finite_name[4u64] = 116u8;
+    finite_name[5u64] = 101u8;
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_domain_constraint_subject(@finite_name[..], 0u32),
+        |arithmetic_and_constraint_subjects|::CONSTRAINT_SUBJECT_VALUE_FINITE
+    );
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_domain_constraint_subject(@finite_name[..], 1u32),
+        |arithmetic_and_constraint_subjects|::CONSTRAINT_SUBJECT_DECLARED
+    );
+
+    mutable layout_name: [u8; 11];
+    layout_name[0u64] = 79u8;
+    layout_name[1u64] = 109u8;
+    layout_name[2u64] = 101u8;
+    layout_name[3u64] = 103u8;
+    layout_name[4u64] = 97u8;
+    layout_name[5u64] = 76u8;
+    layout_name[6u64] = 97u8;
+    layout_name[7u64] = 121u8;
+    layout_name[8u64] = 111u8;
+    layout_name[9u64] = 117u8;
+    layout_name[10u64] = 116u8;
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_domain_constraint_subject(@layout_name[..], 1u32),
+        |arithmetic_and_constraint_subjects|::CONSTRAINT_SUBJECT_OMEGA_LAYOUT
+    );
+    assert_equal_u32(
+        |arithmetic_and_constraint_subjects|::classify_domain_constraint_subject(@layout_name[..], 0u32),
+        |arithmetic_and_constraint_subjects|::CONSTRAINT_SUBJECT_DECLARED
+    );
+}
+
+// 2. Arithmetic result carrier peeling handles Constrained wrappers, cast policies, and cycles.
+public machine test_arithmetic_result_carrier_resolution()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable type_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode; 3];
+    type_nodes[0u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
+        node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_CONSTRAINED,
+        symbol_identifier: 0u32,
+        base_type_node: 1u32,
+        constraint_start: 0u32,
+        constraint_count: 1u32
+    };
+    type_nodes[1u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
+        node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_NAMED_NUMERIC,
+        symbol_identifier: 42u32,
+        base_type_node: |arithmetic_and_constraint_subjects|::TYPE_REFERENCE_ABSENT,
+        constraint_start: 0u32,
+        constraint_count: 0u32
+    };
+    // Node 2 is a cycle to itself.
+    type_nodes[2u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
+        node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_CONSTRAINED,
+        symbol_identifier: 0u32,
+        base_type_node: 2u32,
+        constraint_start: 0u32,
+        constraint_count: 0u32
+    };
+    mutable constraint_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticConstraintNode; 1];
+    constraint_nodes[0u64] = |arithmetic_and_constraint_subjects|::ArithmeticConstraintNode {
+        constraint_kind: |arithmetic_and_constraint_subjects|::CONSTRAINT_KIND_ARITHMETIC_POLICY,
+        arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
+    };
+
+    let wrapped: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        0u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE
+    );
+    assert_equal_bool(wrapped.is_numeric_carrier, true);
+    assert_equal_u32(wrapped.carrier_symbol, 42u32);
+    assert_equal_u32(wrapped.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
+    assert_equal_bool(wrapped.should_wrap_base_carrier, true);
+
+    let cyclic: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
+        @type_nodes[..],
+        @constraint_nodes[..],
+        2u32,
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_SATURATING
+    );
+    assert_equal_bool(cyclic.is_numeric_carrier, false);
+}
+
+// 3. Type alias application validation enforces arity and rejects value or invalid named arguments.
+public machine test_type_alias_application_validation()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|alias_and_operand_unification|::AliasArgumentCheckRow; 2];
+    rows[0u64] = |alias_and_operand_unification|::AliasArgumentCheckRow {
+        parameter_kind: |alias_and_operand_unification|::PARAMETER_KIND_TYPE,
+        actual_names_value: false,
+        actual_is_named_with_invalid_symbol: false
+    };
+    rows[1u64] = |alias_and_operand_unification|::AliasArgumentCheckRow {
+        parameter_kind: |alias_and_operand_unification|::PARAMETER_KIND_CONST,
+        actual_names_value: true,
+        actual_is_named_with_invalid_symbol: false
+    };
+    assert_equal_u32(
+        |alias_and_operand_unification|::validate_type_alias_application_arguments(2u32, 1u32, 1u32, @rows[..]),
+        |alias_and_operand_unification|::ALIAS_CHECK_VALID
+    );
+    assert_equal_u32(
+        |alias_and_operand_unification|::validate_type_alias_application_arguments(2u32, 1u32, 0u32, @rows[..]),
+        |alias_and_operand_unification|::ALIAS_CHECK_ARITY_MISMATCH
+    );
+
+    rows[0u64] = |alias_and_operand_unification|::AliasArgumentCheckRow {
+        parameter_kind: |alias_and_operand_unification|::PARAMETER_KIND_TYPE,
+        actual_names_value: true,
+        actual_is_named_with_invalid_symbol: false
+    };
+    assert_equal_u32(
+        |alias_and_operand_unification|::validate_type_alias_application_arguments(2u32, 1u32, 1u32, @rows[..]),
+        |alias_and_operand_unification|::ALIAS_CHECK_VALUE_IN_TYPE_SLOT
+    );
+}
+
+// 4. Unique constrained domain matching aligns unique domain applications and skips duplicate domain symbols.
+public machine test_constrained_domain_matching_and_slot_binding()
+    satisfies Stage03TypeReferenceLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    // Formal has unique domain 100([10, 11]) and duplicated domain 200([20], [21]).
+    mutable formal_domains: [|alias_and_operand_unification|::ConstrainedDomainEntry; 3];
+    formal_domains[0u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
+        domain_symbol: 100u32,
+        argument_start: 0u32,
+        argument_count: 2u32
+    };
+    formal_domains[1u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
+        domain_symbol: 200u32,
+        argument_start: 2u32,
+        argument_count: 1u32
+    };
+    formal_domains[2u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
+        domain_symbol: 200u32,
+        argument_start: 3u32,
+        argument_count: 1u32
+    };
+    mutable formal_arguments: [u32; 4];
+    formal_arguments[0u64] = 10u32;
+    formal_arguments[1u64] = 11u32;
+    formal_arguments[2u64] = 20u32;
+    formal_arguments[3u64] = 21u32;
+
+    mutable actual_domains: [|alias_and_operand_unification|::ConstrainedDomainEntry; 2];
+    actual_domains[0u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
+        domain_symbol: 200u32,
+        argument_start: 0u32,
+        argument_count: 1u32
+    };
+    actual_domains[1u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
+        domain_symbol: 100u32,
+        argument_start: 1u32,
+        argument_count: 2u32
+    };
+    mutable actual_arguments: [u32; 3];
+    actual_arguments[0u64] = 90u32;
+    actual_arguments[1u64] = 50u32;
+    actual_arguments[2u64] = 51u32;
+
+    mutable output_pairs: [|alias_and_operand_unification|::UnificationPair; 4];
+    let pair_count: u32 = |alias_and_operand_unification|::match_unique_constrained_domain_arguments(
+        @formal_domains[..],
+        @formal_arguments[..],
+        @actual_domains[..],
+        @actual_arguments[..],
+        @mutable output_pairs[..]
+    );
+    assert_equal_u32(pair_count, 2u32);
+    assert_equal_u32(output_pairs[0u64].formal_argument, 10u32);
+    assert_equal_u32(output_pairs[0u64].actual_argument, 50u32);
+    assert_equal_u32(output_pairs[1u64].formal_argument, 11u32);
+    assert_equal_u32(output_pairs[1u64].actual_argument, 51u32);
+
+    mutable slots: [|alias_and_operand_unification|::InferredParameterSlot; 1];
+    slots[0u64] = |alias_and_operand_unification|::InferredParameterSlot {
+        parameter_symbol: 10u32,
+        has_binding: false,
+        bound_type_handle: 0u32,
+        bound_type_identity: 0u64
+    };
+    assert_equal_u32(
+        |alias_and_operand_unification|::bind_inferred_type_argument(@mutable slots[..], 10u32, 50u32, 500u64),
+        |alias_and_operand_unification|::BIND_RESULT_BOUND
+    );
+    assert_equal_u32(
+        |alias_and_operand_unification|::bind_inferred_type_argument(@mutable slots[..], 10u32, 50u32, 500u64),
+        |alias_and_operand_unification|::BIND_RESULT_BOUND
+    );
+    assert_equal_u32(
+        |alias_and_operand_unification|::bind_inferred_type_argument(@mutable slots[..], 10u32, 51u32, 999u64),
+        |alias_and_operand_unification|::BIND_RESULT_CONFLICTING_TYPE
+    );
+}

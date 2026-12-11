@@ -64,50 +64,54 @@ pub(super) fn unify(
                 },
             ) => {
                 pending.push((*formal_base, *actual_base));
-                let formal_domains: Vec<(SymbolHandle, Vec<TypeReferenceHandle>)> = types
-                    .constraints(*formal_constraints)
-                    .iter()
-                    .filter_map(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) if domain.symbol.is_valid() => {
-                            Some((domain.symbol, domain.arguments.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let actual_domains: Vec<(SymbolHandle, Vec<TypeReferenceHandle>)> = types
-                    .constraints(*actual_constraints)
-                    .iter()
-                    .filter_map(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) if domain.symbol.is_valid() => {
-                            Some((domain.symbol, domain.arguments.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
+                let formal_slice = types.constraints(*formal_constraints);
+                let actual_slice = types.constraints(*actual_constraints);
                 // Two applications of the same domain form an unordered set;
                 // match domain indices only when both sides carry a unique
                 // application of that domain family.
-                for (formal_symbol, formal_args) in &formal_domains {
-                    if formal_domains
-                        .iter()
-                        .filter(|(symbol, _)| symbol == formal_symbol)
-                        .count()
-                        != 1
-                    {
-                        continue;
-                    }
-                    let mut matching = actual_domains
-                        .iter()
-                        .filter(|(symbol, _)| symbol == formal_symbol);
-                    let (Some((_, actual_args)), None) = (matching.next(), matching.next()) else {
+                for formal_constraint in formal_slice {
+                    let TypeConstraintNode::Domain(formal_domain) = formal_constraint else {
                         continue;
                     };
-                    if formal_args.len() == actual_args.len() {
+                    if !formal_domain.symbol.is_valid() {
+                        continue;
+                    }
+                    let formal_symbol = formal_domain.symbol;
+                    let formal_is_unique = formal_slice
+                        .iter()
+                        .filter(|constraint| {
+                            matches!(
+                                constraint,
+                                TypeConstraintNode::Domain(domain) if domain.symbol == formal_symbol
+                            )
+                        })
+                        .take(2)
+                        .count()
+                        == 1;
+                    if !formal_is_unique {
+                        continue;
+                    }
+                    let mut matching =
+                        actual_slice
+                            .iter()
+                            .filter_map(|constraint| match constraint {
+                                TypeConstraintNode::Domain(domain)
+                                    if domain.symbol == formal_symbol =>
+                                {
+                                    Some(domain)
+                                }
+                                _ => None,
+                            });
+                    let (Some(actual_domain), None) = (matching.next(), matching.next()) else {
+                        continue;
+                    };
+                    if formal_domain.arguments.len() == actual_domain.arguments.len() {
                         pending.extend(
-                            formal_args
+                            formal_domain
+                                .arguments
                                 .iter()
                                 .copied()
-                                .zip(actual_args.iter().copied())
+                                .zip(actual_domain.arguments.iter().copied())
                                 .rev(),
                         );
                     }
@@ -214,6 +218,7 @@ fn bind(
         return Ok(());
     };
     if let Some(previous) = inferred[position]
+        && previous != actual
         && program.normalized_type_identity(previous) != program.normalized_type_identity(actual)
     {
         return Err(Diagnostic::error(

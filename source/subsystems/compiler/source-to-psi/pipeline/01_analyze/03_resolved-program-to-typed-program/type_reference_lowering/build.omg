@@ -1,0 +1,8 @@
+use type_reference_lowering_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_type_reference_lowering" };
+    _ = builder.tests.group::<|type_reference_lowering_test|::Stage03TypeReferenceLoweringTests::run>();
+}
