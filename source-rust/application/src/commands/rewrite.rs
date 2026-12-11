@@ -18,7 +18,6 @@ use omega_source::{
     FileRewriteCommit, PlannedEdit, RewriteCandidate, RewriteRule, RewriteTarget, apply_edits,
     commit_file_edits, pending_recovery_journal, plan_file_edits,
 };
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use target::TargetProfile;
@@ -103,56 +102,65 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         return 0;
     }
 
-    // Group findings per writable file (`SourceId`).
-    let mut snapshots: BTreeMap<usize, (RewriteSourceId, PathBuf, Arc<str>)> = BTreeMap::new();
-    for snap in analysis.snapshots {
-        snapshots.insert(snap.source_id.0, (snap.source_id, snap.path, snap.source));
-    }
+    // Group findings per writable file (`SourceId`) using flat sorted arrays
+    // instead of `BTreeMap` node allocations.
+    let mut snapshots = analysis.snapshots;
+    snapshots.sort_unstable_by_key(|snap| snap.source_id.0);
 
-    let mut per_file_candidates: BTreeMap<usize, Vec<RewriteCandidate>> = BTreeMap::new();
-    for finding in analysis.findings {
-        let (rule, target) = convert_finding(finding.kind);
-        per_file_candidates
-            .entry(finding.source_id.0)
-            .or_default()
-            .push(RewriteCandidate {
+    let mut findings = analysis.findings;
+    findings.sort_by_key(|finding| finding.source_id.0);
+
+    let mut planned_files: Vec<(RewriteSourceId, PathBuf, Arc<str>, String, Vec<PlannedEdit>)> =
+        Vec::new();
+    let mut candidates: Vec<RewriteCandidate> = Vec::new();
+    let mut iter = findings.into_iter().peekable();
+    while let Some(first) = iter.next() {
+        let source_id_raw = first.source_id.0;
+        let Ok(snap_idx) = snapshots.binary_search_by_key(&source_id_raw, |snap| snap.source_id.0)
+        else {
+            eprintln!("internal rewrite error: missing source snapshot for finding");
+            return REWRITE_FAILURE_EXIT;
+        };
+        let snap = &snapshots[snap_idx];
+        candidates.clear();
+        let (rule, target) = convert_finding(first.kind);
+        candidates.push(RewriteCandidate {
+            rule,
+            target,
+            description: first.description,
+        });
+        while let Some(finding) = iter.next_if(|next| next.source_id.0 == source_id_raw) {
+            let (rule, target) = convert_finding(finding.kind);
+            candidates.push(RewriteCandidate {
                 rule,
                 target,
                 description: finding.description,
             });
-    }
-
-    let mut planned_files: Vec<(RewriteSourceId, PathBuf, Arc<str>, String, Vec<PlannedEdit>)> =
-        Vec::new();
-    for (source_id_raw, candidates) in per_file_candidates {
-        let Some(&(source_id, ref path, ref original)) = snapshots.get(&source_id_raw) else {
-            eprintln!("internal rewrite error: missing source snapshot for finding");
-            return REWRITE_FAILURE_EXIT;
-        };
-        let edits = match plan_file_edits(original, &candidates) {
+        }
+        let edits = match plan_file_edits(&snap.source, &candidates) {
             Ok(edits) => edits,
             Err(error) => {
-                eprintln!("{}: {error}", path.display());
+                eprintln!("{}: {error}", snap.path.display());
                 return REWRITE_FAILURE_EXIT;
             }
         };
         if edits.is_empty() {
             continue;
         }
-        let updated = match apply_edits(original, &edits) {
+        let updated = match apply_edits(&snap.source, &edits) {
             Ok(updated) => updated,
             Err(error) => {
-                eprintln!("{}: {error}", path.display());
+                eprintln!("{}: {error}", snap.path.display());
                 return REWRITE_FAILURE_EXIT;
             }
         };
-        if updated == original.as_ref() {
+        if updated == snap.source.as_ref() {
             continue;
         }
         planned_files.push((
-            source_id,
-            path.clone(),
-            Arc::clone(original),
+            snap.source_id,
+            snap.path.clone(),
+            Arc::clone(&snap.source),
             updated,
             edits,
         ));

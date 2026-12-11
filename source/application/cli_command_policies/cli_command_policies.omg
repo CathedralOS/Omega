@@ -1,0 +1,275 @@
+public const ACCEPT_ALL_MAX_ROUNDS: u64 = 4u64;
+public const REWRITE_FAILURE_EXIT: i32 = 200i32;
+public const USAGE_ERROR_EXIT: i32 = 64i32;
+
+public data PackageCommandStatusKind [copy] {
+    case Published;
+    case ReviewDiscarded;
+    case ReviewRequired;
+}
+
+public data RewriteRuleKind [copy] {
+    case RedundantCallMarkers;
+    case RedundantTerminates;
+    case RedundantEffectClauses;
+    case RedundantInvokes;
+}
+
+public data RewriteQueryFlags [copy] {
+    redundant_call_markers: bool;
+    redundant_terminates: bool;
+    redundant_effect_clauses: bool;
+    redundant_invokes: bool;
+}
+
+public data RewriteFindingKind [copy] {
+    case CallMarker;
+    case MachineTerminatesOptOut;
+    case MachineSuspendsOptOut;
+    case MachineBlocksOptOut;
+    case MachineCrashesOptOut;
+    case MachineInvokesClause;
+}
+
+public data PendingDecisionScan [copy] {
+    pending_count: u64;
+    crlf_count: u64;
+    lf_count: u64;
+}
+
+public machine package_command_exit_status(
+    status: PackageCommandStatusKind
+) -> i32 {
+    match status {
+        PackageCommandStatusKind::Published -> 0i32,
+        PackageCommandStatusKind::ReviewDiscarded -> 0i32,
+        PackageCommandStatusKind::ReviewRequired -> 3i32
+    }
+}
+
+public machine package_audit_exit_status(
+    complete: bool,
+    requires_decision: bool
+) -> i32 {
+    match !complete {
+        true -> 1i32,
+        false ->
+            match requires_decision {
+                true -> 3i32,
+                false -> 0i32
+            }
+    }
+}
+
+public machine should_continue_accept_all(
+    accept_all: bool,
+    status: PackageCommandStatusKind,
+    completed_rounds: u64
+) -> bool {
+    match accept_all && completed_rounds < ACCEPT_ALL_MAX_ROUNDS {
+        false -> false,
+        true ->
+            match status {
+                PackageCommandStatusKind::ReviewRequired -> true,
+                _ -> false
+            }
+    }
+}
+
+public machine rewrite_compiler_failure_exit(
+    compiler_halt_code: i32
+) -> i32 {
+    match compiler_halt_code <= 2i32 {
+        true -> REWRITE_FAILURE_EXIT,
+        false -> compiler_halt_code
+    }
+}
+
+public machine rewrite_outcome_exit(
+    check_mode: bool,
+    planned_file_count: u64
+) -> i32 {
+    match planned_file_count == 0u64 {
+        true -> 0i32,
+        false ->
+            match check_mode {
+                true -> 1i32,
+                false -> 0i32
+            }
+    }
+}
+
+public machine inspection_artifact_error_exit(
+    is_diagnostics_error: bool,
+    compiler_halt_code: i32
+) -> i32 {
+    match is_diagnostics_error {
+        true -> compiler_halt_code,
+        false -> 1i32
+    }
+}
+
+public machine finding_rule_for_kind(
+    kind: RewriteFindingKind
+) -> RewriteRuleKind {
+    match kind {
+        RewriteFindingKind::CallMarker -> RewriteRuleKind::RedundantCallMarkers,
+        RewriteFindingKind::MachineTerminatesOptOut -> RewriteRuleKind::RedundantTerminates,
+        RewriteFindingKind::MachineSuspendsOptOut -> RewriteRuleKind::RedundantEffectClauses,
+        RewriteFindingKind::MachineBlocksOptOut -> RewriteRuleKind::RedundantEffectClauses,
+        RewriteFindingKind::MachineCrashesOptOut -> RewriteRuleKind::RedundantEffectClauses,
+        RewriteFindingKind::MachineInvokesClause -> RewriteRuleKind::RedundantInvokes
+    }
+}
+
+machine build_rewrite_query_loop(
+    rules: @[RewriteRuleKind],
+    idx: u64,
+    rcm: bool,
+    rt: bool,
+    rec: bool,
+    ri: bool
+) -> RewriteQueryFlags
+    requires idx <= rules.length
+    terminates by rules.length - idx
+{
+    match idx < rules.length {
+        false -> RewriteQueryFlags {
+                redundant_call_markers: rcm,
+                redundant_terminates: rt,
+                redundant_effect_clauses: rec,
+                redundant_invokes: ri
+            },
+        true -> {
+            let rule: RewriteRuleKind = rules[idx];
+            match rule {
+                RewriteRuleKind::RedundantCallMarkers -> build_rewrite_query_loop(rules, idx + 1u64, true, rt, rec, ri),
+                RewriteRuleKind::RedundantTerminates -> build_rewrite_query_loop(rules, idx + 1u64, rcm, true, rec, ri),
+                RewriteRuleKind::RedundantEffectClauses -> build_rewrite_query_loop(rules, idx + 1u64, rcm, rt, true, ri),
+                RewriteRuleKind::RedundantInvokes -> build_rewrite_query_loop(rules, idx + 1u64, rcm, rt, rec, true)
+            }
+        }
+    }
+}
+
+public machine build_rewrite_query(
+    rules: @[RewriteRuleKind]
+) -> RewriteQueryFlags {
+    build_rewrite_query_loop(rules, 0u64, false, false, false, false)
+}
+
+machine find_lf_loop(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    ensures result >= idx
+    ensures result <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> bytes.length,
+        true ->
+            match bytes[idx] == 10u8 {
+                true -> idx,
+                false -> find_lf_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+machine line_is_pending_decision(
+    bytes: @[u8],
+    start: u64,
+    body_end: u64
+) -> bool
+    requires body_end <= bytes.length
+    requires start <= body_end
+{
+    // "decision " (9 bytes) + " pending" (8 bytes) => body length >= 17.
+    match body_end >= 17u64 {
+        false -> false,
+        true ->
+            match start <= body_end - 17u64 {
+                false -> false,
+                true -> {
+                    let s1: u64 = start + 1u64;
+                    let s2: u64 = start + 2u64;
+                    let s3: u64 = start + 3u64;
+                    let s4: u64 = start + 4u64;
+                    let s5: u64 = start + 5u64;
+                    let s6: u64 = start + 6u64;
+                    let s7: u64 = start + 7u64;
+                    let s8: u64 = start + 8u64;
+                    let p0: u64 = body_end - 8u64;
+                    let p1: u64 = body_end - 7u64;
+                    let p2: u64 = body_end - 6u64;
+                    let p3: u64 = body_end - 5u64;
+                    let p4: u64 = body_end - 4u64;
+                    let p5: u64 = body_end - 3u64;
+                    let p6: u64 = body_end - 2u64;
+                    let p7: u64 = body_end - 1u64;
+                    let has_prefix: bool = bytes[start] == 100u8 && bytes[s1] == 101u8 && bytes[s2] == 99u8 && bytes[s3] == 105u8 && bytes[s4] == 115u8
+                        && bytes[s5] == 105u8 && bytes[s6] == 111u8 && bytes[s7] == 110u8 && bytes[s8] == 32u8;
+                    let has_suffix: bool = bytes[p0] == 32u8 && bytes[p1] == 112u8 && bytes[p2] == 101u8 && bytes[p3] == 110u8 && bytes[p4] == 100u8
+                        && bytes[p5] == 105u8 && bytes[p6] == 110u8 && bytes[p7] == 103u8;
+                    has_prefix && has_suffix
+                }
+            }
+    }
+}
+
+machine scan_pending_decisions_loop(
+    bytes: @[u8],
+    line_start: u64,
+    remaining: u64,
+    pending: u64,
+    crlf: u64,
+    lf: u64
+) -> PendingDecisionScan
+    requires line_start <= bytes.length
+    requires remaining <= bytes.length
+    requires pending <= line_start
+    requires crlf <= line_start
+    requires lf <= line_start
+    terminates by remaining
+{
+    match remaining > 0u64 && line_start < bytes.length {
+        false -> PendingDecisionScan { pending_count: pending, crlf_count: crlf, lf_count: lf },
+        true -> {
+            let lf_pos: u64 = find_lf_loop(bytes, line_start);
+            let has_lf: bool = lf_pos < bytes.length;
+            let is_crlf: bool = has_lf && lf_pos > line_start && bytes[lf_pos - 1u64] == 13u8;
+            let body_end: u64 = match is_crlf {
+                true -> lf_pos - 1u64,
+                false -> lf_pos
+            };
+            let is_pending: bool = line_is_pending_decision(bytes, line_start, body_end);
+            let next_pending: u64 = match is_pending {
+                true -> pending + 1u64,
+                false -> pending
+            };
+            let next_crlf: u64 = match is_crlf {
+                true -> crlf + 1u64,
+                false -> crlf
+            };
+            let next_lf: u64 = match has_lf && !is_crlf {
+                true -> lf + 1u64,
+                false -> lf
+            };
+            match has_lf {
+                true -> scan_pending_decisions_loop(bytes, lf_pos + 1u64, remaining - 1u64, next_pending, next_crlf, next_lf),
+                false -> PendingDecisionScan {
+                        pending_count: next_pending,
+                        crlf_count: next_crlf,
+                        lf_count: next_lf
+                    }
+            }
+        }
+    }
+}
+
+public machine scan_pending_decisions(
+    text: @[u8]
+) -> PendingDecisionScan {
+    scan_pending_decisions_loop(text, 0u64, text.length, 0u64, 0u64, 0u64)
+}
