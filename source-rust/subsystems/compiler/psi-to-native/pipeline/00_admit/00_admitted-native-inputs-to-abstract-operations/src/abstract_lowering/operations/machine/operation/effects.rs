@@ -11,16 +11,16 @@ pub(super) fn lower(
     structural_types: &[StructuralTypeDeclaration],
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    Ok(match &operation.kind {
         OperationKind::PortWrite {
             service,
             port,
             value,
         } => AbstractOperation::PortWrite {
             psi_operation: operation.id,
-            service,
-            port,
-            value,
+            service: *service,
+            port: *port,
+            value: *value,
         },
         OperationKind::ActivateTaskRegister {
             service,
@@ -35,13 +35,13 @@ pub(super) fn lower(
             };
             AbstractOperation::ActivateTaskRegister {
                 psi_operation: operation.id,
-                service,
+                service: *service,
                 result: result.into(),
-                entries,
-                gdt,
-                task_state,
-                selector,
-                scratch,
+                entries: *entries,
+                gdt: gdt.clone(),
+                task_state: task_state.clone(),
+                selector: *selector,
+                scratch: scratch.clone(),
             }
         }
         OperationKind::ReadTaskRegister { service } => {
@@ -50,7 +50,7 @@ pub(super) fn lower(
             };
             AbstractOperation::ReadTaskRegister {
                 psi_operation: operation.id,
-                service,
+                service: *service,
                 result: result.into(),
             }
         }
@@ -67,13 +67,13 @@ pub(super) fn lower(
             };
             AbstractOperation::ReloadSegmentDescriptors {
                 psi_operation: operation.id,
-                service,
+                service: *service,
                 result: result.into(),
-                entries,
-                gdt,
-                kind,
-                selector,
-                scratch,
+                entries: *entries,
+                gdt: gdt.clone(),
+                kind: *kind,
+                selector: *selector,
+                scratch: scratch.clone(),
             }
         }
         OperationKind::ReadSegmentSelector { service, register } => {
@@ -82,8 +82,8 @@ pub(super) fn lower(
             };
             AbstractOperation::ReadSegmentSelector {
                 psi_operation: operation.id,
-                service,
-                register,
+                service: *service,
+                register: *register,
                 result: result.into(),
             }
         }
@@ -93,22 +93,22 @@ pub(super) fn lower(
             source,
         } => AbstractOperation::GlobalDescriptorTable {
             psi_operation: operation.id,
-            service,
-            operation: direction,
-            source,
+            service: *service,
+            operation: *direction,
+            source: source.clone(),
         },
         OperationKind::FxState {
             operation: direction,
             source,
         } => AbstractOperation::FxState {
             psi_operation: operation.id,
-            operation: direction,
-            source,
+            operation: *direction,
+            source: source.clone(),
         },
         OperationKind::RegisterAccess { service, event } => AbstractOperation::RegisterAccess {
             psi_operation: operation.id,
-            service,
-            event,
+            service: *service,
+            event: *event,
             result: operation.result.scalar().map(Into::into),
         },
         OperationKind::WriteOnlyPrimitiveStore {
@@ -119,9 +119,9 @@ pub(super) fn lower(
         } => {
             let invalid = || LoweringError::InvalidWriteOnlyPrimitiveStore(operation.id);
             let destination =
-                super::structural_scalar_fields::store_destination(machine, destination)
+                super::structural_scalar_fields::store_destination(machine, *destination)
                     .ok_or_else(invalid)?;
-            let Some(scalar_type) = value_types.get(&value).copied() else {
+            let Some(scalar_type) = value_types.get(value).copied() else {
                 return Err(invalid());
             };
             let access = destination
@@ -134,7 +134,7 @@ pub(super) fn lower(
                 destination.structural_type(),
                 destination.multiplicity(),
                 access,
-                &path,
+                path,
                 terminal_psi::StructuralAccess::WriteOnlyBorrow,
             ) {
                 return Err(invalid());
@@ -150,14 +150,14 @@ pub(super) fn lower(
             if !terminal_semantics::primitive_store_preserves_custody(
                 destination.multiplicity(),
                 has_claims,
-                &path,
+                path,
             ) {
                 return Err(invalid());
             }
             if super::primitive_projection::leaf_type(
                 structural_types,
                 destination.structural_type(),
-                &path,
+                path,
                 |index| value_types.get(&index).copied(),
             ) != Some(scalar_type)
             {
@@ -166,9 +166,12 @@ pub(super) fn lower(
             AbstractOperation::WriteOnlyPrimitiveStore {
                 psi_operation: operation.id,
                 destination,
-                path,
-                value: AbstractResult { value, scalar_type },
-                range_obligation,
+                path: path.clone(),
+                value: AbstractResult {
+                    value: *value,
+                    scalar_type,
+                },
+                range_obligation: *range_obligation,
             }
         }
         _ => unreachable!("effect router is exhaustive"),

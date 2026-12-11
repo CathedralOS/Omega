@@ -1,0 +1,125 @@
+use machine_and_scalar_lowering.omg;
+
+public trait AdmitMachineAndScalarLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_scalar_arithmetic_shift_float_and_application_rules()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    // Exact add requires obligation; wrapping add rejects obligation; divide always requires obligation.
+    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(
+        true,
+        |machine_and_scalar_lowering|::OVERFLOW_EXACT,
+        |machine_and_scalar_lowering|::ARITH_ADD,
+        true
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(
+        true,
+        |machine_and_scalar_lowering|::OVERFLOW_WRAPPING,
+        |machine_and_scalar_lowering|::ARITH_ADD,
+        true
+    ));
+    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(
+        true,
+        |machine_and_scalar_lowering|::OVERFLOW_WRAPPING,
+        |machine_and_scalar_lowering|::ARITH_DIVIDE,
+        true
+    ));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(
+        true,
+        |machine_and_scalar_lowering|::OVERFLOW_SATURATING,
+        |machine_and_scalar_lowering|::ARITH_REMAINDER,
+        false
+    ));
+
+    // Shift and IEEE float comparison checks.
+    assert_true(|machine_and_scalar_lowering|::admit_integer_shift(true, true, true, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_shift(true, false, false, false));
+    assert_true(|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 64u32, 64u32));
+    assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 32u32, 64u32));
+
+    // Scalar application classification.
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_INTEGER, true) == |machine_and_scalar_lowering|::MATERIALIZE_OK);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_CALLABLE, true) == |machine_and_scalar_lowering|::MATERIALIZE_UNADMITTED_CALLABLE);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_UNDETERMINED_NAN, true) == |machine_and_scalar_lowering|::MATERIALIZE_UNMATERIALIZABLE);
+    assert_true(|machine_and_scalar_lowering|::classify_scalar_application(|machine_and_scalar_lowering|::SCALAR_APP_BOOLEAN, false) == |machine_and_scalar_lowering|::MATERIALIZE_CARRIER_MISMATCH);
+}
+
+machine test_terminator_arity_and_return_agreement()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(true, 2u64, 2u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_OK);
+    assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(false, 2u64, 2u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_BLOCK_MISSING);
+    assert_true(|machine_and_scalar_lowering|::check_successor_edge_arity(true, 2u64, 1u64, 1u64, 1u64) == |machine_and_scalar_lowering|::TERMINATOR_ARITY_MISMATCH);
+
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR
+    ) == |machine_and_scalar_lowering|::TERMINATOR_OK);
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_SCALAR,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT
+    ) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL
+    ) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
+}
+
+machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    let empty_entry: |machine_and_scalar_lowering|::DenseIdEntry = |machine_and_scalar_lowering|::DenseIdEntry { identifier: 0u64, payload: 0u64 };
+    let dense_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 1u64, payload: 10u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 3u64, payload: 30u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 4u64, payload: 40u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(dense_entries, 4u64));
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(dense_entries, 4u64, 3u64) == 30u64);
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(dense_entries, 4u64, 9u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
+
+    // Sparse sorted IDs exercise the binary-search fallback path.
+    let sparse_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 200u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 7u64, payload: 700u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 15u64, payload: 1500u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(sparse_entries, 3u64, 7u64) == 700u64);
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(sparse_entries, 3u64, 15u64) == 1500u64);
+
+    // Completion claim merging: overlapping claim merges into 1 slot, disjoint claims add.
+    let entry_claims: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let content_claims: [u64; 8] = [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 0u64, content_claims, 0u64) == 0u64);
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 2u64, content_claims, 2u64) == 3u64);
+}

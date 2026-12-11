@@ -10,38 +10,42 @@ pub(crate) fn lower(
     operation: &Operation,
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
-    let (policy, direction, value, count) = match operation.kind.clone() {
+    let (policy, direction, value, count) = match &operation.kind {
         OperationKind::WrappingIntegerShiftLeft { value, count } => (
             IntegerShiftPolicy::Wrapping,
             IntegerShiftDirection::Left,
-            value,
-            count,
+            *value,
+            *count,
         ),
         OperationKind::WrappingIntegerShiftRight { value, count } => (
             IntegerShiftPolicy::Wrapping,
             IntegerShiftDirection::Right,
-            value,
-            count,
+            *value,
+            *count,
         ),
         OperationKind::ExactIntegerShiftLeft {
             value,
             count,
             obligation,
         } => (
-            IntegerShiftPolicy::Exact { obligation },
+            IntegerShiftPolicy::Exact {
+                obligation: *obligation,
+            },
             IntegerShiftDirection::Left,
-            value,
-            count,
+            *value,
+            *count,
         ),
         OperationKind::ExactIntegerShiftRight {
             value,
             count,
             obligation,
         } => (
-            IntegerShiftPolicy::Exact { obligation },
+            IntegerShiftPolicy::Exact {
+                obligation: *obligation,
+            },
             IntegerShiftDirection::Right,
-            value,
-            count,
+            *value,
+            *count,
         ),
         _ => unreachable!("shift router is exhaustive"),
     };
@@ -51,7 +55,8 @@ pub(crate) fn lower(
             LoweringError::VerifiedExactShiftMalformed(operation.id)
         }
     };
-    let Some(value_type) = operation.result.expect_scalar().scalar_type.as_integer() else {
+    let result = operation.result.expect_scalar();
+    let Some(value_type) = result.scalar_type.as_integer() else {
         return Err(malformed);
     };
     let Some(ScalarType::Integer(count_type)) = value_types.get(&count).copied() else {
@@ -59,7 +64,7 @@ pub(crate) fn lower(
     };
     Ok(AbstractOperation::IntegerShift {
         psi_operation: operation.id,
-        result: operation.result.expect_scalar().id,
+        result: result.id,
         value_type,
         count_type,
         policy,

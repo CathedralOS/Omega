@@ -5,11 +5,12 @@ use terminal_psi::{Operation, OperationKind};
 use crate::abstract_lowering::operations::LoweringError;
 
 pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    let result = operation.result.expect_scalar().id;
+    Ok(match &operation.kind {
         OperationKind::BooleanConstant { value } => AbstractOperation::BooleanConstant {
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            value,
+            result,
+            value: *value,
         },
         OperationKind::BooleanStructuralField {
             source,
@@ -18,23 +19,23 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
         } => AbstractOperation::StructuralScalarFieldRead {
             psi_operation: operation.id,
             result: AbstractResult {
-                value: operation.result.expect_scalar().id,
+                value: result,
                 scalar_type: ScalarType::Boolean,
             },
-            source,
-            path,
-            field,
+            source: *source,
+            path: path.clone(),
+            field: *field,
         },
         OperationKind::BooleanNot { operand } => AbstractOperation::BooleanNot {
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            operand,
+            result,
+            operand: *operand,
         },
         OperationKind::BooleanEqual { left, right } => AbstractOperation::BooleanEqual {
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            left,
-            right,
+            result,
+            left: *left,
+            right: *right,
         },
         _ => unreachable!("boolean router is exhaustive"),
     })
