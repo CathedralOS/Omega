@@ -1,0 +1,208 @@
+// 1:1 port of `source-rust/subsystems/package-manager/lockfile/publication/transaction.rs`
+// and `review/package_change/error.rs`:
+// - Forward-completing two-file transaction (`build.omg` + `omega.lock`) state machine
+// - Idempotent file replacement & concurrent third-party edit detection
+// - Read-only vs locked project file inspection mode selection & verification
+// - `PackageChangeError` error source chaining classification
+
+public data PublicationStep [copy] {
+    case IntentRecorded;
+    case BuildReplaced;
+    case LockReplaced;
+}
+
+public data FileContentMatch [copy] {
+    case MatchesBefore;
+    case MatchesAfter;
+    case ThirdPartyEdit;
+}
+
+public data ReplaceAction [copy] {
+    case AlreadyUpdated;
+    case ReplaceExisting;
+    case WriteNew;
+    case ConcurrentEdit;
+}
+
+public data ApplyPreconditionStatus [copy] {
+    case Admitted;
+    case BuildConcurrentEdit;
+    case LockConcurrentEdit;
+    case MissingProposalBeforeCompletion;
+}
+
+public data ReadFilesStatus [copy] {
+    case Valid;
+    case RecoveryRequired;
+    case MissingBuildForLock;
+}
+
+public data PublishPreconditionStatus [copy] {
+    case ReadyToRecordIntent;
+    case RecoveryRequired;
+    case BuildConcurrentEdit;
+    case LockConcurrentEdit;
+    case ProposalConcurrentEdit;
+}
+
+public data ProjectInspectionMode [copy] {
+    case Locked;
+    case ReadOnly;
+}
+
+public data ReadOnlyVerifyStatus [copy] {
+    case Valid;
+    case DirectoryChanged;
+    case StateDirectoryAppeared;
+}
+
+public data PackageChangeErrorKind [copy] {
+    case CompilerIdentity;
+    case Compilation;
+    case Comparison;
+    case SourceSubject;
+    case Decisions;
+    case RejectedChanges;
+    case Lock;
+}
+
+public machine evaluate_file_replace(
+    actual_present: bool,
+    content_match: FileContentMatch
+) -> ReplaceAction {
+    match content_match {
+        FileContentMatch::MatchesAfter -> ReplaceAction::AlreadyUpdated,
+        FileContentMatch::ThirdPartyEdit -> ReplaceAction::ConcurrentEdit,
+        FileContentMatch::MatchesBefore ->
+            match actual_present {
+                true -> ReplaceAction::ReplaceExisting,
+                false -> ReplaceAction::WriteNew
+            }
+    }
+}
+
+public machine evaluate_expect_either(
+    content_match: FileContentMatch
+) -> bool {
+    match content_match {
+        FileContentMatch::MatchesBefore -> true,
+        FileContentMatch::MatchesAfter -> true,
+        FileContentMatch::ThirdPartyEdit -> false
+    }
+}
+
+public machine evaluate_apply_preconditions(
+    proposal_present: bool,
+    build_match: FileContentMatch,
+    lock_match: FileContentMatch
+) -> ApplyPreconditionStatus {
+    match evaluate_expect_either(build_match) {
+        false -> ApplyPreconditionStatus::BuildConcurrentEdit,
+        true ->
+            match evaluate_expect_either(lock_match) {
+                false -> ApplyPreconditionStatus::LockConcurrentEdit,
+                true ->
+                    match proposal_present {
+                        true -> ApplyPreconditionStatus::Admitted,
+                        false ->
+                            match build_match {
+                                FileContentMatch::MatchesAfter ->
+                                    match lock_match {
+                                        FileContentMatch::MatchesAfter -> ApplyPreconditionStatus::Admitted,
+                                        _ -> ApplyPreconditionStatus::MissingProposalBeforeCompletion
+                                    },
+                                _ -> ApplyPreconditionStatus::MissingProposalBeforeCompletion
+                            }
+                    }
+            }
+    }
+}
+
+public machine evaluate_read_files_state(
+    has_pending_journal: bool,
+    has_lock: bool,
+    has_build: bool
+) -> ReadFilesStatus {
+    match has_pending_journal {
+        true -> ReadFilesStatus::RecoveryRequired,
+        false ->
+            match has_lock && !has_build {
+                true -> ReadFilesStatus::MissingBuildForLock,
+                false -> ReadFilesStatus::Valid
+            }
+    }
+}
+
+public machine evaluate_publish_preconditions(
+    has_pending_journal: bool,
+    build_matches_before: bool,
+    lock_matches_before: bool,
+    proposal_present: bool,
+    proposal_digest_matches: bool
+) -> PublishPreconditionStatus {
+    match has_pending_journal {
+        true -> PublishPreconditionStatus::RecoveryRequired,
+        false ->
+            match build_matches_before {
+                false -> PublishPreconditionStatus::BuildConcurrentEdit,
+                true ->
+                    match lock_matches_before {
+                        false -> PublishPreconditionStatus::LockConcurrentEdit,
+                        true ->
+                            match proposal_present && proposal_digest_matches {
+                                false -> PublishPreconditionStatus::ProposalConcurrentEdit,
+                                true -> PublishPreconditionStatus::ReadyToRecordIntent
+                            }
+                    }
+            }
+    }
+}
+
+public machine wraps_journal_write_as_pending(
+    is_published_but_unconfirmed: bool
+) -> bool {
+    is_published_but_unconfirmed
+}
+
+public machine next_publication_step(
+    step: PublicationStep
+) -> PublicationStep {
+    match step {
+        PublicationStep::IntentRecorded -> PublicationStep::BuildReplaced,
+        PublicationStep::BuildReplaced -> PublicationStep::LockReplaced,
+        PublicationStep::LockReplaced -> PublicationStep::LockReplaced
+    }
+}
+
+public machine select_inspection_mode(
+    state_dir_exists: bool
+) -> ProjectInspectionMode {
+    match state_dir_exists {
+        true -> ProjectInspectionMode::Locked,
+        false -> ProjectInspectionMode::ReadOnly
+    }
+}
+
+public machine evaluate_read_only_verify(
+    same_directory: bool,
+    state_dir_appeared: bool
+) -> ReadOnlyVerifyStatus {
+    match same_directory {
+        false -> ReadOnlyVerifyStatus::DirectoryChanged,
+        true ->
+            match state_dir_appeared {
+                true -> ReadOnlyVerifyStatus::StateDirectoryAppeared,
+                false -> ReadOnlyVerifyStatus::Valid
+            }
+    }
+}
+
+public machine package_change_error_has_source(
+    kind: PackageChangeErrorKind
+) -> bool {
+    match kind {
+        PackageChangeErrorKind::CompilerIdentity -> false,
+        PackageChangeErrorKind::RejectedChanges -> false,
+        _ -> true
+    }
+}

@@ -129,21 +129,14 @@ impl PackageFileTransaction {
         } else {
             self.project.read_optional(Path::new(BUILD_FILE), limits)?
         };
-        let files = ProjectFiles {
-            build: build
-                .as_ref()
-                .map(|file| self.copy(file.bytes()))
-                .transpose()?,
-            lock: lock
-                .as_ref()
-                .map(|file| self.copy(file.bytes()))
-                .transpose()?,
-        };
         for file in build.iter_mut().chain(lock.iter_mut()) {
             file.verify_current(limits)?;
         }
         self.verify()?;
-        Ok(files)
+        Ok(ProjectFiles {
+            build: build.map(RootRecordRead::into_bytes),
+            lock: lock.map(RootRecordRead::into_bytes),
+        })
     }
 
     pub fn publish(
@@ -346,23 +339,6 @@ impl PackageFileTransaction {
         self.lock.verify_current()?;
         Ok(())
     }
-
-    fn copy(&self, bytes: &[u8]) -> Result<Vec<u8>, PackagePublicationError> {
-        copy_bounded(bytes, self.limits)
-    }
-}
-
-fn copy_bounded(
-    bytes: &[u8],
-    limits: PackagePublicationLimits,
-) -> Result<Vec<u8>, PackagePublicationError> {
-    if bytes.len() > limits.maximum_file_bytes {
-        return Err(PackagePublicationError::ByteLimitExceeded);
-    }
-    let mut copied = Vec::new();
-    crate::reserve!(copied, bytes.len(), PackagePublicationError);
-    copied.extend_from_slice(bytes);
-    Ok(copied)
 }
 
 /// Read-only view of a project root's `build.omg` and `omega.lock` that never
@@ -427,17 +403,12 @@ impl ProjectFileInspection {
                 let file_limits = limits.files();
                 let mut lock = project.read_optional(Path::new(LOCK_FILE), file_limits)?;
                 let mut build = project.read(Path::new(BUILD_FILE), file_limits)?;
-                let build_bytes = copy_bounded(build.bytes(), *limits)?;
-                let lock_bytes = lock
-                    .as_ref()
-                    .map(|file| copy_bounded(file.bytes(), *limits))
-                    .transpose()?;
                 build.verify_current(file_limits)?;
                 if let Some(lock) = lock.as_mut() {
                     lock.verify_current(file_limits)?;
                 }
                 self.verify_read_only()?;
-                Ok((build_bytes, lock_bytes))
+                Ok((build.into_bytes(), lock.map(RootRecordRead::into_bytes)))
             }
         }
     }
