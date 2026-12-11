@@ -234,7 +234,7 @@ impl RetainedStorage {
         }
     }
 
-    pub(crate) fn retained_identities(&self) -> std::collections::BTreeSet<u64> {
+    pub(crate) fn retained_identities(&self) -> crate::SortedIdSet<u64> {
         self.regions
             .iter()
             .map(|region| region.root().opaque_identity)

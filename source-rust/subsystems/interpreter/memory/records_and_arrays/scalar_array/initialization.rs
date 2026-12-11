@@ -239,15 +239,17 @@ impl ArrayInitialization {
         }
     }
 
-    pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut std::collections::BTreeSet<u64>) {
+    pub(crate) fn reclaim_orphan_records(&mut self, roots: &mut crate::SortedIdSet<u64>) {
         if self.rows.is_empty() {
             return;
         }
         // An empty array's marker owns its identity. The owner of a zeroed array
         // determines when its element defaults can be reclaimed.
-        roots.extend(self.rows.iter().filter_map(|(home, state)| {
-            (state.value == InitialValue::EmptyArray).then_some(home.opaque_identity)
-        }));
+        for (home, state) in self.rows.iter() {
+            if state.value == InitialValue::EmptyArray {
+                roots.insert(home.opaque_identity);
+            }
+        }
         self.rows
             .retain(|home, _| roots.contains(&home.opaque_identity));
     }
