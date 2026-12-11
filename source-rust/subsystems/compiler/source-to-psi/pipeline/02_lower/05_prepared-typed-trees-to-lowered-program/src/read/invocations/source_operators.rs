@@ -40,21 +40,45 @@ impl Program<'_> {
         disjunction: ExpressionHandle,
         vacuous: &[ExpressionHandle],
     ) -> Checked<()> {
-        let boolean = self.operator_operand_reference(ValueType::plain(ScalarType::Boolean));
-        let mut pending = vec![disjunction];
-        while let Some(expression) = pending.pop() {
-            if let ExpressionNode::Binary(binary) =
-                self.typed.expression_table.expression(expression)
-                && binary.operator == BinaryOperator::Or
-            {
-                let (left, right) = (binary.left, binary.right);
-                self.complete_builtin_operator(machine, source_owner, expression, &[boolean; 2])?;
-                pending.extend([left, right].into_iter().filter(|side| side.is_valid()));
+        if let ExpressionNode::Binary(binary) = self.typed.expression_table.expression(disjunction)
+            && binary.operator == BinaryOperator::Or
+        {
+            let boolean = self.operator_operand_reference(ValueType::plain(ScalarType::Boolean));
+            let (left, right) = (binary.left, binary.right);
+            self.complete_builtin_operator(machine, source_owner, disjunction, &[boolean; 2])?;
+            let mut pending = Vec::new();
+            if left.is_valid() {
+                pending.push(left);
+            }
+            if right.is_valid() {
+                pending.push(right);
+            }
+            while let Some(expression) = pending.pop() {
+                if let ExpressionNode::Binary(binary) =
+                    self.typed.expression_table.expression(expression)
+                    && binary.operator == BinaryOperator::Or
+                {
+                    let (left, right) = (binary.left, binary.right);
+                    self.complete_builtin_operator(
+                        machine,
+                        source_owner,
+                        expression,
+                        &[boolean; 2],
+                    )?;
+                    if left.is_valid() {
+                        pending.push(left);
+                    }
+                    if right.is_valid() {
+                        pending.push(right);
+                    }
+                }
             }
         }
-        let owner = operator_owner(self.typed, source_owner);
-        for &disjunct in vacuous {
-            self.completed_operators.record_vacuous(owner, disjunct);
+        if !vacuous.is_empty() {
+            let owner = operator_owner(self.typed, source_owner);
+            for &disjunct in vacuous {
+                self.completed_operators.record_vacuous(owner, disjunct);
+            }
         }
         Ok(())
     }
@@ -70,7 +94,7 @@ impl Program<'_> {
         reading: crate::read::types::Reading,
     ) -> Checked<Option<crate::read::types::TypeTruth>> {
         let (truth, operators) = self.type_truth_operators(expression, reading);
-        if !matches!(truth, Some(crate::read::types::TypeTruth::Known(_))) {
+        if !matches!(truth, Some(crate::read::types::TypeTruth::Known(_))) || operators.is_empty() {
             return Ok(truth);
         }
         let boolean = self.operator_operand_reference(ValueType::plain(ScalarType::Boolean));
@@ -394,11 +418,14 @@ impl Program<'_> {
         // Inequality is formed as the negation of its checked equality.
         // The source question still belongs to that binary operation, whose
         // actual operand types are on the equality rather than the outer Not.
+        let node = self.typed.expression_table.expression(expression);
         let value = match &value.kind {
             ExpressionKind::Not(equal)
-                if matches!(self.typed.expression_table.expression(expression),
+                if matches!(
+                    node,
                     ExpressionNode::Binary(binary)
-                        if binary.operator == crate::source_state::expression::BinaryOperator::NotEqual) =>
+                        if binary.operator == crate::source_state::expression::BinaryOperator::NotEqual
+                ) =>
             {
                 equal
             }
@@ -410,10 +437,7 @@ impl Program<'_> {
                 arguments,
                 ..
             } if self.is_generated_accessor_boundary(*boundary)
-                && matches!(
-                    self.typed.expression_table.expression(expression),
-                    ExpressionNode::Indexed(_)
-                ) =>
+                && matches!(node, ExpressionNode::Indexed(_)) =>
             {
                 match arguments.as_slice() {
                     [
@@ -428,10 +452,7 @@ impl Program<'_> {
             _ => value,
         };
         let owner = self.machine_symbol(machine)?;
-        match (
-            &value.kind,
-            self.typed.expression_table.expression(expression),
-        ) {
+        match (&value.kind, node) {
             // Range formation already selected on the original collection.
             // Its result can now be a window, a borrow, or a qualified view.
             (_, ExpressionNode::Indexed(indexed))
@@ -736,51 +757,52 @@ impl Program<'_> {
                 ));
             }
         }
-        // A specialized generic body can carry a policy-qualified fixed integer
-        // (`u<N> in Wrapping`) whose concrete `CoreIntegerOperatorSignature`
-        // becomes known only after width specialization.
-        let core_integer_policy_builtin = matches!(
-            node,
-            ExpressionNode::Binary(binary)
-                if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
-                    && matches!(operands, [Some(left), Some(right)] if {
-                        use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
-                        let read = |reference| {
-                            let (_, BuiltinTypeAtom::Integer(carrier), policy) =
-                                crate::source_state::operator::core_integer_operand(typed, reference)?
-                            else {
-                                return None;
-                            };
-                            Some(CoreIntegerOperand { carrier, policy })
-                        };
-                        binary
-                            .operator
-                            .scalar_operation()
-                            .zip(read(*left).zip(read(*right)))
-                            .and_then(|(operation, (left, right))| {
-                                CoreIntegerOperatorSignature::select(operation, [left, right])
-                            })
-                            .is_some()
-                    })
-        ) && spelling.is_none_or(|spelling| {
-            !crate::source_state::operator::has_scoped_operator_meaning(
-                typed, owner, spelling, operands,
-            )
-        });
         // The static evaluator supplies exact type-equality receipts; typed
         // byte-range formation retains its already selected builtin meaning.
         // Every other bare operation still resolves its actual operand types.
         if !suffixed
             && !known_intrinsic
-            && !core_integer_policy_builtin
             && let Some(spelling) = spelling
-            && !crate::source_state::operator::has_builtin_spelled_expression_meaning(
-                typed, owner, expression, spelling, operands,
-            )
         {
-            // A declaration or abstract operator requirement still needs its
-            // actual selection. A primitive read cannot answer on its behalf.
-            return Ok(());
+            // A specialized generic body can carry a policy-qualified fixed integer
+            // (`u<N> in Wrapping`) whose concrete `CoreIntegerOperatorSignature`
+            // becomes known only after width specialization.
+            let core_integer_policy_builtin = matches!(
+                node,
+                ExpressionNode::Binary(binary)
+                    if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
+                        && matches!(operands, [Some(left), Some(right)] if {
+                            use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
+                            let read = |reference| {
+                                let (_, BuiltinTypeAtom::Integer(carrier), policy) =
+                                    crate::source_state::operator::core_integer_operand(typed, reference)?
+                                else {
+                                    return None;
+                                };
+                                Some(CoreIntegerOperand { carrier, policy })
+                            };
+                            binary
+                                .operator
+                                .scalar_operation()
+                                .zip(read(*left).zip(read(*right)))
+                                .and_then(|(operation, (left, right))| {
+                                    CoreIntegerOperatorSignature::select(operation, [left, right])
+                                })
+                                .is_some()
+                        })
+            )
+                && !crate::source_state::operator::has_scoped_operator_meaning(
+                    typed, owner, spelling, operands,
+                );
+            if !core_integer_policy_builtin
+                && !crate::source_state::operator::has_builtin_spelled_expression_meaning(
+                    typed, owner, expression, spelling, operands,
+                )
+            {
+                // A declaration or abstract operator requirement still needs its
+                // actual selection. A primitive read cannot answer on its behalf.
+                return Ok(());
+            }
         }
         self.completed_operators
             .record_builtin(typed, owner, expression)

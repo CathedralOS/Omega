@@ -292,17 +292,32 @@ impl Program<'_> {
             }
             None => (&[][..], &[][..]),
         };
-        let context_source =
-            ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
-        let environments = applications
-            .iter()
-            .cloned()
-            .chain(entries.iter().map(|entry| entry.application.clone()))
-            .chain(self.boundary_parent_contracts.iter().cloned())
-            .collect::<Vec<_>>();
-        if environments.is_empty() && entries.is_empty() {
+        if applications.is_empty()
+            && entries.is_empty()
+            && self.boundary_parent_contracts.is_empty()
+        {
             return Ok(false);
         }
+        let context_source =
+            ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
+        let mut environments = Vec::with_capacity(
+            applications.len() + entries.len() + self.boundary_parent_contracts.len(),
+        );
+        environments.extend(
+            applications
+                .iter()
+                .map(|environment| (environment.clone(), true)),
+        );
+        environments.extend(
+            entries
+                .iter()
+                .map(|entry| (entry.application.clone(), true)),
+        );
+        environments.extend(
+            self.boundary_parent_contracts
+                .iter()
+                .map(|environment| (environment.clone(), false)),
+        );
         let before = prepared.completed_applications.len();
         let prepared_catalog = match &prepared.catalog {
             Some(catalog) => Arc::clone(catalog),
@@ -323,7 +338,8 @@ impl Program<'_> {
         let catalog = bound_catalog.signatures();
         let calling = catalog.calling();
         let mut calling_vocabulary = None;
-        for environment in &environments {
+        for (environment, nominated) in &environments {
+            let nominated = *nominated;
             let scope = environment.scope(typed).ok_or_else(|| {
                 foreign(
                     context,
@@ -356,8 +372,6 @@ impl Program<'_> {
                 .map_err(|reason| foreign(context, reason))?;
             // Explicit nominations select Product calling contracts. A boundary
             // read only to complete its inherited contract belongs to this compilation.
-            let nominated = applications.contains(environment)
-                || entries.iter().any(|entry| entry.application == environment);
             let purpose = if nominated {
                 source_provenance::DependencyScope::Product
             } else {
@@ -383,11 +397,7 @@ impl Program<'_> {
                 .filter(|request| request.boundary == scope.declaration.symbol);
             let request = match (requests.next(), requests.next()) {
                 (Some(request), None) => Some(request),
-                (None, None)
-                    if self.boundary_parent_contracts.contains(environment) && !nominated =>
-                {
-                    None
-                }
+                (None, None) if !nominated => None,
                 (None, None) | (Some(_), Some(_)) | (None, Some(_)) => {
                     return Err(crate::read::unavailable(
                         context,
@@ -681,7 +691,9 @@ impl Program<'_> {
                 entry: implementation,
             });
         }
-        prepared.signatures.sort_by_key(|signature| signature.id);
+        if prepared.signatures.len() > 1 {
+            prepared.signatures.sort_by_key(|signature| signature.id);
+        }
         Ok(prepared.completed_applications.len() != before)
     }
 }
