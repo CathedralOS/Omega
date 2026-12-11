@@ -1,0 +1,128 @@
+use operator_type_matching.omg as otm;
+use indexed_spelling_filter.omg as isf;
+
+public trait OperatorMatchingAndIndexingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_operator_type_matching_single_pass_binders_and_nominals()
+    satisfies OperatorMatchingAndIndexingTests::run
+    crashes? Trap
+{
+    let params: [|otm|::OpTypeParam; 2] = [
+        |otm|::OpTypeParam {
+            symbol: 10u64,
+            name_tag: 1u64,
+            is_const: false,
+            const_carrier: 0u64
+        },
+        |otm|::OpTypeParam {
+            symbol: 20u64,
+            name_tag: 2u64,
+            is_const: true,
+            const_carrier: 64u64
+        }
+    ];
+
+    // Fast path: empty params and no owner -> None (0)
+    let none_hit: |otm|::BinderLookup = |otm|::lookup_expected_binder(10u64, 1u64, 0u64, @params[..], 0u64, false);
+    require_true(none_hit.kind == 0u64);
+
+    // Const parameter hit returns kind 1 with carrier
+    let const_hit: |otm|::BinderLookup = |otm|::lookup_expected_binder(20u64, 2u64, 99u64, @params[..], 2u64, false);
+    require_true(const_hit.kind == 1u64 && const_hit.symbol == 20u64 && const_hit.const_carrier == 64u64);
+
+    // Bindable owner hit returns kind 2
+    let owner_hit: |otm|::BinderLookup = |otm|::lookup_expected_binder(99u64, 9u64, 99u64, @params[..], 2u64, false);
+    require_true(owner_hit.kind == 2u64 && owner_hit.symbol == 99u64);
+
+    // Name fallback works only when symbol == 0 and allow_name_fallback == true
+    let fb_hit: |otm|::BinderLookup = |otm|::lookup_expected_binder(0u64, 1u64, 0u64, @params[..], 2u64, true);
+    require_true(fb_hit.kind == 2u64 && fb_hit.symbol == 10u64);
+    let fb_miss: |otm|::BinderLookup = |otm|::lookup_expected_binder(0u64, 1u64, 0u64, @params[..], 2u64, false);
+    require_true(fb_miss.kind == 0u64);
+
+    // Nominal identity matching
+    require_true(|otm|::nominal_type_identity_matches(5u64, 1u64, 5u64, 2u64, false));
+    require_true(!|otm|::nominal_type_identity_matches(5u64, 1u64, 6u64, 1u64, true));
+    require_true(|otm|::nominal_type_identity_matches(0u64, 7u64, 0u64, 7u64, true));
+    require_true(!|otm|::nominal_type_identity_matches(0u64, 7u64, 0u64, 7u64, false));
+
+    // Const binding dedup and conflict rejection
+    let empty_row: |otm|::ConstBindingRow = |otm|::ConstBindingRow { symbol: 0u64, value_id: 0u64, argument_handle: 0u64 };
+    mutable rows: [|otm|::ConstBindingRow; 4] = [empty_row, empty_row, empty_row, empty_row];
+    let b1: |otm|::ConstBindOutcome = |otm|::bind_operator_const(@mutable rows[..], 0u64, 20u64, 100u64, 0u64);
+    require_true(b1.ok && b1.len == 1u64);
+    // Same value merges missing argument handle
+    let b2: |otm|::ConstBindOutcome = |otm|::bind_operator_const(@mutable rows[..], 1u64, 20u64, 100u64, 55u64);
+    require_true(b2.ok && b2.len == 1u64 && rows[0u64].argument_handle == 55u64);
+    // Conflicting value fails closed
+    let b3: |otm|::ConstBindOutcome = |otm|::bind_operator_const(@mutable rows[..], 1u64, 20u64, 200u64, 55u64);
+    require_true(!b3.ok);
+
+    // Symbol-first closed nominal check
+    require_true(|otm|::closed_boundary_application_nominal(10u64, 1u64, false));
+    require_true(|otm|::closed_boundary_application_nominal(0u64, 0u64, true));
+    require_true(!|otm|::closed_boundary_application_nominal(10u64, 9u64, false));
+}
+
+public machine test_indexed_spelling_streaming_and_borrow_access()
+    satisfies OperatorMatchingAndIndexingTests::run
+    crashes? Trap
+{
+    let candidates: [|isf|::IndexedCandidate; 4] = [
+        |isf|::IndexedCandidate {
+            symbol: 1u64,
+            is_sealed_collection: true,
+            matches_operands: true
+        },
+        |isf|::IndexedCandidate {
+            symbol: 2u64,
+            is_sealed_collection: false,
+            matches_operands: false
+        },
+        |isf|::IndexedCandidate {
+            symbol: 3u64,
+            is_sealed_collection: false,
+            matches_operands: true
+        },
+        |isf|::IndexedCandidate {
+            symbol: 4u64,
+            is_sealed_collection: false,
+            matches_operands: true
+        }
+    ];
+
+    // Non-indexed spelling (tag 9) short-circuits to false / 0
+    require_true(!|isf|::has_indexed_spelling_for_operands(9u64, @candidates[..], 4u64));
+    // Index (1) and Range (2) find symbol 3 (skipping sealed symbol 1 and non-matching symbol 2)
+    require_true(|isf|::has_indexed_spelling_for_operands(1u64, @candidates[..], 4u64));
+
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let count: u64 = |isf|::resolve_indexed_spelling_for_operands(2u64, @candidates[..], 4u64, @mutable out[..]);
+    require_true(count == 2u64);
+    require_true(out[0u64] == 3u64);
+    require_true(out[1u64] == 4u64);
+
+    // Borrowed collection access: mutable(2) satisfies shared(1) & mutable(2); shared(1) only satisfies shared(1)
+    require_true(|isf|::borrowed_collection_access_compatible(1u64, 1u64));
+    require_true(|isf|::borrowed_collection_access_compatible(1u64, 2u64));
+    require_true(|isf|::borrowed_collection_access_compatible(2u64, 2u64));
+    require_true(!|isf|::borrowed_collection_access_compatible(2u64, 1u64));
+}

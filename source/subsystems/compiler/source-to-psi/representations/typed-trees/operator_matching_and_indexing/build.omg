@@ -1,0 +1,8 @@
+use operator_matching_and_indexing_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_operator_matching_and_indexing" };
+    _ = builder.tests.group::<|tests|::OperatorMatchingAndIndexingTests::run>();
+}

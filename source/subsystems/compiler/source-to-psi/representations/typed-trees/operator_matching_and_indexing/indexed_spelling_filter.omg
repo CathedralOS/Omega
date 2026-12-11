@@ -1,0 +1,105 @@
+// Streaming indexed-operator candidate filtering and borrowed collection compatibility.
+// Mirrors source-rust/.../typed-trees/definitions/operator_declarations/operator/indexing.rs.
+
+public data IndexedCandidate [copy] {
+    symbol: u64;
+    is_sealed_collection: bool;
+    matches_operands: bool;
+}
+
+// Spelling tags: 1 = Index, 2 = Range
+public machine is_indexed_spelling(
+    spelling_tag: u64
+) -> bool {
+    spelling_tag == 1u64 || spelling_tag == 2u64
+}
+
+machine any_indexed_candidate_loop(
+    candidates: @[IndexedCandidate],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= candidates.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true -> {
+            let c: IndexedCandidate = candidates[idx];
+            match !c.is_sealed_collection && c.matches_operands {
+                true -> true,
+                false -> any_indexed_candidate_loop(candidates, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+public machine has_indexed_spelling_for_operands(
+    spelling_tag: u64,
+    candidates: @[IndexedCandidate],
+    len: u64
+) -> bool
+    requires len <= candidates.length
+{
+    match is_indexed_spelling(spelling_tag) {
+        false -> false,
+        true -> any_indexed_candidate_loop(candidates, 0u64, len)
+    }
+}
+
+machine filter_indexed_candidates_loop(
+    candidates: @[IndexedCandidate],
+    idx: u64,
+    len: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= candidates.length
+    requires out_len <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> out_len,
+        true -> {
+            let c: IndexedCandidate = candidates[idx];
+            match !c.is_sealed_collection && c.matches_operands {
+                true ->
+                    match out_len < out.length {
+                        true -> {
+                            out[out_len] = c.symbol;
+                            filter_indexed_candidates_loop(candidates, idx + 1u64, len, out, out_len + 1u64)
+                        },
+                        false -> out_len
+                    },
+                false -> filter_indexed_candidates_loop(candidates, idx + 1u64, len, out, out_len)
+            }
+        }
+    }
+}
+
+public machine resolve_indexed_spelling_for_operands(
+    spelling_tag: u64,
+    candidates: @[IndexedCandidate],
+    len: u64,
+    out: @mutable [u64]
+) -> u64
+    requires len <= candidates.length
+{
+    match is_indexed_spelling(spelling_tag) {
+        false -> 0u64,
+        true -> filter_indexed_candidates_loop(candidates, 0u64, len, out, 0u64)
+    }
+}
+
+// Access tags: 1 = Shared, 2 = Mutable
+public machine borrowed_collection_access_compatible(
+    expected_access: u64,
+    actual_access: u64
+) -> bool {
+    match expected_access == 1u64 || expected_access == 2u64 {
+        false -> false,
+        true -> actual_access == expected_access || actual_access == 2u64
+    }
+}

@@ -473,7 +473,7 @@ fn spelled_candidate_visible(
             .source_reference_may_select_symbol(use_site, candidate.operator.symbol)
 }
 
-fn spelled_candidates<'program>(
+pub(super) fn spelled_candidates<'program>(
     program: &'program TypedTrees,
     spelling: OperatorSpelling,
     receiver_type: Option<TypeReferenceHandle>,
