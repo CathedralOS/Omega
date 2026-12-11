@@ -1,0 +1,121 @@
+// Stage 02 type-reference carrier unwrapping, receiver call target dispatch,
+// and cleanup entry-to-machine remapping.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_references/{queries.rs,assignment.rs}.
+
+public const QUERY_ABSENT: u32 = 4294967295u32;
+
+public const TYPE_NODE_NAMED: u32 = 0u32;
+public const TYPE_NODE_GENERIC: u32 = 1u32;
+public const TYPE_NODE_SHELL_WRAPPER: u32 = 2u32;
+public const TYPE_NODE_NON_CARRIER: u32 = 3u32;
+
+public const CARRIER_KIND_OTHER: u32 = 0u32;
+public const CARRIER_KIND_TRAIT: u32 = 1u32;
+public const CARRIER_KIND_DATA: u32 = 2u32;
+
+public data TypeReferenceQueryNode [copy] {
+    node_kind: u32;
+    symbol: u32;
+    inner_node: u32;
+}
+
+public data CleanupEntryMapRow [copy] {
+    entry_state_symbol: u32;
+    machine_symbol: u32;
+}
+
+// Iteratively unwrap AliasUse / Reference / Constrained / FixedArray / Slice shells
+// to reach the underlying Named or Generic carrier symbol (bounded for safety).
+public machine unwrap_type_reference_carrier_symbol(
+    nodes: @[TypeReferenceQueryNode],
+    root_node: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (root_node as u64) >= nodes.length {
+        true -> QUERY_ABSENT,
+        false -> {
+            let node: TypeReferenceQueryNode = nodes[root_node as u64];
+            match node.node_kind {
+                0u32 -> node.symbol,
+                1u32 -> node.symbol,
+                2u32 -> unwrap_type_reference_carrier_symbol(nodes, node.inner_node, remaining_steps - 1u32),
+                _ -> QUERY_ABSENT
+            }
+        }
+    }
+}
+
+// Dispatch a receiver call target from an unwrapped type carrier:
+// invalid carriers short-circuit immediately; Trait carriers consult lexical
+// requirements; other carriers check direct State children before falling back
+// to attached Data machines.
+public machine select_call_target_for_carrier(
+    carrier_symbol: u32,
+    carrier_kind: u32,
+    trait_requirement_target: u32,
+    direct_state_child: u32,
+    attached_data_target: u32
+) -> u32 {
+    match carrier_symbol == QUERY_ABSENT {
+        true -> QUERY_ABSENT,
+        false ->
+            match carrier_kind == CARRIER_KIND_TRAIT {
+                true -> trait_requirement_target,
+                false ->
+                    match direct_state_child != QUERY_ABSENT {
+                        true -> direct_state_child,
+                        false ->
+                            match carrier_kind == CARRIER_KIND_DATA {
+                                true -> attached_data_target,
+                                false -> QUERY_ABSENT
+                            }
+                    }
+            }
+    }
+}
+
+// Remap a cleanup selection's entry state symbol to its owning machine symbol
+// via binary search over a sorted `CleanupEntryMapRow` table.
+public machine remap_cleanup_entry_to_machine(
+    entries: @[CleanupEntryMapRow],
+    selected_symbol: u32
+) -> u32
+    terminates?
+{
+    transition selected_symbol == QUERY_ABSENT || entries.length == 0u64 {
+        true -> selected_symbol,
+        false -> search_entry(entries, selected_symbol, 0u64, entries.length)
+    }
+
+    machine search_entry(
+        entries: @[CleanupEntryMapRow],
+        selected_symbol: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high || high > entries.length {
+            true -> selected_symbol,
+            false -> {
+                let middle: u64 = low +% ((high - low) >> 1u64);
+                transition middle >= entries.length {
+                    true -> selected_symbol,
+                    false -> {
+                        let row: CleanupEntryMapRow = entries[middle];
+                        match row.entry_state_symbol == selected_symbol {
+                            true -> row.machine_symbol,
+                            false ->
+                                match row.entry_state_symbol < selected_symbol {
+                                    true -> search_entry(entries, selected_symbol, middle +% 1u64, high),
+                                    false -> search_entry(entries, selected_symbol, low, middle)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

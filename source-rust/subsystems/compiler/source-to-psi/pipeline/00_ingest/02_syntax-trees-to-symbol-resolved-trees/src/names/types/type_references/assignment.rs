@@ -56,31 +56,169 @@ pub(in crate::names) fn assign_generic_application_origin_symbols(
     }
 }
 
+const SLOT_FLAG_IMPLEMENTATION: u8 = 1 << 0;
+const SLOT_FLAG_PROPOSITION: u8 = 1 << 1;
+const SLOT_FLAG_MACHINE_IDENTITY: u8 = 1 << 2;
+
 /*
-    For each trait, the flag each of its type parameters gets from
-    `predicate` — the (trait symbol, per-parameter flags) rows the later
-    argument walks join on.
+    Packed per-trait parameter slot bitmasks in one flat sorted table:
+    eliminates three separate `Vec<(SymbolHandle, Vec<bool>)>` allocations and
+    replaces O(T) linear scans with O(log T) binary search.
 */
-fn trait_parameter_slots(
-    program: &SymbolResolvedTrees,
-    predicate: impl Fn(&TypeParameter) -> bool,
-) -> Vec<(SymbolHandle, Vec<bool>)> {
-    program
-        .roots
-        .traits
-        .iter()
-        .map(|trait_definition| {
-            (
-                trait_definition.symbol,
-                resolved_declarations(program)
-                    .data_type_parameters
-                    .span_or_empty(trait_definition.type_parameters)
+struct TraitParameterSlotTable {
+    traits: Vec<(SymbolHandle, u32, u32)>,
+    flags: Vec<u8>,
+}
+
+impl TraitParameterSlotTable {
+    fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
+        let mut traits = Vec::with_capacity(program.roots.traits.len());
+        let mut flags = Vec::new();
+        for trait_definition in program.roots.traits.iter() {
+            if !trait_definition.symbol.is_valid() {
+                continue;
+            }
+            let parameters = resolved_declarations(program)
+                .data_type_parameters
+                .span_or_empty(trait_definition.type_parameters);
+            let start = flags.len() as u32;
+            for parameter in parameters {
+                let mut mask = 0u8;
+                if crate::names::scopes::BinderRole::of(symbols, &parameter.kind)
+                    == crate::names::scopes::BinderRole::Implementation
+                {
+                    mask |= SLOT_FLAG_IMPLEMENTATION;
+                }
+                if matches!(parameter.kind, TypeParameterKind::Proposition { .. }) {
+                    mask |= SLOT_FLAG_PROPOSITION;
+                }
+                if matches!(
+                    parameter.kind,
+                    TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
+                ) {
+                    mask |= SLOT_FLAG_MACHINE_IDENTITY;
+                }
+                flags.push(mask);
+            }
+            let end = flags.len() as u32;
+            if start < end {
+                traits.push((trait_definition.symbol, start, end));
+            }
+        }
+        traits.sort_by_key(|(symbol, _, _)| symbol.arena_index());
+        Self { traits, flags }
+    }
+
+    fn slots_for(&self, trait_symbol: SymbolHandle) -> Option<&[u8]> {
+        if !trait_symbol.is_valid() {
+            return None;
+        }
+        let position = self
+            .traits
+            .binary_search_by_key(&trait_symbol.arena_index(), |(symbol, _, _)| {
+                symbol.arena_index()
+            })
+            .ok()?;
+        let (symbol, start, end) = self.traits[position];
+        (symbol == trait_symbol).then(|| &self.flags[start as usize..end as usize])
+    }
+}
+
+fn assign_packed_trait_slot_arguments(
+    symbols: &SymbolTable,
+    child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
+    local_type_parameters: &[TypeParameter],
+    trait_symbol: SymbolHandle,
+    arguments: HandleSpan<TypeReference>,
+    slot_table: &TraitParameterSlotTable,
+    active_mask: u8,
+) {
+    let Some(slots) = slot_table.slots_for(trait_symbol) else {
+        return;
+    };
+    for (argument, &flags) in child_type_references
+        .span_mut_or_empty(arguments)
+        .iter_mut()
+        .zip(slots)
+    {
+        let matched = flags & active_mask;
+        if matched == 0 {
+            continue;
+        }
+        if (matched & SLOT_FLAG_IMPLEMENTATION) != 0 {
+            let (selected, name) = match argument {
+                TypeReference::Named { symbol, name, .. } => (symbol, &*name),
+                TypeReference::Generic(generic) => {
+                    (&mut generic.storage.base_symbol, &generic.storage.base_name)
+                }
+                _ => continue,
+            };
+            *selected = local_type_parameters
+                .iter()
+                .find(|parameter| parameter.name.as_str() == name.as_str())
+                .map(|parameter| parameter.symbol)
+                .unwrap_or_else(|| {
+                    top_level_symbol_for_source(symbols, SymbolKind::Conformance, name)
+                });
+        }
+        if (matched & SLOT_FLAG_PROPOSITION) != 0 {
+            if let TypeReference::Generic(generic) = argument {
+                let storage = &mut generic.storage;
+                if !storage.base_symbol.is_valid() {
+                    storage.base_symbol = crate::names::lookup::top_level_symbol_for_source(
+                        symbols,
+                        SymbolKind::MathematicalDefinition,
+                        &storage.base_name,
+                    );
+                }
+            } else if let TypeReference::Named { symbol, name, .. } = argument {
+                let local = local_type_parameters
                     .iter()
-                    .map(&predicate)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>()
+                    .find(|parameter| parameter.name.as_str() == name.as_str())
+                    .map(|parameter| parameter.symbol)
+                    .unwrap_or_else(SymbolHandle::invalid);
+                *symbol = if local.is_valid() {
+                    local
+                } else {
+                    crate::names::lookup::top_level_symbol_for_source(
+                        symbols,
+                        SymbolKind::MathematicalDefinition,
+                        name,
+                    )
+                };
+            }
+        }
+        if (matched & SLOT_FLAG_MACHINE_IDENTITY) != 0
+            && let TypeReference::Named { symbol, name, .. } = argument
+        {
+            let local = local_type_parameters
+                .iter()
+                .find(|parameter| parameter.name.as_str() == name.as_str())
+                .map(|parameter| parameter.symbol)
+                .unwrap_or_else(SymbolHandle::invalid);
+            if local.is_valid() {
+                *symbol = local;
+            } else {
+                let rendered = name.as_str();
+                let exact_requirement = rendered
+                    .rsplit_once("::")
+                    .and_then(|(owner, requirement)| {
+                        let owner = symbols.find_top_level_by_name_and_kinds_from_source(
+                            owner,
+                            &[SymbolKind::Trait],
+                            name.source_span(),
+                        )?;
+                        symbols.find_child_by_name_and_kind(owner, requirement, SymbolKind::State)
+                    })
+                    .unwrap_or_else(SymbolHandle::invalid);
+                *symbol = if exact_requirement.is_valid() {
+                    exact_requirement
+                } else {
+                    resolve_free_machine_entry_state_symbol(symbols, name)
+                };
+            }
+        }
+    }
 }
 
 /*
@@ -99,12 +237,23 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
         arguments: HandleSpan<TypeReference>,
         parameters: Vec<TypeParameter>,
     }
+    fn has_machine_or_proof_parameter(parameters: &[TypeParameter]) -> bool {
+        parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
+            )
+        })
+    }
     fn collect(
         program: &SymbolResolvedTrees,
         parameters: &[TypeParameter],
         inherited: &[TypeParameter],
         scopes: &mut Vec<ArgumentScope>,
     ) {
+        if !has_machine_or_proof_parameter(parameters) {
+            return;
+        }
         let lexical = declaration_type_scope(parameters, inherited);
         for parameter in parameters {
             match &parameter.kind {
@@ -140,6 +289,10 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     let captures = DeclarationTypeScopes::of(program)?;
     let mut scopes = Vec::new();
     for machine in program.machines.iter() {
+        let machine_parameters = program.machine_type_parameters(machine);
+        if !has_machine_or_proof_parameter(machine_parameters) {
+            continue;
+        }
         let attached = program
             .data_definitions
             .by_symbol(machine.attached_data_symbol)
@@ -148,12 +301,7 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
             });
         let mut inherited = declaration_type_scope(captures.parameters(machine.symbol), attached);
         inherited.extend(evidence_type_parameters(&machine.conformance_bounds));
-        collect(
-            program,
-            program.machine_type_parameters(machine),
-            &inherited,
-            &mut scopes,
-        );
+        collect(program, machine_parameters, &inherited, &mut scopes);
     }
     for owner in program.traits.iter() {
         let parameters = program.trait_type_parameters(owner);
@@ -191,19 +339,11 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
     for owner in program.domain_definitions.iter() {
         collect_root(program.data_type_parameters(owner.type_parameters));
     }
-    let implementations = trait_parameter_slots(program, |parameter| {
-        crate::names::scopes::BinderRole::of(&program.symbols, &parameter.kind)
-            == crate::names::scopes::BinderRole::Implementation
-    });
-    let propositions = trait_parameter_slots(program, |parameter| {
-        matches!(parameter.kind, TypeParameterKind::Proposition { .. })
-    });
-    let machines = trait_parameter_slots(program, |parameter| {
-        matches!(
-            parameter.kind,
-            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
-        )
-    });
+    if scopes.is_empty() {
+        return Ok(());
+    }
+    let slot_table = TraitParameterSlotTable::of(program, &program.symbols);
+    let all_slots = SLOT_FLAG_IMPLEMENTATION | SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY;
     for scope in scopes {
         assign_type_reference_argument_symbols_with_constraints(
             &program.symbols,
@@ -212,18 +352,30 @@ pub(crate) fn assign_nominal_machine_requirement_arguments(
             &scope.parameters,
             scope.arguments,
         );
-        assign_trait_bound_slot_argument_symbols(
+        assign_packed_trait_slot_arguments(
             &program.symbols,
             &mut program.tables.declarations.child_type_references,
             &scope.parameters,
             scope.trait_definition,
             scope.arguments,
-            &implementations,
-            &propositions,
-            &machines,
+            &slot_table,
+            all_slots,
         );
     }
     Ok(())
+}
+
+fn lookup_cleanup_machine(
+    cleanup_entries: &[(SymbolHandle, SymbolHandle)],
+    entry: SymbolHandle,
+) -> Option<SymbolHandle> {
+    let position = cleanup_entries
+        .binary_search_by_key(&entry.arena_index(), |(candidate, _)| {
+            candidate.arena_index()
+        })
+        .ok()?;
+    let (candidate, machine) = cleanup_entries[position];
+    (candidate == entry).then_some(machine)
 }
 
 pub(in crate::names) fn assign_type_reference_symbols(
@@ -231,27 +383,28 @@ pub(in crate::names) fn assign_type_reference_symbols(
     symbols: &SymbolTable,
     openings: &mut crate::names::runtime_callable_types::CallableOpenings,
 ) {
-    let cleanup_entries = program
-        .machines
+    let needs_cleanup_entries = program
+        .data_definitions
         .iter()
-        .filter_map(|machine| {
-            let entry = program.machine_state_handles(machine.states).first()?;
-            Some((program.machine_state(*entry).symbol, machine.symbol))
-        })
-        .collect::<Vec<_>>();
-    let trait_implementation_slots = trait_parameter_slots(program, |parameter| {
-        crate::names::scopes::BinderRole::of(symbols, &parameter.kind)
-            == crate::names::scopes::BinderRole::Implementation
-    });
-    let trait_proposition_slots = trait_parameter_slots(program, |parameter| {
-        matches!(parameter.kind, TypeParameterKind::Proposition { .. })
-    });
-    let trait_machine_identity_slots = trait_parameter_slots(program, |parameter| {
-        matches!(
-            parameter.kind,
-            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
-        )
-    });
+        .any(|data| data.cleanup_selection.is_some())
+        || program
+            .domain_definitions
+            .iter()
+            .any(|domain| domain.cleanup_selection.is_some());
+    let mut cleanup_entries = if needs_cleanup_entries {
+        program
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                let entry = program.machine_state_handles(machine.states).first()?;
+                Some((program.machine_state(*entry).symbol, machine.symbol))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    cleanup_entries.sort_by_key(|(entry, _)| entry.arena_index());
+    let slot_table = TraitParameterSlotTable::of(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
@@ -305,11 +458,8 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     selection,
                     false,
                 );
-                if let Some((_, machine)) = cleanup_entries
-                    .iter()
-                    .find(|(entry, _)| *entry == selection.symbol)
-                {
-                    selection.symbol = *machine;
+                if let Some(machine) = lookup_cleanup_machine(&cleanup_entries, selection.symbol) {
+                    selection.symbol = machine;
                 }
             }
             assign_type_parameter_constraint_symbols(
@@ -381,30 +531,15 @@ pub(in crate::names) fn assign_type_reference_symbols(
                             arguments,
                         );
                     }
-                    if let Some((_, proposition_slots)) = trait_proposition_slots
-                        .iter()
-                        .find(|(symbol, _)| *symbol == selection.trait_symbol)
-                    {
-                        assign_proposition_family_argument_symbols(
-                            symbols,
-                            child_type_references,
-                            &type_parameters,
-                            selection.trait_arguments,
-                            proposition_slots,
-                        );
-                    }
-                    if let Some((_, machine_slots)) = trait_machine_identity_slots
-                        .iter()
-                        .find(|(symbol, _)| *symbol == selection.trait_symbol)
-                    {
-                        assign_machine_declaration_identity_argument_symbols(
-                            symbols,
-                            child_type_references,
-                            &type_parameters,
-                            selection.trait_arguments,
-                            machine_slots,
-                        );
-                    }
+                    assign_packed_trait_slot_arguments(
+                        symbols,
+                        child_type_references,
+                        &type_parameters,
+                        selection.trait_symbol,
+                        selection.trait_arguments,
+                        &slot_table,
+                        SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY,
+                    );
                 }
             }
             let parameters_before_fields = type_parameters.len();
@@ -487,11 +622,9 @@ pub(in crate::names) fn assign_type_reference_symbols(
             );
         }
         if let Some(selection) = &mut domain.cleanup_selection
-            && let Some((_, machine)) = cleanup_entries
-                .iter()
-                .find(|(entry, _)| *entry == selection.symbol)
+            && let Some(machine) = lookup_cleanup_machine(&cleanup_entries, selection.symbol)
         {
-            selection.symbol = *machine;
+            selection.symbol = machine;
         }
         assign_type_parameter_constraint_symbols(
             symbols,
@@ -567,6 +700,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
         }
     });
 
+    let all_slots = SLOT_FLAG_IMPLEMENTATION | SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY;
     program.roots.conformances.for_each_mut(|conformance| {
         let local_type_parameters = data_type_parameters
             .span_or_empty(conformance.type_parameters)
@@ -596,38 +730,15 @@ pub(in crate::names) fn assign_type_reference_symbols(
             &local_type_parameters,
             conformance.arguments,
         );
-        assign_trait_implementation_argument_symbols(
+        assign_packed_trait_slot_arguments(
             symbols,
             child_type_references,
             &local_type_parameters,
             conformance.trait_symbol,
             conformance.arguments,
-            &trait_implementation_slots,
+            &slot_table,
+            all_slots,
         );
-        if let Some((_, proposition_slots)) = trait_proposition_slots
-            .iter()
-            .find(|(symbol, _)| *symbol == conformance.trait_symbol)
-        {
-            assign_proposition_family_argument_symbols(
-                symbols,
-                child_type_references,
-                &local_type_parameters,
-                conformance.arguments,
-                proposition_slots,
-            );
-        }
-        if let Some((_, machine_slots)) = trait_machine_identity_slots
-            .iter()
-            .find(|(symbol, _)| *symbol == conformance.trait_symbol)
-        {
-            assign_machine_declaration_identity_argument_symbols(
-                symbols,
-                child_type_references,
-                &local_type_parameters,
-                conformance.arguments,
-                machine_slots,
-            );
-        }
     });
 }
 
@@ -1049,16 +1160,39 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 application,
                 definition_references,
             );
-            let mut references = definition_references.to_vec();
-            references.extend_from_slice(&provenance.definition_references);
-            assign_type_reference_with_definitions(
-                symbols,
-                child_type_references,
-                type_constraints,
-                local_type_parameters,
-                expansion,
-                &references,
-            );
+            if provenance.definition_references.is_empty() {
+                assign_type_reference_with_definitions(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    local_type_parameters,
+                    expansion,
+                    definition_references,
+                );
+            } else if definition_references.is_empty() {
+                assign_type_reference_with_definitions(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    local_type_parameters,
+                    expansion,
+                    &provenance.definition_references,
+                );
+            } else {
+                let mut references = Vec::with_capacity(
+                    definition_references.len() + provenance.definition_references.len(),
+                );
+                references.extend_from_slice(definition_references);
+                references.extend_from_slice(&provenance.definition_references);
+                assign_type_reference_with_definitions(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    local_type_parameters,
+                    expansion,
+                    &references,
+                );
+            }
         }
         // The callable declaration resolves its formals once in its own
         // scope. A holder does not lend its local namespace to that type.
@@ -1213,10 +1347,7 @@ pub(crate) fn bind_service_application_arguments(
     let captured = scopes::DeclarationTypeScopes::of(program)?;
     let attached = scopes::attached_machines(program);
     let roles = scopes::BinderRoles::of(program, &program.symbols);
-    let trait_implementation_slots = trait_parameter_slots(program, |parameter| {
-        scopes::BinderRole::of(&program.symbols, &parameter.kind)
-            == scopes::BinderRole::Implementation
-    });
+    let slot_table = TraitParameterSlotTable::of(program, &program.symbols);
     for (owner, target, arguments) in applications {
         let local = runtime_callable_types::owner_parameters(
             program,
@@ -1261,13 +1392,14 @@ pub(crate) fn bind_service_application_arguments(
             &local,
             arguments,
         );
-        assign_trait_implementation_argument_symbols(
+        assign_packed_trait_slot_arguments(
             &program.symbols,
             actuals,
             &local,
             target,
             arguments,
-            &trait_implementation_slots,
+            &slot_table,
+            SLOT_FLAG_IMPLEMENTATION,
         );
         super::value_expressions::assign_type_argument_value_expression_symbols(
             &program.symbols,
