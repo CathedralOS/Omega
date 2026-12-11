@@ -437,9 +437,9 @@ fn product_text(text: &str) -> String {
 
 fn find_test_module(text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut i = 0;
-    while let Some(rel) = text[i..].find("#[cfg(") {
-        let start = i + rel;
+    let mut attribute_search_offset = 0;
+    while let Some(relative_offset) = text[attribute_search_offset..].find("#[cfg(") {
+        let start = attribute_search_offset + relative_offset;
         let after_cfg = start + "#[cfg(".len();
         let rest = &text[after_cfg..];
         let after_prefix = rest.strip_prefix("all(").unwrap_or(rest);
@@ -447,56 +447,68 @@ fn find_test_module(text: &str) -> Option<(usize, usize)> {
             && !is_ident_byte(*after_prefix.as_bytes().get(4).unwrap_or(&b')'))
             && let Some(close_bracket) = text[after_cfg..].find(']')
         {
-            let mut pos = after_cfg + close_bracket + 1;
+            let mut module_scan_offset = after_cfg + close_bracket + 1;
             // Skip whitespace and any following `#[...]` attributes
             loop {
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
-                }
-                if text[pos..].starts_with("#[")
-                    && let Some(attr_end) = text[pos + 2..].find(']')
+                while module_scan_offset < bytes.len()
+                    && bytes[module_scan_offset].is_ascii_whitespace()
                 {
-                    pos += 2 + attr_end + 1;
+                    module_scan_offset += 1;
+                }
+                if text[module_scan_offset..].starts_with("#[")
+                    && let Some(attribute_end_offset) = text[module_scan_offset + 2..].find(']')
+                {
+                    module_scan_offset += 2 + attribute_end_offset + 1;
                     continue;
                 }
                 break;
             }
             // Optional `pub` / `pub(...)`
-            if text[pos..].starts_with("pub") {
-                let p_after = pos + 3;
-                if p_after < bytes.len() && bytes[p_after] == b'(' {
-                    if let Some(rp) = text[p_after..].find(')') {
-                        pos = p_after + rp + 1;
+            if text[module_scan_offset..].starts_with("pub") {
+                let visibility_end = module_scan_offset + 3;
+                if visibility_end < bytes.len() && bytes[visibility_end] == b'(' {
+                    if let Some(closing_paren_offset) = text[visibility_end..].find(')') {
+                        module_scan_offset = visibility_end + closing_paren_offset + 1;
                     }
-                } else if p_after < bytes.len() && bytes[p_after].is_ascii_whitespace() {
-                    pos = p_after;
+                } else if visibility_end < bytes.len()
+                    && bytes[visibility_end].is_ascii_whitespace()
+                {
+                    module_scan_offset = visibility_end;
                 }
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
+                while module_scan_offset < bytes.len()
+                    && bytes[module_scan_offset].is_ascii_whitespace()
+                {
+                    module_scan_offset += 1;
                 }
             }
-            if text[pos..].starts_with("mod")
-                && bytes.get(pos + 3).is_some_and(|b| b.is_ascii_whitespace())
+            if text[module_scan_offset..].starts_with("mod")
+                && bytes
+                    .get(module_scan_offset + 3)
+                    .is_some_and(|b| b.is_ascii_whitespace())
             {
-                pos += 3;
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
+                module_scan_offset += 3;
+                while module_scan_offset < bytes.len()
+                    && bytes[module_scan_offset].is_ascii_whitespace()
+                {
+                    module_scan_offset += 1;
                 }
-                let name_start = pos;
-                while pos < bytes.len() && is_ident_byte(bytes[pos]) {
-                    pos += 1;
+                let name_start = module_scan_offset;
+                while module_scan_offset < bytes.len() && is_ident_byte(bytes[module_scan_offset]) {
+                    module_scan_offset += 1;
                 }
-                if pos > name_start {
-                    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                        pos += 1;
+                if module_scan_offset > name_start {
+                    while module_scan_offset < bytes.len()
+                        && bytes[module_scan_offset].is_ascii_whitespace()
+                    {
+                        module_scan_offset += 1;
                     }
-                    if pos < bytes.len() && bytes[pos] == b'{' {
-                        return Some((start, pos + 1));
+                    if module_scan_offset < bytes.len() && bytes[module_scan_offset] == b'{' {
+                        return Some((start, module_scan_offset + 1));
                     }
                 }
             }
         }
-        i = start + "#[cfg(".len();
+        attribute_search_offset = start + "#[cfg(".len();
     }
     None
 }
@@ -532,7 +544,7 @@ pub(super) fn count_dense_id_maps(text: &str, semantic_ids: &BTreeSet<String>) -
 fn count_dense_id_maps_clean(clean: &str, semantic_ids: &BTreeSet<String>) -> usize {
     let bytes = clean.as_bytes();
     let mut count = 0;
-    let mut i = 0;
+    let mut map_search_offset = 0;
     const BACKEND_DENSE_IDS: &[&str] = &[
         "VirtualRegisterId",
         "SelectedBlockId",
@@ -552,50 +564,61 @@ fn count_dense_id_maps_clean(clean: &str, semantic_ids: &BTreeSet<String>) -> us
         "HashSet",
         "IndexSet",
     ];
-    while i < bytes.len() {
-        let mut matched_end = None;
-        if i == 0 || !is_ident_byte(bytes[i - 1]) {
-            for map_ty in MAP_TYPES {
-                if bytes[i..].starts_with(map_ty.as_bytes()) {
-                    let mut pos = i + map_ty.len();
-                    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                        pos += 1;
+    while map_search_offset < bytes.len() {
+        let mut matched_key_end = None;
+        if map_search_offset == 0 || !is_ident_byte(bytes[map_search_offset - 1]) {
+            for map_type in MAP_TYPES {
+                if bytes[map_search_offset..].starts_with(map_type.as_bytes()) {
+                    let mut key_scan_offset = map_search_offset + map_type.len();
+                    while key_scan_offset < bytes.len()
+                        && bytes[key_scan_offset].is_ascii_whitespace()
+                    {
+                        key_scan_offset += 1;
                     }
-                    if pos < bytes.len() && bytes[pos] == b'<' {
-                        pos += 1;
-                        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                            pos += 1;
+                    if key_scan_offset < bytes.len() && bytes[key_scan_offset] == b'<' {
+                        key_scan_offset += 1;
+                        while key_scan_offset < bytes.len()
+                            && bytes[key_scan_offset].is_ascii_whitespace()
+                        {
+                            key_scan_offset += 1;
                         }
-                        if pos < bytes.len() && bytes[pos] == b'&' {
-                            pos += 1;
-                            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                                pos += 1;
+                        if key_scan_offset < bytes.len() && bytes[key_scan_offset] == b'&' {
+                            key_scan_offset += 1;
+                            while key_scan_offset < bytes.len()
+                                && bytes[key_scan_offset].is_ascii_whitespace()
+                            {
+                                key_scan_offset += 1;
                             }
                         }
                         // Zero or more `\w+::`
                         loop {
-                            let seg_start = pos;
-                            while pos < bytes.len() && is_ident_byte(bytes[pos]) {
-                                pos += 1;
+                            let segment_start = key_scan_offset;
+                            while key_scan_offset < bytes.len()
+                                && is_ident_byte(bytes[key_scan_offset])
+                            {
+                                key_scan_offset += 1;
                             }
-                            if pos > seg_start && bytes[pos..].starts_with(b"::") {
-                                pos += 2;
+                            if key_scan_offset > segment_start
+                                && bytes[key_scan_offset..].starts_with(b"::")
+                            {
+                                key_scan_offset += 2;
                                 continue;
                             }
-                            pos = seg_start;
+                            key_scan_offset = segment_start;
                             break;
                         }
-                        let key_start = pos;
-                        while pos < bytes.len() && is_ident_byte(bytes[pos]) {
-                            pos += 1;
+                        let key_start = key_scan_offset;
+                        while key_scan_offset < bytes.len() && is_ident_byte(bytes[key_scan_offset])
+                        {
+                            key_scan_offset += 1;
                         }
-                        if pos > key_start {
-                            let key = &clean[key_start..pos];
+                        if key_scan_offset > key_start {
+                            let key = &clean[key_start..key_scan_offset];
                             if key.ends_with("Handle")
                                 || semantic_ids.contains(key)
                                 || BACKEND_DENSE_IDS.contains(&key)
                             {
-                                matched_end = Some(pos);
+                                matched_key_end = Some(key_scan_offset);
                             }
                         }
                     }
@@ -603,11 +626,11 @@ fn count_dense_id_maps_clean(clean: &str, semantic_ids: &BTreeSet<String>) -> us
                 }
             }
         }
-        if let Some(end) = matched_end {
+        if let Some(end) = matched_key_end {
             count += 1;
-            i = end;
+            map_search_offset = end;
         } else {
-            i += 1;
+            map_search_offset += 1;
         }
     }
     count
