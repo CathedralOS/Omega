@@ -1168,13 +1168,9 @@ public machine resolve_indexed_field(
                         match is_sf {
                             true -> ety,
                             _ ->
-                                match ete.bit_width {
-                                    1 -> |psi|::TY_BOOL,
-                                    8 -> |psi|::TY_U8,
-                                    16 -> |psi|::TY_U16,
-                                    32 -> |psi|::TY_U32,
-                                    64 -> |psi|::TY_U64,
-                                    _ -> |psi|::TY_NONE
+                                match et_idx == (|psi|::TY_BOOL as u64) {
+                                    true -> |psi|::TY_BOOL,
+                                    _ -> |psi|::width_int_tid((ete.flags & |arena|::TYF_SIGNED) != 0, ete.bit_width)
                                 }
                         }
                 },

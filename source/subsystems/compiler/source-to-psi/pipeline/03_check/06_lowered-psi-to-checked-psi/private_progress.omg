@@ -3,11 +3,12 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/check_state.omg as cst;
 
 // A closed entry can discharge a retry on private storage when every observation
 // follows from its own initialization and writes. Keep direct calls and branch
 // targets until the caller and callee can be checked together.
-public const UNPROVED: u8 = 233;
+public const UNPROVED: u8 = |cst|::CHK_PRIVATE_PROGRESS_UNPROVED;
 public const STUCK: u8 = 234;
 
 public data Bodies {

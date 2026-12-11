@@ -2036,6 +2036,61 @@ public machine lower_transition(
 
 // --- Statement lowerers (return next token index, 0 = error) ---
 
+machine is_empty_array_field_literal(
+    tokens: @|lex|::TokenStream,
+    expression_token: u64,
+    field_type: u16
+) -> bool
+    terminates?
+{
+    field_type == |psi|::TY_ARRAY && expression_token < 4093 && |lcor|::tok_kind(tokens, expression_token) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(
+        tokens,
+        expression_token + 1
+    ) == |lex|::TOK_RBRACKET
+}
+
+// Initialize the logical field after confirming the declared extent is zero.
+machine lower_empty_array_field_init(
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    expression_token: u64,
+    place: u64,
+    member_slot: u64,
+    leaf_slot: u64,
+    byte_offset: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let value: |lcor|::ExprResult = |llfp|::lower_empty_array_member(program, tokens, member_slot, expression_token, position, ir);
+    let saved_mode: u8 = ir.erased_mode;
+    ir.erased_mode = saved_mode | |psi|::INST_ERASED;
+    let write: u64 = match value.val_id > 0 {
+        true ->
+            |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_FIELD_WRITE,
+                    type_id: |psi|::TY_ARRAY,
+                    dst: place,
+                    arg0: value.val_id,
+                    arg1: leaf_slot,
+                    imm: byte_offset,
+                    src_tok: position
+                },
+                position
+            ),
+        _ -> 0
+    };
+    ir.erased_mode = saved_mode;
+    transition {
+        write == 0 -> 0,
+        value.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, value.next_tok) == |lex|::TOK_COMMA -> (value.next_tok + 1),
+        _ -> value.next_tok
+    }
+}
+
 // Standalone single-field initializer for a nested (inner) record `field: expr [, ]` -> next token (0 = fail).
 machine lower_nested_field_init(
     src: @[u8],
@@ -2058,7 +2113,11 @@ machine lower_nested_field_init(
     let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
     transition i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE
             && !|psi|::is_data_type(fi.type_id) && base_leaf <= 64 && fi.leaf_slot <= 64 && base_off <= 1000000 && fi.byte_off <= 1000000 {
-        true -> eval_f(src, prog, mono, prov, ts, i + 2, pid, base_leaf + fi.leaf_slot, base_off + fi.byte_off, fi.type_id, f_pos, base, ir),
+        true ->
+            match is_empty_array_field_literal(ts, i + 2, fi.type_id) {
+                true -> lower_empty_array_field_init(prog, ts, i + 2, pid, fi.member_slot, base_leaf + fi.leaf_slot, base_off + fi.byte_off, f_pos, ir),
+                _ -> eval_f(src, prog, mono, prov, ts, i + 2, pid, base_leaf + fi.leaf_slot, base_off + fi.byte_off, fi.type_id, f_pos, base, ir)
+            },
         _ -> |lcor|::fail_zero_d(ir, 182, f_pos)
     }
     machine eval_f(
@@ -2382,6 +2441,8 @@ machine lower_one_field_init(
             expr_i
         ) == |lex|::TOK_LBRACKET;
         transition {
+            is_sub_arr && is_empty_array_field_literal(ts, expr_i, fi.type_id) ->
+                lower_empty_array_field_init(prog, ts, expr_i, pid, fi.member_slot, fi.leaf_slot, fi.byte_off, f_pos, ir),
             is_sub_arr -> eval_arr_f(src, prog, mono, prov, ts, expr_i + 1, pid, fi, f_pos, base, ir),
             is_sub_lit -> eval_nested(src, prog, mono, prov, ts, expr_i, pid, |psi|::data_decl_id(fi.type_id), fi.leaf_slot, fi.byte_off, base, ir),
             _ -> eval_f(src, prog, mono, prov, ts, expr_i, pid, fi.leaf_slot, fi.byte_off, fi.type_id, f_pos, base, ir)

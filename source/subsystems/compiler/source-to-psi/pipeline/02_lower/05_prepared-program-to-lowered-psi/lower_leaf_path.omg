@@ -248,7 +248,7 @@ public machine resolve_type_in_file(
         };
         let bty: u16 = |lcor|::resolve_base_type_in_file(src, prog, fid, start, be - start);
         let mask: u64 = match bty != |psi|::TY_NONE {
-            true -> |psi|::resolve_domain_list_mask(src, prog, bty, in_off + 2, end_pos),
+            true -> |psi|::resolve_domain_list_mask_in_file(src, prog, bty, in_off + 2, end_pos, fid),
             _ -> 0
         };
         transition bty != |psi|::TY_NONE && mask != 0 {
@@ -3202,13 +3202,114 @@ public machine stamp_call_arg_expectations(
         };
         let saved_fid: u64 = prog.mods.active_fid;
         prog.mods.active_fid = cfid;
-        let pti: |lcor|::ParamTypeInfo = resolve_param_type_info(src, prog, mono, fp, k, @c_sub);
+        let empty_element: u16 = match fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS - fp {
+            true -> {
+                let parameter: |ptab|::Param = prog.params[fp + k];
+                empty_shared_array_elem(src, prog, mono, @c_sub, parameter.type_start, parameter.type_len)
+            },
+            _ -> |psi|::TY_NONE
+        };
+        let pti: |lcor|::ParamTypeInfo = match empty_element != |psi|::TY_NONE {
+            true -> |lcor|::ParamTypeInfo {
+                    type_id: |psi|::TY_BORROW,
+                    elem_type: |psi|::TY_ARRAY,
+                    is_mut: 0
+                },
+            _ -> resolve_param_type_info(src, prog, mono, fp, k, @c_sub)
+        };
         prog.mods.active_fid = saved_fid;
         ir.call_arg_expected_ty[first_ca + k] = pti.type_id;
         ir.call_arg_expected_elem[first_ca + k] = pti.elem_type;
         transition {
             _ -> walk(src, prog, mono, callee_id, ciid, first_ca, p_cnt, k + 1, ir)
         }
+    }
+}
+
+// An empty array borrow has a descriptor and an element type, but no indexable elements.
+public machine empty_shared_array_elem(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    substitution: @|mcor|::TypeSubst,
+    start: u64,
+    len: u64
+) -> u16
+    terminates?
+{
+    transition start <= src.length && len <= src.length - start && len >= 5 {
+        true -> check_span(src, prog, mono, substitution, start, start + len),
+        _ -> |psi|::TY_NONE
+    }
+    machine check_span(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        substitution: @|mcor|::TypeSubst,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let at: u64 = |mcor|::trim_start(src, start, end);
+        let last: u64 = |mcor|::trim_end(src, at, end);
+        transition at < last && last <= src.length && src[at] == 64 {
+            true -> find_array(src, prog, mono, substitution, at + 1, last),
+            _ -> |psi|::TY_NONE
+        }
+    }
+    machine find_array(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        substitution: @|mcor|::TypeSubst,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let lb: u64 = |mcor|::trim_start(src, start, end);
+        transition lb < end && end - lb >= 4 && lb + 1 <= end - 1 && src[lb] == 91 && src[end - 1] == 93 {
+            true -> resolve_elem(src, prog, mono, substitution, lb + 1, end - 1),
+            _ -> |psi|::TY_NONE
+        }
+    }
+    machine resolve_elem(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        substitution: @|mcor|::TypeSubst,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let semi: u64 = |mcor|::find_top_byte(src, start, end, 59);
+        let elem_start: u64 = |mcor|::trim_start(src, start, semi);
+        let saved_fid: u64 = prog.mods.active_fid;
+        let authored_fid: u64 = |lali|::find_file_id_for_pos(prog, start);
+        prog.mods.active_fid = match authored_fid > 0 {
+            true -> authored_fid,
+            _ -> saved_fid
+        };
+        let semi_next: u64 = match semi < end {
+            true -> semi + 1,
+            _ -> end
+        };
+        let extent: |mcor|::ConstEvalRes = match elem_start < semi && semi < end && semi_next <= end {
+            true -> |mcor|::eval_const_u64(src, prog, semi_next, end - semi_next, substitution),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        let depth: u64 = mono.cur_depth;
+        let element: u16 = match extent.ok && extent.val == 0 && elem_start < semi && semi < end {
+            true -> |lcor|::resolve_type_subst(src, prog, mono, elem_start, semi - elem_start, substitution, depth).type_id,
+            _ -> |psi|::TY_NONE
+        };
+        prog.mods.active_fid = saved_fid;
+        element
     }
 }
 

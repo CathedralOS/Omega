@@ -3837,6 +3837,7 @@ public data FieldPathResult [copy] {
     type_id: u16;
     owner_did: u64;
     member_slot: u64;
+    array_type_entry: u64;
 }
 
 public machine is_field_name_tok(

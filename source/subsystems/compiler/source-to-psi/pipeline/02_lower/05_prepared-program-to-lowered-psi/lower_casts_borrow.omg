@@ -2765,7 +2765,8 @@ public machine lower_borrow_expr(
                         type_id: |psi|::TY_NONE,
                         next_tok: 0,
                         owner_did: 0,
-                        member_slot: 0
+                        member_slot: 0,
+                        ..
                     }
             };
             let carrier: u16 = match fp.ok && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
@@ -3131,21 +3132,6 @@ public machine lower_borrow_expr(
             }
         }
     }
-    machine field_array_type(
-        prog: @|pops|::ProgramArena,
-        member_slot: u64
-    ) -> u64
-        terminates?
-    {
-        let tid: u64 = match member_slot > 0 && member_slot < |arena|::MAX_MEMBERS {
-            true -> |psi|::strip_domains(prog, prog.members[member_slot].type_id) as u64,
-            _ -> 0
-        };
-        match tid > 0 && tid < |arena|::MAX_TYPES && prog.types[tid].kind == |arena|::TYK_ARRAY {
-            true -> tid,
-            _ -> 0
-        }
-    }
     machine do_reborrow_deref(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -3242,7 +3228,8 @@ public machine lower_borrow_expr(
                     type_id: |psi|::TY_NONE,
                     next_tok: 0,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         };
         let fm_o: u64 = match fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS {
@@ -3273,8 +3260,12 @@ public machine lower_borrow_expr(
         let member_type_index: u64 = m_base as u64;
         // An indexed projection can retain the array member slot while its
         // resolved referent and byte offset already describe one element.
-        let array: bool = |psi|::strip_domains(prog, fp.type_id) == |psi|::TY_ARRAY && member_type_index > 0 && member_type_index < |arena|::MAX_TYPES
-            && prog.types[member_type_index].kind == |arena|::TYK_ARRAY;
+        let array_type_entry: u64 = fp.array_type_entry;
+        let array: bool = array_type_entry > 0 && array_type_entry < |arena|::MAX_TYPES && prog.types[array_type_entry].kind == |arena|::TYK_ARRAY;
+        let array_carrier: u16 = match array_type_entry < 65536 {
+            true -> array_type_entry as u16,
+            _ -> |psi|::TY_NONE
+        };
         let arr_mask: u64 = match array && fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
             true -> {
                 let dm0: u64 = |psi|::type_domain_mask(prog, member);
@@ -3286,8 +3277,8 @@ public machine lower_borrow_expr(
             _ -> 0
         };
         let arr_q0: u16 = match array && arr_mask != 0 {
-            true -> |psi|::lookup_qual_type(prog, m_base, arr_mask),
-            _ -> m_base
+            true -> |psi|::lookup_qual_type(prog, array_carrier, arr_mask),
+            _ -> array_carrier
         };
         let arr_q1: u16 = match array && arr_mask != 0 && arr_q0 == |psi|::TY_NONE {
             true -> |psi|::lookup_qual_type(prog, |psi|::TY_ARRAY, arr_mask),
@@ -3295,10 +3286,10 @@ public machine lower_borrow_expr(
         };
         let arr_qual: u16 = match arr_q1 != |psi|::TY_NONE {
             true -> arr_q1,
-            _ -> m_base
+            _ -> array_carrier
         };
         let projected: u16 = match array {
-            true -> m_base,
+            true -> array_carrier,
             _ -> fp.type_id
         };
         let case_ok: bool = fp.ok && !is_bitfield_borrow && prove_projected_case(prog, rec_bty, fp, pid, is_rb, pos, ir);
@@ -3340,8 +3331,8 @@ public machine lower_borrow_expr(
                     _ -> {
                     }
                 };
-                match array && loan.val_id > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].elem_ty == |psi|::TY_U8 {
-                    true -> bind_field_array(src, prog, loan, cur_ic + 1, arr_mask, prog.types[member_type_index].array_len, pos, ir),
+                match array && loan.val_id > 0 && array_type_entry < |arena|::MAX_TYPES && prog.types[array_type_entry].elem_ty == |psi|::TY_U8 {
+                    true -> bind_field_array(src, prog, loan, cur_ic + 1, arr_mask, prog.types[array_type_entry].array_len, pos, ir),
                     _ -> loan
                 }
             },
@@ -3670,7 +3661,7 @@ public machine lower_borrow_expr(
         requires lo_i < 4091, access <= 3, fp.byte_off <= 4194304
         terminates?
     {
-        let tid: u64 = field_array_type(prog, fp.member_slot);
+        let tid: u64 = fp.array_type_entry;
         let arr_len: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
             true -> prog.types[tid].array_len,
             _ -> 0
@@ -3843,7 +3834,7 @@ public machine lower_borrow_expr(
         requires access <= 3, fp.byte_off <= 4194304
         terminates?
     {
-        let tid: u64 = field_array_type(prog, fp.member_slot);
+        let tid: u64 = fp.array_type_entry;
         let arr_len: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
             true -> prog.types[tid].array_len,
             _ -> 0
@@ -4765,7 +4756,8 @@ machine lower_field_read_mode(
             byte_off: 0,
             type_id: rec_ty,
             owner_did: 0,
-            member_slot: 0
+            member_slot: 0,
+            ..
         };
         transition carrier != 0 {
             true -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
@@ -4891,8 +4883,7 @@ machine lower_field_read_mode(
             lend -> read_argument_field(src, prog, ts, fp, pos, pid, rec_ty, is_deref, expected_ty, fidx, fw_k, owner_did, is_bits, ir),
             carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_arr_len && fp.next_tok < 4093 -> {
-                let array_entry: u64 = field_length_entry(src, prog, ts, dot_i, fp, base);
-                lower_field_arr_len(prog, array_entry, fp.next_tok + 2, pos, ir)
+                lower_field_arr_len(prog, fp.array_type_entry, fp.next_tok + 2, pos, ir)
             },
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
             is_sl_len || is_sl_idx -> {
@@ -5076,7 +5067,8 @@ machine lower_field_read_mode(
                         type_id: |psi|::TY_NONE,
                         next_tok: 0,
                         owner_did: 0,
-                        member_slot: 0
+                        member_slot: 0,
+                        ..
                     }
             };
             let tmp_p: u64 = match fp2.ok && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, fp2.type_id) == |psi|::strip_domains(
@@ -5261,43 +5253,6 @@ machine lower_field_read_mode(
                     ir
                 ) && |lcor|::emit_est_probe_commit(pid, 65, pos, ir)
             }
-        }
-    }
-    machine field_length_entry(
-        src: @[u8],
-        program: @|pops|::ProgramArena,
-        tokens: @|lex|::TokenStream,
-        field_dot: u64,
-        path: |lcor|::FieldPathResult,
-        base: u64
-    ) -> u64
-        terminates?
-    {
-        transition {
-            path.member_slot > 0 && path.member_slot < |arena|::MAX_MEMBERS -> (program.members[path.member_slot].type_id as u64),
-            // The field resolver has already checked the literal subscript.
-            // Resolve the row's extent from the element entry of that field.
-            path.member_slot == 0 && field_dot < 4089 && path.next_tok == field_dot + 5 && |lcor|::tok_kind(tokens, field_dot + 2) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(tokens, field_dot + 4) == |lex|::TOK_RBRACKET -> {
-                let field_token: u64 = field_dot + 1;
-                let field: |lcor|::FieldInfo = |llfp|::find_data_field(
-                    src,
-                    program,
-                    path.owner_did,
-                    |lcor|::tok_abs_start(tokens, field_token, base),
-                    |lcor|::tok_len(tokens, field_token)
-                );
-                transition field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
-                    true -> {
-                        let outer_entry: u64 = program.members[field.member_slot].type_id as u64;
-                        transition outer_entry > 0 && outer_entry < |arena|::MAX_TYPES && program.types[outer_entry].kind == |arena|::TYK_ARRAY {
-                            true -> (program.types[outer_entry].elem_ty as u64),
-                            _ -> 0
-                        }
-                    },
-                    _ -> 0
-                }
-            },
-            _ -> 0
         }
     }
     machine lower_field_arr_len(
@@ -5513,7 +5468,8 @@ machine lower_field_read_mode(
             },
             type_id: sub.type_id,
             owner_did: sub.owner_did,
-            member_slot: sub.member_slot
+            member_slot: sub.member_slot,
+            array_type_entry: sub.array_type_entry
         };
         let is_sub_bor: bool = sub.ok && |psi|::is_borrow_type(|psi|::strip_domains(prog, sub.type_id)) && sub.next_tok < 4093 && |lcor|::tok_kind(
             ts,
@@ -7883,7 +7839,8 @@ machine continue_qualified_scalar_path(
                         byte_off: prefix.byte_off + field.byte_off,
                         type_id: field.type_id,
                         owner_did: declaration_id,
-                        member_slot: field.member_slot
+                        member_slot: field.member_slot,
+                        ..
                     },
                 _ -> prefix
             }

@@ -2816,9 +2816,10 @@ machine lower_contract_plain_leaf(
             true -> const_param_slot(src, prog, template, pos, len),
             _ -> 0
         };
+        let owns_const_binding: bool = local_cid > 0 && local_cid < |arena|::MAX_DECLS && prog.decls[local_cid].parent_decl == owner_did;
         transition {
             slot > 0 && template < |arena|::MAX_DECLS && rval_sub.template_decl == template -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
-            slot > 0 && origin > 0 && local_cid > 0 && local_cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
+            slot > 0 && origin > 0 && local_cid < |arena|::MAX_DECLS && owns_const_binding -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
             slot > 0 && origin > 0 && origin < |arena|::MAX_DECLS -> lower_retained_const_argument(src, prog, i, pos, owner_did, origin, slot, exp_ty, ir),
             slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
             cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
@@ -4487,7 +4488,13 @@ public machine lower_slice_arg(
         requires arr_pid < |psi|::MAX_PLACES
         terminates?
     {
-        let lo_res: |lcor|::ExprResult = lower_idx_expr(src, prog, ts, lo_i, base, ir);
+        let lo_res: |lcor|::ExprResult = match |lcor|::tok_kind(ts, lo_i) == |lex|::TOK_DOT2 {
+            true -> {
+                let zero: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, pos, ir);
+                |lcor|::ExprResult { val_id: zero, type_id: |psi|::TY_U64, next_tok: lo_i }
+            },
+            _ -> lower_idx_expr(src, prog, ts, lo_i, base, ir)
+        };
         transition lo_res.val_id > 0 && lo_res.next_tok < 4093 && |lcor|::tok_kind(ts, lo_res.next_tok) == |lex|::TOK_DOT2 {
             true -> sub_hi(src, prog, ts, lo_res.next_tok + 1, lo_res.val_id, arr_pid, want_elem, want_mut, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 127, pos)
@@ -4509,7 +4516,19 @@ public machine lower_slice_arg(
         requires arr_pid < |psi|::MAX_PLACES
         terminates?
     {
-        let hi_res: |lcor|::ExprResult = lower_idx_expr(src, prog, ts, hi_i, base, ir);
+        let hi_res: |lcor|::ExprResult = match |lcor|::tok_kind(ts, hi_i) == |lex|::TOK_RBRACKET {
+            true -> {
+                let backing: |psi|::Place = ir.places[arr_pid];
+                let upper_value: u64 = match {
+                    backing.type_id == |psi|::TY_SLICE -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, arr_pid, 0, 0, pos, ir),
+                    backing.type_id == |psi|::TY_ARRAY || (|psi|::is_borrow_type(backing.type_id) && ir.borrowed_array_params[arr_pid]) ->
+                        |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, backing.field_count, pos, ir),
+                    _ -> 0
+                };
+                |lcor|::ExprResult { val_id: upper_value, type_id: |psi|::TY_U64, next_tok: hi_i }
+            },
+            _ -> lower_idx_expr(src, prog, ts, hi_i, base, ir)
+        };
         finish_checked_subslice(ts, hi_res, lo_v, arr_pid, want_elem, want_mut, pos, ir)
     }
     machine emit_ms(
@@ -4773,7 +4792,8 @@ public machine lower_address_of_place_call(
                     type_id: |psi|::TY_NONE,
                     next_tok: 0,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         };
         let op: u8 = match is_rb {
@@ -4811,7 +4831,7 @@ public machine resolve_field_path(
 ) -> |lcor|::FieldPathResult
     terminates?
 {
-    walk(src, prog, ts, dot_i, dot_i, |psi|::strip_domains(prog, start_ty), 0, 0, 0, 0, false, base)
+    walk(src, prog, ts, dot_i, dot_i, |psi|::strip_domains(prog, start_ty), 0, 0, 0, 0, 0, false, base)
     machine walk(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -4823,6 +4843,7 @@ public machine resolve_field_path(
         off_acc: u64,
         last_did: u64,
         last_mslot: u64,
+        array_type_entry: u64,
         in_arr: bool,
         base: u64
     ) -> |lcor|::FieldPathResult
@@ -4831,13 +4852,13 @@ public machine resolve_field_path(
         let carrier_type: u16 = |psi|::strip_domains(prog, cur_ty);
         let is_rec: bool = |psi|::is_data_type(carrier_type) || |psi|::is_layout_storage_type(carrier_type);
         let is_dot: bool = cur < 4093 && is_rec && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 1));
-        let is_arr_k: bool = !in_arr && cur < 4092 && carrier_type == |psi|::TY_ARRAY && last_mslot > 0 && last_mslot < |arena|::MAX_MEMBERS && |lcor|::tok_kind(
+        let is_arr_k: bool = cur < 4092 && carrier_type == |psi|::TY_ARRAY && array_type_entry > 0 && array_type_entry < |arena|::MAX_TYPES && |lcor|::tok_kind(
             ts,
             cur
         ) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_INT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_RBRACKET;
         transition {
             is_dot -> step(src, prog, ts, start_i, cur, carrier_type, |lcor|::resolve_ls_or_data_did(prog, carrier_type), leaf_acc, off_acc, in_arr, base),
-            is_arr_k -> step_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, last_mslot, base),
+            is_arr_k -> step_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, last_mslot, array_type_entry, base),
             _ ->
                 |lcor|::FieldPathResult {
                     ok: cur > start_i && cur_ty != |psi|::TY_NONE,
@@ -4846,7 +4867,8 @@ public machine resolve_field_path(
                     byte_off: off_acc,
                     type_id: cur_ty,
                     owner_did: last_did,
-                    member_slot: last_mslot
+                    member_slot: last_mslot,
+                    array_type_entry: array_type_entry
                 }
         }
     }
@@ -4878,6 +4900,10 @@ public machine resolve_field_path(
             _ -> fi.byte_off
         };
         let cell_ty: u16 = |lcor|::atomic_member_carrier(prog, fi.member_slot);
+        let array_type_entry: u64 = match fi.found && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_ARRAY {
+            true -> |psi|::strip_domains(prog, prog.members[fi.member_slot].type_id) as u64,
+            _ -> 0
+        };
         let next_leaf: u64 = match in_arr {
             true -> leaf_acc,
             _ ->
@@ -4888,7 +4914,7 @@ public machine resolve_field_path(
         };
         transition fi.found && (fi.type_id != |psi|::TY_NONE || cell_ty != 0) && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000
                 && eff_off <= 10000000 {
-            true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, next_leaf, off_acc + eff_off, did, fi.member_slot, in_arr, base),
+            true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, next_leaf, off_acc + eff_off, did, fi.member_slot, array_type_entry, in_arr, base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,
                     next_tok: 0,
@@ -4896,7 +4922,8 @@ public machine resolve_field_path(
                     byte_off: 0,
                     type_id: |psi|::TY_NONE,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         }
     }
@@ -4910,16 +4937,25 @@ public machine resolve_field_path(
         off_acc: u64,
         last_did: u64,
         mslot: u64,
+        array_type_entry: u64,
         base: u64
     ) -> |lcor|::FieldPathResult
-        requires cur < 4092, mslot < |arena|::MAX_MEMBERS
+        requires cur < 4092, array_type_entry < |arena|::MAX_TYPES
         terminates?
     {
-        let m: |ptab|::Member = prog.members[mslot];
-        let tid: u64 = m.type_id as u64;
         let idx_p: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1));
-        transition tid > 0 && tid < |arena|::MAX_TYPES && idx_p.ok {
-            true -> do_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, mslot, tid, idx_p.val, base),
+        let index_type: u16 = |lcor|::suffix_to_type(idx_p.suf_kind);
+        let index_width: u64 = |psi|::int_bit_width(index_type);
+        let index_fits_type: bool = match {
+            idx_p.suf_kind == |lex|::INT_SUF_NONE -> true,
+            index_width == 64 && |psi|::is_signed_type(index_type) -> idx_p.val <= 9223372036854775807,
+            index_width == 64 -> true,
+            index_width > 0 && index_width < 64 && |psi|::is_signed_type(index_type) -> idx_p.val < (1u64 << (index_width - 1)),
+            index_width > 0 && index_width < 64 -> idx_p.val < (1u64 << index_width),
+            _ -> false
+        };
+        transition idx_p.ok && index_fits_type {
+            true -> do_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, mslot, array_type_entry, idx_p.val, base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,
                     next_tok: 0,
@@ -4927,7 +4963,8 @@ public machine resolve_field_path(
                     byte_off: 0,
                     type_id: |psi|::TY_NONE,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         }
     }
@@ -4963,10 +5000,18 @@ public machine resolve_field_path(
             true -> 0,
             _ -> mslot
         };
-        let ok_b: bool = te.kind == |arena|::TYK_ARRAY && resolved_ety != |psi|::TY_NONE && kval < te.array_len && kval <= 16777215 && stride <= 65536
-            && (kval <= 65536 || stride <= 256) && off_acc <= 10000000;
-        transition ok_b {
-            true -> walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, off_acc + kval * stride, last_did, next_mslot, true, base),
+        let next_array_entry: u64 = match resolved_ety == |psi|::TY_ARRAY && et_idx > 0 && et_idx < |arena|::MAX_TYPES {
+            true -> et_idx,
+            _ -> 0
+        };
+        transition {
+            te.kind == |arena|::TYK_ARRAY && resolved_ety != |psi|::TY_NONE && kval < te.array_len && kval <= 16777215 && stride <= 65536 && (kval <= 65536 || stride <= 256) && off_acc <= 10000000 -> {
+                let index: u24 = kval as u24;
+                let element_stride: u17 = stride as u17;
+                let preceding_offset: u24 = off_acc as u24;
+                let element_offset: u64 = (preceding_offset as u64) + (index as u64) * (element_stride as u64);
+                walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, element_offset, last_did, next_mslot, next_array_entry, true, base)
+            },
             _ -> |lcor|::FieldPathResult {
                     ok: false,
                     next_tok: 0,
@@ -4974,7 +5019,8 @@ public machine resolve_field_path(
                     byte_off: 0,
                     type_id: |psi|::TY_NONE,
                     owner_did: 0,
-                    member_slot: 0
+                    member_slot: 0,
+                    ..
                 }
         }
     }

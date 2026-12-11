@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
+use representations/mono.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
@@ -1221,21 +1222,13 @@ public machine lower_path_call(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let res: |lcor|::ExprResult = |lcal|::lower_call_by_id_ex(
-            src,
-            prog,
-            mono,
-            prov,
-            ts,
-            arg_i,
-            tgt.callee_id,
-            tgt.contract_id,
-            tgt.allow_bnd,
-            pos,
-            base,
-            expected_ty,
-            ir
-        );
+        let callee: u64 = tgt.callee_id;
+        let infer_boundary: bool = tgt.allow_bnd && callee == tgt.contract_id && callee > 0 && callee < |arena|::MAX_DECLS && prog.decls[callee].mono_origin_decl == 0
+            && |mono|::count_non_lt_gparams(prog, callee) > 0;
+        let res: |lcor|::ExprResult = match infer_boundary && callee < |arena|::MAX_DECLS {
+            true -> |lcal|::lower_inferred_generic_call(src, prog, mono, prov, ts, arg_i, callee, tgt.contract_id, pos, base, expected_ty, ir),
+            _ -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, callee, tgt.contract_id, tgt.allow_bnd, pos, base, expected_ty, ir)
+        };
         |lcor|::stamp_inst_invoke(ir, res.val_id, tgt.invoke_bit);
         res
     }

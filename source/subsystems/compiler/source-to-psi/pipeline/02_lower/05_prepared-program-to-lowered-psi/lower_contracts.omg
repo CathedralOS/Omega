@@ -5863,8 +5863,12 @@ machine lower_selected_ensures(
         let target: |ptab|::Decl = program.decls[callable];
         let saved_arguments: u64 = ir.call_arg_count;
         let carrier: u16 = |lcor|::resolve_builtin_type(src, target.ret_type_start, target.ret_type_len);
-        let eligible: bool = target.kind == |arena|::DECL_MACHINE && target.gparam_count == 0 && target.mono_origin_decl == 0 && target.contract_count > 0
-            && target.contract_count <= 32 && target.alias_type_len == 0 && (carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0);
+        // A specialized target owns its scalar const bindings in declaration
+        // scope. Clause lowering can use them without the caller's substitution.
+        let specialized: bool = target.mono_origin_decl > 0 && target.mono_id > 0;
+        let closed: bool = specialized || |mcor|::count_non_lt_gparams(program, callable) == 0;
+        let eligible: bool = target.kind == |arena|::DECL_MACHINE && closed && target.contract_count > 0 && target.contract_count <= 32 && target.alias_type_len == 0
+            && (carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0);
         let result_token: u64 = match eligible && saved_arguments < 511 {
             true ->
                 match target.param_count == 0 {

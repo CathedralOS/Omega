@@ -6149,7 +6149,19 @@ machine resolve_domain_carrier_ty(
         let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_DATA, false, ns, nl);
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> (|psi|::TY_DATA_BASE + (did as u16)),
-            _ -> |ityp|::resolve_base_tid(src, prog, cs, cl, 0)
+            _ -> {
+                let indexed_type: u16 = |ityp|::resolve_base_tid(src, prog, cs, cl, 0);
+                let type_entry: u64 = indexed_type as u64;
+                // Integer domains compare carrier types after lowering, where
+                // nonstandard widths have canonical Psi IDs.
+                match type_entry > 26 && type_entry < |arena|::MAX_TYPES && prog.types[type_entry].kind == |arena|::TYK_PRIM {
+                    true -> {
+                        let primitive: |ptab|::TypeEntry = prog.types[type_entry];
+                        |psi|::width_int_tid((primitive.flags & |arena|::TYF_SIGNED) != 0, primitive.bit_width)
+                    },
+                    _ -> indexed_type
+                }
+            }
         }
     }
 }

@@ -262,10 +262,35 @@ machine lower_one_rank_comp(
             true -> |lcon|::lower_rank_span_expr(src, prog, comp.start, comp.len, subst_did, subst_ca, err_pos, ir),
             _ -> |lcor|::err_expr_d(ir, 121, err_pos)
         };
-        let bty: u16 = |psi|::strip_domains(prog, lim.type_id);
-        transition cur.val_id > 0 && bty == |psi|::strip_domains(prog, cur.type_id) {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, bty, lim.val_id, cur.val_id, |psi|::ARITH_SAT, err_pos, ir),
+        let limit_type: u16 = |psi|::strip_domains(prog, lim.type_id);
+        let cursor_type: u16 = |psi|::strip_domains(prog, cur.type_id);
+        let unsigned_bounds: bool = |psi|::int_bit_width(limit_type) > 0 && |psi|::int_bit_width(cursor_type) > 0 && limit_type != |psi|::TY_BOOL
+            && cursor_type != |psi|::TY_BOOL && !|psi|::is_signed_type(limit_type) && !|psi|::is_signed_type(cursor_type);
+        transition {
+            cur.val_id > 0 && limit_type == cursor_type ->
+                |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, limit_type, lim.val_id, cur.val_id, |psi|::ARITH_SAT, err_pos, ir),
+            cur.val_id > 0 && unsigned_bounds -> {
+                let limit: u64 = widen_rank_bound(lim.val_id, limit_type, err_pos, ir);
+                let cursor: u64 = widen_rank_bound(cur.val_id, cursor_type, err_pos, ir);
+                match limit > 0 && cursor > 0 {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, |psi|::TY_U64, limit, cursor, |psi|::ARITH_SAT, err_pos, ir),
+                    _ -> 0
+                }
+            },
             _ -> 0
+        }
+        machine widen_rank_bound(
+            value: u64,
+            carrier: u16,
+            position: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> u64
+            terminates?
+        {
+            match carrier == |psi|::TY_U64 {
+                true -> value,
+                _ -> |lcor|::emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, value, 0, |psi|::TY_U64 as u64, position, ir)
+            }
         }
     }
     machine do_slice_len(
