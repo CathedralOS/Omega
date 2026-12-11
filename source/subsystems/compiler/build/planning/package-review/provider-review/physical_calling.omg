@@ -1,0 +1,57 @@
+// Physical calling-contract projection rules for package review.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/calling/physical.rs` 1:1.
+
+public const VALUE_CLASS_INTEGER: u8 = 0u8;
+public const VALUE_CLASS_INTEGER_AGGREGATE: u8 = 1u8;
+public const VALUE_CLASS_FLOAT: u8 = 2u8;
+public const VALUE_CLASS_VECTOR_128: u8 = 3u8;
+public const VALUE_CLASS_BORROWED_REFERENCE: u8 = 4u8;
+public const VALUE_CLASS_BORROWED_SCALAR_REFERENCE: u8 = 5u8;
+public const VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE: u8 = 6u8;
+public const VALUE_CLASS_SYSTEM_V_AGGREGATE: u8 = 7u8;
+
+public const POLICY_VALUE_CLASS_INTEGER: u8 = 0u8;
+public const POLICY_VALUE_CLASS_INTEGER_AGGREGATE: u8 = 1u8;
+public const POLICY_VALUE_CLASS_FLOAT: u8 = 2u8;
+public const POLICY_VALUE_CLASS_BORROWED_REFERENCE: u8 = 3u8;
+public const POLICY_VALUE_CLASS_BORROWED_SCALAR_REFERENCE: u8 = 4u8;
+public const POLICY_VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE: u8 = 5u8;
+public const POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE: u8 = 6u8;
+
+// 9 canonical machine state bits (GeneralRegisters .. ExtendedState).
+public const MACHINE_STATE_ALL_MASK: u16 = 511u16;
+
+public machine project_machine_state_set_mask(
+    native_state_mask: u16
+) -> u16 {
+    native_state_mask & MACHINE_STATE_ALL_MASK
+}
+
+public machine project_value_class(
+    native_value_class: u8
+) -> u8 {
+    match native_value_class == VALUE_CLASS_INTEGER || native_value_class == VALUE_CLASS_VECTOR_128 {
+        true -> POLICY_VALUE_CLASS_INTEGER,
+        false ->
+            match native_value_class == VALUE_CLASS_INTEGER_AGGREGATE {
+                true -> POLICY_VALUE_CLASS_INTEGER_AGGREGATE,
+                false ->
+                    match native_value_class == VALUE_CLASS_FLOAT {
+                        true -> POLICY_VALUE_CLASS_FLOAT,
+                        false ->
+                            match native_value_class == VALUE_CLASS_BORROWED_REFERENCE {
+                                true -> POLICY_VALUE_CLASS_BORROWED_REFERENCE,
+                                false ->
+                                    match native_value_class == VALUE_CLASS_BORROWED_SCALAR_REFERENCE {
+                                        true -> POLICY_VALUE_CLASS_BORROWED_SCALAR_REFERENCE,
+                                        false ->
+                                            match native_value_class == VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE {
+                                                true -> POLICY_VALUE_CLASS_HOMOGENEOUS_FLOAT_AGGREGATE,
+                                                false -> POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

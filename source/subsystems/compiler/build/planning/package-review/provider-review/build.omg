@@ -1,0 +1,8 @@
+use provider_review_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_planning_package_review_provider_review" };
+    _ = builder.tests.group::<|test|::BuildPlanningProviderReviewTests::run>();
+}

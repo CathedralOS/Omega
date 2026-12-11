@@ -82,7 +82,7 @@ pub(in crate::planning::package_review) fn from_review(
                 candidates: reviewed.candidates.clone(),
             });
         }
-        rows.sort_by(|a, b| a.requirement.cmp(&b.requirement));
+        rows.sort_unstable_by(|a, b| a.requirement.cmp(&b.requirement));
         choices.push(ProviderChoice {
             package: plan.provider_type_package_identity,
             provider: plan.provider_type.clone(),

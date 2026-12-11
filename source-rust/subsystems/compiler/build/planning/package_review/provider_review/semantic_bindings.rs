@@ -102,48 +102,54 @@ fn host_services(
             )?);
         }
     }
+    if services.is_empty() {
+        return Ok(Vec::new());
+    }
     services.sort_unstable();
     services.dedup();
-    let mut rows = Vec::new();
-    for (path, role) in [
+    const HOST_ROLES: [(&str, Role); 2] = [
         ("FilesystemHost", Role::FilesystemHostService),
         ("TimeHost", Role::TimeHostService),
-    ] {
-        // The discovery name belongs to the role. Only a reference to the
-        // exact package and declaring file nominates a Product declaration.
-        let source = input.typed();
-        let mut referenced = None;
-        let mut product = None;
-        for slot in source.traits().iter().filter(|slot| {
-            slot.is_boundary && source.symbols.display_path(slot.symbol, "::") == path
-        }) {
-            let Some(owner) = source.symbols.symbol_package_identity(slot.symbol) else {
-                continue;
-            };
-            let lookup = input.nominal(slot.symbol)?.into();
-            let Ok(slot_idx) = services.binary_search(&lookup) else {
-                continue;
-            };
-            let service = &services[slot_idx];
-            if referenced
-                .replace(service)
-                .is_some_and(|prior| prior != service)
-            {
-                return Err(unavailable("an ambiguous consumer service role"));
-            }
-            if source.symbols.symbol_is_in_dependency_scope(
-                slot.symbol,
-                source_provenance::DependencyScope::Product,
-            ) && product.replace((owner, slot)).is_some()
-            {
-                return Err(unavailable("the consumer's referenced service declaration"));
-            }
+    ];
+    let source = input.typed();
+    let mut referenced = [None, None];
+    let mut product = [None, None];
+    for slot in source.traits().iter().filter(|slot| slot.is_boundary) {
+        let display = source.symbols.display_path(slot.symbol, "::");
+        let role_index = match display.as_str() {
+            "FilesystemHost" => 0,
+            "TimeHost" => 1,
+            _ => continue,
+        };
+        let Some(owner) = source.symbols.symbol_package_identity(slot.symbol) else {
+            continue;
+        };
+        let lookup = input.nominal(slot.symbol)?.into();
+        let Ok(slot_idx) = services.binary_search(&lookup) else {
+            continue;
+        };
+        let service = &services[slot_idx];
+        if referenced[role_index]
+            .replace(service)
+            .is_some_and(|prior| prior != service)
+        {
+            return Err(unavailable("an ambiguous consumer service role"));
         }
-        if referenced.is_none() {
+        if source
+            .symbols
+            .symbol_is_in_dependency_scope(slot.symbol, source_provenance::DependencyScope::Product)
+            && product[role_index].replace((owner, slot)).is_some()
+        {
+            return Err(unavailable("the consumer's referenced service declaration"));
+        }
+    }
+    let mut rows = Vec::new();
+    for (role_index, (path, role)) in HOST_ROLES.into_iter().enumerate() {
+        if referenced[role_index].is_none() {
             continue;
         }
-        let (owner, slot) =
-            product.ok_or_else(|| unavailable("the consumer's referenced service declaration"))?;
+        let (owner, slot) = product[role_index]
+            .ok_or_else(|| unavailable("the consumer's referenced service declaration"))?;
         let schema = ServiceSchema::from_declaration(
             input
                 .accepted()
