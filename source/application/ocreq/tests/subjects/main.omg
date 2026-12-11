@@ -3,8 +3,11 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg as exit;
 use {system}/console.omg;
 
-machine entry_start() reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
-blocks? terminates? {
+machine entry_start()
+    reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
+    blocks?
+    terminates?
+{
     mutable name: [u8; 96];
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable name[..]);
     transition read {
@@ -12,45 +15,76 @@ blocks? terminates? {
         |console|::LineReadResult::LineComplete { count } -> newline(@name, count),
         _ -> |exit|::ProcessExit::exit_process(2)
     }
-    machine newline(name: @[u8; 96], count: u64) terminates? {
+    machine newline(
+        name: @[u8; 96],
+        count: u64
+    ) {
         transition count > 0 && count <= 96 {
             true -> line_name(name, count - 1),
             false -> |exit|::ProcessExit::exit_process(2)
         }
     }
-    machine line_name(name: @[u8; 96], size: u64) terminates? {
+    machine line_name(
+        name: @[u8; 96],
+        size: u64
+    ) {
         transition {
             size > 0 && size <= 96 -> last(name, size, name[size - 1]),
             _ -> |exit|::ProcessExit::exit_process(2)
         }
     }
-    machine last(name: @[u8; 96], size: u64, byte: u8) requires size > 0 terminates? {
-        transition byte == 13 { true -> choose(name, size - 1), false -> choose(name, size) }
+    machine last(
+        name: @[u8; 96],
+        size: u64,
+        byte: u8
+    )
+        requires size > 0
+    {
+        transition byte == 13 {
+            true -> choose(name, size - 1),
+            false -> choose(name, size)
+        }
     }
-    machine choose(name: @[u8; 96], count: u64) terminates? {
+    machine choose(
+        name: @[u8; 96],
+        count: u64
+    ) {
         transition count <= 96 {
             true -> generate(name[..count]),
             false -> |exit|::ProcessExit::exit_process(2)
         }
     }
-    machine generate(name: @[u8]) terminates? {
+    machine generate(
+        name: @[u8]
+    ) {
         emit(name);
         |exit|::ProcessExit::exit_process(0);
     }
 }
 
-machine equal(left: @[u8], right: @[u8]) -> bool terminates? {
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates by left -> Slice::Length
+{
     transition {
         left.length != right.length -> false,
-        left.length > 0 && right.length > 0 -> bytes(left[0], right[0], left[1..], right[1..]),
+        left.length > 0 && right.length > 0 -> {
+            transition left[0] == right[0] {
+                true -> equal(left[1..], right[1..]),
+                false -> false
+            }
+        },
         _ -> true
-    }
-    machine bytes(a: u8, b: u8, left: @[u8], right: @[u8]) -> bool terminates? {
-        transition a == b { true -> equal(left, right), false -> false }
     }
 }
 
-machine emit(name: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit terminates? {
+machine emit(
+    name: @[u8]
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     transition {
         equal(name, "single") -> |cases|::single(|cases|::Snapshot::Regular, 2, false),
         equal(name, "dag") -> |cases|::graph(|cases|::Graph::Ordered),

@@ -5,21 +5,28 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
-use request.omg as request;
-use outcome.omg as outcome;
+use request.omg;
+use outcome.omg;
 use emit_psi.omg as emit;
-use protocol.omg as protocol;
+use protocol.omg;
 
 machine entry_start()
-reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
-blocks?
-terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates?
 {
     mutable req: |request|::Request;
     |request|::clear(@mutable req);
-    transition { _ -> blocks? read(@mutable req) }
+    transition {
+        _ -> blocks? read(@mutable req)
+    }
 
-    machine read(req: @mutable |request|::Request) blocks? terminates? {
+    machine read(
+        req: @mutable |request|::Request
+    )
+        blocks?
+        terminates?
+    {
         let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -28,16 +35,23 @@ terminates?
         }
     }
 
-    machine stage(req: @mutable |request|::Request, value: i32)
-    requires value >= 0 && value <= 255
-    blocks?
-    terminates?
+    machine stage(
+        req: @mutable |request|::Request,
+        value: i32
+    )
+        requires value >= 0 && value <= 255
+        blocks?
+        terminates?
     {
         |request|::request_stage(req, value as u8);
-        transition { _ -> blocks? read(req) }
+        transition {
+            _ -> blocks? read(req)
+        }
     }
 
-    machine publish(req: @|request|::Request) terminates? {
+    machine publish(
+        req: @|request|::Request
+    ) {
         mutable artifact: |emit|::ArtifactBuffer;
         let result: |outcome|::Outcome = |protocol|::compile_request(req, @mutable artifact);
         match result.tag == |outcome|::TAG_COMPLETE {
@@ -53,46 +67,74 @@ terminates?
     }
 }
 
-machine write_artifact(buf: @|emit|::ArtifactBuffer)
-reaches |process_authority|::StandardOutput
-terminates?
+machine write_artifact(
+    buf: @|emit|::ArtifactBuffer
+)
+    reaches |process_authority|::StandardOutput
 {
     next(buf, 0);
 
-    machine next(buf: @|emit|::ArtifactBuffer, index: u64) terminates? {
+    machine next(
+        buf: @|emit|::ArtifactBuffer,
+        index: u64
+    )
+        requires index <= |emit|::ARTIFACT_CAP
+        terminates by 2 * (|emit|::ARTIFACT_CAP - index) + 1
+    {
         transition index < buf.len && index < |emit|::ARTIFACT_CAP {
             true -> write_one(buf, index),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine write_one(buf: @|emit|::ArtifactBuffer, index: u64)
-    requires index < |emit|::ARTIFACT_CAP
-    terminates? {
+    machine write_one(
+        buf: @|emit|::ArtifactBuffer,
+        index: u64
+    )
+        requires index < |emit|::ARTIFACT_CAP
+        terminates by 2 * (|emit|::ARTIFACT_CAP - index)
+    {
         |console|::Console::write_byte(buf.bytes[index] as i32);
-        transition { _ -> next(buf, index + 1) }
+        transition {
+            _ -> next(buf, index + 1)
+        }
     }
 }
 
-machine write_frame(result: |outcome|::Outcome)
-reaches |process_authority|::StandardOutput
-terminates?
+machine write_frame(
+    result: |outcome|::Outcome
+)
+    reaches |process_authority|::StandardOutput
 {
     next(result, 0);
 
-    machine next(result: |outcome|::Outcome, index: u64) terminates? {
+    machine next(
+        result: |outcome|::Outcome,
+        index: u64
+    )
+        requires index <= 48
+        terminates by 2 * (48 - index) + 1
+    {
         let length: u64 = |outcome|::frame_length(result);
         transition index < length && index < 48 {
             true -> write_one(result, index),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine write_one(result: |outcome|::Outcome, index: u64)
-    requires index < 48
-    terminates? {
+    machine write_one(
+        result: |outcome|::Outcome,
+        index: u64
+    )
+        requires index < 48
+        terminates by 2 * (48 - index)
+    {
         let value: u8 = |outcome|::frame_byte(result, index);
         |console|::Console::write_byte(value as i32);
-        transition { _ -> next(result, index + 1) }
+        transition {
+            _ -> next(result, index + 1)
+        }
     }
 }
