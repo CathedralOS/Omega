@@ -1,0 +1,8 @@
+use family_proofs_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_family_proofs" };
+    _ = builder.tests.group::<|test|::Stage05FamilyProofsTests::run>();
+}

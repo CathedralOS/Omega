@@ -1,0 +1,225 @@
+use evidence_body.omg as eb;
+use theorems.omg as th;
+
+public data Trap {}
+
+public trait Stage05FamilyProofsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_require_same_indices_and_computed_equalities()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    let passed: [|eb|::EvidenceTermRow; 2] = [
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_PARAM, value_tag: 10u64 },
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_COMPUTED, value_tag: 20u64 }
+    ];
+    let expected: [|eb|::EvidenceTermRow; 2] = [
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_PARAM, value_tag: 10u64 },
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_LITERAL, value_tag: 21u64 }
+    ];
+    let zero_eq: |eb|::IndexEqualityOut = |eb|::IndexEqualityOut { left_tag: 0u64, right_tag: 0u64 };
+    mutable out_eqs: [|eb|::IndexEqualityOut; 2] = [zero_eq, zero_eq];
+
+    // Computed mismatch emits one Stage 06 equality obligation.
+    let res: |eb|::SameIndicesResult = |eb|::require_same_indices(5u64, 5u64, @passed[..], @expected[..], @mutable out_eqs[..]);
+    assert_eq_u64(res.status, |eb|::STATUS_OK);
+    assert_eq_u64(res.emitted_equalities, 1u64);
+    assert_eq_u64(out_eqs[0u64].left_tag, 20u64);
+    assert_eq_u64(out_eqs[0u64].right_tag, 21u64);
+
+    // Negative twin 1: plain literal/param mismatch refuses directly without emitting obligation.
+    let plain_bad: [|eb|::EvidenceTermRow; 2] = [
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_PARAM, value_tag: 10u64 },
+        |eb|::EvidenceTermRow { kind: |eb|::TERM_LITERAL, value_tag: 99u64 }
+    ];
+    let bad: |eb|::SameIndicesResult = |eb|::require_same_indices(5u64, 5u64, @plain_bad[..], @expected[..], @mutable out_eqs[..]);
+    assert_eq_u64(bad.status, |eb|::STATUS_VIOLATION);
+
+    // Negative twin 2: different family record refuses directly.
+    let diff_rec: |eb|::SameIndicesResult = |eb|::require_same_indices(5u64, 6u64, @passed[..], @passed[..], @mutable out_eqs[..]);
+    assert_eq_u64(diff_rec.status, |eb|::STATUS_VIOLATION);
+}
+
+public machine test_evidence_call_empty_held_fast_path_and_stmt_rules()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    // No held evidence & no holders -> skips argument naming scan and returns Ok(false).
+    let fast: |eb|::EvidenceCallOutcome = |eb|::check_evidence_call(|eb|::EvidenceCallInput {
+        held_count: 0u64,
+        holders_count: 0u64,
+        callee_is_machine: true,
+        callee_has_entry: true,
+        formal_count: 2u64,
+        arg_count: 2u64,
+        callee_takes_evidence: false,
+        callee_param_count: 0u64,
+        written_arg_count: 0u64,
+        any_arg_names_evidence: false,
+        unexpected_evidence_arg: false,
+        missing_held_evidence_arg: false
+    });
+    assert_eq_u64(fast.status, |eb|::STATUS_OK);
+    assert_true(!fast.found_evidence);
+    assert_true(fast.skipped_naming_scan);
+
+    // Held evidence passed to a callee that takes none -> Violation.
+    let bad_pass: |eb|::EvidenceCallOutcome = |eb|::check_evidence_call(|eb|::EvidenceCallInput {
+        held_count: 1u64,
+        holders_count: 0u64,
+        callee_is_machine: true,
+        callee_has_entry: true,
+        formal_count: 1u64,
+        arg_count: 1u64,
+        callee_takes_evidence: false,
+        callee_param_count: 0u64,
+        written_arg_count: 0u64,
+        any_arg_names_evidence: true,
+        unexpected_evidence_arg: false,
+        missing_held_evidence_arg: false
+    });
+    assert_eq_u64(bad_pass.status, |eb|::STATUS_VIOLATION);
+
+    // Statement classification: non-erased indexed local refuses; erased indexed local adds held.
+    let non_erased: |eb|::EvidenceStmtOutcome = |eb|::classify_evidence_statement(|eb|::EvidenceStmtInput {
+        is_local_data: true,
+        local_type_is_indexed: true,
+        local_is_erased: false,
+        local_holds_evidence: false,
+        init_names_held_evidence: false,
+        has_stray_family_literal: false,
+        evidence_literal_count: 0u64,
+        evidence_call_found: false
+    });
+    assert_eq_u64(non_erased.status, |eb|::STATUS_VIOLATION);
+
+    let erased_ok: |eb|::EvidenceStmtOutcome = |eb|::classify_evidence_statement(|eb|::EvidenceStmtInput {
+        is_local_data: true,
+        local_type_is_indexed: true,
+        local_is_erased: true,
+        local_holds_evidence: false,
+        init_names_held_evidence: false,
+        has_stray_family_literal: false,
+        evidence_literal_count: 0u64,
+        evidence_call_found: false
+    });
+    assert_eq_u64(erased_ok.status, |eb|::STATUS_OK);
+    assert_true(erased_ok.added_held);
+}
+
+public machine test_family_theorem_signature_validation()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    let specs: [|th|::FamilyParamSpec; 2] = [
+        |th|::FamilyParamSpec {
+            is_type_slot: true,
+            machine_param_kind: |th|::PARAM_TYPE,
+            machine_param_symbol: 1u64,
+            applied_arg_symbol: 0u64
+        },
+        |th|::FamilyParamSpec {
+            is_type_slot: false,
+            machine_param_kind: |th|::PARAM_VALUE,
+            machine_param_symbol: 2u64,
+            applied_arg_symbol: 2u64
+        }
+    ];
+    assert_eq_u64(|th|::validate_family_theorem_signature(true, true, true, 2u64, @specs[..], 1u64, false), |th|::STATUS_OK);
+    // Missing parameter span -> ForeignIdentity.
+    assert_eq_u64(|th|::validate_family_theorem_signature(false, true, true, 2u64, @specs[..], 1u64, false), |th|::STATUS_FOREIGN_IDENTITY);
+    // Zero ensures clauses -> Violation.
+    assert_eq_u64(|th|::validate_family_theorem_signature(true, true, true, 2u64, @specs[..], 0u64, false), |th|::STATUS_VIOLATION);
+    // Reordered value argument -> Violation.
+    let bad_specs: [|th|::FamilyParamSpec; 2] = [
+        specs[0u64],
+        |th|::FamilyParamSpec {
+            is_type_slot: false,
+            machine_param_kind: |th|::PARAM_VALUE,
+            machine_param_symbol: 2u64,
+            applied_arg_symbol: 99u64
+        }
+    ];
+    assert_eq_u64(|th|::validate_family_theorem_signature(true, true, true, 2u64, @bad_specs[..], 1u64, false), |th|::STATUS_VIOLATION);
+}
+
+public machine test_family_theorem_dispatch_and_rank_discipline()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    let arms: [|th|::TheoremArmRow; 2] = [
+        |th|::TheoremArmRow {
+            is_transition: true,
+            is_plain_case_arm: true,
+            case_index: 0u64,
+            target_valid: true,
+            cites_theorem: false
+        },
+        |th|::TheoremArmRow {
+            is_transition: true,
+            is_plain_case_arm: true,
+            case_index: 1u64,
+            target_valid: true,
+            cites_theorem: true
+        }
+    ];
+    mutable seen1: [bool; 2] = [false, false];
+    let ok_ev: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen1[..], |th|::RANK_EVIDENCE, false);
+    assert_eq_u64(ok_ev.status, |th|::STATUS_OK);
+    assert_eq_u64(ok_ev.covered_cases, 2u64);
+    assert_true(ok_ev.any_cited);
+
+    // Negative twin 1: self-citation without rank refuses.
+    mutable seen2: [bool; 2] = [false, false];
+    let no_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen2[..], |th|::RANK_NONE, false);
+    assert_eq_u64(no_rank.status, |th|::STATUS_VIOLATION);
+
+    // Negative twin 2: signed integer index rank refuses.
+    mutable seen3: [bool; 2] = [false, false];
+    let signed_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen3[..], |th|::RANK_INDEX, false);
+    assert_eq_u64(signed_rank.status, |th|::STATUS_VIOLATION);
+
+    // Positive: unsigned integer index rank passes.
+    mutable seen4: [bool; 2] = [false, false];
+    let unsigned_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen4[..], |th|::RANK_INDEX, true);
+    assert_eq_u64(unsigned_rank.status, |th|::STATUS_OK);
+
+    // Negative twin 3: duplicate arm for case 0 refuses.
+    let dup_arms: [|th|::TheoremArmRow; 2] = [arms[0u64], arms[0u64]];
+    mutable seen5: [bool; 2] = [false, false];
+    let dup: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @dup_arms[..], @mutable seen5[..], |th|::RANK_EVIDENCE, false);
+    assert_eq_u64(dup.status, |th|::STATUS_VIOLATION);
+}

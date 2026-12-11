@@ -1,0 +1,240 @@
+// Stage 05 indexed-data evidence statement, call, and index-equality checking.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/families/evidence_body.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const TERM_LITERAL: u64 = 0u64;
+public const TERM_PARAM: u64 = 1u64;
+public const TERM_COMPUTED: u64 = 2u64;
+
+public data EvidenceTermRow [copy] {
+    kind: u64;
+    value_tag: u64;
+}
+
+public data IndexEqualityOut [copy] {
+    left_tag: u64;
+    right_tag: u64;
+}
+
+public data SameIndicesResult [copy] {
+    status: u64;
+    emitted_equalities: u64;
+}
+
+public data EvidenceCallInput [copy] {
+    held_count: u64;
+    holders_count: u64;
+    callee_is_machine: bool;
+    callee_has_entry: bool;
+    formal_count: u64;
+    arg_count: u64;
+    callee_takes_evidence: bool;
+    callee_param_count: u64;
+    written_arg_count: u64;
+    any_arg_names_evidence: bool;
+    unexpected_evidence_arg: bool;
+    missing_held_evidence_arg: bool;
+}
+
+public data EvidenceCallOutcome [copy] {
+    status: u64;
+    found_evidence: bool;
+    skipped_naming_scan: bool;
+}
+
+public data EvidenceStmtInput [copy] {
+    is_local_data: bool;
+    local_type_is_indexed: bool;
+    local_is_erased: bool;
+    local_holds_evidence: bool;
+    init_names_held_evidence: bool;
+    has_stray_family_literal: bool;
+    evidence_literal_count: u64;
+    evidence_call_found: bool;
+}
+
+public data EvidenceStmtOutcome [copy] {
+    status: u64;
+    found_evidence: bool;
+    added_held: bool;
+    added_holder: bool;
+}
+
+machine require_same_indices_loop(
+    passed: @[EvidenceTermRow],
+    expected: @[EvidenceTermRow],
+    pos: u64,
+    eq_cursor: u64,
+    out_eqs: @mutable [IndexEqualityOut]
+) -> SameIndicesResult
+    requires pos <= passed.length
+    requires passed.length == expected.length
+    requires eq_cursor <= out_eqs.length
+    ensures result.emitted_equalities <= out_eqs.length
+    terminates by passed.length - pos
+{
+    match pos >= passed.length {
+        true -> SameIndicesResult { status: STATUS_OK, emitted_equalities: eq_cursor },
+        false -> {
+            let l: EvidenceTermRow = passed[pos];
+            let r: EvidenceTermRow = expected[pos];
+            match l.kind == r.kind && l.value_tag == r.value_tag {
+                true -> require_same_indices_loop(passed, expected, pos + 1u64, eq_cursor, out_eqs),
+                false ->
+                    match l.kind == TERM_COMPUTED || r.kind == TERM_COMPUTED {
+                        false -> SameIndicesResult { status: STATUS_VIOLATION, emitted_equalities: eq_cursor },
+                        true ->
+                            match eq_cursor < out_eqs.length {
+                                false -> SameIndicesResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        emitted_equalities: eq_cursor
+                                    },
+                                true -> {
+                                    out_eqs[eq_cursor] = IndexEqualityOut { left_tag: l.value_tag, right_tag: r.value_tag };
+                                    require_same_indices_loop(passed, expected, pos + 1u64, eq_cursor + 1u64, out_eqs)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine require_same_indices(
+    passed_record: u64,
+    expected_record: u64,
+    passed: @[EvidenceTermRow],
+    expected: @[EvidenceTermRow],
+    out_eqs: @mutable [IndexEqualityOut]
+) -> SameIndicesResult {
+    match passed_record != expected_record || passed.length != expected.length {
+        true -> SameIndicesResult { status: STATUS_VIOLATION, emitted_equalities: 0u64 },
+        false -> require_same_indices_loop(passed, expected, 0u64, 0u64, out_eqs)
+    }
+}
+
+// Mirrors `Program::evidence_call`.
+// Fast path: when `held_count == 0 && holders_count == 0`, no argument can name held evidence,
+// so per-argument evidence scanning is skipped completely.
+public machine check_evidence_call(
+    input: EvidenceCallInput
+) -> EvidenceCallOutcome {
+    let skip_scan: bool = input.held_count == 0u64 && input.holders_count == 0u64;
+    let names_any: bool = match skip_scan {
+        true -> false,
+        false -> input.any_arg_names_evidence
+    };
+    match !input.callee_is_machine {
+        true ->
+            match names_any {
+                true -> EvidenceCallOutcome {
+                        status: STATUS_VIOLATION,
+                        found_evidence: false,
+                        skipped_naming_scan: skip_scan
+                    },
+                false -> EvidenceCallOutcome {
+                        status: STATUS_OK,
+                        found_evidence: false,
+                        skipped_naming_scan: skip_scan
+                    }
+            },
+        false ->
+            match !input.callee_has_entry {
+                true -> EvidenceCallOutcome {
+                        status: STATUS_OK,
+                        found_evidence: false,
+                        skipped_naming_scan: skip_scan
+                    },
+                false ->
+                    match input.formal_count != input.arg_count {
+                        true ->
+                            match input.callee_takes_evidence || names_any {
+                                true -> EvidenceCallOutcome {
+                                        status: STATUS_VIOLATION,
+                                        found_evidence: false,
+                                        skipped_naming_scan: skip_scan
+                                    },
+                                false -> EvidenceCallOutcome {
+                                        status: STATUS_OK,
+                                        found_evidence: false,
+                                        skipped_naming_scan: skip_scan
+                                    }
+                            },
+                        false ->
+                            match !input.callee_takes_evidence {
+                                true ->
+                                    match names_any {
+                                        true -> EvidenceCallOutcome {
+                                                status: STATUS_VIOLATION,
+                                                found_evidence: false,
+                                                skipped_naming_scan: skip_scan
+                                            },
+                                        false -> EvidenceCallOutcome {
+                                                status: STATUS_OK,
+                                                found_evidence: false,
+                                                skipped_naming_scan: skip_scan
+                                            }
+                                    },
+                                false ->
+                                    match (input.callee_param_count > 0u64 && input.callee_param_count != input.written_arg_count) || (!skip_scan
+                                            && input.unexpected_evidence_arg) || input.missing_held_evidence_arg {
+                                        true -> EvidenceCallOutcome {
+                                                status: STATUS_VIOLATION,
+                                                found_evidence: false,
+                                                skipped_naming_scan: skip_scan
+                                            },
+                                        false -> EvidenceCallOutcome {
+                                                status: STATUS_OK,
+                                                found_evidence: true,
+                                                skipped_naming_scan: skip_scan
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_evidence_statement(
+    input: EvidenceStmtInput
+) -> EvidenceStmtOutcome {
+    match input.is_local_data && input.local_type_is_indexed {
+        true ->
+            match !input.local_is_erased {
+                true -> EvidenceStmtOutcome {
+                        status: STATUS_VIOLATION,
+                        found_evidence: false,
+                        added_held: false,
+                        added_holder: false
+                    },
+                false -> EvidenceStmtOutcome {
+                        status: STATUS_OK,
+                        found_evidence: true,
+                        added_held: true,
+                        added_holder: false
+                    }
+            },
+        false ->
+            match (input.is_local_data && input.init_names_held_evidence) || input.has_stray_family_literal {
+                true -> EvidenceStmtOutcome {
+                        status: STATUS_VIOLATION,
+                        found_evidence: false,
+                        added_held: false,
+                        added_holder: false
+                    },
+                false -> {
+                    let is_holder: bool = input.is_local_data && input.local_holds_evidence;
+                    let found: bool = input.evidence_literal_count > 0u64 || is_holder || input.evidence_call_found;
+                    EvidenceStmtOutcome {
+                        status: STATUS_OK,
+                        found_evidence: found,
+                        added_held: false,
+                        added_holder: is_holder
+                    }
+                }
+            }
+    }
+}
