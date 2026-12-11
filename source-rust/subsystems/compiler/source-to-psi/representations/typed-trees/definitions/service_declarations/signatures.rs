@@ -75,8 +75,10 @@ pub(crate) mod abi_signatures {
         typed: &TypedTrees,
         applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
     ) {
-        let mut rows = Vec::new();
-        let mut boundaries = Vec::new();
+        let mut rows = Vec::with_capacity(catalog.declarations.len());
+        let mut row_index: Vec<(CallingSignatureId, usize)> =
+            Vec::with_capacity(catalog.declarations.len());
+        let mut boundaries = Vec::with_capacity(catalog.declarations.len());
         let mut declaration_index = Vec::with_capacity(catalog.declarations.len());
         for (handle, declaration) in catalog.declarations.iter() {
             declaration_index.push((symbol_sort_key(declaration.symbol), handle));
@@ -94,11 +96,19 @@ pub(crate) mod abi_signatures {
                         substitutions: Vec::new(),
                     })
             };
-            let id = insert(typed, &mut rows, declaration, outer, Vec::new(), projection);
+            let id = insert(
+                typed,
+                &mut rows,
+                &mut row_index,
+                declaration,
+                outer,
+                Vec::new(),
+                projection,
+            );
             boundaries.push((declaration.symbol, Ok(id)));
         }
         if declaration_index.len() > 1 {
-            declaration_index.sort_by_key(|(key, _)| *key);
+            declaration_index.sort_unstable_by_key(|(key, _)| *key);
         }
         let find_declaration = |symbol: SymbolHandle| -> Option<&BoundarySignatureDeclaration> {
             let key = symbol_sort_key(symbol);
@@ -132,9 +142,9 @@ pub(crate) mod abi_signatures {
                         .any(|(parameter, binding)| parameter.symbol != binding.parameter)
                 {
                     return Err(
-                "declaration ABI static operands differ from the complete declared telescope"
-                    .to_owned(),
-            );
+                        "declaration ABI static operands differ from the complete declared telescope"
+                            .to_owned(),
+                    );
                 }
                 let mut operands = Vec::new();
                 for (ordinal, ((parameter, identity), argument)) in parameters
@@ -162,6 +172,7 @@ pub(crate) mod abi_signatures {
                 Ok(insert(
                     typed,
                     &mut rows,
+                    &mut row_index,
                     declaration,
                     outer,
                     operands,
@@ -179,71 +190,73 @@ pub(crate) mod abi_signatures {
             boundaries.push((closed.signature.symbol, prepared));
         }
 
-        let roots = applied_roots.iter().cloned().chain(
-            typed
-                .captured_machine_applications
-                .iter()
-                .filter_map(|(_, application)| {
-                    application.conformance_application.trait_scope.scope(typed)
-                }),
-        );
-        for root in roots {
-            root.visit(typed, &mut |scope| {
-                if !scope.declaration.is_boundary {
-                    return;
-                }
-                for declared in typed.trait_machine_signatures(scope.declaration) {
-                    let Some(declaration) = find_declaration(declared.symbol) else {
-                        continue;
-                    };
-                    if typed
-                        .state_signature_type_parameters(declared)
-                        .iter()
-                        .any(|parameter| callback_binder(declaration, parameter).is_none())
-                    {
-                        continue;
+        let mut visit_root =
+            |root: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
+                root.visit(typed, &mut |scope| {
+                    if !scope.declaration.is_boundary {
+                        return;
                     }
-                    let Some(outer) = scope
-                        .portable_application_identity(typed)
-                        .and_then(|identity| typed.type_identity_text(identity))
-                        .filter(|identity| !identity.is_empty())
-                    else {
-                        continue;
-                    };
-                    let signature = typed
-                        .applied_callable_signature(scope, declaration.symbol)
-                        .or_else(|| {
-                            (scope.substitutions.is_empty()
-                                && scope.declaration.lifetime_parameters.is_empty())
-                            .then_some(declared)
-                        });
-                    let projection = signature
-                        .map(|signature| PreparedAbiStorage {
-                            parameters: typed
-                                .state_signature_parameters(signature)
-                                .iter()
-                                .map(|parameter| parameter.type_reference)
-                                .collect(),
-                            result: signature.return_type,
-                            substitutions: Vec::new(),
-                        })
-                        .ok_or_else(|| {
-                            "declaration ABI lost its applied logical signature".to_owned()
-                        });
-                    insert(
-                        typed,
-                        &mut rows,
-                        declaration,
-                        outer.to_owned(),
-                        Vec::new(),
-                        projection,
-                    );
-                }
-            });
+                    for declared in typed.trait_machine_signatures(scope.declaration) {
+                        let Some(declaration) = find_declaration(declared.symbol) else {
+                            continue;
+                        };
+                        if typed
+                            .state_signature_type_parameters(declared)
+                            .iter()
+                            .any(|parameter| callback_binder(declaration, parameter).is_none())
+                        {
+                            continue;
+                        }
+                        let Some(outer) = scope
+                            .portable_application_identity(typed)
+                            .and_then(|identity| typed.type_identity_text(identity))
+                            .filter(|identity| !identity.is_empty())
+                        else {
+                            continue;
+                        };
+                        let signature = typed
+                            .applied_callable_signature(scope, declaration.symbol)
+                            .or_else(|| {
+                                (scope.substitutions.is_empty()
+                                    && scope.declaration.lifetime_parameters.is_empty())
+                                .then_some(declared)
+                            });
+                        let projection = signature
+                            .map(|signature| PreparedAbiStorage {
+                                parameters: typed
+                                    .state_signature_parameters(signature)
+                                    .iter()
+                                    .map(|parameter| parameter.type_reference)
+                                    .collect(),
+                                result: signature.return_type,
+                                substitutions: Vec::new(),
+                            })
+                            .ok_or_else(|| {
+                                "declaration ABI lost its applied logical signature".to_owned()
+                            });
+                        insert(
+                            typed,
+                            &mut rows,
+                            &mut row_index,
+                            declaration,
+                            outer.to_owned(),
+                            Vec::new(),
+                            projection,
+                        );
+                    }
+                });
+            };
+        for root in applied_roots {
+            visit_root(root);
+        }
+        for (_, application) in typed.captured_machine_applications.iter() {
+            if let Some(root) = application.conformance_application.trait_scope.scope(typed) {
+                visit_root(&root);
+            }
         }
 
         if boundaries.len() > 1 {
-            boundaries.sort_by_key(|(symbol, _)| symbol_sort_key(*symbol));
+            boundaries.sort_unstable_by_key(|(symbol, _)| symbol_sort_key(*symbol));
         }
         let find_boundary = |target: SymbolHandle| {
             let key = symbol_sort_key(target);
@@ -291,7 +304,7 @@ pub(crate) mod abi_signatures {
         if !inherited.is_empty() {
             boundaries.extend(inherited);
             if boundaries.len() > 1 {
-                boundaries.sort_by_key(|(symbol, _)| symbol_sort_key(*symbol));
+                boundaries.sort_unstable_by_key(|(symbol, _)| symbol_sort_key(*symbol));
             }
         }
 
@@ -340,7 +353,15 @@ pub(crate) mod abi_signatures {
                         .ok_or_else(|| {
                             "declaration ABI lost its applied logical signature".to_owned()
                         });
-                    let id = insert(typed, &mut rows, declaration, outer, Vec::new(), projection);
+                    let id = insert(
+                        typed,
+                        &mut rows,
+                        &mut row_index,
+                        declaration,
+                        outer,
+                        Vec::new(),
+                        projection,
+                    );
                     return Ok(vec![id]);
                 }
                 Ok(rows
@@ -412,6 +433,7 @@ pub(crate) mod abi_signatures {
     fn insert(
         typed: &TypedTrees,
         rows: &mut Vec<PreparedBoundaryAbiSignature>,
+        row_index: &mut Vec<(CallingSignatureId, usize)>,
         declaration: &BoundarySignatureDeclaration,
         declaring_application: String,
         operands: Vec<CallingStaticOperand>,
@@ -451,12 +473,19 @@ pub(crate) mod abi_signatures {
                 .map_err(Clone::clone),
             storage: projection,
         };
-        if let Some(row) = rows.iter_mut().find(|row| {
-            row.id == id
-                && row.requirement_identity == declaration.requirement_identity
-                && row.declaring_application == declaring_application
-                && row.operands == operands
-        }) {
+        let start = row_index.partition_point(|(entry_id, _)| *entry_id < id);
+        let existing_row = row_index[start..]
+            .iter()
+            .take_while(|(entry_id, _)| *entry_id == id)
+            .find_map(|(_, row_pos)| {
+                let row = &rows[*row_pos];
+                (row.requirement_identity == declaration.requirement_identity
+                    && row.declaring_application == declaring_application
+                    && row.operands == operands)
+                    .then_some(*row_pos)
+            });
+        if let Some(row_pos) = existing_row {
+            let row = &mut rows[row_pos];
             // Independent application walks can reach the same declaration
             // and storage operands. Distinct sources or projections must
             // still agree when the ABI is materialized in a module.
@@ -465,6 +494,7 @@ pub(crate) mod abi_signatures {
             }
             return id;
         }
+        let row_pos = rows.len();
         rows.push(PreparedBoundaryAbiSignature {
             id,
             requirement_identity: declaration.requirement_identity.clone(),
@@ -472,6 +502,7 @@ pub(crate) mod abi_signatures {
             operands,
             projections: vec![projection],
         });
+        row_index.insert(start, (id, row_pos));
         id
     }
 
@@ -622,7 +653,7 @@ pub mod calling_applications {
                 declaration_index.push((super::symbol_sort_key(declaration.symbol), handle));
             }
             if declaration_index.len() > 1 {
-                declaration_index.sort_by_key(|(key, _)| *key);
+                declaration_index.sort_unstable_by_key(|(key, _)| *key);
             }
             let find_declaration = |symbol: SymbolHandle, requirement_identity: &str| {
                 let key = super::symbol_sort_key(symbol);
@@ -636,31 +667,35 @@ pub mod calling_applications {
                     .map(|(_, handle)| *handle)
                     .unwrap_or_default()
             };
+            let mut signatures_buf = Vec::new();
             for boundary in typed
                 .traits()
                 .iter()
                 .filter(|definition| definition.is_boundary)
             {
-                let relationships = typed
-                    .trait_requirements(boundary)
-                    .iter()
-                    .filter(|requirement| {
-                        vocabularies
-                            .iter()
-                            .any(|(calling, _)| requirement.symbol == calling.symbol)
-                    })
-                    .collect::<Vec<_>>();
-                let Some(relationship) = relationships.first() else {
+                let mut first_relationship = None;
+                let mut relationship_count = 0usize;
+                for requirement in typed.trait_requirements(boundary) {
+                    if vocabularies
+                        .iter()
+                        .any(|(calling, _)| requirement.symbol == calling.symbol)
+                    {
+                        if first_relationship.is_none() {
+                            first_relationship = Some(requirement);
+                        }
+                        relationship_count += 1;
+                    }
+                }
+                let Some(relationship) = first_relationship else {
                     continue;
                 };
                 let span = relationship.source_span;
                 let instances = (|| {
-                    if relationships.len() != 1 {
+                    if relationship_count != 1 {
                         return Err(vec![
                             Diagnostic::error(format!(
                                 "boundary trait `{}` selects {} Calling<Policy> policies; exactly one concrete policy may define a boundary contract",
-                                boundary.name,
-                                relationships.len(),
+                                boundary.name, relationship_count,
                             ))
                             .with_refusal_kind(TypingRefusalKind::BoundaryCallingPolicyInvalid)
                             .with_source_span(span),
@@ -712,13 +747,13 @@ pub mod calling_applications {
                             calling,
                             policy,
                         );
-                        let mut signatures = Vec::new();
+                        signatures_buf.clear();
                         collect_boundary_signatures(
                             typed,
                             boundary,
                             &instance.arguments,
                             instance.argument_owner,
-                            &mut signatures,
+                            &mut signatures_buf,
                         )
                         .map_err(|reason| {
                             vec![
@@ -729,24 +764,24 @@ pub mod calling_applications {
                                     .with_source_span(span),
                             ]
                         })?;
-                        let signatures = signatures
-                            .into_iter()
-                            .map(|signature| {
-                                let declaration = find_declaration(
-                                    signature.signature.symbol,
-                                    &signature.requirement_identity,
-                                );
-                                let bindings = prepared.bindings.insert_many(signature.bindings);
-                                PreparedAppliedBoundarySignature {
-                                    declaration,
-                                    bindings,
-                                    declaring_scope: Some(signature.scope),
-                                    abi_signatures: Vec::new(),
-                                    abi_refusal: None,
-                                }
-                            })
-                            .collect::<Vec<_>>();
-                        let signatures = prepared.signatures.insert_many(signatures);
+                        let signatures =
+                            prepared
+                                .signatures
+                                .insert_many(signatures_buf.drain(..).map(|signature| {
+                                    let declaration = find_declaration(
+                                        signature.signature.symbol,
+                                        &signature.requirement_identity,
+                                    );
+                                    let bindings =
+                                        prepared.bindings.insert_many(signature.bindings);
+                                    PreparedAppliedBoundarySignature {
+                                        declaration,
+                                        bindings,
+                                        declaring_scope: Some(signature.scope),
+                                        abi_signatures: Vec::new(),
+                                        abi_refusal: None,
+                                    }
+                                }));
                         let arguments = prepared.arguments.insert_many(instance.arguments);
                         retained.push(PreparedCallingInstance {
                             argument_owner: instance.argument_owner,
@@ -860,7 +895,7 @@ pub mod calling_applications {
                 .and_then(|identity| typed.type_identity_text(identity))
         };
         let mut instances = Vec::new();
-        let mut covered = Vec::new();
+        let mut covered: Vec<String> = Vec::new();
         for conformance in typed
             .conformances()
             .iter()
@@ -868,8 +903,7 @@ pub mod calling_applications {
         {
             let arguments = typed
                 .type_reference_table
-                .type_reference_handles(conformance.arguments)
-                .to_vec();
+                .type_reference_handles(conformance.arguments);
             if arguments.len() != parameters.len() {
                 return Err(format!(
                     "conformance `{} satisfies {}` supplies {} argument(s), expected {}",
@@ -887,13 +921,13 @@ pub mod calling_applications {
                 .and_then(|scope| scope.declaring_scope(typed, boundary.symbol))
                 .and_then(|scope| portable(&scope))
             {
-                if covered.contains(&identity) {
-                    continue;
+                match covered.binary_search(&identity) {
+                    Ok(_) => continue,
+                    Err(slot) => covered.insert(slot, identity),
                 }
-                covered.push(identity);
             }
             instances.push(BoundaryPolicyInstance {
-                arguments,
+                arguments: arguments.to_vec(),
                 argument_owner: conformance.symbol,
             });
         }
@@ -920,10 +954,10 @@ pub mod calling_applications {
                 let Some(identity) = portable(scope) else {
                     return;
                 };
-                if covered.contains(&identity) {
-                    return;
+                match covered.binary_search(&identity) {
+                    Ok(_) => return,
+                    Err(slot) => covered.insert(slot, identity),
                 }
-                covered.push(identity);
                 instances.push(BoundaryPolicyInstance {
                     arguments: scope
                         .substitutions
@@ -1079,10 +1113,11 @@ pub mod calling_applications {
                 return;
             };
             for signature in typed.trait_machine_signatures(scope.declaration) {
-                if seen.contains(&(signature.symbol, application)) {
-                    continue;
+                let key = (super::symbol_sort_key(signature.symbol), application);
+                match seen.binary_search(&key) {
+                    Ok(_) => continue,
+                    Err(slot) => seen.insert(slot, key),
                 }
-                seen.push((signature.symbol, application));
                 let bindings = scope
                     .substitutions
                     .iter()
@@ -1280,36 +1315,30 @@ fn prepare_top_level_signature(
     {
         return Err("compatibility calling plans require one nongeneric bodyless top-level boundary requirement".into());
     }
-    let parameters = typed.state_parameters(entry);
-    if parameters.len() > BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+    let state_parameters = typed.state_parameters(entry);
+    if state_parameters.len() > BOUNDARY_NATIVE_PARAMETER_CAPACITY {
         return Err(format!(
             "top-level boundary requirement has {} native parameters; calling policies currently support at most {BOUNDARY_NATIVE_PARAMETER_CAPACITY}",
-            parameters.len()
+            state_parameters.len()
         ));
     }
-    let parameters = parameters
-        .iter()
-        .enumerate()
-        .map(|(ordinal, parameter)| {
-            Ok(BoundaryRuntimeFormal {
-                identity: nominal_callback_native_parameter_id(owner, parameter.name.as_str()),
-                native_ordinal: u32::try_from(ordinal).map_err(
-                    |_| "top-level boundary requirement has too many runtime parameters",
-                )?,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let mut parameters = Vec::with_capacity(state_parameters.len());
+    let mut parameter_types = Vec::with_capacity(state_parameters.len());
+    for (ordinal, parameter) in state_parameters.iter().enumerate() {
+        parameters.push(BoundaryRuntimeFormal {
+            identity: nominal_callback_native_parameter_id(owner, parameter.name.as_str()),
+            native_ordinal: u32::try_from(ordinal)
+                .map_err(|_| "top-level boundary requirement has too many runtime parameters")?,
+        });
+        parameter_types.push(parameter.type_reference);
+    }
     Ok(PreparedBoundarySignature {
         telescope: BoundaryTelescope {
             parameters,
             ..Default::default()
         },
         callback_sources: Vec::new(),
-        parameter_types: typed
-            .state_parameters(entry)
-            .iter()
-            .map(|parameter| parameter.type_reference)
-            .collect(),
+        parameter_types,
         return_type: entry.return_type,
     })
 }

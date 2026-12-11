@@ -1,0 +1,322 @@
+// Pure-Omega port of typed-trees service boundary signature telescope layout,
+// Calling<Policy> relationship selection, and O(log N) sorted ABI/instance
+// deduplication tables.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/service_declarations/signatures.rs`
+
+public const BOUNDARY_NATIVE_PARAMETER_CAPACITY: u64 = 64u64;
+
+public const CALLING_REL_NONE: u8 = 0u8;
+public const CALLING_REL_UNIQUE: u8 = 1u8;
+public const CALLING_REL_AMBIGUOUS: u8 = 2u8;
+
+public const TELESCOPE_OK: u8 = 0u8;
+public const TELESCOPE_OVER_CAPACITY: u8 = 1u8;
+public const TELESCOPE_ORDINAL_OOB: u8 = 2u8;
+public const TELESCOPE_DUPLICATE_ORDINAL: u8 = 3u8;
+
+public data CallingSelection [copy] {
+    status: u8;
+    first_index: u64;
+    count: u64;
+}
+
+public data TelescopeLayoutOutcome [copy] {
+    status: u8;
+    total_native: u64;
+    runtime_assigned: u64;
+}
+
+public data AbiRowIndexEntry [copy] {
+    signature_id: u64;
+    row_index: u64;
+}
+
+// Single-pass Calling<Policy> relationship selector (zero intermediate allocation).
+machine contains_u64(
+    items: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    reaches none
+    terminates by items.length - idx
+{
+    match idx == items.length {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, needle, idx + 1u64)
+            }
+    }
+}
+
+machine select_calling_step(
+    requirement_symbols: @[u64],
+    vocabulary_symbols: @[u64],
+    idx: u64,
+    first_index: u64,
+    count: u64
+) -> CallingSelection
+    requires idx <= requirement_symbols.length
+    requires requirement_symbols.length <= 1000000u64
+    requires count <= idx
+    reaches none
+    terminates by requirement_symbols.length - idx
+{
+    match idx == requirement_symbols.length {
+        true ->
+            match count == 0u64 {
+                true -> CallingSelection { status: CALLING_REL_NONE, first_index: 0u64, count: 0u64 },
+                false ->
+                    match count == 1u64 {
+                        true -> CallingSelection {
+                                status: CALLING_REL_UNIQUE,
+                                first_index: first_index,
+                                count: 1u64
+                            },
+                        false -> CallingSelection {
+                                status: CALLING_REL_AMBIGUOUS,
+                                first_index: first_index,
+                                count: count
+                            }
+                    }
+            },
+        false ->
+            match contains_u64(vocabulary_symbols, requirement_symbols[idx], 0u64) {
+                false -> select_calling_step(requirement_symbols, vocabulary_symbols, idx + 1u64, first_index, count),
+                true -> {
+                    let next_first: u64 = match count == 0u64 {
+                        true -> idx,
+                        false -> first_index
+                    };
+                    select_calling_step(requirement_symbols, vocabulary_symbols, idx + 1u64, next_first, count + 1u64)
+                }
+            }
+    }
+}
+
+public machine select_calling_relationship(
+    requirement_symbols: @[u64],
+    vocabulary_symbols: @[u64]
+) -> CallingSelection
+    requires requirement_symbols.length <= 1000000u64
+    reaches none
+{
+    select_calling_step(requirement_symbols, vocabulary_symbols, 0u64, 0u64, 0u64)
+}
+
+// Validate sorted direct-callback native ordinals and assign native parameter
+// ordinals to runtime formals (1:1 with `prepare_trait_signature`).
+machine validate_sorted_direct_ordinals(
+    sorted_direct_ordinals: @[u64],
+    total: u64,
+    idx: u64
+) -> u8
+    requires idx <= sorted_direct_ordinals.length
+    requires sorted_direct_ordinals.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    reaches none
+    terminates by sorted_direct_ordinals.length - idx
+{
+    match idx == sorted_direct_ordinals.length {
+        true -> TELESCOPE_OK,
+        false -> {
+            let ord: u64 = sorted_direct_ordinals[idx];
+            match ord >= total {
+                true -> TELESCOPE_ORDINAL_OOB,
+                false ->
+                    match idx > 0u64 && sorted_direct_ordinals[idx - 1u64] >= ord {
+                        true -> TELESCOPE_DUPLICATE_ORDINAL,
+                        false -> validate_sorted_direct_ordinals(sorted_direct_ordinals, total, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine skip_direct_ordinals(
+    sorted_direct_ordinals: @[u64],
+    cursor: u64,
+    native_ordinal: u64
+) -> u64
+    requires cursor <= sorted_direct_ordinals.length
+    requires sorted_direct_ordinals.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    requires native_ordinal <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    ensures result <= sorted_direct_ordinals.length
+    reaches none
+    terminates by sorted_direct_ordinals.length - cursor
+{
+    match cursor == sorted_direct_ordinals.length {
+        true -> cursor,
+        false ->
+            match sorted_direct_ordinals[cursor] == native_ordinal && native_ordinal < BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+                true -> skip_direct_ordinals(sorted_direct_ordinals, cursor + 1u64, native_ordinal + 1u64),
+                false -> cursor
+            }
+    }
+}
+
+machine assign_runtime_step(
+    sorted_direct_ordinals: @[u64],
+    runtime_out: @mutable [u64],
+    runtime_idx: u64,
+    direct_cursor: u64,
+    native_ordinal: u64
+) -> u64
+    requires runtime_idx <= runtime_out.length
+    requires runtime_out.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    requires direct_cursor <= sorted_direct_ordinals.length
+    requires sorted_direct_ordinals.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    requires native_ordinal <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    reaches none
+    terminates by runtime_out.length - runtime_idx
+{
+    match runtime_idx == runtime_out.length {
+        true -> runtime_idx,
+        false -> {
+            let next_cursor: u64 = skip_direct_ordinals(sorted_direct_ordinals, direct_cursor, native_ordinal);
+            let skipped: u64 = match next_cursor >= direct_cursor {
+                true -> next_cursor - direct_cursor,
+                false -> 0u64
+            };
+            let assigned: u64 = match skipped <= BOUNDARY_NATIVE_PARAMETER_CAPACITY - native_ordinal {
+                true -> native_ordinal + skipped,
+                false -> BOUNDARY_NATIVE_PARAMETER_CAPACITY
+            };
+            runtime_out[runtime_idx] = assigned;
+            let next_ord: u64 = match assigned < BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+                true -> assigned + 1u64,
+                false -> BOUNDARY_NATIVE_PARAMETER_CAPACITY
+            };
+            assign_runtime_step(sorted_direct_ordinals, runtime_out, runtime_idx + 1u64, next_cursor, next_ord)
+        }
+    }
+}
+
+public machine layout_boundary_native_ordinals(
+    sorted_direct_ordinals: @[u64],
+    runtime_out: @mutable [u64]
+) -> TelescopeLayoutOutcome
+    requires sorted_direct_ordinals.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    requires runtime_out.length <= BOUNDARY_NATIVE_PARAMETER_CAPACITY
+    reaches none
+{
+    let runtime_count: u64 = runtime_out.length;
+    let total: u64 = runtime_count + sorted_direct_ordinals.length;
+    match total > BOUNDARY_NATIVE_PARAMETER_CAPACITY {
+        true -> TelescopeLayoutOutcome {
+                status: TELESCOPE_OVER_CAPACITY,
+                total_native: total,
+                runtime_assigned: 0u64
+            },
+        false -> {
+            let valid: u8 = validate_sorted_direct_ordinals(sorted_direct_ordinals, total, 0u64);
+            match valid != TELESCOPE_OK {
+                true -> TelescopeLayoutOutcome { status: valid, total_native: total, runtime_assigned: 0u64 },
+                false -> {
+                    let assigned: u64 = assign_runtime_step(sorted_direct_ordinals, runtime_out, 0u64, 0u64, 0u64);
+                    TelescopeLayoutOutcome {
+                        status: TELESCOPE_OK,
+                        total_native: total,
+                        runtime_assigned: assigned
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log R) sorted index over `CallingSignatureId` for `abi_signatures::insert`.
+machine lower_bound_abi_row(
+    entries: @[AbiRowIndexEntry],
+    target_id: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= entries.length
+    requires len <= entries.length - lo
+    ensures result <= entries.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= entries.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match entries[mid].signature_id < target_id {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= entries.length && right_len <= entries.length - right_lo {
+                                        true -> lower_bound_abi_row(entries, target_id, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> lower_bound_abi_row(entries, target_id, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_abi_rows_right(
+    entries: @mutable [AbiRowIndexEntry],
+    pos: u64,
+    stop: u64
+) -> u64
+    requires stop <= pos
+    requires pos < entries.length
+    reaches none
+    terminates by pos
+{
+    match pos == stop {
+        true -> stop,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            entries[pos] = entries[prev];
+            shift_abi_rows_right(entries, prev, stop)
+        }
+    }
+}
+
+public machine lookup_or_insert_abi_row(
+    entries: @mutable [AbiRowIndexEntry],
+    len: u64,
+    signature_id: u64,
+    new_row_index: u64
+) -> u64
+    requires len <= entries.length
+    requires entries.length <= 1000000u64
+    reaches none
+{
+    let cap: u64 = entries.length;
+    let slot: u64 = lower_bound_abi_row(entries, signature_id, 0u64, len);
+    match slot < len && entries[slot].signature_id == signature_id {
+        true -> len,
+        false ->
+            match len == cap {
+                true -> cap + 1u64,
+                false ->
+                    match slot <= len && len < entries.length {
+                        true -> {
+                            let _: u64 = shift_abi_rows_right(entries, len, slot);
+                            entries[slot] = AbiRowIndexEntry { signature_id: signature_id, row_index: new_row_index };
+                            len + 1u64
+                        },
+                        false -> len
+                    }
+            }
+    }
+}

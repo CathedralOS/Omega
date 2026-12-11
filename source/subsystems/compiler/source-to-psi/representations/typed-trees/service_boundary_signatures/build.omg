@@ -1,0 +1,8 @@
+use service_boundary_signatures_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_service_boundary_signatures" };
+    _ = builder.tests.group::<|tests|::ServiceBoundarySignaturesTests::run>();
+}
