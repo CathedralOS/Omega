@@ -285,7 +285,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 ((self.slice_length_operand(other, slice) == 1) &&
                     ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
                 (self.guard_sum_at_length(index, slice, subject, other) == 1))) ||
-                (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1)
+                (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1) ||
+                ((depth > 0) &&
+                    ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
+                    (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1))
         OmegaGuardGoal::U64BelowMax{state, before, expression, amount} ->
             return self.guard_u64_below_max(state, before, expression, amount, subject, other, strict, scope, scope_truth)
         OmegaGuardGoal::PlaceNotEqual{root, offset, target} -> return 0
@@ -384,8 +387,10 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         }
     }
     machine active(u: i32, sub: OmegaGuardGoal, next_strength: i32) {
-        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) &&
-            (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1) {
+        transition (self.stable_predicate(self.value_states[u], u) == 1) &&
+            (((use_active == 1) &&
+                (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+             (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1)) {
             true -> return 1
             _ -> entry_chain(u, self.value_states[u], next_strength)
         }
@@ -498,7 +503,54 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
     transition self.value_kinds[a] {
         OmegaCheckedValueKind::Place -> place(a, b)
         OmegaCheckedValueKind::Literal -> literal(a, b)
+        OmegaCheckedValueKind::SliceRead -> slice_read(a, b)
         _ -> return 0
+    }
+    machine slice_read(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::SliceRead -> slice_slot(a, b, self.value_payloads[a])
+            _ -> return 0
+        }
+    }
+    machine slice_slot(a: i32, b: i32, slot: i32) {
+        let state: i32 = self.value_states[a];
+        let first: i32 = self.state_first_parameter(state);
+        transition (state >= 0) && (self.value_states[b] == state) && (self.value_payloads[b] == slot) &&
+            (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
+            (omega_shared_slice_element(self.parameter_types[slot]) > 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + a]) > 0) &&
+            (self.cell_types[49152 + a] == self.cell_types[49152 + b]) {
+            true -> slice_indices(self.parser.expressions[a], self.parser.expressions[b])
+            _ -> return 0
+        }
+    }
+    machine slice_indices(ea: OmegaExpressionSyntax, eb: OmegaExpressionSyntax) {
+        transition ea.kind {
+            OmegaExpressionKind::Indexed -> slice_indices_b(ea.payload0, eb)
+            _ -> return 0
+        }
+    }
+    machine slice_indices_b(ia: i32, eb: OmegaExpressionSyntax) {
+        transition eb.kind {
+            OmegaExpressionKind::Indexed -> slice_index_match(
+                self.unwrap_unsigned_widening(self.parser.indexed_expressions[ia].index),
+                self.unwrap_unsigned_widening(self.parser.indexed_expressions[eb.payload0].index))
+            _ -> return 0
+        }
+    }
+    machine slice_index_match(ja: i32, jb: i32) {
+        transition self.value_kinds[ja] {
+            OmegaCheckedValueKind::Literal -> literal(ja, jb)
+            OmegaCheckedValueKind::Place -> slice_index_place(ja, jb)
+            _ -> return 0
+        }
+    }
+    machine slice_index_place(ja: i32, jb: i32) {
+        transition self.immutable_integer_place(self.value_states[ja], ja) {
+            1 -> place(ja, jb)
+            _ -> return 0
+        }
     }
     machine place(a: i32, b: i32) {
         transition (self.place_offsets[a] == 0) && (self.place_fields[a] < 0) &&

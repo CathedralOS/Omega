@@ -685,6 +685,32 @@ machine OmegaScalarCompiler::statement_arm_stable_goal(
     }
 }
 
+// Non-recursive variant (depth 0) for transitive guard chaining across nested
+// statement-level matches without cycling on symmetric guards such as a <= b
+// and b <= a.
+machine OmegaScalarCompiler::statement_arm_direct_stable_goal(
+    @mutable self, state: i32, before: i32, goal: OmegaGuardGoal
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> next(self.enclosing_match_edges[body.first_statement + before])
+        _ -> return 0
+    }
+    machine next(edge: i32) {
+        transition edge > 0 { true -> inspect(edge - 1, 1) _ -> fallback(edge) }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition self.predicate_implies_in_scope(goal, condition, truth, -1, 0, 0, 0, 1) {
+            1 -> return 1
+            _ -> next(self.enclosing_match_edges[test])
+        }
+    }
+}
+
 // A numeric match meets a bound only when each possible result meets it.
 // Replaying these facts at an immutable initializer is safe for a pure match:
 // neither testing a later guard nor evaluating the result can change a place.
