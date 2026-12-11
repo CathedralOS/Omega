@@ -186,30 +186,54 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
     let has_established_store_retains = !scanned.retained_uses.is_empty();
     let store_writes_victim_class = {
         let physical = environment.physical().model();
-        let store_writes = checked
+        let mut store_write_mask = 0u128;
+        let mut has_high_unit = false;
+        for &unit in checked
             .store_clobbers
             .iter()
             .chain(&checked.address.clobbers)
             .chain(&checked.store.implicit_defs)
-            .chain(&checked.address.implicit_defs);
-        physical
-            .classes
-            .iter()
-            .find(|row| row.id == scanned.victim.class)
-            .is_none_or(|row| {
-                row.views.iter().any(|view_id| {
-                    physical
-                        .views
-                        .get(usize::from(view_id.0))
-                        .is_some_and(|view| {
-                            view.id == *view_id
-                                && view.allocatable
-                                && store_writes.clone().any(|unit| {
-                                    view.units.contains(unit) || view.write_units.contains(unit)
-                                })
-                        })
+            .chain(&checked.address.implicit_defs)
+        {
+            if unit.0 < 128 {
+                store_write_mask |= 1u128 << unit.0;
+            } else {
+                has_high_unit = true;
+            }
+        }
+        if store_write_mask == 0 && !has_high_unit {
+            physical
+                .classes
+                .iter()
+                .all(|row| row.id != scanned.victim.class)
+        } else {
+            physical
+                .classes
+                .iter()
+                .find(|row| row.id == scanned.victim.class)
+                .is_none_or(|row| {
+                    row.views.iter().any(|view_id| {
+                        physical
+                            .views
+                            .get(usize::from(view_id.0))
+                            .is_some_and(|view| {
+                                view.id == *view_id
+                                    && view.allocatable
+                                    && view.units.iter().chain(&view.write_units).any(|unit| {
+                                        if unit.0 < 128 {
+                                            (store_write_mask & (1u128 << unit.0)) != 0
+                                        } else {
+                                            has_high_unit
+                                                && (checked.store_clobbers.contains(unit)
+                                                    || checked.address.clobbers.contains(unit)
+                                                    || checked.store.implicit_defs.contains(unit)
+                                                    || checked.address.implicit_defs.contains(unit))
+                                        }
+                                    })
+                            })
+                    })
                 })
-            })
+        }
     };
     // Retain immediate post-definition uses before slot assignment and remove
     // them from `use_positions` so `slot::assign` computes emitted reload
@@ -333,11 +357,16 @@ fn retain_immediate_post_def_uses(
             }
         };
 
+    let mut ops_buf: Vec<u16> = Vec::new();
+    let mut retained_indices: Vec<usize> = Vec::new();
+
     let collect_retainable_ops = |block_index: usize,
                                   idx: usize,
                                   def_is_fixed: bool,
-                                  retained: &[(SelectedInstructionId, u16)]|
-     -> Option<(SelectedInstructionId, Vec<u16>)> {
+                                  retained: &[(SelectedInstructionId, u16)],
+                                  ops: &mut Vec<u16>|
+     -> Option<SelectedInstructionId> {
+        ops.clear();
         let block = &function.blocks[block_index];
         let inst = block.instructions.get(idx)?;
         if self_pass_edges.iter().any(|edge| {
@@ -364,7 +393,6 @@ fn retain_immediate_post_def_uses(
         {
             return None;
         }
-        let mut ops = Vec::new();
         for op in &inst.operands {
             if op.virtual_register != register {
                 continue;
@@ -389,7 +417,7 @@ fn retain_immediate_post_def_uses(
         if ops.is_empty() {
             return None;
         }
-        Some((inst.id, ops))
+        Some(inst.id)
     };
 
     for (definition, &anchor) in definitions.iter().zip(definition_anchors) {
@@ -430,16 +458,21 @@ fn retain_immediate_post_def_uses(
             super::StoragePosition::AfterUseDef { .. } => continue,
         };
 
-        let Some((first_id, first_ops)) =
-            collect_retainable_ops(block_index, use_idx, def_is_fixed, retained_uses)
-        else {
+        let Some(first_id) = collect_retainable_ops(
+            block_index,
+            use_idx,
+            def_is_fixed,
+            retained_uses,
+            &mut ops_buf,
+        ) else {
             continue;
         };
-        if remaining_reloaded <= first_ops.len() {
+        if remaining_reloaded <= ops_buf.len() {
             continue;
         }
-        let mut retained_indices = vec![use_idx];
-        for op in first_ops {
+        retained_indices.clear();
+        retained_indices.push(use_idx);
+        for &op in &ops_buf {
             insert_sorted_retained(retained_uses, (first_id, op));
             remaining_reloaded -= 1;
         }
@@ -447,43 +480,128 @@ fn retain_immediate_post_def_uses(
         if !def_is_fixed && shared_reload[block_index] {
             let closes = &span_closes[block_index];
             let positions = &use_positions[block_index];
+            let mut close_cursor = closes.partition_point(|&c| c < use_idx);
+            let mut pinned_cursor = positions.pinned.partition_point(|&p| p <= use_idx);
+            let mut dedicated_cursor = positions.dedicated.partition_point(|&p| p <= use_idx);
             let mut prev_idx = use_idx;
             for &next_idx in &positions.unpinned {
                 if next_idx <= prev_idx {
                     continue;
                 }
-                let has_close = closes[closes.partition_point(|&c| c < prev_idx)..]
-                    .first()
-                    .is_some_and(|&c| c < next_idx);
-                if has_close {
+                if advance_any_in_half_open(closes, &mut close_cursor, prev_idx, next_idx) {
                     break;
                 }
-                let has_pinned_or_dedicated = positions
-                    .pinned
-                    .iter()
-                    .chain(&positions.dedicated)
-                    .any(|&p| p > prev_idx && p <= next_idx);
-                if has_pinned_or_dedicated {
+                if advance_any_in_open_closed(
+                    &positions.pinned,
+                    &mut pinned_cursor,
+                    prev_idx,
+                    next_idx,
+                ) || advance_any_in_open_closed(
+                    &positions.dedicated,
+                    &mut dedicated_cursor,
+                    prev_idx,
+                    next_idx,
+                ) {
                     break;
                 }
-                let Some((next_id, next_ops)) =
-                    collect_retainable_ops(block_index, next_idx, false, retained_uses)
-                else {
+                let Some(next_id) = collect_retainable_ops(
+                    block_index,
+                    next_idx,
+                    false,
+                    retained_uses,
+                    &mut ops_buf,
+                ) else {
                     break;
                 };
-                if remaining_reloaded <= next_ops.len() {
+                if remaining_reloaded <= ops_buf.len() {
                     break;
                 }
                 retained_indices.push(next_idx);
-                for op in next_ops {
+                for &op in &ops_buf {
                     insert_sorted_retained(retained_uses, (next_id, op));
                     remaining_reloaded -= 1;
                 }
                 prev_idx = next_idx;
             }
         }
-        use_positions[block_index]
-            .unpinned
-            .retain(|idx| !retained_indices.contains(idx));
+        retain_sorted_excluding(&mut use_positions[block_index].unpinned, &retained_indices);
+    }
+}
+
+/// Advances `cursor` over ascending `sorted` to check whether any element lies in `[lo, hi)`.
+#[inline]
+fn advance_any_in_half_open(sorted: &[usize], cursor: &mut usize, lo: usize, hi: usize) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] < lo {
+        *cursor += 1;
+    }
+    sorted.get(*cursor).is_some_and(|&v| v < hi)
+}
+
+/// Advances `cursor` over ascending `sorted` to check whether any element lies in `(lo, hi]`.
+#[inline]
+fn advance_any_in_open_closed(sorted: &[usize], cursor: &mut usize, lo: usize, hi: usize) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] <= lo {
+        *cursor += 1;
+    }
+    sorted.get(*cursor).is_some_and(|&v| v <= hi)
+}
+
+/// Removes all elements of ascending `excluded` from ascending `values` in O(N + M) time.
+fn retain_sorted_excluding(values: &mut Vec<usize>, excluded: &[usize]) {
+    if excluded.is_empty() {
+        return;
+    }
+    let mut cursor = 0;
+    values.retain(|&val| {
+        while cursor < excluded.len() && excluded[cursor] < val {
+            cursor += 1;
+        }
+        excluded.get(cursor) != Some(&val)
+    });
+}
+
+#[cfg(test)]
+mod derivation_helper_tests {
+    use super::{advance_any_in_half_open, advance_any_in_open_closed, retain_sorted_excluding};
+
+    #[test]
+    fn monotone_range_cursors_and_sorted_exclusion_match_reference_scans() {
+        let closes = [2, 5, 11];
+        let mut close_cursor = 0;
+        assert!(!advance_any_in_half_open(&closes, &mut close_cursor, 0, 2));
+        assert!(advance_any_in_half_open(&closes, &mut close_cursor, 2, 4));
+        assert!(!advance_any_in_half_open(&closes, &mut close_cursor, 6, 11));
+        assert!(advance_any_in_half_open(&closes, &mut close_cursor, 11, 15));
+
+        let pinned = [1, 4, 9];
+        let mut pinned_cursor = 0;
+        assert!(!advance_any_in_open_closed(
+            &pinned,
+            &mut pinned_cursor,
+            1,
+            3
+        ));
+        assert!(advance_any_in_open_closed(
+            &pinned,
+            &mut pinned_cursor,
+            3,
+            4
+        ));
+        assert!(!advance_any_in_open_closed(
+            &pinned,
+            &mut pinned_cursor,
+            4,
+            8
+        ));
+        assert!(advance_any_in_open_closed(
+            &pinned,
+            &mut pinned_cursor,
+            8,
+            12
+        ));
+
+        let mut unpinned = vec![1, 3, 4, 7, 10, 12];
+        retain_sorted_excluding(&mut unpinned, &[0, 3, 7, 12, 99]);
+        assert_eq!(unpinned, vec![1, 4, 10]);
     }
 }
