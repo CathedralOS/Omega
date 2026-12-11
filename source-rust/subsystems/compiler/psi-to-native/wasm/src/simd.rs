@@ -1212,8 +1212,7 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::MaxI32x8 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MAX_S, out);
         }
-        PackedIntegerBinaryOperation::BitAndI32x8
-        | PackedIntegerBinaryOperation::BitAndI16x16 => {
+        PackedIntegerBinaryOperation::BitAndI32x8 | PackedIntegerBinaryOperation::BitAndI16x16 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
         }
         PackedIntegerBinaryOperation::BitOrI32x8 | PackedIntegerBinaryOperation::BitOrI16x16 => {
@@ -1862,6 +1861,7 @@ pub fn emit_packed_integer_ternary(
         | PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
         | PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4
         | PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+        | PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16
         | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
             let extensions = |signed| {
                 if signed {
@@ -1887,15 +1887,18 @@ pub fn emit_packed_integer_ternary(
             let b = alloc.alloc_local(ValType::V128);
             let lo = alloc.alloc_local(ValType::V128);
             let hi = alloc.alloc_local(ValType::V128);
-            let offsets: &[u64] = if matches!(
-                op,
-                PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
-                    | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8
-            ) {
-                &[0, 16]
-            } else {
-                &[0]
-            };
+            let offsets: &[u64] =
+                if matches!(op, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16) {
+                    &[0, 16, 32, 48]
+                } else if matches!(
+                    op,
+                    PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                        | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8
+                ) {
+                    &[0, 16]
+                } else {
+                    &[0]
+                };
             for &offset in offsets {
                 out.extend([
                     Instruction::LocalGet(a_ptr),
@@ -2160,6 +2163,14 @@ pub fn emit_packed_float_binary(
         PackedFloatBinaryOperation::DivF32x4 => {
             emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_DIV, out);
         }
+        PackedFloatBinaryOperation::AddF32x16 | PackedFloatBinaryOperation::MulF32x16 => {
+            let opcode = if matches!(op, PackedFloatBinaryOperation::AddF32x16) {
+                SUBOP_F32X4_ADD
+            } else {
+                SUBOP_F32X4_MUL
+            };
+            emit_chunked_binop(left_ptr, right_ptr, dst_ptr, opcode, 64, out);
+        }
         PackedFloatBinaryOperation::AddF32x8 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_ADD, out);
         }
@@ -2301,10 +2312,15 @@ pub fn emit_packed_float_ternary(
                 v128_store(0),
             ]);
         }
-        PackedFloatTernaryOperation::FmaF32x8 => {
+        PackedFloatTernaryOperation::FmaF32x8 | PackedFloatTernaryOperation::FmaF32x16 => {
             // In PackedFloatTernaryOperation::FmaF32x8, operand 0 (`a_ptr`) is the accumulator,
             // and operands 1, 2 (`b_ptr`, `c_ptr`) are multiplied: `b * c + a`.
-            for off in [0u64, 16u64] {
+            let byte_count = if matches!(op, PackedFloatTernaryOperation::FmaF32x16) {
+                64
+            } else {
+                32
+            };
+            for off in (0..byte_count).step_by(16) {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
                     Instruction::LocalGet(b_ptr),
@@ -2376,7 +2392,18 @@ fn emit_256_binop(
     subop: u32,
     out: &mut Vec<Instruction>,
 ) {
-    for off in [0u64, 16u64] {
+    emit_chunked_binop(left_ptr, right_ptr, dst_ptr, subop, 32, out);
+}
+
+fn emit_chunked_binop(
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    subop: u32,
+    byte_count: u64,
+    out: &mut Vec<Instruction>,
+) {
+    for off in (0..byte_count).step_by(16) {
         out.extend([
             Instruction::LocalGet(dst_ptr),
             Instruction::LocalGet(left_ptr),

@@ -282,6 +282,7 @@ pub(crate) fn select_function(
         installations: input.installations(),
         scaled_loads: input.scaled_loads,
         allow_vector128_copy: input.allow_vector128_copy,
+        x86_deployment_features: input.x86_deployment_features,
         vnni_encoding: input.vnni_encoding,
         crypto_rounds: input.crypto_rounds,
         x86_aes_ni: input.x86_aes_ni,
@@ -1387,6 +1388,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
+    pub(crate) x86_deployment_features: target::X86FeatureSet,
     pub(crate) vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     pub(crate) crypto_rounds: &'a [(
         semantic_vocabulary::MachineId,

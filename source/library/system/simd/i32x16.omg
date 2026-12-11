@@ -1,0 +1,12 @@
+use simd/simd.omg;
+
+// Each result lane accumulates four unsigned-by-signed byte products modulo 2^32.
+public machine dot_add_u8_i8_x64(
+    accumulator: @|simd|::Lanes<i32, 16>,
+    unsigned_bytes: @[u8; 64],
+    signed_bytes: @[i8; 64]
+) -> |simd|::Lanes<i32, 16> {
+    mutable values: [i32; 16];
+    asm { vusdot_add_u8_i8_x64 values, unsigned_bytes, signed_bytes, accumulator.values }
+    |simd|::Lanes { values: values }
+}

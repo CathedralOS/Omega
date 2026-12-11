@@ -1,0 +1,50 @@
+use {omega}/language/core/float/float.omg as float;
+use {system}/simd/f32x16.omg;
+use {system}/simd/i32x16.omg;
+use {system}/simd/simd.omg;
+
+public trait SimdChecks {
+    machine compare() crashes? Trap;
+}
+
+public machine main() satisfies SimdChecks::compare crashes? Trap {
+    let accumulator: |simd|::Lanes<i32, 16> = |simd|::Lanes { values: [2147483647i32, -2147483648i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32, 9i32, 10i32, 11i32, 12i32, 13i32, 14i32, 15i32] };
+    let unsigned_bytes: [u8; 64] = [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 0u8, 29u8, 58u8, 87u8, 116u8, 145u8, 174u8, 203u8, 232u8, 5u8, 34u8, 63u8, 92u8, 121u8, 150u8, 179u8, 208u8, 237u8, 10u8, 39u8, 68u8, 97u8, 126u8, 155u8, 184u8, 213u8, 242u8, 15u8, 44u8, 73u8, 102u8, 131u8, 160u8, 189u8, 218u8, 247u8, 20u8, 49u8, 78u8, 107u8, 136u8, 165u8, 194u8, 223u8, 252u8, 25u8, 54u8, 83u8, 112u8, 141u8, 170u8, 199u8, 228u8, 1u8, 30u8, 59u8];
+    let signed_bytes: [i8; 64] = [127i8, 127i8, 127i8, 127i8, -128i8, -128i8, -128i8, -128i8, -128i8, -91i8, -54i8, -17i8, 20i8, 57i8, 94i8, -125i8, -88i8, -51i8, -14i8, 23i8, 60i8, 97i8, -122i8, -85i8, -48i8, -11i8, 26i8, 63i8, 100i8, -119i8, -82i8, -45i8, -8i8, 29i8, 66i8, 103i8, -116i8, -79i8, -42i8, -5i8, 32i8, 69i8, 106i8, -113i8, -76i8, -39i8, -2i8, 35i8, 72i8, 109i8, -110i8, -73i8, -36i8, 1i8, 38i8, 75i8, 112i8, -107i8, -70i8, -33i8, 4i8, 41i8, 78i8, 115i8];
+    let dot: |simd|::Lanes<i32, 16> = |i32x16|::dot_add_u8_i8_x64(@accumulator, @unsigned_bytes, @signed_bytes);
+    let left: |simd|::Lanes<f32, 16> = |f32x16|::splat(|float|::from_bits(1065353217u32));
+    let right: |simd|::Lanes<f32, 16> = |f32x16|::splat(|float|::from_bits(1065353214u32));
+    let negative_one: |simd|::Lanes<f32, 16> = |f32x16|::splat(-1.0f32);
+    let fused: |simd|::Lanes<f32, 16> = |f32x16|::fma(@left, @right, @negative_one);
+    let product: |simd|::Lanes<f32, 16> = |f32x16|::mul(@left, @right);
+    let sum: |simd|::Lanes<f32, 16> = |f32x16|::add(@product, @negative_one);
+    let correct: bool = dot.values[0] == -2147354109i32
+        && dot.values[1] == 2147353088i32
+        && dot.values[2] == -7248i32
+        && dot.values[3] == 1569i32
+        && dot.values[4] == -19694i32
+        && dot.values[5] == -16253i32
+        && dot.values[6] == -9868i32
+        && dot.values[7] == -22043i32
+        && dot.values[8] == 22230i32
+        && dot.values[9] == -15801i32
+        && dot.values[10] == 13368i32
+        && dot.values[11] == 169i32
+        && dot.values[12] == -9830i32
+        && dot.values[13] == -757i32
+        && dot.values[14] == -20996i32
+        && dot.values[15] == 10093i32
+        && |float|::to_bits(fused.values[0]) == 2826960896u32 && sum.values[0] == 0.0f32
+        && |float|::to_bits(fused.values[7]) == 2826960896u32 && sum.values[7] == 0.0f32
+        && |float|::to_bits(fused.values[8]) == 2826960896u32 && sum.values[8] == 0.0f32
+        && |float|::to_bits(fused.values[15]) == 2826960896u32 && sum.values[15] == 0.0f32;
+    transition correct {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong() crashes Trap {
+        crash Trap;
+    }
+}

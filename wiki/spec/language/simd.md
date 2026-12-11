@@ -13,6 +13,7 @@ Wrapping addition and subtraction apply Omega's wrapping arithmetic independentl
 - Constant arithmetic right shift preserves each lane's sign (for example, −3 shifted right by 1 produces −2). The shift count must be less than the element width.
 - Fixed shuffle selects each result lane from its inputs by constant index; every index must name a valid lane in those inputs.
 - Widening an unsigned byte to a signed 16-bit lane preserves its value.
+- In `i32x16::dot_add_u8_i8_x64`, result lane `k` adds four products to accumulator lane `k` modulo 2³². The products pair unsigned and signed bytes at matching indices `4*k` through `4*k+3`. Each multiplication preserves the full signed product.
 - Saturating narrowing from signed 16-bit values to unsigned bytes clamps values below 0 to 0, values above 255 to 255, and maps values in between directly to the matching byte.
 - A constant vector places its declared value in each lane.
 

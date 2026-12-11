@@ -485,6 +485,12 @@ public machine add_f32x8<'left, 'right>(
 ) -> [f32; 8]
     reaches none;
 
+public machine add_f32x16<'left, 'right>(
+    left: @'left[f32; 16],
+    right: @'right[f32; 16]
+) -> [f32; 16]
+    reaches none;
+
 public machine sub_f32x8<'left, 'right>(
     left: @'left[f32; 8],
     right: @'right[f32; 8]
@@ -497,12 +503,25 @@ public machine mul_f32x8<'left, 'right>(
 ) -> [f32; 8]
     reaches none;
 
+public machine mul_f32x16<'left, 'right>(
+    left: @'left[f32; 16],
+    right: @'right[f32; 16]
+) -> [f32; 16]
+    reaches none;
+
 // IEEE-754 binary32 8-lane fused multiply-add: a * b + acc with single rounding.
 public machine fma_f32x8<'acc, 'a, 'b>(
     acc: @'acc[f32; 8],
     a: @'a[f32; 8],
     b: @'b[f32; 8]
 ) -> [f32; 8]
+    reaches none;
+
+public machine fma_f32x16<'accumulator, 'left, 'right>(
+    accumulator: @'accumulator[f32; 16],
+    left: @'left[f32; 16],
+    right: @'right[f32; 16]
+) -> [f32; 16]
     reaches none;
 
 // Broadcast one binary32 lane to all eight lanes of [f32; 8].
@@ -1903,6 +1922,13 @@ public machine vusdot_add_u8_i8_x32<'a, 'b, 'acc>(
     b: @'b[i8; 32],
     acc: @'acc[i32; 8]
 ) -> [i32; 8]
+    reaches none;
+
+public machine vusdot_add_u8_i8_x64<'unsigned_bytes, 'signed_bytes, 'accumulator>(
+    unsigned_bytes: @'unsigned_bytes[u8; 64],
+    signed_bytes: @'signed_bytes[i8; 64],
+    accumulator: @'accumulator[i32; 16]
+) -> [i32; 16]
     reaches none;
 
 // Lane-wise IEEE-754 minNum across eight binary32 lanes (256-bit).

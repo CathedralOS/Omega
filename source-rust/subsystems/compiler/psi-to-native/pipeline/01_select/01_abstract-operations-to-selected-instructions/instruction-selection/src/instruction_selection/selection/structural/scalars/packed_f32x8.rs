@@ -13,14 +13,17 @@ pub(super) fn is_f32x8_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8,
             ..
         } | LegalizedScalarInstructionKind::PackedFloatBinary {
-            operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::AddF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8,
             ..
         } | LegalizedScalarInstructionKind::PackedFloatTernary {
-            operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
+            operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
+                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8,
             ..
         }
     )
@@ -97,6 +100,17 @@ pub(super) fn emit_f32x8(
     };
     use terminal_semantics::PackedFloatRole;
 
+    let wide = matches!(
+        &row.kind,
+        LegalizedScalarInstructionKind::PackedFloatBinary {
+            operation: Bin::AddF32x16 | Bin::MulF32x16,
+            ..
+        } | LegalizedScalarInstructionKind::PackedFloatTernary {
+            operation: Tern::FmaF32x16,
+            ..
+        }
+    );
+    let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
     let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
@@ -168,8 +182,8 @@ pub(super) fn emit_f32x8(
             (
                 result,
                 [
-                    Some((left, 32, PackedFloatRole::FirstInput)),
-                    Some((right, 32, PackedFloatRole::SecondInput)),
+                    Some((left, vector_bytes, PackedFloatRole::FirstInput)),
+                    Some((right, vector_bytes, PackedFloatRole::SecondInput)),
                     None,
                 ],
                 2,
@@ -192,9 +206,9 @@ pub(super) fn emit_f32x8(
             (
                 result,
                 [
-                    Some((a, 32, PackedFloatRole::FirstInput)),
-                    Some((b, 32, PackedFloatRole::SecondInput)),
-                    Some((c, 32, PackedFloatRole::ThirdInput)),
+                    Some((a, vector_bytes, PackedFloatRole::FirstInput)),
+                    Some((b, vector_bytes, PackedFloatRole::SecondInput)),
+                    Some((c, vector_bytes, PackedFloatRole::ThirdInput)),
                 ],
                 3,
             )
@@ -283,12 +297,55 @@ pub(super) fn emit_f32x8(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    if wide
+        && builder
+            .x86_deployment_features
+            .contains(target::X86TargetFeature::Avx512f)
+    {
+        use selected_instructions::MachineSemanticKind as Semantic;
+        let (kind, semantic) = match row.kind {
+            LegalizedScalarInstructionKind::PackedFloatBinary {
+                operation: Bin::AddF32x16,
+                ..
+            } => (
+                SelectedInstructionKind::PackedAddF32x16,
+                Semantic::PackedAddF32x16,
+            ),
+            LegalizedScalarInstructionKind::PackedFloatBinary {
+                operation: Bin::MulF32x16,
+                ..
+            } => (
+                SelectedInstructionKind::PackedMulF32x16,
+                Semantic::PackedMulF32x16,
+            ),
+            LegalizedScalarInstructionKind::PackedFloatTernary {
+                operation: Tern::FmaF32x16,
+                ..
+            } => (
+                SelectedInstructionKind::PackedFmaF32x16,
+                Semantic::PackedFmaF32x16,
+            ),
+            _ => return Err(invalid()),
+        };
+        return emit_zmm_memory_operation(
+            builder,
+            row,
+            &input_ptrs[..input_count],
+            result.place,
+            destination,
+            kind,
+            semantic,
+        );
+    }
     let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
     // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
-    if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
+    let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) else {
+        return emit_f32_chunks_128(builder, row, result, &input_ptrs, destination, vector_bytes);
+    };
+    for byte_offset in (0..vector_bytes).step_by(32) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
@@ -296,12 +353,12 @@ pub(super) fn emit_f32x8(
                 builder,
                 row,
                 place,
-                base_off,
-                bytes,
+                base_off + byte_offset,
+                bytes.min(32),
                 SelectedMemoryAccessRole::ReadPlace,
             )?;
             builder.emit(
-                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                SelectedInstructionKind::PackedLoad256 { byte_offset },
                 load256,
                 &[ptr, v],
                 provenance(row),
@@ -342,12 +399,12 @@ pub(super) fn emit_f32x8(
                     builder,
                     row,
                     result.place,
-                    0,
+                    byte_offset,
                     32,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
                 builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    SelectedInstructionKind::PackedStore256 { byte_offset },
                     store256,
                     &[destination, v_ymm],
                     provenance(row),
@@ -387,16 +444,16 @@ pub(super) fn emit_f32x8(
                 ..
             } => {
                 let (reg_kind, sem) = match op {
-                    Un::ConvertF32x8ToI32x8Saturating => (
-                        SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg,
-                        selected_instructions::MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg,
-                    ),
-                    Un::ConvertI32x8ToF32x8 => (
-                        SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg,
-                        selected_instructions::MachineSemanticKind::PackedConvertI32x8ToF32x8Reg,
-                    ),
-                    _ => unreachable!(),
-                };
+                Un::ConvertF32x8ToI32x8Saturating => (
+                    SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg,
+                    selected_instructions::MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg,
+                ),
+                Un::ConvertI32x8ToF32x8 => (
+                    SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg,
+                    selected_instructions::MachineSemanticKind::PackedConvertI32x8ToF32x8Reg,
+                ),
+                _ => unreachable!(),
+            };
                 let reg_key = keys.for_semantic(sem).ok_or_else(invalid)?;
                 let vsrc = emit_load256(0)?;
                 let vout = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
@@ -405,12 +462,12 @@ pub(super) fn emit_f32x8(
                     builder,
                     row,
                     result.place,
-                    0,
+                    byte_offset,
                     32,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
                 builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    SelectedInstructionKind::PackedStore256 { byte_offset },
                     store256,
                     &[destination, vout],
                     provenance(row),
@@ -418,7 +475,7 @@ pub(super) fn emit_f32x8(
             }
             LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
                 let (reg_kind, reg_key) = match operation {
-                    Bin::AddF32x8 => (
+                    Bin::AddF32x8 | Bin::AddF32x16 => (
                         SelectedInstructionKind::PackedAddF32x8Reg,
                         keys.packed_add_f32x8_reg.ok_or_else(invalid)?,
                     ),
@@ -426,7 +483,7 @@ pub(super) fn emit_f32x8(
                         SelectedInstructionKind::PackedSubF32x8Reg,
                         keys.packed_sub_f32x8_reg.ok_or_else(invalid)?,
                     ),
-                    Bin::MulF32x8 => (
+                    Bin::MulF32x8 | Bin::MulF32x16 => (
                         SelectedInstructionKind::PackedMulF32x8Reg,
                         keys.packed_mul_f32x8_reg.ok_or_else(invalid)?,
                     ),
@@ -454,19 +511,19 @@ pub(super) fn emit_f32x8(
                     builder,
                     row,
                     result.place,
-                    0,
+                    byte_offset,
                     32,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
                 builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    SelectedInstructionKind::PackedStore256 { byte_offset },
                     store256,
                     &[destination, vout],
                     provenance(row),
                 )?;
             }
             LegalizedScalarInstructionKind::PackedFloatTernary {
-                operation: Tern::FmaF32x8,
+                operation: Tern::FmaF32x8 | Tern::FmaF32x16,
                 ..
             } => {
                 let fma_key = keys.packed_fma_f32x8_reg.ok_or_else(invalid)?;
@@ -484,12 +541,12 @@ pub(super) fn emit_f32x8(
                     builder,
                     row,
                     result.place,
-                    0,
+                    byte_offset,
                     32,
                     SelectedMemoryAccessRole::WritePlace,
                 )?;
                 builder.emit(
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    SelectedInstructionKind::PackedStore256 { byte_offset },
                     store256,
                     &[destination, vout],
                     provenance(row),
@@ -497,11 +554,25 @@ pub(super) fn emit_f32x8(
             }
             _ => unreachable!(),
         }
-        builder.transport.pointers.push((result.place, destination));
-        return Ok(());
     }
+    builder.transport.pointers.push((result.place, destination));
+    Ok(())
+}
 
-    // Fallback (AArch64 / targets without VECTOR256): lower as 2x 128-bit NEON or scalar tree.
+fn emit_f32_chunks_128(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    result: &terminal_psi::StructuralOperationResult,
+    input_ptrs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32); 3],
+    destination: VirtualRegisterId,
+    vector_bytes: u32,
+) -> Result<(), SelectedInstructionError> {
+    use semantic_vocabulary::{
+        PackedFloatBinaryOperation as Bin, PackedFloatTernaryOperation as Tern,
+        PackedFloatUnaryOperation as Un,
+    };
+    let keys = builder.constraints.keys.clone();
+    let vec_ty = vec_u128_scalar_type();
     let load128 = keys.packed_load_128.ok_or_else(invalid)?;
     let store128 = keys.packed_store_128.ok_or_else(invalid)?;
     let load32_gpr = keys.load32.ok_or_else(invalid)?;
@@ -621,7 +692,7 @@ pub(super) fn emit_f32x8(
                 _ => unreachable!(),
             };
             let (s_ptr, s_place, s_off, _) = input_ptrs[0];
-            for half in [0u32, 16u32] {
+            for half in (0..vector_bytes).step_by(16) {
                 let vs = push_typed_scratch(builder, load128, 1, vec_ty)?;
                 memory(
                     builder,
@@ -657,7 +728,7 @@ pub(super) fn emit_f32x8(
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
             let (reg_kind, reg_key) = match operation {
-                Bin::AddF32x8 => (
+                Bin::AddF32x8 | Bin::AddF32x16 => (
                     SelectedInstructionKind::PackedAddF32x4Reg,
                     keys.packed_add_f32x4_reg.ok_or_else(invalid)?,
                 ),
@@ -665,7 +736,7 @@ pub(super) fn emit_f32x8(
                     SelectedInstructionKind::PackedSubF32x4Reg,
                     keys.packed_sub_f32x4_reg.ok_or_else(invalid)?,
                 ),
-                Bin::MulF32x8 => (
+                Bin::MulF32x8 | Bin::MulF32x16 => (
                     SelectedInstructionKind::PackedMulF32x4Reg,
                     keys.packed_mul_f32x4_reg.ok_or_else(invalid)?,
                 ),
@@ -681,7 +752,7 @@ pub(super) fn emit_f32x8(
             };
             let (l_ptr, l_place, l_off, _) = input_ptrs[0];
             let (r_ptr, r_place, r_off, _) = input_ptrs[1];
-            for half in [0u32, 16u32] {
+            for half in (0..vector_bytes).step_by(16) {
                 let vl = push_typed_scratch(builder, load128, 1, vec_ty)?;
                 memory(
                     builder,
@@ -731,14 +802,14 @@ pub(super) fn emit_f32x8(
             }
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
-            operation: Tern::FmaF32x8,
+            operation: Tern::FmaF32x8 | Tern::FmaF32x16,
             ..
         } => {
             let fma_key = keys.packed_fma_f32x4_reg.ok_or_else(invalid)?;
             let (acc_ptr, acc_place, acc_off, _) = input_ptrs[0];
             let (a_ptr, a_place, a_off, _) = input_ptrs[1];
             let (b_ptr, b_place, b_off, _) = input_ptrs[2];
-            for half in [0u32, 16u32] {
+            for half in (0..vector_bytes).step_by(16) {
                 let vacc = push_typed_scratch(builder, load128, 1, vec_ty)?;
                 memory(
                     builder,
@@ -810,5 +881,45 @@ pub(super) fn emit_f32x8(
         _ => unreachable!(),
     }
     builder.transport.pointers.push((result.place, destination));
+    Ok(())
+}
+
+pub(super) fn emit_zmm_memory_operation(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    inputs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32)],
+    result: semantic_vocabulary::PlaceId,
+    destination: VirtualRegisterId,
+    kind: SelectedInstructionKind,
+    semantic: selected_instructions::MachineSemanticKind,
+) -> Result<(), SelectedInstructionError> {
+    let key = builder
+        .constraints
+        .keys
+        .for_semantic(semantic)
+        .ok_or_else(invalid)?;
+    let mut operands = Vec::with_capacity(inputs.len() + 1);
+    for &(pointer, place, byte_offset, byte_count) in inputs {
+        memory(
+            builder,
+            row,
+            place,
+            byte_offset,
+            byte_count,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        operands.push(pointer);
+    }
+    operands.push(destination);
+    memory(
+        builder,
+        row,
+        result,
+        0,
+        64,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
+    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.transport.pointers.push((result, destination));
     Ok(())
 }

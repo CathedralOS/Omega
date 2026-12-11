@@ -134,6 +134,7 @@ pub fn machine_effect_catalog_identity(
         }
         encode_constraint_key_into(&mut hasher, declaration.constraint);
         let mem_tag = match declaration.memory {
+            crate::MachineMemoryEffect::PackedBinary64BytesV1 => 80,
             crate::MachineMemoryEffect::PackedBinary16BytesV1 => 23,
             crate::MachineMemoryEffect::PackedUnary16To16BytesV1 => 24,
             crate::MachineMemoryEffect::PackedUnary8To16BytesV1 => 25,
@@ -142,6 +143,7 @@ pub fn machine_effect_catalog_identity(
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1 => 28,
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1 => 29,
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1 => 30,
+            crate::MachineMemoryEffect::PackedTernary64BytesV1 => 81,
             crate::MachineMemoryEffect::PackedTernary16BytesV1 => 31,
             crate::MachineMemoryEffect::CopyBytesV1 => 6,
             crate::MachineMemoryEffect::AtomicFenceV1 => 15,
@@ -483,9 +485,13 @@ macro_rules! effect_tag_arms {
             $enum::PackedClmulStepU64x2Reg => 318,
             $enum::PackedClmulXorU64x2Reg => 319,
             $enum::PackedAddF32x4 => 320,
+            $enum::PackedAddF32x16 => 1941,
             $enum::PackedSubF32x4 => 321,
             $enum::PackedMulF32x4 => 322,
+            $enum::PackedMulF32x16 => 1942,
             $enum::PackedFmaF32x4 => 323,
+            $enum::PackedUsdotAddU8I8x64ToI32x16 => 1944,
+            $enum::PackedFmaF32x16 => 1943,
             $enum::PackedAddF32x4Reg => 324,
             $enum::PackedSubF32x4Reg => 325,
             $enum::PackedMulF32x4Reg => 326,

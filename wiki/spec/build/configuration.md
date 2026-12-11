@@ -72,7 +72,7 @@ Each ISA extension on a target row takes one of three policies:
 
 Implied features follow the ISA catalog automatically: marking an extension `Guaranteed` guarantees every prerequisite it implies, and marking a prerequisite `Disabled` rejects any contradictory `Guaranteed` setting on a dependent extension in the same target row. Target CPU feature policies stay build-owned per target row and never probe the build host.
 
-The x86 deployment preset `X86DeploymentFeatures::Avx512Vnni` guarantees both AVX-512 VL and AVX-512 VNNI for 256-bit byte dot products. The `AvxVnni` preset guarantees the separate AVX VNNI extension. These presets authorize EVEX and VEX encodings, respectively.
+The x86 deployment preset `X86DeploymentFeatures::Avx512F` guarantees AVX-512 Foundation and permits 512-bit FP32 arithmetic. The `Avx512Vnni` preset also guarantees AVX-512 VL and AVX-512 VNNI, permitting EVEX byte dot products at both 256 and 512 bits. The `AvxVnni` preset guarantees the separate AVX VNNI extension for VEX byte dot products.
 
 ## WebAssembly targets
 

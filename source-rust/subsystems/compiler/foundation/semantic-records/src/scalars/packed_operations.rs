@@ -245,6 +245,7 @@ pub enum PackedIntegerTernaryOperation {
     SdotAddI8x32ToI32x8,
     UsdotAddU8I8x16ToI32x4,
     UsdotAddU8I8x32ToI32x8,
+    UsdotAddU8I8x64ToI32x16,
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.
@@ -286,8 +287,10 @@ pub enum PackedFloatBinaryOperation {
     SubF32x4,
     MulF32x4,
     AddF32x8,
+    AddF32x16,
     SubF32x8,
     MulF32x8,
+    MulF32x16,
     DivF32x4,
     AddF64x2,
     SubF64x2,
@@ -312,6 +315,7 @@ pub enum PackedFloatBinaryOperation {
 pub enum PackedFloatTernaryOperation {
     FmaF32x4,
     FmaF32x8,
+    FmaF32x16,
     FmaF64x2,
     BitSelectF32x4,
 }

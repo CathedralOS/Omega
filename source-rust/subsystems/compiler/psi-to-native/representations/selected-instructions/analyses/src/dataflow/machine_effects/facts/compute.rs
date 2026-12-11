@@ -735,9 +735,13 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSha256Message1 => MachineSemanticKind::PackedSha256Message1,
         SelectedInstructionKind::PackedSha256Message2 => MachineSemanticKind::PackedSha256Message2,
         SelectedInstructionKind::PackedAddF32x4 => MachineSemanticKind::PackedAddF32x4,
+        SelectedInstructionKind::PackedAddF32x16 => MachineSemanticKind::PackedAddF32x16,
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
+        SelectedInstructionKind::PackedMulF32x16 => MachineSemanticKind::PackedMulF32x16,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
+        SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16 => MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16,
+        SelectedInstructionKind::PackedFmaF32x16 => MachineSemanticKind::PackedFmaF32x16,
         SelectedInstructionKind::PackedSha256Rounds2 => MachineSemanticKind::PackedSha256Rounds2,
         SelectedInstructionKind::PackedFmaF64x2 => MachineSemanticKind::PackedFmaF64x2,
         SelectedInstructionKind::PackedTableLookup2U8x16 => {

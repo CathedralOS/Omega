@@ -186,6 +186,10 @@ fn keys() -> SelectedConstraintKeys {
             packed_sha256_message2: Some(instruction(1505)),
             packed_sha256_rounds2: Some(instruction(1506)),
             packed_add_f32x4: Some(instruction(966)),
+            packed_add_f32x16: Some(instruction(2600)),
+            packed_mul_f32x16: Some(instruction(2601)),
+            packed_fma_f32x16: Some(instruction(2602)),
+            packed_usdot_add_u8_i8x64_to_i32x16: Some(instruction(2603)),
             packed_sub_f32x4: Some(instruction(967)),
             packed_mul_f32x4: Some(instruction(968)),
             packed_fma_f32x4: Some(instruction(969)),
@@ -1126,7 +1130,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 623] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 627] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1243,9 +1247,16 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 623] = [
     (MachineAlternativeFamily::PackedClmulStepU64x2Reg, 318),
     (MachineAlternativeFamily::PackedClmulXorU64x2Reg, 319),
     (MachineAlternativeFamily::PackedAddF32x4, 320),
+    (MachineAlternativeFamily::PackedAddF32x16, 1941),
     (MachineAlternativeFamily::PackedSubF32x4, 321),
     (MachineAlternativeFamily::PackedMulF32x4, 322),
+    (MachineAlternativeFamily::PackedMulF32x16, 1942),
     (MachineAlternativeFamily::PackedFmaF32x4, 323),
+    (
+        MachineAlternativeFamily::PackedUsdotAddU8I8x64ToI32x16,
+        1944,
+    ),
+    (MachineAlternativeFamily::PackedFmaF32x16, 1943),
     (MachineAlternativeFamily::PackedAddF32x4Reg, 324),
     (MachineAlternativeFamily::PackedSubF32x4Reg, 325),
     (MachineAlternativeFamily::PackedMulF32x4Reg, 326),

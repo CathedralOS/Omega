@@ -4,6 +4,34 @@
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction {
+    Vfmadd231psZmm {
+        accumulator_zmm: u8,
+        left_zmm: u8,
+        right_zmm: u8,
+    },
+    VpdpbusdZmm {
+        accumulator_zmm: u8,
+        unsigned_bytes_zmm: u8,
+        signed_bytes_zmm: u8,
+    },
+    VaddpsZmm {
+        destination_zmm: u8,
+        left_zmm: u8,
+        right_zmm: u8,
+    },
+    VmulpsZmm {
+        destination_zmm: u8,
+        left_zmm: u8,
+        right_zmm: u8,
+    },
+    VmovupsLoadZmm {
+        destination_zmm: u8,
+        base: u8,
+    },
+    VmovupsStoreZmm {
+        source_zmm: u8,
+        base: u8,
+    },
     Crypto(super::crypto::CryptoInstruction),
     LoadUnaligned {
         destination_xmm: u8,
@@ -1307,3 +1335,5 @@ mod vex_encode;
 #[cfg(test)]
 #[path = "packed_integer_tests.rs"]
 mod tests;
+
+mod evex;

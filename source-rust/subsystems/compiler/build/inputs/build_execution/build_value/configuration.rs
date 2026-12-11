@@ -51,6 +51,7 @@ pub(crate) fn extract_build_settings(
             "Baseline" => X86DeploymentClaim::Baseline,
             "AvxFma3" => X86DeploymentClaim::AvxFma3,
             "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
+            "Avx512F" => X86DeploymentClaim::Avx512F,
             "AvxVnni" => X86DeploymentClaim::AvxVnni,
             "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
             "AesNi" => X86DeploymentClaim::AesNi,

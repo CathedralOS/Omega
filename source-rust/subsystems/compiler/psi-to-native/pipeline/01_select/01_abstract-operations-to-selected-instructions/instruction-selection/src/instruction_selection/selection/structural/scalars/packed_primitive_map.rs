@@ -354,6 +354,7 @@ pub(super) fn packed_instruction_primitive(
                 }
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8 => P::SdotAddI8x32ToI32x8,
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => P::UsdotAddU8I8x32ToI32x8,
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16 => P::UsdotAddU8I8x64ToI32x16,
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
                     P::UsdotAddU8I8x16ToI32x4
                 }
@@ -380,8 +381,10 @@ pub(super) fn packed_instruction_primitive(
                 FB::MinF64x2 => P::MinF64x2,
                 FB::MaxF64x2 => P::MaxF64x2,
                 FB::AddF32x8 => P::AddF32x8,
+                FB::AddF32x16 => P::AddF32x16,
                 FB::SubF32x8 => P::SubF32x8,
                 FB::MulF32x8 => P::MulF32x8,
+                FB::MulF32x16 => P::MulF32x16,
                 FB::MinF32x8 => P::MinF32x8,
                 FB::MaxF32x8 => P::MaxF32x8,
             })
@@ -423,6 +426,7 @@ pub(super) fn packed_instruction_primitive(
                 FT::FmaF64x2 => P::FmaF64x2,
                 FT::BitSelectF32x4 => P::BitSelectF32x4,
                 FT::FmaF32x8 => P::FmaF32x8,
+                FT::FmaF32x16 => P::FmaF32x16,
             })
         }
         _ => None,
@@ -1059,9 +1063,11 @@ pub(super) fn packed_consumer_admits_vector(
                 PackedIntegerBinaryOperation::MulAddWordsToI32x4 => {
                     (SelectedInstructionKind::PackedMulAddWordsToI32x4, 16, 16)
                 }
-                PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
-                    (SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8, 16, 16)
-                }
+                PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => (
+                    SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8,
+                    16,
+                    16,
+                ),
                 PackedIntegerBinaryOperation::CmpEqU64x2 => {
                     (SelectedInstructionKind::PackedCmpEqU64x2, 16, 16)
                 }
@@ -1381,7 +1387,9 @@ pub(super) fn packed_consumer_admits_vector(
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2 => {
                     SelectedInstructionKind::PackedCmpLeF64x2
                 }
-                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
@@ -1501,6 +1509,7 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16
                 | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
                     return false;
                 }
@@ -1536,7 +1545,8 @@ pub(super) fn packed_consumer_admits_vector(
                 semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => {
                     SelectedInstructionKind::PackedBitSelectF32x4
                 }
-                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => return false,
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
+                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(a, 16)

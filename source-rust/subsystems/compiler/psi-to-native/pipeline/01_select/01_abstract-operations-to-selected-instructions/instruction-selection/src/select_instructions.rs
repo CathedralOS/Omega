@@ -45,6 +45,7 @@ pub fn select_instructions(
     bound.scaled_loads = true;
     if target.target.architecture == target::Architecture::X86_64 {
         let features = semantic.admission.x86_features();
+        bound.x86_deployment_features = features;
         bound.vnni_encoding = if features.contains(target::X86TargetFeature::Avx512vl)
             && features.contains(target::X86TargetFeature::Avx512Vnni)
         {

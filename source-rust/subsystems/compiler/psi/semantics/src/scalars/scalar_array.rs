@@ -283,6 +283,11 @@ pub fn packed_integer_ternary_array_type<'types>(
         }
         (SdotAddI8x32ToI32x8, PackedArrayRole::Input | PackedArrayRole::RightInput)
         | (UsdotAddU8I8x32ToI32x8, PackedArrayRole::RightInput) => (IntegerSign::Signed, 8, 32),
+        (UsdotAddU8I8x64ToI32x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 64),
+        (UsdotAddU8I8x64ToI32x16, PackedArrayRole::RightInput) => (IntegerSign::Signed, 8, 64),
+        (UsdotAddU8I8x64ToI32x16, PackedArrayRole::ThirdInput | PackedArrayRole::Result) => {
+            (IntegerSign::Signed, 32, 16)
+        }
         (UsdotAddU8I8x32ToI32x8, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 32),
         (
             SdotAddI8x32ToI32x8 | UsdotAddU8I8x32ToI32x8,
@@ -698,6 +703,10 @@ pub fn packed_float_binary_operand_type<'types>(
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
         (
+            AddF32x16 | MulF32x16,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
+        ) => plain_f32_array_type(types, root, 16).map(ScalarType::IeeeFloat),
+        (
             AddF32x8 | SubF32x8 | MulF32x8 | MinF32x8 | MaxF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
@@ -738,6 +747,7 @@ pub fn packed_float_ternary_operand_type<'types>(
     use semantic_vocabulary::PackedFloatTernaryOperation::*;
     match (operation, role) {
         (FmaF32x4, _) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (FmaF32x16, _) => plain_f32_array_type(types, root, 16).map(ScalarType::IeeeFloat),
         (FmaF32x8, _) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
         (FmaF64x2, _) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
         (BitSelectF32x4, PackedFloatRole::FirstInput) => packed_array_lane_type(

@@ -1566,7 +1566,9 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     (16, 16),
                 ),
-                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
+                semantic_vocabulary::PackedFloatBinaryOperation::AddF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x16
+                | semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
@@ -1798,6 +1800,7 @@ pub(crate) fn emit(
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16
                 | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
                     unreachable!("handled by emit_int256")
                 }
@@ -1855,7 +1858,8 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
-                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
+                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };

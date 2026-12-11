@@ -10,27 +10,11 @@ impl Instruction {
 
     /// Encode one instruction into a fixed 15-byte stack buffer and byte length.
     pub const fn encode_fixed(self) -> Option<([u8; 15], u8)> {
+        if let Some(encoded) = self.encode_evex() {
+            return Some(encoded);
+        }
         if let Self::Crypto(instruction) = self {
             return instruction.encode_fixed();
-        }
-        if let Self::EvexVpdpbusdYmm {
-            accumulator_ymm,
-            unsigned_bytes_ymm,
-            signed_bytes_ymm,
-        } = self
-        {
-            if accumulator_ymm >= 16 || unsigned_bytes_ymm >= 16 || signed_bytes_ymm >= 16 {
-                return None;
-            }
-            let mut instruction_bytes = [0; 15];
-            instruction_bytes[0] = 0x62;
-            instruction_bytes[1] =
-                0xf2 ^ ((accumulator_ymm & 8) << 4) ^ ((signed_bytes_ymm & 8) << 2);
-            instruction_bytes[2] = 0x7d ^ (unsigned_bytes_ymm << 3);
-            instruction_bytes[3] = 0x28;
-            instruction_bytes[4] = 0x50;
-            instruction_bytes[5] = 0xc0 | ((accumulator_ymm & 7) << 3) | (signed_bytes_ymm & 7);
-            return Some((instruction_bytes, 6));
         }
         if matches!(self, Self::Vzeroupper) {
             let mut instruction_bytes = [0_u8; 15];
@@ -513,29 +497,10 @@ impl Instruction {
         {
             return Some((Self::Crypto(instruction), remaining));
         }
-        let (&prefix, rest_after_prefix) = bytes.split_first()?;
-        if let [
-            0x62,
-            extensions,
-            source,
-            0x28,
-            0x50,
-            registers,
-            remaining @ ..,
-        ] = bytes
-        {
-            if extensions & 0x5f != 0x52 || source & 0x87 != 0x05 || registers & 0xc0 != 0xc0 {
-                return None;
-            }
-            return Some((
-                Self::EvexVpdpbusdYmm {
-                    accumulator_ymm: ((!extensions >> 4) & 8) | ((registers >> 3) & 7),
-                    unsigned_bytes_ymm: (!source >> 3) & 15,
-                    signed_bytes_ymm: ((!extensions >> 2) & 8) | (registers & 7),
-                },
-                remaining,
-            ));
+        if let Some(decoded) = Self::decode_evex(bytes) {
+            return Some(decoded);
         }
+        let (&prefix, rest_after_prefix) = bytes.split_first()?;
         if matches!(prefix, 0xc4 | 0xc5) {
             return Self::decode_vex(bytes);
         }
