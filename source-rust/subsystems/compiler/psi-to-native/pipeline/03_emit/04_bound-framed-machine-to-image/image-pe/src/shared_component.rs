@@ -218,24 +218,39 @@ pub(crate) fn foreign_export_directory_bytes(
         .filter(|(_, export)| !export.name.is_empty())
         .map(|(index, _)| index)
         .collect();
-    named_order.sort_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+    if !named_order.is_sorted_by(|&left, &right| exports[left].name <= exports[right].name) {
+        named_order.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+    }
 
     let mut ordinals = vec![0u16; exports.len()];
+    let mut explicit_ordinals = Vec::<u16>::new();
     for (index, export) in exports.iter().enumerate() {
         if let Some(ordinal) = export.ordinal {
             ordinals[index] = ordinal;
+            explicit_ordinals.push(ordinal);
         }
     }
+    if !explicit_ordinals.is_sorted() {
+        explicit_ordinals.sort_unstable();
+    }
+    let mut explicit_cursor = 0usize;
     let mut next_ordinal: u16 = 1;
     for &index in &named_order {
         if ordinals[index] != 0 {
             continue;
         }
-        while ordinals.contains(&next_ordinal) {
-            next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
-                Diagnostic::error("PE export ordinal space exhausted")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
-            })?;
+        while let Some(&taken) = explicit_ordinals.get(explicit_cursor) {
+            if taken < next_ordinal {
+                explicit_cursor += 1;
+            } else if taken == next_ordinal {
+                explicit_cursor += 1;
+                next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
+                    Diagnostic::error("PE export ordinal space exhausted")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+                })?;
+            } else {
+                break;
+            }
         }
         ordinals[index] = next_ordinal;
         next_ordinal = next_ordinal.saturating_add(1);
@@ -367,18 +382,27 @@ pub(crate) fn export_directory_bytes(
         );
     }
     let mut order: Vec<usize> = (0..exports.len()).collect();
-    order.sort_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+    if !order.is_sorted_by(|&left, &right| exports[left].name <= exports[right].name) {
+        order.sort_unstable_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+    }
+    let mut commitments: Vec<&[u8; 32]> = exports
+        .iter()
+        .map(|export| &export.slot_commitment)
+        .collect();
+    if !commitments.is_sorted() {
+        commitments.sort_unstable();
+    }
     for (position, &index) in order.iter().enumerate() {
         let export = &exports[index];
+        let commitment_pos = commitments.partition_point(|&entry| entry < &export.slot_commitment);
+        let duplicate_commitment = commitments
+            .get(commitment_pos + 1)
+            .is_some_and(|&next| next == &export.slot_commitment);
         if export.name.is_empty()
             || export.name.contains(&0)
             || export.slot_commitment == [0; 32]
             || (position > 0 && exports[order[position - 1]].name == export.name)
-            || exports
-                .iter()
-                .filter(|prior| prior.slot_commitment == export.slot_commitment)
-                .count()
-                != 1
+            || duplicate_commitment
             || !image.symbol_table.symbols.is_valid(export.symbol)
         {
             return Err(Diagnostic::error(
