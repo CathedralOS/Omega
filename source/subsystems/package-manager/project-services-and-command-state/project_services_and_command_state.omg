@@ -148,23 +148,35 @@ public machine find_prepared_request(
     find_request_bsearch(entries, count, purpose, ordinal, 0, count, count)
 }
 
-machine find_existing_req_idx(
+machine find_existing_req_bsearch(
     entries: @[RequestEntry],
     count: u64,
     purpose: u8,
     ordinal: u64,
-    idx: u64
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
 ) -> LookupResult
-    requires count <= entries.length, idx <= count
+    requires count <= entries.length, high_index <= count, low_index <= high_index
     ensures !result.found || result.value < count
-    terminates by count - idx
+    terminates by remaining_steps
 {
-    transition idx < count {
+    transition low_index < high_index && remaining_steps > 0 {
         true -> {
-            let e: RequestEntry = entries[idx];
-            match req_key_eq(e.purpose, e.ordinal, purpose, ordinal) {
-                true -> LookupResult { found: true, value: idx },
-                false -> find_existing_req_idx(entries, count, purpose, ordinal, idx + 1)
+            let middle_index: u64 = low_index + (high_index - low_index) / 2;
+            transition low_index <= middle_index && middle_index < high_index {
+                true -> {
+                    let entry: RequestEntry = entries[middle_index];
+                    match req_key_eq(entry.purpose, entry.ordinal, purpose, ordinal) {
+                        true -> LookupResult { found: true, value: middle_index },
+                        false ->
+                            match req_key_less(entry.purpose, entry.ordinal, purpose, ordinal) {
+                                true -> find_existing_req_bsearch(entries, count, purpose, ordinal, middle_index + 1, high_index, remaining_steps - 1),
+                                false -> find_existing_req_bsearch(entries, count, purpose, ordinal, low_index, middle_index, remaining_steps - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, value: 0 }
             }
         },
         false -> LookupResult { found: false, value: 0 }
@@ -232,7 +244,7 @@ public machine upsert_prepared_request(
                     }
                 },
                 false -> {
-                    let existing: LookupResult = find_existing_req_idx(entries, count, entry.purpose, entry.ordinal, 0);
+                    let existing: LookupResult = find_existing_req_bsearch(entries, count, entry.purpose, entry.ordinal, 0, count, count);
                     match existing.found {
                         true -> {
                             transition existing.value < entries.length {
@@ -527,21 +539,43 @@ public machine merge_bundled_child_frame(
     }
 }
 
-machine has_duplicate_from(
-    items: @[u64],
-    i: u64
+// Mirrors `services.rs::SourceHost::supplied_libraries` sorted fast path:
+// while strictly ascending, verifies uniqueness in O(1) per alias and only
+// falls back to prefix checks if an alias arrives out of order.
+machine check_unique_aliases_loop(
+    aliases: @[u64],
+    alias_index: u64,
+    previous_alias: u64,
+    is_strictly_sorted: bool
 ) -> bool
-    requires i <= items.length
-    terminates by items.length - i
+    requires alias_index <= aliases.length
+    terminates by aliases.length - alias_index
 {
-    transition i < items.length {
+    transition alias_index < aliases.length {
         true -> {
-            match contains_u64_prefix(items, i, items[i], 0) {
-                true -> true,
-                false -> has_duplicate_from(items, i + 1)
+            let current_alias: u64 = aliases[alias_index];
+            match is_strictly_sorted {
+                true ->
+                    match current_alias > previous_alias {
+                        true -> check_unique_aliases_loop(aliases, alias_index + 1, current_alias, true),
+                        false ->
+                            match current_alias == previous_alias {
+                                true -> false,
+                                false ->
+                                    match contains_u64_prefix(aliases, alias_index, current_alias, 0) {
+                                        true -> false,
+                                        false -> check_unique_aliases_loop(aliases, alias_index + 1, current_alias, false)
+                                    }
+                            }
+                    },
+                false ->
+                    match contains_u64_prefix(aliases, alias_index, current_alias, 0) {
+                        true -> false,
+                        false -> check_unique_aliases_loop(aliases, alias_index + 1, current_alias, false)
+                    }
             }
         },
-        false -> false
+        false -> true
     }
 }
 
@@ -550,7 +584,7 @@ public machine check_unique_supplied_aliases(
 ) -> bool {
     transition aliases.length <= 1 {
         true -> true,
-        false -> !has_duplicate_from(aliases, 1)
+        false -> check_unique_aliases_loop(aliases, 1, aliases[0], true)
     }
 }
 

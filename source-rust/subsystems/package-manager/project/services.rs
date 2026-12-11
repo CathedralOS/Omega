@@ -12,6 +12,7 @@ use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
@@ -267,16 +268,41 @@ impl SourceHost<'_, '_> {
             return Ok(Vec::new());
         }
         if libraries.len() > 1 {
-            let mut aliases: Vec<&str> = Vec::with_capacity(libraries.len());
-            for library in libraries {
+            let mut seen_unsorted: Option<HashSet<&str>> = None;
+            let mut previous_alias: Option<&str> = None;
+            for (library_index, library) in libraries.iter().enumerate() {
                 let alias = library.alias.as_str();
-                match aliases.binary_search(&alias) {
-                    Ok(_) => {
+                if let Some(seen) = &mut seen_unsorted {
+                    if !seen.insert(alias) {
                         return Err(
                             format!("duplicate supplied Build library alias `{alias}`").into()
                         );
                     }
-                    Err(insert_pos) => aliases.insert(insert_pos, alias),
+                } else if let Some(previous) = previous_alias {
+                    match previous.cmp(alias) {
+                        std::cmp::Ordering::Less => previous_alias = Some(alias),
+                        std::cmp::Ordering::Equal => {
+                            return Err(format!(
+                                "duplicate supplied Build library alias `{alias}`"
+                            )
+                            .into());
+                        }
+                        std::cmp::Ordering::Greater => {
+                            let mut seen = HashSet::with_capacity(libraries.len());
+                            for prior in &libraries[..library_index] {
+                                seen.insert(prior.alias.as_str());
+                            }
+                            if !seen.insert(alias) {
+                                return Err(format!(
+                                    "duplicate supplied Build library alias `{alias}`"
+                                )
+                                .into());
+                            }
+                            seen_unsorted = Some(seen);
+                        }
+                    }
+                } else {
+                    previous_alias = Some(alias);
                 }
             }
         }
@@ -355,21 +381,15 @@ impl SourceHost<'_, '_> {
                     && let Some(frame) = self.active_bundled_children.last_mut()
                 {
                     let settled = &self.settled[settled_source_index];
-                    for gc in &settled.transitive_bundled_children {
-                        if !frame
-                            .iter()
-                            .any(|existing| existing.store_key == gc.store_key)
-                        {
-                            frame.push(gc.clone());
-                        }
-                    }
-                    if !frame.iter().any(|existing| existing.store_key == key) {
-                        frame.push(super::bundled_store::StoredBundledChild {
+                    merge_bundled_children_into_frame(
+                        frame,
+                        &settled.transitive_bundled_children,
+                        super::bundled_store::StoredBundledChild {
                             package_name: settled.declaration.package_name().to_owned(),
                             purpose,
                             store_key: key,
-                        });
-                    }
+                        },
+                    );
                 }
                 return Ok(settled_source_index);
             }
@@ -507,27 +527,21 @@ impl SourceHost<'_, '_> {
                 });
                 super::bundled_store::store_record(key, record);
                 if let Some(frame) = self.active_bundled_children.last_mut() {
-                    for gc in &transitive_children {
-                        if !frame
-                            .iter()
-                            .any(|existing| existing.store_key == gc.store_key)
-                        {
-                            frame.push(gc.clone());
+                    let child_name = match child.root_request() {
+                        crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {
+                            name.as_str().to_owned()
                         }
-                    }
-                    if !frame.iter().any(|existing| existing.store_key == key) {
-                        let child_name = match child.root_request() {
-                            crate::resolution::graph::PackageRootSourceRequest::Bundled {
-                                name,
-                            } => name.as_str().to_owned(),
-                            _ => declared.package_name().to_owned(),
-                        };
-                        frame.push(super::bundled_store::StoredBundledChild {
+                        _ => declared.package_name().to_owned(),
+                    };
+                    merge_bundled_children_into_frame(
+                        frame,
+                        &transitive_children,
+                        super::bundled_store::StoredBundledChild {
                             package_name: child_name,
                             purpose,
                             store_key: key,
-                        });
-                    }
+                        },
+                    );
                 }
             }
         }
@@ -752,14 +766,14 @@ impl SourceHost<'_, '_> {
 #[derive(Default)]
 pub(super) struct DependencyProducts {
     completed: Vec<CompletedDependency>,
-    completed_index: Vec<(
+    completed_index: BTreeMap<
         (
             semantic_vocabulary::PackageKeyIdentity,
             DependencyPurpose,
             &'static str,
         ),
         usize,
-    )>,
+    >,
     independent_target: Option<target::TargetProfile>,
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
@@ -826,11 +840,8 @@ impl DependencyProducts {
     ) -> Option<&CompletedDependency> {
         let key = (package, purpose, deployment.target_name());
         self.completed_index
-            .binary_search_by_key(&key, |(entry, _)| *entry)
-            .ok()
-            .map(|completed_index_position| {
-                &self.completed[self.completed_index[completed_index_position].1]
-            })
+            .get(&key)
+            .map(|&completed_dependency_index| &self.completed[completed_dependency_index])
     }
 
     fn record_completed(
@@ -846,18 +857,7 @@ impl DependencyProducts {
             supplier: None,
         });
         let key = (package, purpose, deployment.target_name());
-        match self
-            .completed_index
-            .binary_search_by_key(&key, |(entry, _)| *entry)
-        {
-            Ok(completed_index_position) => {
-                self.completed_index[completed_index_position].1 = completed_dependency_index
-            }
-            Err(completed_index_insertion_position) => self.completed_index.insert(
-                completed_index_insertion_position,
-                (key, completed_dependency_index),
-            ),
-        }
+        self.completed_index.insert(key, completed_dependency_index);
         completed_dependency_index
     }
 
@@ -933,13 +933,7 @@ impl HandoffSources<'_> {
         target: target::TargetProfile,
     ) -> DependencyProducts {
         use semantic_vocabulary::source_selections::CompositionMode;
-        let occurrences = root.inputs().required_dependency_source_instances();
-        let mut builds = std::iter::once(root).chain(self.settled.iter().filter_map(|source| {
-            occurrences
-                .contains(&(source.declaration.identity(), DependencyPurpose::Product))
-                .then_some(&source.build)
-        }));
-        let independent = builds.any(|build| {
+        let requests_independent = |build: &project_build::SettledDependency| {
             build
                 .evaluated()
                 .configuration
@@ -951,7 +945,16 @@ impl HandoffSources<'_> {
                             selected.canonical_name() == target.target_name()
                         })
                 })
-        });
+        };
+        let independent = requests_independent(root) || {
+            let occurrences = root.inputs().required_dependency_source_instances();
+            !occurrences.is_empty()
+                && self.settled.iter().any(|source| {
+                    occurrences
+                        .contains(&(source.declaration.identity(), DependencyPurpose::Product))
+                        && requests_independent(&source.build)
+                })
+        };
         DependencyProducts {
             independent_target: independent.then_some(target),
             ..Default::default()
@@ -1190,6 +1193,43 @@ impl HandoffSources<'_> {
             .validate_execution_context(Some(target), Some(self.profile))
             .map_err(CompileFailure::from)?;
         Ok(inputs)
+    }
+}
+
+fn merge_bundled_children_into_frame(
+    frame: &mut Vec<super::bundled_store::StoredBundledChild>,
+    transitive_children: &[super::bundled_store::StoredBundledChild],
+    self_child: super::bundled_store::StoredBundledChild,
+) {
+    if frame.len() + transitive_children.len() > 8 {
+        let mut seen_keys: HashSet<[u8; 32]> =
+            HashSet::with_capacity(frame.len() + transitive_children.len() + 1);
+        for existing in frame.iter() {
+            seen_keys.insert(existing.store_key);
+        }
+        for child in transitive_children {
+            if seen_keys.insert(child.store_key) {
+                frame.push(child.clone());
+            }
+        }
+        if seen_keys.insert(self_child.store_key) {
+            frame.push(self_child);
+        }
+    } else {
+        for child in transitive_children {
+            if !frame
+                .iter()
+                .any(|existing| existing.store_key == child.store_key)
+            {
+                frame.push(child.clone());
+            }
+        }
+        if !frame
+            .iter()
+            .any(|existing| existing.store_key == self_child.store_key)
+        {
+            frame.push(self_child);
+        }
     }
 }
 
