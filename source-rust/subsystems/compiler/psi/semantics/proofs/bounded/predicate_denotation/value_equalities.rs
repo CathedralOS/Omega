@@ -411,38 +411,47 @@ fn proposition_cow_inner<'a>(
     budget.proposition(original, depth)?;
     match original {
         Proposition::Equal(left, right) => {
-            let l = scalar_cow(equalities, left, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = scalar_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = scalar_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_term, &right_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::Equal(
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_term.into_owned(),
+                    right_term.into_owned(),
                 )))
             }
         }
         Proposition::LessThan(left, right) => {
-            let l = scalar_cow(equalities, left, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = scalar_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = scalar_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_term, &right_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::LessThan(
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_term.into_owned(),
+                    right_term.into_owned(),
                 )))
             }
         }
         Proposition::LessOrEqual(left, right) => {
-            let l = scalar_cow(equalities, left, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = scalar_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = scalar_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_term, &right_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::LessOrEqual(
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_term.into_owned(),
+                    right_term.into_owned(),
                 )))
             }
         }
@@ -452,21 +461,27 @@ fn proposition_cow_inner<'a>(
             left,
             right,
         } => {
-            let l = scalar_cow(equalities, left, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, right, budget, depth + 1, active)?;
-            let needs_swap = kind.is_symmetric() && l.as_ref() > r.as_ref();
-            if !needs_swap && matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = scalar_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = scalar_cow(equalities, right, budget, depth + 1, active)?;
+            let needs_swap = kind.is_symmetric() && left_term.as_ref() > right_term.as_ref();
+            if !needs_swap
+                && matches!(
+                    (&left_term, &right_term),
+                    (Cow::Borrowed(_), Cow::Borrowed(_))
+                )
+            {
                 Ok(Cow::Borrowed(original))
             } else {
-                let (mut l, mut r) = (l.into_owned(), r.into_owned());
+                let (mut left_term, mut right_term) =
+                    (left_term.into_owned(), right_term.into_owned());
                 if needs_swap {
-                    std::mem::swap(&mut l, &mut r);
+                    std::mem::swap(&mut left_term, &mut right_term);
                 }
                 Ok(Cow::Owned(Proposition::ScalarIeeeFloatComparison {
                     kind: *kind,
                     format: *format,
-                    left: l,
-                    right: r,
+                    left: left_term,
+                    right: right_term,
                 }))
             }
         }
@@ -513,40 +528,54 @@ fn proposition_cow_inner<'a>(
             }
         }
         Proposition::IntegerMathEqual(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            let needs_swap = l.as_ref() > r.as_ref();
-            if !needs_swap && matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            let needs_swap = left_term.as_ref() > right_term.as_ref();
+            if !needs_swap
+                && matches!(
+                    (&left_term, &right_term),
+                    (Cow::Borrowed(_), Cow::Borrowed(_))
+                )
+            {
                 Ok(Cow::Borrowed(original))
             } else {
-                let (mut l, mut r) = (l.into_owned(), r.into_owned());
+                let (mut left_term, mut right_term) =
+                    (left_term.into_owned(), right_term.into_owned());
                 if needs_swap {
-                    std::mem::swap(&mut l, &mut r);
+                    std::mem::swap(&mut left_term, &mut right_term);
                 }
-                Ok(Cow::Owned(Proposition::IntegerMathEqual(l, r)))
+                Ok(Cow::Owned(Proposition::IntegerMathEqual(
+                    left_term, right_term,
+                )))
             }
         }
         Proposition::IntegerMathLessThan(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_term, &right_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::IntegerMathLessThan(
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_term.into_owned(),
+                    right_term.into_owned(),
                 )))
             }
         }
         Proposition::IntegerMathLessOrEqual(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_term = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let right_term = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_term, &right_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::IntegerMathLessOrEqual(
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_term.into_owned(),
+                    right_term.into_owned(),
                 )))
             }
         }
@@ -639,26 +668,32 @@ fn proposition_cow_inner<'a>(
             }
         }
         Proposition::PortWritten { port, byte } => {
-            let p = scalar_cow(equalities, port, budget, depth + 1, active)?;
-            let b = scalar_cow(equalities, byte, budget, depth + 1, active)?;
-            if matches!((&p, &b), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let port_term = scalar_cow(equalities, port, budget, depth + 1, active)?;
+            let byte_term = scalar_cow(equalities, byte, budget, depth + 1, active)?;
+            if matches!(
+                (&port_term, &byte_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::PortWritten {
-                    port: p.into_owned(),
-                    byte: b.into_owned(),
+                    port: port_term.into_owned(),
+                    byte: byte_term.into_owned(),
                 }))
             }
         }
         Proposition::ModelSpecificWritten { index, value } => {
-            let i = scalar_cow(equalities, index, budget, depth + 1, active)?;
-            let v = scalar_cow(equalities, value, budget, depth + 1, active)?;
-            if matches!((&i, &v), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let index_term = scalar_cow(equalities, index, budget, depth + 1, active)?;
+            let value_term = scalar_cow(equalities, value, budget, depth + 1, active)?;
+            if matches!(
+                (&index_term, &value_term),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(Proposition::ModelSpecificWritten {
-                    index: i.into_owned(),
-                    value: v.into_owned(),
+                    index: index_term.into_owned(),
+                    value: value_term.into_owned(),
                 }))
             }
         }
