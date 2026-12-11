@@ -1,0 +1,90 @@
+use declaration_selection.omg as ds;
+use scoped_occurrences.omg as so;
+
+public trait SelectionAndScopedOccurrencesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_selection()
+    satisfies SelectionAndScopedOccurrencesTests::run
+    crashes? Trap
+{
+    let k1: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 1u32, generation: 1u32 };
+    let k2: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 2u32, generation: 1u32 };
+    let k3: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 3u32, generation: 1u32 };
+    let k4: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 4u32, generation: 1u32 };
+
+    let set_a: [|ds|::SymbolKey; 2] = [k1, k2];
+    let set_b: [|ds|::SymbolKey; 2] = [k2, k3];
+    mutable out: [|ds|::SymbolKey; 8] = zero_value::<[|ds|::SymbolKey; 8]>();
+
+    // Included intersection: {k1, k2} ∩ {k2, k3} = {k2}
+    let inter: |ds|::SelectionResult = |ds|::selection_intersect(false, @set_a[..], 2u64, false, @set_b[..], 2u64, @mutable out[..]);
+    require_true(!inter.excluded && inter.len == 1u64 && |ds|::symbol_key_eq(out[0], k2));
+    require_true(|ds|::selection_contains(inter.excluded, @out[..], inter.len, k2));
+    require_true(!|ds|::selection_contains(inter.excluded, @out[..], inter.len, k1));
+
+    // Excluded intersection: (U \ {k1, k2}) ∩ (U \ {k2, k3}) = U \ {k1, k2, k3}
+    let excl_inter: |ds|::SelectionResult = |ds|::selection_intersect(true, @set_a[..], 2u64, true, @set_b[..], 2u64, @mutable out[..]);
+    require_true(excl_inter.excluded && excl_inter.len == 3u64);
+    require_true(!|ds|::selection_contains(excl_inter.excluded, @out[..], excl_inter.len, k1));
+    require_true(!|ds|::selection_contains(excl_inter.excluded, @out[..], excl_inter.len, k3));
+    require_true(|ds|::selection_contains(excl_inter.excluded, @out[..], excl_inter.len, k4));
+
+    // Excluding: (U \ {k1, k2}) \ (U \ {k2, k3}) = {k3}
+    let excl_diff: |ds|::SelectionResult = |ds|::selection_excluding(true, @set_a[..], 2u64, true, @set_b[..], 2u64, @mutable out[..]);
+    require_true(!excl_diff.excluded && excl_diff.len == 1u64 && |ds|::symbol_key_eq(out[0], k3));
+
+    // Included minus excluded: {k1, k2} \ (U \ {k2, k3}) = {k2}
+    let inc_minus_excl: |ds|::SelectionResult = |ds|::selection_excluding(false, @set_a[..], 2u64, true, @set_b[..], 2u64, @mutable out[..]);
+    require_true(!inc_minus_excl.excluded && inc_minus_excl.len == 1u64 && |ds|::symbol_key_eq(out[0], k2));
+}
+
+public machine test_scoped_occurrences()
+    satisfies SelectionAndScopedOccurrencesTests::run
+    crashes? Trap
+{
+    mutable heads: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable rows: [|so|::ScopedOccurrenceRow; 8] = zero_value::<[|so|::ScopedOccurrenceRow; 8]>();
+    mutable len: u64 = 0u64;
+
+    let r1: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 10u32, 1u32, 2u32, 1u32);
+    len = r1.rows_len;
+    require_true(r1.inserted && len == 1u64);
+
+    let dup: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 10u32, 1u32, 2u32, 1u32);
+    len = dup.rows_len;
+    require_true(!dup.inserted && len == 1u64);
+
+    let r2: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 11u32, 1u32, 2u32, 1u32);
+    len = r2.rows_len;
+    require_true(r2.inserted && len == 2u64);
+
+    // Different generation at same slot 2 chains without colliding with generation 1
+    let r3: |so|::InsertOutcome = |so|::scoped_insert(@mutable heads[..], @mutable rows[..], len, 12u32, 1u32, 2u32, 2u32);
+    len = r3.rows_len;
+    require_true(r3.inserted && len == 3u64);
+
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 1u32) == 2u64);
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 2u32) == 1u64);
+
+    |so|::scoped_clear_heads(@mutable heads[..], @rows[..], len);
+    require_true(heads[2] == 0u32);
+    require_true(|so|::scoped_count_owners(@heads[..], @rows[..], len, 2u32, 1u32) == 0u64);
+}

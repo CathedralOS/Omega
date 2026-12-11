@@ -1,0 +1,207 @@
+public data ScopedOccurrenceRow [copy] {
+    owner_index: u32;
+    owner_gen: u32;
+    ref_index: u32;
+    ref_gen: u32;
+    next: u32;
+}
+
+public data InsertOutcome [copy] {
+    inserted: bool;
+    rows_len: u64;
+}
+
+data ChainProbe [copy] {
+    found: bool;
+    has_tail: bool;
+    tail_idx: u64;
+}
+
+machine probe_chain_loop(
+    rows: @[ScopedOccurrenceRow],
+    rows_len: u64,
+    link: u32,
+    owner_index: u32,
+    owner_gen: u32,
+    ref_index: u32,
+    ref_gen: u32,
+    has_last: bool,
+    last_idx: u64,
+    remaining: u64
+) -> ChainProbe
+    requires rows_len <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
+        false ->
+            match link == 0u32 {
+                true -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
+                false -> {
+                    let row_idx: u64 = (link - 1u32) as u64;
+                    match row_idx < rows_len {
+                        false -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
+                        true -> {
+                            let row: ScopedOccurrenceRow = rows[row_idx];
+                            match row.owner_index == owner_index && row.owner_gen == owner_gen && row.ref_index == ref_index && row.ref_gen == ref_gen {
+                                true -> ChainProbe { found: true, has_tail: true, tail_idx: row_idx },
+                                false -> probe_chain_loop(rows, rows_len, row.next, owner_index, owner_gen, ref_index, ref_gen, true, row_idx, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine scoped_insert(
+    heads: @mutable [u32],
+    rows: @mutable [ScopedOccurrenceRow],
+    rows_len: u64,
+    owner_index: u32,
+    owner_gen: u32,
+    ref_index: u32,
+    ref_gen: u32
+) -> InsertOutcome
+    requires rows_len <= rows.length && rows.length <= 4294967294u64
+    ensures result.rows_len <= rows.length
+{
+    let slot: u64 = ref_index as u64;
+    match slot < heads.length {
+        false -> InsertOutcome { inserted: false, rows_len: rows_len },
+        true -> {
+            let head_link: u32 = heads[slot];
+            let probe: ChainProbe = probe_chain_loop(@rows[..], rows_len, head_link, owner_index, owner_gen, ref_index, ref_gen, false, 0u64, rows_len + 1u64);
+            match probe.found {
+                true -> InsertOutcome { inserted: false, rows_len: rows_len },
+                false ->
+                    match rows_len < rows.length {
+                        false -> InsertOutcome { inserted: false, rows_len: rows_len },
+                        true -> {
+                            rows[rows_len] = ScopedOccurrenceRow {
+                                owner_index: owner_index,
+                                owner_gen: owner_gen,
+                                ref_index: ref_index,
+                                ref_gen: ref_gen,
+                                next: 0u32
+                            };
+                            let next_len: u64 = rows_len + 1u64;
+                            let appended: u32 = next_len as u32;
+                            match probe.has_tail {
+                                false -> {
+                                    heads[slot] = appended;
+                                },
+                                true ->
+                                    match probe.tail_idx < rows_len {
+                                        false -> {
+                                        },
+                                        true -> {
+                                            let tail_row: ScopedOccurrenceRow = rows[probe.tail_idx];
+                                            rows[probe.tail_idx] = ScopedOccurrenceRow {
+                                                owner_index: tail_row.owner_index,
+                                                owner_gen: tail_row.owner_gen,
+                                                ref_index: tail_row.ref_index,
+                                                ref_gen: tail_row.ref_gen,
+                                                next: appended
+                                            };
+                                        }
+                                    }
+                            };
+                            InsertOutcome { inserted: true, rows_len: next_len }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine count_owners_loop(
+    rows: @[ScopedOccurrenceRow],
+    rows_len: u64,
+    link: u32,
+    ref_index: u32,
+    ref_gen: u32,
+    acc: u64,
+    remaining: u64
+) -> u64
+    requires rows_len <= rows.length && acc <= rows_len
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> acc,
+        false ->
+            match link == 0u32 {
+                true -> acc,
+                false -> {
+                    let row_idx: u64 = (link - 1u32) as u64;
+                    match row_idx < rows_len {
+                        false -> acc,
+                        true -> {
+                            let row: ScopedOccurrenceRow = rows[row_idx];
+                            let next_acc: u64 = match row.ref_index == ref_index && row.ref_gen == ref_gen {
+                                true ->
+                                    match acc < rows_len {
+                                        true -> acc + 1u64,
+                                        false -> acc
+                                    },
+                                false -> acc
+                            };
+                            count_owners_loop(rows, rows_len, row.next, ref_index, ref_gen, next_acc, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine scoped_count_owners(
+    heads: @[u32],
+    rows: @[ScopedOccurrenceRow],
+    rows_len: u64,
+    ref_index: u32,
+    ref_gen: u32
+) -> u64
+    requires rows_len <= rows.length && rows_len <= 4294967294u64
+{
+    let slot: u64 = ref_index as u64;
+    match slot < heads.length {
+        false -> 0u64,
+        true -> count_owners_loop(rows, rows_len, heads[slot], ref_index, ref_gen, 0u64, rows_len + 1u64)
+    }
+}
+
+machine clear_heads_loop(
+    heads: @mutable [u32],
+    rows: @[ScopedOccurrenceRow],
+    rows_len: u64,
+    idx: u64
+)
+    requires idx <= rows_len && rows_len <= rows.length
+    terminates by rows_len - idx
+{
+    match idx < rows_len {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = rows[idx].ref_index as u64;
+            match slot < heads.length {
+                false -> {
+                },
+                true -> {
+                    heads[slot] = 0u32;
+                }
+            };
+            clear_heads_loop(heads, rows, rows_len, idx + 1u64)
+        }
+    }
+}
+
+public machine scoped_clear_heads(
+    heads: @mutable [u32],
+    rows: @[ScopedOccurrenceRow],
+    rows_len: u64
+)
+    requires rows_len <= rows.length
+{
+    clear_heads_loop(heads, rows, rows_len, 0u64)
+}

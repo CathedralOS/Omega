@@ -289,7 +289,7 @@ impl<Element> ScopedOccurrences<Element> {
     */
     pub(super) fn with_slot_capacity(slots: usize) -> Self {
         Self {
-            heads: Vec::with_capacity(slots + 1),
+            heads: vec![0; slots + 1],
             rows: Vec::with_capacity(slots),
         }
     }
@@ -493,6 +493,16 @@ pub(super) fn collect_operand_owners_in_parallel(
     let units = counter.next_unit;
     let type_slots = program.type_reference_table.type_reference_count();
     let expression_slots = program.expression_table.expression_count();
+    if units <= 1 {
+        let mut walk = occurrences;
+        walk.seen_types = ScopedOccurrences::with_slot_capacity(type_slots);
+        walk.seen_expressions = ScopedOccurrences::with_slot_capacity(expression_slots);
+        visit_program_with_sidecars(program, &mut walk, &sidecars);
+        return ProgramOperandOwners {
+            types: walk.seen_types,
+            expressions: walk.seen_expressions,
+        };
+    }
     // Two runs per worker let a few heavy machines share workers. Each worker
     // thread allocates one pair of zeroed head tables via `map_init` and clears
     // only the slots touched by each run before reusing them.

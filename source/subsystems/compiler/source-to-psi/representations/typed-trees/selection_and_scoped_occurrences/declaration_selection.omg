@@ -1,0 +1,378 @@
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SelectionResult [copy] {
+    excluded: bool;
+    len: u64;
+}
+
+public machine symbol_key_lt(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    match left.arena_index < right.arena_index {
+        true -> true,
+        false ->
+            match left.arena_index == right.arena_index {
+                true -> left.generation < right.generation,
+                false -> false
+            }
+    }
+}
+
+public machine symbol_key_eq(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine partition_point_loop(
+    rows: @[SymbolKey],
+    lo: u64,
+    size: u64,
+    limit: u64,
+    target: SymbolKey
+) -> u64
+    requires lo <= limit && limit <= rows.length && size <= limit - lo
+    ensures result <= limit
+    terminates by size
+{
+    match size == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = size / 2u64;
+            match half < size {
+                false -> lo,
+                true ->
+                    match half <= limit - lo {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let rem: u64 = size - half;
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true ->
+                                    match symbol_key_lt(rows[mid], target) {
+                                        true -> partition_point_loop(rows, mid + 1u64, rem - 1u64, limit, target),
+                                        false -> partition_point_loop(rows, lo, half, limit, target)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine selection_contains(
+    excluded: bool,
+    symbols: @[SymbolKey],
+    len: u64,
+    target: SymbolKey
+) -> bool
+    requires len <= symbols.length
+{
+    let pos: u64 = partition_point_loop(symbols, 0u64, len, len, target);
+    let in_list: bool = match pos < len {
+        false -> false,
+        true -> symbol_key_eq(symbols[pos], target)
+    };
+    in_list != excluded
+}
+
+machine copy_tail(
+    src: @[SymbolKey],
+    idx: u64,
+    len: u64,
+    out: @mutable [SymbolKey],
+    written: u64
+) -> u64
+    requires idx <= len && len <= src.length && written <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true ->
+            match written < out.length {
+                false -> written,
+                true -> {
+                    out[written] = src[idx];
+                    copy_tail(src, idx + 1u64, len, out, written + 1u64)
+                }
+            }
+    }
+}
+
+machine union_loop(
+    left: @[SymbolKey],
+    left_len: u64,
+    i: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    j: u64,
+    out: @mutable [SymbolKey],
+    written: u64,
+    remaining: u64
+) -> u64
+    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> written,
+        false ->
+            match i < left_len {
+                false -> copy_tail(right, j, right_len, out, written),
+                true ->
+                    match j < right_len {
+                        false -> copy_tail(left, i, left_len, out, written),
+                        true ->
+                            match written < out.length {
+                                false -> written,
+                                true -> {
+                                    let l: SymbolKey = left[i];
+                                    let r: SymbolKey = right[j];
+                                    match symbol_key_lt(l, r) {
+                                        true -> {
+                                            out[written] = l;
+                                            union_loop(left, left_len, i + 1u64, right, right_len, j, out, written + 1u64, remaining - 1u64)
+                                        },
+                                        false ->
+                                            match symbol_key_lt(r, l) {
+                                                true -> {
+                                                    out[written] = r;
+                                                    union_loop(left, left_len, i, right, right_len, j + 1u64, out, written + 1u64, remaining - 1u64)
+                                                },
+                                                false -> {
+                                                    out[written] = l;
+                                                    union_loop(left, left_len, i + 1u64, right, right_len, j + 1u64, out, written + 1u64, remaining - 1u64)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine sorted_symbol_union(
+    left: @[SymbolKey],
+    left_len: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    out: @mutable [SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    union_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
+}
+
+machine intersection_loop(
+    left: @[SymbolKey],
+    left_len: u64,
+    i: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    j: u64,
+    out: @mutable [SymbolKey],
+    written: u64,
+    remaining: u64
+) -> u64
+    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> written,
+        false ->
+            match i < left_len {
+                false -> written,
+                true ->
+                    match j < right_len {
+                        false -> written,
+                        true -> {
+                            let l: SymbolKey = left[i];
+                            let r: SymbolKey = right[j];
+                            match symbol_key_lt(l, r) {
+                                true -> intersection_loop(left, left_len, i + 1u64, right, right_len, j, out, written, remaining - 1u64),
+                                false ->
+                                    match symbol_key_lt(r, l) {
+                                        true -> intersection_loop(left, left_len, i, right, right_len, j + 1u64, out, written, remaining - 1u64),
+                                        false ->
+                                            match written < out.length {
+                                                false -> written,
+                                                true -> {
+                                                    out[written] = l;
+                                                    intersection_loop(
+                                                        left,
+                                                        left_len,
+                                                        i + 1u64,
+                                                        right,
+                                                        right_len,
+                                                        j + 1u64,
+                                                        out,
+                                                        written + 1u64,
+                                                        remaining - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine sorted_symbol_intersection(
+    left: @[SymbolKey],
+    left_len: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    out: @mutable [SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    intersection_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
+}
+
+machine difference_loop(
+    left: @[SymbolKey],
+    left_len: u64,
+    i: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    j: u64,
+    out: @mutable [SymbolKey],
+    written: u64,
+    remaining: u64
+) -> u64
+    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> written,
+        false ->
+            match i < left_len {
+                false -> written,
+                true ->
+                    match j < right_len {
+                        false -> copy_tail(left, i, left_len, out, written),
+                        true -> {
+                            let l: SymbolKey = left[i];
+                            let r: SymbolKey = right[j];
+                            match symbol_key_lt(l, r) {
+                                true ->
+                                    match written < out.length {
+                                        false -> written,
+                                        true -> {
+                                            out[written] = l;
+                                            difference_loop(left, left_len, i + 1u64, right, right_len, j, out, written + 1u64, remaining - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match symbol_key_lt(r, l) {
+                                        true -> difference_loop(left, left_len, i, right, right_len, j + 1u64, out, written, remaining - 1u64),
+                                        false -> difference_loop(left, left_len, i + 1u64, right, right_len, j + 1u64, out, written, remaining - 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine sorted_symbol_difference(
+    left: @[SymbolKey],
+    left_len: u64,
+    right: @[SymbolKey],
+    right_len: u64,
+    out: @mutable [SymbolKey]
+) -> u64
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+    ensures result <= out.length
+{
+    difference_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
+}
+
+public machine selection_intersect(
+    left_excluded: bool,
+    left: @[SymbolKey],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[SymbolKey],
+    right_len: u64,
+    out: @mutable [SymbolKey]
+) -> SelectionResult
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    match left_excluded {
+        true ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: true,
+                        len: sorted_symbol_union(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(right, right_len, left, left_len, out)
+                    }
+            },
+        false ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_intersection(left, left_len, right, right_len, out)
+                    }
+            }
+    }
+}
+
+public machine selection_excluding(
+    left_excluded: bool,
+    left: @[SymbolKey],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[SymbolKey],
+    right_len: u64,
+    out: @mutable [SymbolKey]
+) -> SelectionResult
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    match left_excluded {
+        true ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(right, right_len, left, left_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: true,
+                        len: sorted_symbol_union(left, left_len, right, right_len, out)
+                    }
+            },
+        false ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_intersection(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(left, left_len, right, right_len, out)
+                    }
+            }
+    }
+}

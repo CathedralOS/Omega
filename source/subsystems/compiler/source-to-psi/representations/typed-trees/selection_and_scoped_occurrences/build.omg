@@ -1,0 +1,8 @@
+use selection_and_scoped_occurrences_test.omg as ssot;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_selection_and_scoped_occurrences" };
+    _ = builder.tests.group::<|ssot|::SelectionAndScopedOccurrencesTests::run>();
+}
