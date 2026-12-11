@@ -2185,8 +2185,10 @@ machine lower_contract_plain_leaf(
             {
                 let ins: |psi|::Inst = ir.insts[i];
                 let hit: bool = ins.op == |psi|::OP_STORE && ins.arg0 == rv && ins.dst > 0 && ins.dst < 128 && (ir.place_flags[ins.dst] & |psi|::PLACE_ERASED) != 0
-                    && ir.places[ins.dst].type_id == rty && ir.places[ins.dst].field_count == fc;
-                let stop: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_RETURN;
+                    && ir.places[ins.dst].mutable_flag == 0 && ir.places[ins.dst].type_id == rty && ir.places[ins.dst].field_count == fc;
+                // An immutable erased snapshot survives a runtime call. A
+                // control-flow boundary can bypass its initialization.
+                let stop: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP || ins.op == |psi|::OP_RETURN;
                 transition {
                     hit -> ins.dst,
                     stop -> 0,

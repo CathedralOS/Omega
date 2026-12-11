@@ -131,6 +131,8 @@ public const ARITH_TRAP: u64 = 3; // Trapping (runtime `ud2` + CRASH_TRAP site)
 public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
 
 public const INST_FIELD_ASSUMPTION: u8 = 128; // OP_ASSUME arg1 names the projected loan whose field supplies this predicate.
+// On OP_MATH_APP only: the resolved predicate is an inclusive address endpoint bound.
+public const INST_ADDRESS_ENDPOINT_PREDICATE: u8 = 32;
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspends` / `suspends?`.
 public const INST_ACK_BLOCK: u8 = 4; // Call site written with `blocks` / `blocks?`.

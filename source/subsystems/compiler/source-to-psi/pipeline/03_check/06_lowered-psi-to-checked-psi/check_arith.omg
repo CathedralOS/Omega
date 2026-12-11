@@ -3662,12 +3662,32 @@ public machine lookup_monotone_sum_hi(
     {
         let x: u64 = cs.sum_a[k];
         let y: u64 = cs.sum_b[k];
-        let hit: bool = x > 0 && y > 0 && ((integer_le_fact(ir, cs, a, x) && integer_le_fact(ir, cs, b, y)) || (integer_le_fact(ir, cs, a, y)
-            && integer_le_fact(ir, cs, b, x)));
+        let strict_required: bool = cs.sum_endpoint[k] != 0;
+        let hit: bool = x > 0 && y > 0 && (ordered_addends(ir, cs, a, b, x, y, strict_required) || ordered_addends(ir, cs, a, b, y, x, strict_required));
         transition hit {
             true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[k] } },
             _ -> scan_sums(ir, cs, a, b, k + 1)
         }
+    }
+    // A one-past endpoint permits an addition only after at least one
+    // addend shrinks strictly. This also works when the endpoint is 2^64.
+    machine ordered_addends(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        left: u64,
+        right: u64,
+        bounded_left: u64,
+        bounded_right: u64,
+        strict_required: bool
+    ) -> bool
+        terminates?
+    {
+        integer_le_fact(ir, cs, left, bounded_left) && integer_le_fact(ir, cs, right, bounded_right) && (!strict_required || integer_lt_fact(
+            ir,
+            cs,
+            left,
+            bounded_left
+        ) || integer_lt_fact(ir, cs, right, bounded_right))
     }
 }
 
@@ -3718,7 +3738,7 @@ public machine same_integer_value(
         terminates?
     {
         let place: u64 = a.arg0;
-        a.op == b.op && place == b.arg0 && a.arg1 == b.arg1 && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM
+        a.op == b.op && place == b.arg0 && a.arg1 == b.arg1 && a.imm == b.imm && place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM
             && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 && (a.op == |psi|::OP_READ || (a.op == |psi|::OP_FIELD_READ && !|psi|::is_borrow_type(ir.places[place].type_id))
             || (a.op == |psi|::OP_DEREF_FIELD_READ && ir.places[place].type_id == |psi|::TY_BORROW))
     }
@@ -3727,41 +3747,60 @@ public machine same_integer_value(
 machine integer_le_fact(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool
     terminates?
 {
-    same_integer_value(ir, cs, a, b) || scan_order(ir, cs, a, b, 0)
-    machine scan_order(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a: u64,
-        b: u64,
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition i < 32 && (i < cs.rel_count || i < cs.rel_le_count) {
-            true -> match_order(ir, cs, a, b, i),
-            _ -> false
-        }
+    same_integer_value(ir, cs, left, right) || scan_integer_order(ir, cs, left, right, false, 0)
+}
+
+machine integer_lt_fact(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64
+) -> bool
+    terminates?
+{
+    scan_integer_order(ir, cs, left, right, true, 0)
+}
+
+machine scan_integer_order(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64,
+    strict_only: bool,
+    index: u64
+) -> bool
+    terminates?
+{
+    transition index < 32 && (index < cs.rel_count || (!strict_only && index < cs.rel_le_count)) {
+        true -> match_order(ir, cs, left, right, strict_only, index),
+        _ -> false
     }
     machine match_order(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
-        a: u64,
-        b: u64,
-        i: u64
+        left: u64,
+        right: u64,
+        strict_only: bool,
+        index: u64
     ) -> bool
-        requires i < 32
+        requires index < 32
         terminates?
     {
-        let strict: bool = i < cs.rel_count && same_integer_value(ir, cs, a, cs.rel_lhs[i]) && same_integer_value(ir, cs, b, cs.rel_rhs[i]);
-        let weak: bool = i < cs.rel_le_count && same_integer_value(ir, cs, a, cs.rel_le_lhs[i]) && same_integer_value(ir, cs, b, cs.rel_le_rhs[i]);
+        let strict: bool = index < cs.rel_count && same_integer_value(ir, cs, left, cs.rel_lhs[index]) && same_integer_value(ir, cs, right, cs.rel_rhs[index]);
+        let weak: bool = !strict_only && index < cs.rel_le_count && same_integer_value(ir, cs, left, cs.rel_le_lhs[index]) && same_integer_value(
+            ir,
+            cs,
+            right,
+            cs.rel_le_rhs[index]
+        );
         transition strict || weak {
             true -> true,
-            _ -> scan_order(ir, cs, a, b, i + 1)
+            _ -> scan_integer_order(ir, cs, left, right, strict_only, index + 1)
         }
     }
 }
@@ -4222,6 +4261,7 @@ machine copy_check_state(
         dst.sum_a[i] = src.sum_a[i];
         dst.sum_b[i] = src.sum_b[i];
         dst.sum_hi[i] = src.sum_hi[i];
+        dst.sum_endpoint[i] = src.sum_endpoint[i];
         transition {
             _ -> cp_sums(src, dst, smax, i + 1)
         }

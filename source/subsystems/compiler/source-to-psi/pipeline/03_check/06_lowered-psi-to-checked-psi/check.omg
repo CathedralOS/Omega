@@ -1359,16 +1359,23 @@ machine merge_block_facts(
                 let in_hi: u64 = cs.sum_hi[in_i];
                 cs.cfg.sum_a[out] = a;
                 cs.cfg.sum_b[out] = b;
-                cs.cfg.sum_hi[out] = match old_hi >= in_hi {
+                let keep_old: bool = old_hi > in_hi || (old_hi == in_hi && cs.cfg.sum_endpoint[row] >= cs.sum_endpoint[in_i]);
+                cs.cfg.sum_hi[out] = match keep_old {
                     true -> old_hi,
                     _ -> in_hi
+                };
+                cs.cfg.sum_endpoint[out] = match keep_old {
+                    true -> cs.cfg.sum_endpoint[row],
+                    _ -> cs.sum_endpoint[in_i]
                 };
                 kept + 1
             },
             _ -> kept
         };
-        transition {
-            _ -> meet_sum_bounds(cs, slot, i + 1, next)
+        transition next <= i + 1 {
+            true -> meet_sum_bounds(cs, slot, i + 1, next),
+            _ -> {
+            }
         }
     }
     machine find_sum(

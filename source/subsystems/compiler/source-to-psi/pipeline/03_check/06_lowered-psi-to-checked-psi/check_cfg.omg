@@ -399,6 +399,7 @@ public machine store_cfg_state(
         cs.cfg.sum_a[idx] = (cs.sum_a[i] & 65535) as u16;
         cs.cfg.sum_b[idx] = (cs.sum_b[i] & 65535) as u16;
         cs.cfg.sum_hi[idx] = cs.sum_hi[i];
+        cs.cfg.sum_endpoint[idx] = cs.sum_endpoint[i];
         transition {
             _ -> st_s(cs, bs, smax, i + 1)
         }
@@ -850,6 +851,7 @@ public machine load_cfg_state(
         cs.sum_a[i] = cs.cfg.sum_a[idx] as u64;
         cs.sum_b[i] = cs.cfg.sum_b[idx] as u64;
         cs.sum_hi[i] = cs.cfg.sum_hi[idx];
+        cs.sum_endpoint[i] = cs.cfg.sum_endpoint[idx];
         transition {
             _ -> ld_s(cs, bs, smax, i + 1)
         }
